@@ -7,6 +7,7 @@ import {PreviewActivity} from './preview-activity.js';
 import {CameraNavigator} from './camera-navigation.js';
 import {LatestStateChannel} from './mailbox.js';
 import {presentFrame, showIdentity} from './presentation.js';
+import {diffusedPixel, pixelFrame} from './pixel-frame.js';
 import {clamp, roomDimensions} from './math.js';
 import {MAX_FULL_LIGHTS} from './render-quality.js';
 
@@ -59,7 +60,17 @@ export class WorkerRoomPreview {
           if (snapshot[key] === previous?.[key]) delete projection[key];
           else outputOnly = false;
         }
-        this.worker.postMessage({...message, outputOnly, state: {...message.state, snapshot: projection}});
+        const transfers = [];
+        if (pixelFrame(projection?.output?.pixels, this.diffuserIds?.size)) {
+          // Retain the original for resume and direct-renderer fallback.
+          const {rgba, shutters} = projection.output.pixels;
+          const pixels = {rgba: rgba.slice(), shutters: shutters.slice()};
+          const values = Object.fromEntries(Object.entries(projection.output.values || {})
+            .filter(([id]) => !this.diffuserIds.has(id)));
+          projection.output = {...projection.output, pixels, values};
+          transfers.push(pixels.rgba.buffer, pixels.shutters.buffer);
+        }
+        this.worker.postMessage({...message, outputOnly, state: {...message.state, snapshot: projection}}, transfers);
         this.lastSentControls = controlsKey;
         this.lastSentSnapshot = snapshot;
       });
@@ -172,13 +183,16 @@ export class WorkerRoomPreview {
     }
     // Explicit graphics projection: no chat, credentials or definitions cross
     // the render boundary, and only emitted output drives the scene.
+    if (snapshot.rig !== this.snapshot?.rig)
+      this.diffuserIds = new Set((snapshot.rig?.fixtures || []).filter(diffusedPixel).map(fixture => String(fixture.id)));
     this.receivedAt = performance.timeOrigin + performance.now();
     this.snapshot = {'runtime-id': snapshot['runtime-id'], 'time-ms': snapshot['time-ms'],
       'blackout?': snapshot['blackout?'], master: snapshot.master, 'cut?': snapshot['cut?'], editor: snapshot.editor ?? null, 'show-id': snapshot['show-id'], epoch: snapshot.epoch, revision: snapshot.revision,
       'frame-number': snapshot['frame-number'], rig: snapshot.rig, 'spatial-volumes': snapshot['spatial-volumes'],
       'glass-meshes': snapshot['glass-meshes'] ?? null, 'glass-volumes': snapshot['glass-volumes'] ?? null,
       'sculpt-guide': snapshot['sculpt-guide'] ?? null, 'volume-guides': snapshot['volume-guides'] ?? null,
-      'video-surfaces': snapshot['video-surfaces'] ?? null, output: {values: snapshot.output?.values, atmosphere: snapshot.output?.atmosphere}};
+      'video-surfaces': snapshot['video-surfaces'] ?? null, output: {values: snapshot.output?.values,
+        atmosphere: snapshot.output?.atmosphere, pixels: snapshot.output?.pixels}};
     this.room = roomDimensions(snapshot.rig?.room);
     this.camera.far = Math.max(100, 3 * Math.hypot(...this.room)); this.camera.updateProjectionMatrix();
     this.sendState();

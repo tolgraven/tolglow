@@ -93,6 +93,32 @@ try {
   assert.equal(shown[1].metrics.Waveform, 'audio/synth-cycle');
   pass('panel shows both LFOs from the shared projection', shown);
 
+  assert.match(shown[0].metrics['Analysed to'], /^beat [0-9.]+$/, 'the envelope reads its whole window');
+  assert.match(shown[1].metrics['Analysed to'], /^beat [0-9.]+ · guard 15\.6 ms$/);
+  const cycleCard = desktop.page.locator('.audio-lfo-card[data-lfo-id="synth-cycle"]');
+  await cycleCard.screenshot({path: join(output, 'audio-lfo-guard-default.png')});
+  flag('tail-guard', true);
+  const customGuard = await until('the card to show the REPL-set guard', async () => {
+    const cycle = (await state())['audio-lfos'].find(l => l.id === 'synth-cycle');
+    const last = cycle.last;
+    const card = (await cards(desktop.page)).find(c => c.id === 'synth-cycle');
+    const guard = last?.['tail-guard'];
+    return guard?.ms === 31.25 && card?.metrics['Analysed to'] ===
+      `beat ${last['analysed-until-beat'].toFixed(3)} · guard ${guard.ms.toFixed(1)} ms` && last;
+  });
+  pass('the card matches the REPL-set analysed span and guard', customGuard);
+  await cycleCard.screenshot({path: join(output, 'audio-lfo-guard-custom.png')});
+
+  await cycleCard.getByLabel('Morph over').selectOption('bars-1');
+  await cycleCard.getByRole('button', {name: 'Apply'}).click();
+  await until('Studio Apply to preserve the guard', async () => {
+    const cycle = (await state())['audio-lfos'].find(l => l.id === 'synth-cycle');
+    return cycle.config.morph.bars === 1 && cycle.config['tail-guard']?.beats === 0.0625;
+  });
+  pass('Studio Apply preserves the guard set in the REPL');
+  await cycleCard.screenshot({path: join(output, 'audio-lfo-guard-studio-apply.png')});
+  flag('tail-guard', false);
+
   await panel.scrollIntoViewIfNeeded();
   await sleep(400);
   await panel.screenshot({path: join(output, 'audio-lfo-desktop.png')});
@@ -199,6 +225,7 @@ try {
 } finally {
   for (const context of open) await context.close().catch(() => {});
   flag('silence', false);
+  flag('tail-guard', false);
   report.finishedAt = new Date().toISOString();
   writeFileSync(join(output, 'report.json'), JSON.stringify(report, null, 2));
 }
