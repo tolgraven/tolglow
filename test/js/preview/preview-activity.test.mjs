@@ -115,7 +115,7 @@ for (const backend of ['worker', 'direct']) {
     t.mock.method(console, 'error', () => {});
     const renderer = backend === 'worker'
       ? Object.assign(Object.create(WorkerRoomPreview.prototype), {activity, startedRendering: true,
-          abort: new AbortController(), controls: {dispose() {}}, resolveReady() {}})
+          abort: new AbortController(), controls: {dispose() {}}, readers: {clear() {}}, resolveReady() {}})
       : Object.assign(Object.create(SceneRenderer.prototype), {activity, lighting: {}, displayClock: {cancel() {}}});
     renderer.fail(new Error('test render failure'));
     external(false);

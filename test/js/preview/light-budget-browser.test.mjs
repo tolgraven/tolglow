@@ -23,7 +23,9 @@ async function probe(worker) {
   const engine = new window.RoomPreview(canvas, null, {worker}), reported = [];
   canvas.addEventListener('tolglow-preview-lights', event => reported.push(event.detail.budget));
   const state = async () => {
-    engine.update(snapshot()); await engine.draw(); engine.update(snapshot()); await engine.draw();
+    // Check the first accepted draw after the setting changes. A second draw
+    // could hide a one-frame delay in the budget reported to Studio.
+    engine.update(snapshot()); await engine.draw();
     const {lightLod, lightCap, thread} = engine.getTelemetry();
     return {thread, budget: lightLod?.budget, full: lightLod?.full, faked: lightLod?.fakedBeams, lightCap};
   };
