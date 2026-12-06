@@ -82,7 +82,7 @@
                    (fn [q] (let [lease (Object.)] {:sample! #(pads/present! service lease % q)
                                                    :close! #(pads/release! service lease)}))})
         web (get (queries/reconcile! store source #{main}) main)]
-    (let [view (render! local) web-colors (:value (queries/read-result web source))
+    (let [view (render! local) web-colors (:value (queries/read-result store web source))
           profile (push-2/profile {:page-id :main :led-batch-size 16})
           state (merge (:initial-state profile) local {:palettes (zipmap (range 128) (repeat [0 0 0 0]))})
           messages (:midi ((:feedback profile) state view {:time-ms 75}))]
@@ -634,6 +634,7 @@
   ;; A millisecond saw: the instance clock offset grows under clock/hold
   ;; while the transport is stopped, so no millisecond progress is lost.
   (let [model (-> (rig)
+                  (assoc-in [:transport :bpm] 120.0)
                   (assoc-in [:registry :effects :ember :outputs :dimmer] (fx/saw {:period {:ms 2000}}))
                   (bench/command :launch {:op :cue/launch :cue-id :ember}))
         runtime (show/create-runtime {:model model :workspace-options nil :batch? false})
@@ -642,8 +643,15 @@
                  (let [reply (when command (show/submit! runtime :command command))]
                    (show/tick! runtime t)
                    (when reply (is (= :accepted (:status (deref reply 1000 nil)))))
-                   (let [snapshot @(:state runtime)]
-                     {:t t :pad (:ember (pads/present! service :grid snapshot main))
+                   ;; Drive the real governor after each tick so host timing
+                   ;; cannot change the 2,000 ms keyframe interval at resume.
+                   (if (< t 2000)
+                     (dotimes [_ 128] (pads/govern! service 1 25))
+                     (dotimes [_ 8] (pads/govern! service 24 25)))
+                   (let [snapshot @(:state runtime)
+                         pad (:ember (pads/present! service :grid snapshot main))
+                         diagnostics (pads/diagnostics service)]
+                     {:t t :pad pad :level (:level diagnostics) :spent (get-in diagnostics [:frame :spent])
                       :emitted (get-in snapshot [:output :values :head-1 :emitted-color])
                       :offset (get-in (val (first (get-in snapshot [:model :instances]))) [:system :clock-offset-ms])})))
         close? (fn [a b tolerance] (and a b (every? #(< (abs %) tolerance) (map - a b))))]
@@ -652,22 +660,215 @@
             stop (frame! 1000 {:op :transport/set :transport {:playing? false}})
             stopped (mapv frame! (range 1025 2000 25))
             play (frame! 2000 {:op :transport/set :transport {:playing? true}})
-            resumed (mapv frame! (range 2025 2500 25))
+            resumed (mapv frame! (range 2025 4075 25))
+            resumed-at (into {} (map (juxt :t identity) resumed))
             at-stop (:pad (peek running))]
         (is (close? at-stop (:emitted (peek running)) 1e-9) "a linear saw interpolates exactly")
         (is (pos? (first at-stop)) "the saw is lit when the transport stops")
         (testing "while stopped the pad shows the colour it had at the stop"
           (is (every? #(= (:pad stop) (:pad %)) stopped))
           (is (close? (:pad stop) at-stop 0.02) "within one frame of the saw")
+          (is (every? #(zero? (:spent %)) (cons stop stopped)))
           (is (every? #(close? (:emitted %) (:emitted stop) 1e-9) stopped) "the light holds too")
           (is (< 900 (:offset (peek stopped))) "the instance clock offset grew under clock/hold"))
-        (testing "after play the pad resumes from that colour, not where the saw would have run on to"
-          ;; 1,000 ms unheld would have moved the saw by half a cycle.
+        (testing "under level-four pressure the pad follows the light when play resumes"
+          (is (every? #(= 4 (:level %)) (cons play resumed)))
           (is (close? (:pad play) (:pad stop) 0.03))
           (is (close? (:pad (first resumed)) (:pad stop) 0.04))
-          (is (every? (fn [{:keys [pad emitted]}] (close? pad emitted 0.03)) resumed)
-              "and keeps following the light it previews")))
+          (is (every? (fn [{:keys [pad emitted]}] (close? pad emitted 0.03)) resumed)))
+        (testing "the pad reaches the edge and starts a fresh window on the far side"
+          (is (< 0.98 (first (:pad (resumed-at 2975)))))
+          (is (= [0.0 0.0 0.0] (:pad (resumed-at 3000))))
+          (is (= [[2000 2] [3000 2]]
+                 (into [] (comp (filter (comp pos? :spent)) (map (juxt :t :spent))) (cons play resumed))))))
       (finally (show/stop! runtime)))))
+
+(deftest shorter-saw-previews-track-the-fixture-across-harmonic-windows
+  (doseq [period [1000 500]]
+    (testing (str period " ms saw, 2000 ms keyframes")
+      (let [saw #(fx/saw {:period {:ms %} :phase 0.25})
+            mixed-color (fx/mix [1 0 0] [0 1 0] (fx/clamp (fx/divide {:op :time :clock :absolute} 4000)))
+            model (-> (rig)
+                      (assoc-in [:pages :main :cells] {[0 0] :ember [1 0] :merlot})
+                      (assoc-in [:registry :effects :ember :targets] [:head-1])
+                      (assoc-in [:registry :effects :merlot :targets] [:head-2])
+                      (assoc-in [:registry :effects :ember :outputs :dimmer] (saw period))
+                      (assoc-in [:registry :effects :merlot :outputs] {:color mixed-color :dimmer (saw 1000)})
+                      (update-in [:registry :effects :merlot] dissoc :envelope)
+                      (bench/command :ember {:op :cue/launch :cue-id :ember})
+                      (bench/command :merlot {:op :cue/launch :cue-id :merlot}))
+            instance-id (:id (some #(when (= :ember (:cue-id %)) %) (vals (:instances model))))
+            runtime (show/create-runtime {:model model :workspace-options nil :batch? false})
+            service (:cue-pad-previews runtime)
+            studio ((pads/studio-surface service) [pads/query-id :main [0 0] 8])
+            push (pads/push-feedback service #(deref (:state runtime)))
+            handle ((:open! push))
+            local {:ready? true :page-id :main :origin [0 0]}
+            predictions #(:predictions (:totals (pads/diagnostics service)))
+            frame! (fn [t]
+                     (let [command (case t
+                                     1000 {:op :transport/set :transport {:playing? false}}
+                                     2000 {:op :transport/set :transport {:playing? true}}
+                                     4050 {:op :instance/opacity-set :instance-id instance-id :value 0.5}
+                                     nil)
+                           reply (when command (show/submit! runtime :command command))]
+                       (show/tick! runtime t)
+                       (when reply (is (= :accepted (:status (deref reply 1000 nil)))))
+                       (if (< t 2000)
+                         (dotimes [_ 128] (pads/govern! service 1 25))
+                         (dotimes [_ 8] (pads/govern! service 24 25)))
+                       (let [snapshot @(:state runtime)
+                             sample! #(:colors ((:sample! studio) snapshot))
+                             project! #(::views/pad-colors ((:project! push) handle local (:model snapshot)))
+                             [first-read second-read] (if (zero? (mod t 50)) [sample! project!] [project! sample!])
+                             colors (first-read)
+                             before (predictions)
+                             shared? (= colors (second-read))]
+                         {:t t :pad (first (:ember colors)) :mixed (first (:merlot colors))
+                          :fixture (get-in snapshot [:output :values :head-1 :emitted-color 0])
+                          :mixed-fixture (get-in snapshot [:output :values :head-2 :emitted-color 0])
+                          :shared? shared? :second-spent (- (predictions) before)
+                          :spent (get-in (pads/diagnostics service) [:frame :spent])})))
+            close? (fn [a b] (and (number? a) (number? b) (< (abs (- a b)) 1e-8)))]
+        (try
+          (let [rows (mapv frame! (range 0 4075 25))
+                stopped (subvec rows 40 80)
+                resumed (subvec rows 80 162)
+                mixed (nth rows 99)
+                changed (peek rows)]
+            (is (every? :shared? rows))
+            (is (every? (comp zero? :second-spent) rows) "the second reader spends nothing")
+            (is (every? #(= (:pad (first stopped)) (:pad %)) stopped))
+            (is (every? (comp zero? :spent) stopped))
+            (is (every? #(close? (:pad %) (:fixture %)) resumed) "the ramp and repeated resets match the fixture")
+            (is (= [[2000 4] [4000 3]] (into [] (comp (filter (comp pos? :spent)) (map (juxt :t :spent))) resumed))
+                "the two cues forecast at the governed cadence, independently of the shorter wraps")
+            (is (close? 0.1578125 (:mixed mixed)) "the time-dependent color uses ordinary keyframes")
+            (is (< 0.4 (:mixed-fixture mixed)) "the actual mixed cue is neither affine in saw phase nor periodic")
+            (is (= 2 (:spent changed)) "an opacity command invalidates the replay inside its original window")
+            (is (close? (:fixture changed) (:pad changed))))
+          (finally ((:close! studio)) ((:close! push) handle) (show/stop! runtime)))))))
+
+(deftest changing-the-private-clock-refreshes-a-replayed-saw
+  (let [service (pads/manager)
+        running (-> (rig)
+                    (assoc-in [:registry :effects :ember :outputs :dimmer] (fx/saw {:period {:ms 1000} :phase 0.25}))
+                    (bench/command :ember {:op :cue/launch :cue-id :ember}))
+        instance-id (first (keys (:instances running)))
+        sample #(first (:ember (pads/present! service :grid (at %1 %2) main)))]
+    (is (= 0.25 (sample running 0)))
+    (dotimes [_ 8] (pads/govern! service 24 25))
+    (is (= 0.25 (sample running 2000)))
+    (is (< (abs (- 0.35 (sample running 2100))) 1.0e-9))
+    (let [rebased (assoc-in running [:instances instance-id :system :clock-offset-ms] 375)]
+      (is (= 0.0 (sample rebased 2125)))
+      (is (= 2 (get-in (pads/diagnostics service) [:frame :spent]))))))
+
+(deftest clipped-emission-stays-on-ordinary-keyframes
+  (let [running (-> (rig)
+                    (assoc-in [:registry :effects :ember :outputs :dimmer] (fx/saw {:period {:ms 1000} :phase 0.25}))
+                    (bench/command :ember {:op :cue/launch :cue-id :ember}))
+        instance-id (first (keys (:instances running)))
+        sample #(first (:ember (pads/present! %1 :grid %2 main)))]
+    (doseq [[label clip] [["HDR settings" #(assoc % :preview-hdr {:gain 2.0 :white-mix 0.0})]
+                          ["instance overdrive" #(assoc-in % [:model :instances instance-id :system :gain] 2.0)]]]
+      (testing label
+        (let [service (pads/manager)
+              close? (fn [a b] (< (abs (- a b)) 1.0e-9))]
+          (sample service (at running 0))
+          (dotimes [_ 8] (pads/govern! service 24 25))
+          (is (= 0.25 (sample service (at running 2000))))
+          (is (close? 0.7 (sample service (clip (at running 2100)))) "gain doubles the 0.35 input")
+          (is (= 1.0 (sample (pads/manager) (clip (at running 2600)))) "the 0.85 input hits the emission ceiling")
+          (is (close? 0.7 (sample service (clip (at running 2600)))) "the ordinary harmonic window interpolates its two actual keyframes"))))))
+
+(deftest stopping-on-a-rounded-replay-wrap-holds-the-pre-wrap-color
+  ;; At the 2,200 ms frame both the timestamp and its preceding double
+  ;; produce a cycle position of 3.0. The last visible frame was pre-wrap.
+  (doseq [[stop-time already-presented? expected] [[2200 false 1.0] [2200 true 0.0] [2205 false 0.005]]]
+    (let [service (pads/manager)
+          model (assoc-in (rig) [:registry :effects :ember :outputs :dimmer]
+                          (fx/saw {:period {:ms 1000} :phase 0.8 :clock :absolute}))
+          red #(first (:ember (pads/present! service :grid % main)))]
+      (red (at model 0))
+      (dotimes [_ 8] (pads/govern! service 24 25))
+      (red (at model 2000))
+      (is (< (abs (- 0.999 (red (at model 2199)))) 1.0e-9))
+      (when already-presented? (is (= 0.0 (red (at model stop-time)))))
+      (let [stopped (assoc-in model [:transport :playing?] false)]
+        (is (< (abs (- expected (red (at stopped stop-time)))) 1.0e-9))
+        (is (zero? (get-in (pads/diagnostics service) [:frame :spent])))))))
+
+(deftest an-off-target-saw-does-not-open-a-replay
+  (let [service (pads/manager)
+        outputs [{:attribute :color :value (fx/constant [1 0 0]) :targets [:head-1]}
+                 {:attribute :dimmer :value (fx/saw {:period {:ms 1000}}) :targets [:head-2]}]
+        model (assoc-in (rig) [:registry :effects :ember :outputs] outputs)]
+    (is (= [1.0 0.0 0.0] (:ember (pads/present! service :grid (at model 0) main))))
+    (dotimes [_ 8] (pads/govern! service 24 25))
+    (is (= [1.0 0.0 0.0] (:ember (pads/present! service :grid (at model 2000) main))))
+    (is (= 1 (get-in (pads/diagnostics service) [:frame :spent])) "the representative head chains ordinary keyframes")))
+
+(deftest a-pad-reader-that-misses-a-wrap-refreshes-at-the-current-frame
+  (let [service (pads/manager)
+        model (assoc-in (rig) [:registry :effects :ember :outputs :dimmer]
+                        (fx/saw {:period {:ms 2000} :phase 0.25 :clock :absolute}))
+        before (at model 0)
+        after (at model 1600)]
+    (is (= [0.25 0.0 0.0] (:ember (pads/present! service :grid before main))))
+    (dotimes [_ 8] (pads/govern! service 24 25))
+    ;; A chained window would start at 125 ms, although the saw reset at 1500 ms.
+    (let [pad (:ember (pads/present! service :grid after main))
+          diagnostic (pads/diagnostics service)]
+      (is (< (abs (- 0.05 (first pad))) 1.0e-9))
+      (is (= 2 (get-in diagnostic [:frame :spent])))
+      (is (= pad (:ember (pads/present! service :push after main))))
+      (is (= (:totals diagnostic) (:totals (pads/diagnostics service)))))))
+
+(deftest pad-wraps-follow-the-scalar-oscillator-at-floating-point-boundaries
+  ;; At 2050 ms the negative phase is still just left of the second wrap.
+  ;; A large phase may round onto the right side before the nominal edge.
+  (doseq [[phase times] [[-0.025 [25 50 2025 2050 2075]]
+                         [100000000.25 [125 1475 1500 1525]]]]
+    (let [service (pads/manager)
+          model (assoc-in (rig) [:registry :effects :ember :outputs :dimmer]
+                          (fx/saw {:period {:ms 2000} :phase phase :clock :absolute}))]
+      (pads/present! service :grid (at model 0) main)
+      (doseq [t times]
+        (dotimes [_ 8] (pads/govern! service 24 25))
+        (let [cycles (+ (/ t 2000.0) phase)
+              expected (- cycles (Math/floor cycles))
+              red (first (:ember (pads/present! service :grid (at model t) main)))]
+          (is (< (abs (- expected red)) 5.0e-8) (str "phase " phase ", time " t)))))))
+
+(deftest pressure-relief-accounts-for-the-predictions-needed-at-wraps
+  (let [service (pads/manager {:samples-per-frame 6})
+        ids (mapv #(keyword (str "saw-" %)) (range 21))
+        cue (get-in (rig) [:registry :cues :ember])
+        model (-> (rig)
+                  (assoc-in [:registry :effects :ember :outputs :dimmer] (fx/saw {:period {:ms 125}}))
+                  (assoc-in [:registry :cues] (into {} (map (fn [id] [id (assoc cue :id id)])) ids))
+                  (assoc-in [:pages :main :cells]
+                            (into {} (map-indexed (fn [i id] [[(mod i 6) (quot i 6)] id])) ids)))
+        rows (mapv (fn [i]
+                     (let [query [pads/query-id :main [0 0] (if (< i 100) 4 2)]
+                           snapshot (at model (* 25 i))
+                           studio (pads/present! service :studio snapshot query)
+                           push (pads/present! service :push snapshot query)
+                           diagnostics (pads/diagnostics service)]
+                       {:level (:level diagnostics) :count (count studio) :shared? (= studio push)
+                        :spent (get-in diagnostics [:frame :spent])
+                        :deferred (get-in diagnostics [:frame :deferred])}))
+                   (range 250))
+        steady (subvec rows 50 100)
+        reduced (subvec rows 200)]
+    (is (every? :shared? rows))
+    (is (every? #(<= (:spent %) 7) rows) "the final two-prediction refresh may use the existing one-sample overrun")
+    (is (every? #(= (count ids) (:count %)) steady))
+    (is (every? #(= 1 (:level %)) steady) "the faster level would keep postponing wrap refreshes")
+    (is (every? #(zero? (:deferred %)) steady))
+    (is (every? #(= 12 (:count %)) reduced))
+    (is (every? #(zero? (:level %)) reduced) "12 enabled previews fit the faster level again")))
 
 (deftest pad-readers-leave-show-state-and-lighting-output-unchanged
   ;; A guard against readers feeding back into the show, not deadline
@@ -811,7 +1012,9 @@
         store (queries/create (constantly nil) (fn []) {pads/query-id (pads/studio-surface service)})
         query [pads/query-id :main [0 0] 4]
         lease (get (queries/reconcile! store source #{query}) query)
-        {:keys [value]} (queries/read-result lease source)]
+        {:keys [value]} (queries/read-result store lease source)]
+    (is (identical? (:lock service) (:sample-group ((pads/studio-surface service) query)))
+        "Every pad lease of a service samples in one group, one at a time and in frame order (#906)")
     (is (= [0.0 0.0 0.0] (get-in value [:colors :ember])))
     (is (= {:merlot {:stage :plan :message "Invalid effect expression"}} (:faults value)))
     (queries/reconcile! store source #{})

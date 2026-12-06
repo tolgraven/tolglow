@@ -9,6 +9,7 @@
                   [{:id :kick :channel 1 :preset :kick} {:id :bass :channel 3 :preset :bass}])
     @(:receipt (stems/route-onset! runtime :kick :strobe-hit))
     @(:enabled (stems/route-level! runtime :bass :wash :level))
+    @(:enabled (stems/route-knob! runtime :guitar :sweep))
     (stems/view runtime)
 
   Routing changes return receipt promises that the show's next frame
@@ -73,13 +74,29 @@
   [runtime subscriber-id]
   (show/submit! runtime :event-subscriber {:op :remove :id subscriber-id}))
 
+(defn- save-route! [runtime spec enable?]
+  (let [receipt (show/submit! runtime :patch-save (cond-> {:source (pr-str spec)}
+                                                    enable? (assoc :enable? true)))]
+    (cond-> {:spec spec :saved receipt}
+      enable? (assoc :enabled receipt))))
+
 (defn route-level!
   "Drive a numeric cue parameter from stem's 0–1 level (or :feature :onset),
-  by adding a route to the current signal patch and saving it. Routing is
-  enabled unless :enable? false. Options as stem-routes/with-level-route.
-  Returns {:spec :saved receipt :enabled receipt}."
+  by adding a route to the current signal patch. The owner saves and enables
+  it together unless :enable? false requests a save only. Options as
+  stem-routes/with-level-route. Returns :spec and a :saved receipt. When
+  enabling, :enabled holds the same receipt."
   ([runtime stem cue-id param] (route-level! runtime stem cue-id param {}))
   ([runtime stem cue-id param {:keys [enable?] :or {enable? true} :as options}]
-   (let [spec (stem-routes/with-level-route (patch-spec runtime) stem cue-id param options)]
-     (cond-> {:spec spec :saved (show/submit! runtime :patch-save {:source (pr-str spec)})}
-       enable? (assoc :enabled (show/submit! runtime :patch-enabled {:enabled? true}))))))
+   (save-route! runtime (stem-routes/with-level-route (patch-spec runtime) stem cue-id param options) enable?)))
+
+(defn route-knob!
+  "Turn linked knob knob-id with stem's 0–1 level (or :feature :onset), so
+  the stem drives every destination the knob links (#675): cue parameters,
+  waveform fields, show variables or an audio LFO's band and morph time. Adds
+  a route to the current signal patch and saves it, like route-level!.
+  Returns :spec and a :saved receipt. When enabling, :enabled holds the same
+  receipt as the save."
+  ([runtime stem knob-id] (route-knob! runtime stem knob-id {}))
+  ([runtime stem knob-id {:keys [enable?] :or {enable? true} :as options}]
+   (save-route! runtime (stem-routes/with-knob-route (patch-spec runtime) stem knob-id options) enable?)))

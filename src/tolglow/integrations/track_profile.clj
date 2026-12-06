@@ -1,5 +1,5 @@
 (ns tolglow.integrations.track-profile
-  "Offline, recording-relative section profiles from operator-supplied audio."
+  "Offline, recording-relative section and waveform profiles from local audio."
   (:require [clojure.java.io :as io]
             [tolglow.audio.capture :as capture]
             [tolglow.audio.pcm :as pcm]
@@ -19,6 +19,10 @@
   :causal-bass-and-accents-v2)
 
 (def ^:private hop-ms 10.0)
+
+(def ^:private waveform-version 1)
+
+(def ^:private waveform-max-bins 8192)
 
 (defn- finite? [value]
   (and (number? value) (Double/isFinite (double value))))
@@ -53,6 +57,87 @@
 
 (defn- frame-position-ms [frames rate] (* 1000.0 (/ frames rate)))
 
+(defn- portable-level [value]
+  (/ (Math/round (* 10000.0 (double value))) 10000.0))
+
+(defn- waveform-row? [row]
+  (and (vector? row) (= 6 (count row)) (every? finite? row)
+       (<= -1.0 (row 0) (row 1) 1.0)
+       (every? #(<= 0.0 % 1.0) (subvec row 2))))
+
+(defn validate-waveform!
+  "Return the optional waveform with bounded normalized amplitudes, or nil for
+  a legacy track profile. Call once when registering the recording.
+
+  Row i is [minimum maximum rms low-rms mid-rms high-rms]. It begins at
+  i * frames-per-bin and ends at the earlier of the next bin or the decoded
+  frame count. Convert both coordinates using the profile's sample rate."
+  [{:keys [waveform provenance duration-ms] :as profile}]
+  (when (contains? profile :waveform)
+    (let [{:keys [version frames-per-bin bins]} waveform
+          {:keys [frames sample-rate-hz]} provenance]
+      (when-not (and (map? waveform) (= #{:version :frames-per-bin :bins} (set (keys waveform)))
+                     (= waveform-version version)
+                     (integer? frames) (<= 1 frames Long/MAX_VALUE)
+                     (integer? frames-per-bin) (<= 1 frames-per-bin Long/MAX_VALUE)
+                     (finite? sample-rate-hz) (<= 8000.0 sample-rate-hz 192000.0)
+                     (finite? duration-ms) (pos? duration-ms)
+                     (<= (Math/abs (- (double duration-ms)
+                                      (double (frame-position-ms frames (double sample-rate-hz)))))
+                         (max 1.0e-6 (* 1.0e-12 duration-ms)))
+                     (vector? bins) (<= 1 (count bins) waveform-max-bins)
+                     (= (count bins) (inc (quot (dec frames) frames-per-bin)))
+                     (every? waveform-row? bins))
+        (throw (ex-info "Invalid track waveform geometry or amplitudes" {:code :invalid-track-waveform})))
+      (assoc waveform :bins (mapv #(mapv portable-level %) bins)))))
+
+(defn- crossover [hz rate]
+  (- 1.0 (Math/exp (/ (* -2.0 Math/PI hz) rate))))
+
+(defn- waveform-hop [^doubles samples [low upper] [low-a upper-a]]
+  ;; Same 200Hz/2kHz band convention as the live capture columns.
+  (let [size (alength samples) low-a (double low-a) upper-a (double upper-a)]
+    (loop [i 0 low (double low) upper (double upper) minimum 1.0 maximum -1.0
+           squares 0.0 low-squares 0.0 mid-squares 0.0 high-squares 0.0]
+      (if (= i size)
+        [[low upper] [minimum maximum squares low-squares mid-squares high-squares]]
+        (let [x (aget samples i)
+              low (+ low (* low-a (- x low)))
+              upper (+ upper (* upper-a (- x upper)))
+              mid (- upper low)
+              high (- x upper)]
+          (recur (inc i) low upper (Math/min minimum x) (Math/max maximum x)
+                 (+ squares (* x x)) (+ low-squares (* low low))
+                 (+ mid-squares (* mid mid)) (+ high-squares (* high high))))))))
+
+(defn- combine-columns [a b]
+  (into [(min (a 0) (b 0)) (max (a 1) (b 1))]
+        (map + (subvec a 2) (subvec b 2))))
+
+(defn- append-waveform [state ^doubles samples coefficients]
+  ;; A positive hop after a full bin vector needs another bin. Pair only full
+  ;; columns, keeping power sums so later reductions still weight every frame.
+  (let [{:keys [bins frames-per-bin partial partial-frames filters] :as state}
+        (if (= waveform-max-bins (count (:bins state)))
+          (-> state (update :bins #(mapv (fn [[a b]] (combine-columns a b)) (partition 2 %)))
+              (update :frames-per-bin * 2))
+          state)
+        [filters column] (waveform-hop samples filters coefficients)
+        partial (if partial (combine-columns partial column) column)
+        partial-frames (+ partial-frames (alength samples))]
+    (if (= partial-frames frames-per-bin)
+      (assoc state :bins (conj bins partial) :partial nil :partial-frames 0 :filters filters)
+      (assoc state :partial partial :partial-frames partial-frames :filters filters))))
+
+(defn- portable-column [[minimum maximum & squares] frames]
+  (into [(portable-level minimum) (portable-level maximum)]
+        (map #(portable-level (min 1.0 (Math/sqrt (/ % frames)))) squares)))
+
+(defn- finish-waveform [{:keys [bins frames-per-bin partial partial-frames]}]
+  {:version waveform-version :frames-per-bin frames-per-bin
+   :bins (cond-> (mapv #(portable-column % frames-per-bin) bins)
+           partial (conj (portable-column partial partial-frames)))})
+
 (defn- relative-beat [{:keys [bpm anchor-position-ms]} position-ms]
   (/ (- position-ms anchor-position-ms) (/ 60000.0 bpm)))
 
@@ -78,16 +163,20 @@
   (let [frame-bytes (* 2 channels)
         buffer (byte-array (* frame-bytes hop-frames))
         digest (doto (sha256)
-                 (.update (utf8 (str "tolglow/s16le/v1/" rate "/" channels "\n"))))]
+                 (.update (utf8 (str "tolglow/s16le/v1/" rate "/" channels "\n"))))
+        coefficients [(crossover 200.0 rate) (crossover 2000.0 rate)]]
     (loop [frames 0 analyzer (analysis/new-analyzer {:hop-ms hop-ms})
            detector (sections/new-detector {:beats-per-window beats-per-window})
-           windows [] events []]
+           windows [] events []
+           waveform {:frames-per-bin (* 2 hop-frames) :bins [] :filters [0.0 0.0]
+                     :partial nil :partial-frames 0}]
       (let [n (.readNBytes input buffer 0 (alength buffer))]
         (if (zero? n)
           (do
             (when (or (zero? frames) (and (<= 0 (.getFrameLength input)) (not= frames (.getFrameLength input))))
               (throw (ex-info "Track audio is empty or has fewer frames than declared" {:frames frames})))
-            {:frames frames :id (sha-id (.digest digest)) :windows windows :events events})
+            {:frames frames :id (sha-id (.digest digest)) :windows windows :events events
+             :waveform (finish-waveform waveform)})
           (let [samples (capture/decode-pcm16 buffer 0 n channels false input-channel)
                 end (+ frames (alength ^doubles samples))
                 position-ms (frame-position-ms end rate)
@@ -108,7 +197,8 @@
             (recur end (:state result) (or (:state observation) detector)
                    (cond-> windows (:window observation) (conj (:window observation)))
                    (cond-> events (:event observation)
-                     (conj (reference-event (:event observation) beat-grid position-ms))))))))))
+                     (conj (reference-event (:event observation) beat-grid position-ms)))
+                   (append-waveform waveform samples coefficients))))))))
 
 (defn- signature [{:keys [bass-pattern accent-pattern]}]
   {:bass-notes (mapv (fn [notes]
@@ -164,8 +254,11 @@
   Positions use recording-relative milliseconds. Duration uses the actual
   decoded frame count. The reference ID hashes canonical signed-16-bit PCM
   with the original rate and channel layout. The reference version also
-  identifies the analysis configuration. Repeat families share a signature
-  from comparable complete windows. Unconfirmed changes are absent."
+  identifies the analysis configuration. The optional waveform uses measured
+  PCM of the same channel mix, with bins around 20ms or coarser on long files.
+  Its version is independent of the recording and section analysis identities.
+  Repeat families share a signature from comparable complete windows.
+  Unconfirmed changes are absent."
   [path opts]
   (let [options (options opts)
         file (local-file path)]
@@ -179,7 +272,7 @@
           (throw (ex-info "Track format or tempo cannot supply the analyzer's required hop cadence" {})))
         (let [target (AudioFormat. (float rate) 16 channels true false)]
           (with-open [input (AudioSystem/getAudioInputStream target source)]
-            (let [{:keys [frames id windows events]} (scan-pcm input rate channels hop-frames options)
+            (let [{:keys [frames id windows events waveform]} (scan-pcm input rate channels hop-frames options)
                   duration-ms (frame-position-ms frames rate)
                   version-key [profile-version algorithm id (:bpm grid) (:anchor-position-ms grid)
                                (:anchor-beat grid) (:beats-per-window options) (:input-channel options)]
@@ -188,5 +281,5 @@
                :provenance {:kind :local-audio-file :identity-basis :native-rate-signed-pcm16-le
                             :sample-rate-hz rate :channels channels :frames frames}
                :analysis (assoc options :algorithm algorithm :hop-frames hop-frames)
-               :duration-ms duration-ms :beats (beat-markers grid duration-ms)
+               :duration-ms duration-ms :waveform waveform :beats (beat-markers grid duration-ms)
                :sections (section-timeline grid duration-ms windows events) :events events})))))))

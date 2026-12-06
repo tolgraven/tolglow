@@ -20,6 +20,11 @@
   Afterglow profile's :ack."
   #{:control-surface/layout :control-surface/bank :instance/move-after})
 
+(defn timeline-zoom-commands
+  "Relative detents zoom closer clockwise and farther counterclockwise."
+  [steps]
+  (if (zero? steps) [] [{:op :timeline/zoom :steps steps}]))
+
 (defn running? [model id] (= :running (get-in model [:instances id :phase])))
 
 (defn fence
@@ -30,8 +35,8 @@
 
 (defn isolate
   "Wrap an Afterglow profile so that its :input, :feedback, :stop, :ack,
-  :stale-input and :reset-model run on the state without the surface's own
-  keys, which are put back on their results. (:advance, :reconcile,
+  :reconcile, :stale-input and :reset-model run on the state without the
+  surface's own keys, which are put back on their results. (:advance,
   :display-presented and :start still see them; they only assoc onto the
   state.) It separates the profile from the add-ons, not the add-ons from
   each other: each add-on keeps its own state key."
@@ -45,7 +50,7 @@
     (reduce (fn [p [k wrap]] (if-let [f (get p k)] (assoc p k (wrap f)) p))
             profile
             [[:input result] [:feedback result] [:stop result] [:ack result]
-             [:stale-input local] [:reset-model local]])))
+             [:reconcile result] [:stale-input local] [:reset-model local]])))
 
 (defn guarded-stop
   "A surface add-on's :stop. The underlying stop (the Afterglow profile and
@@ -151,11 +156,86 @@
 ;; ---------------------------------------------------------------------------
 ;; Capture button (#671)
 
-(defn capture-press
-  "A Capture button press: queue one host capture, keyed by the command ID
-  of the press, for the publisher to send outside the session lock."
-  [state envelope]
-  (assoc state ::capture {:id (:command-id envelope)}))
+(defn- capture-button-state [state pressed? command-id]
+  (let [held? (get-in state [::capture :held?])]
+    (cond
+      (and pressed? (not held?))
+      (cond-> (assoc-in state [::capture :held?] true)
+        command-id (assoc-in [::capture :id] command-id))
+
+      (and (not pressed?) held?)
+      (update state ::capture dissoc :held?)
+
+      :else state)))
+
+(defn with-capture-button
+  "Claim a configured button. button-state returns true for down, false for
+  up and nil for other inputs. Each new press queues one host capture for
+  the publisher. Stale input updates the hold without queuing a take."
+  [{:keys [input stale-input] :as profile} button-state]
+  (assoc profile
+         :unique-command-prefix? true
+         :input (fn [state event model envelope]
+                  (if-some [pressed? (button-state state event)]
+                    {:state (capture-button-state state pressed? (:command-id envelope))}
+                    (input state event model envelope)))
+         :stale-input (fn [state event envelope]
+                        (if-some [pressed? (button-state state event)]
+                          (capture-button-state state pressed? nil)
+                          (if stale-input (stale-input state event envelope) state)))))
+
+(defn with-period-outbox
+  "Queue the presented Period Apply for typed dispatch outside session input."
+  [{:keys [input reset-model] :as profile}]
+  (assoc profile
+         :input (fn [state event model envelope]
+                  (let [result (input state event model envelope)
+                        period? #(= :modulation-bind (:op %))]
+                    (if-let [command (some #(when (period? %) %) (:commands result))]
+                      (-> result
+                          (update :state assoc ::period-outbox (merge command (select-keys envelope [:command-id :show-id :epoch])))
+                          (update :commands #(into [] (remove period?) %)))
+                      result)))
+         :reset-model (fn [state]
+                        (dissoc (if reset-model (reset-model state) state) ::period-outbox))))
+
+;; ---------------------------------------------------------------------------
+;; LED colours
+
+(defn nearest-palette-index
+  "The palette index whose [r g b] (0-1) is nearest color. Black entries
+  are never chosen, so a lit control stays visible; of equally near entries
+  the highest index wins. nil for a palette with no lit entry."
+  [palette color]
+  (when-let [lit (seq (remove (fn [[_ rgb]] (every? zero? rgb)) palette))]
+    (key (apply min-key (fn [[_ rgb]] (reduce + (map #(let [d (- (double %1) (double %2))] (* d d)) rgb color)))
+                (sort-by key lit)))))
+
+(def default-vector-colors
+  "The colour each vector component's LED aims for, in component order:
+  saturated versions of the hues of the rings Studio draws the components in
+  (control-geometry/ring-colors: rust, green, blue, lilac), so that a palette
+  of a few strong colours still tells them apart."
+  [[1.0 0.25 0.0] [0.25 1.0 0.0] [0.0 0.4 1.0] [0.7 0.2 1.0]])
+
+(defn valid-vector-leds?
+  "Whether :leds of a vector takeover is nil or {:colors [[r g b] ...]}, one
+  0-1 colour per component (repeating)."
+  [leds]
+  (let [unit? #(and (number? %) (<= 0 % 1))]
+    (or (nil? leds)
+        (and (map? leds) (every? #{:colors} (keys leds))
+             (let [colors (:colors leds)]
+               (or (nil? colors)
+                   (and (vector? colors) (seq colors)
+                        (every? #(and (sequential? %) (= 3 (count %)) (every? unit? %)) colors))))))))
+
+(defn vector-color
+  "The target colour of a component's LED: its :leds :colors entry, else
+  default-vector-colors, repeating."
+  [leds {:keys [component]}]
+  (let [colors (or (seq (:colors leds)) default-vector-colors)]
+    (nth colors (mod component (count colors)))))
 
 ;; ---------------------------------------------------------------------------
 ;; Host outbox
@@ -170,7 +250,7 @@
   (try (get-in (link/window (model!) surface-id viewport) [:layout :selected])
        (catch Exception _ ::unavailable)))
 
-(defn publisher
+(defn- publisher
   "A function that sends a session's newest outbox requests once, even when
   the scheduler and the MIDI input thread both call it.
   - Selection: sent only while it is still the pending target and the
@@ -178,25 +258,53 @@
     REPL or pad choice that landed in between wins, and the next refresh
     adopts it. Through :publish! (command -> nil, must not wait on the
     owner), or :dispatch! without it.
-  - Capture: each press runs the host :capture! (no arguments) once."
-  [session-ref {:keys [publish! dispatch! model! capture!] :as options} viewport]
+  - Capture: each press runs the host :capture! (no arguments) once.
+  - Period: after a displayed Apply, submit the guarded owner edit once."
+  [session-ref {:keys [publish! dispatch! model! capture!] :as options} viewport period-result]
   (let [sent-id (atom nil)
         captured-id (atom nil)
         surface-id (:surface-id options (:session-id options))]
     (fn []
       (when (realized? session-ref)
-        (let [local (:local (session/snapshot @session-ref))
+        (let [{:keys [status generation local]} (session/snapshot @session-ref)
               {:keys [publishing] {:keys [id selected over]} :outbox} (::grid local)
               capture (get-in local [::capture :id])
+              period (::period-outbox local)
               seen @sent-id
-              seen-capture @captured-id]
+              seen-capture @captured-id
+              seen-period @period-result]
           (when (and id (not= id seen) (= publishing selected)
                      (= over (committed-selection model! surface-id viewport))
                      (compare-and-set! sent-id seen id))
             ((or publish! dispatch!)
              {:op :control-surface/layout :target surface-id :viewport viewport :set {:selected selected}}))
           (when (and capture capture! (not= capture seen-capture) (compare-and-set! captured-id seen-capture capture))
-            (capture!)))))))
+            (capture!))
+          (when (and (= :active status) period dispatch! (not= (:command-id period) (:id seen-period)))
+            (let [current (session/snapshot @session-ref)
+                  claim {:id (:command-id period) :generation generation :receipt {:status :pending}}]
+              (when (and (= :active (:status current)) (= generation (:generation current))
+                         (= period (get-in current [:local ::period-outbox]))
+                         (compare-and-set! period-result seen-period claim))
+                (let [receipt (try (dispatch! period)
+                                   (catch Exception error
+                                     (timbre/warn error "Push Period dispatch failed")
+                                     {:status :rejected :reason :device-dispatch-failed}))]
+                  (compare-and-set! period-result claim (assoc claim :receipt receipt)))))))))))
+
+(defn period-receipt
+  "Read the most recent Period Apply receipt for this active device. A queued
+  owner response returns :pending without waiting on the show."
+  [device]
+  (when-let [result (::period-result device)]
+    (let [{:keys [status local generation]} (session/snapshot device)
+          {:keys [id receipt] :as apply-result} @result]
+      (when (and (= :active status) (= generation (:generation apply-result))
+                 (= id (get-in local [::period-outbox :command-id])))
+        (let [response (if-let [completion (:completion receipt)]
+                         (deref completion 0 (dissoc receipt :completion))
+                         receipt)]
+          (assoc response :request-id id))))))
 
 (defn publish-pending!
   "Send this session's outbox, if it holds a request not yet sent. Runs
@@ -220,7 +328,8 @@
   session/refresh!."
   [options profile viewport default-refresh-ms]
   (let [session-ref (promise)
-        publish (publisher session-ref options viewport)
+        period-result (atom nil)
+        publish (publisher session-ref options viewport period-result)
         schedule (if (contains? options :schedule!) (:schedule! options)
                      (transports/scheduler (get options :refresh-ms default-refresh-ms)))
         midi (cond (:midi options) (:midi options)
@@ -230,6 +339,6 @@
                        :profile profile
                        :schedule! (when schedule (fn [refresh] (schedule (fn [] (refresh) (publish)))))
                        :midi (update midi :open! (fn [open!] (fn [receive!] (open! (fn [input] (receive! input) (publish)))))))
-        device (assoc (session/create options) ::publish publish)]
+        device (assoc (session/create options) ::publish publish ::period-result period-result)]
     (deliver session-ref device)
     (session/open! device)))

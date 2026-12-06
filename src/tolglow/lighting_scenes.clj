@@ -9,7 +9,8 @@
             [tolglow.lighting-capacity :as capacity]
             [tolglow.lighting-budget :as budget]
             [tolglow.lighting-match :as matching]
-            [tolglow.registry :as registry])
+            [tolglow.registry :as registry]
+            [tolglow.rig.roles :as roles])
   (:import [java.util Arrays]))
 
 (def ^:private location [:extensions ::control :groups])
@@ -38,8 +39,11 @@
 
 (defn snapshot [model eligible]
   {:eligible-fixture-ids eligible
+   :role-fixture-ids (when-let [declared (not-empty (roles/groups (:rig model)))]
+                       (let [eligible? (set eligible)]
+                         (update-vals declared #(filterv eligible? %))))
    :groups (mapv (fn [g]
-                   (assoc (select-keys g [:group-id :fixture-ids :target :actual :status :source-effect-id
+                   (assoc (select-keys g [:group-id :fixture-ids :role? :target :actual :status :source-effect-id
                                          :gain :instance-id :generation :target-var :effect-ids :allow-generated?
                                          :brightness-reference :local-brightness :global-brightness :sources :source-count])
                           :sources (mapv (fn [{:keys [global-maximum global-color-maximum] :as source}]
@@ -66,18 +70,21 @@
     (when-not (and (map? state) (map? (or groups {})) (or (nil? receipts) (and (vector? receipts) (<= (count receipts) 128))))
       (fail "Invalid saved lighting scene state" {}))
     (reduce-kv
-     (fn [occupied id {:keys [group-id gain generation target fixture-ids instance-id] :as group}]
+     (fn [occupied id {:keys [group-id gain generation target fixture-ids instance-id role?] :as group}]
        (validate-request (assoc group :op :apply))
        (when-not (and (= group-id id) (unit? gain) (unit? target) (pos-int? generation)
                       (string? instance-id) (seq fixture-ids) (= (count fixture-ids) (count (distinct fixture-ids)))
-                      (not-any? occupied fixture-ids))
+                      (or (nil? role?) (boolean? role?)) (not-any? occupied fixture-ids))
          (fail "Invalid or overlapping saved lighting group" {:group-id id}))
        (into occupied fixture-ids)) #{} groups))
   model)
 
-(defn- targets [model {:keys [group-id fixture-ids]} old]
+(defn- targets [model {:keys [group-id fixture-ids]} old role]
   (let [rig (fixtures model)
-        selected (or fixture-ids (:fixture-ids old)
+        _ (when (or (and (:role? old) (nil? role))
+                    (and role fixture-ids (not= (set fixture-ids) (set role))))
+            (fail "A role-named lighting group must be a role the rig declares, with its own fixtures" {:group group-id}))
+        selected (or fixture-ids role (:fixture-ids old)
                      (mapv :id (filter #(some #{group-id} (:groups %)) rig)))
         ids (set selected)
         known (set (map :id rig))
@@ -98,7 +105,7 @@
   (let [rig (fixtures model)
         active (set (keys (groups model)))
         group-ids (if (contains? active (existing-id active (:group-id request))) active
-                    (into active (mapcat :groups) rig))]
+                    (-> active (into (mapcat :groups) rig) (into (keys (roles/groups (:rig model))))))]
     (cond-> (update request :group-id (partial existing-id group-ids))
       (string? (:brightness-reference request)) (update :brightness-reference keyword)
       (:fixture-ids request) (update :fixture-ids #(mapv (partial existing-id (set (map :id rig))) %))
@@ -242,11 +249,13 @@
   (let [old (get-in model (group-path group-id))]
     (if (= op :release)
       (-> (retire model old now) (update-in location dissoc group-id))
-      (let [heads (targets model request old)
-            group (merge {:allow-generated? true :generation 0 :brightness-reference :local}
-                         (cond-> old (contains? request :target) (dissoc :target-var))
-                         (select-keys request [:group-id :target :effect-ids :target-var :params :allow-generated? :brightness-reference])
-                         {:fixture-ids (mapv :id heads)})
+      (let [role (when (roles/role? group-id) (roles/members (:rig model) group-id))
+            heads (targets model request old role)
+            group (cond-> (merge {:allow-generated? true :generation 0 :brightness-reference :local}
+                                 (cond-> old (contains? request :target) (dissoc :target-var))
+                                 (select-keys request [:group-id :target :effect-ids :target-var :params :allow-generated? :brightness-reference])
+                                 {:fixture-ids (mapv :id heads)})
+                    role (assoc :role? true))
             group (if (:target-var group)
                     (assoc group :target (get-in (:variables model) (:target-var group) (:target group))) group)
             _ (when-not (unit? (:target group)) (fail "Supply a normalized lighting target or a bound show variable" {:group group-id}))

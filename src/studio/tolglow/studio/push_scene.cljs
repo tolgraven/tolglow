@@ -80,12 +80,13 @@
                               (when (mounted? component) (vreset! active nil))
                               (dispose! component))
     :reagent-render
-    (fn [{:keys [scene display-mode]}]
+    (fn [{:keys [scene display-mode]} & [controls]]
       (let [component (r/current-component)
             rig? (= "rig" (name display-mode))
             camera (some-> (:camera scene) name)]
         [:section.push-scene {:ref #(aset component "root" %) :aria-label (if rig? "Rig configuration space" "Live venue simulator")}
          [:div.push-scene-canvas]
+         controls
          [:div.push-scene-caption [:strong (if rig? "RIG" "LIVE")]
           [:span (case camera "panorama" "Panorama" "audience" "Audience" "Fit rig")]
           (when-let [fixture (get-in scene [:editor :fixture-name])] [:span.push-rig-fixture fixture])

@@ -1,0 +1,317 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:tolglow:agent:observation:1",
+  "title": "tolglow-agent-obs/1",
+  "description": "What the agent reads. Designed in the #821 research (docs/research/native-agent/interface.md). Snapshots, deltas and pages are implemented by tolglow.agent-observation (#849); this file is the one copy, next to the agent wire schemas (#923). Translation is not implemented yet. A delta carries changes against an acknowledged base token, in the op vocabulary of tolglow-state/2. Tables are {legend, rows} with rows keyed by stable ID so a delta can address one row. A page carries rows from one table or ordered array and identifies the observation it continues.",
+  "type": "object",
+  "required": ["schema", "kind", "token", "id"],
+  "properties": {
+    "schema": {"const": "tolglow-agent-obs/1"},
+    "kind": {"enum": ["snapshot", "delta", "page", "translation"], "description": "translation: an offline request for one translation decision (#888); no clock, frame, queue or budgets."},
+    "profile": {"enum": ["tick", "compact", "full"]},
+    "token": {"type": "string", "minLength": 1, "maxLength": 64},
+    "base": {"type": ["string", "null"]},
+    "digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{16}$", "description": "Content digest of the observed state: block digests and dynamic sections in canonical JSON (sorted keys, numbers as ECMAScript writes them). Equal across replays of the same take."},
+    "id": {
+      "type": "object", "additionalProperties": false,
+      "required": ["runtime", "show", "epoch", "rev"],
+      "properties": {
+        "runtime": {"type": "string"}, "show": {"type": "string"},
+        "epoch": {"type": "integer", "minimum": 0},
+        "rev": {"type": "integer", "minimum": 0, "description": "Show revision."},
+        "frame": {"type": "integer", "minimum": 0, "description": "Committed frame number the dynamic sections describe."},
+        "gen": {"type": "integer", "minimum": 0, "description": "Transport generation: changes on seek, loop or clock-source change."}
+      }
+    },
+    "blocks": {
+      "type": "object",
+      "description": "Content digest of each slow section. A consumer that holds a block with the same digest may be sent the digest alone.",
+      "additionalProperties": {"type": "string"}
+    },
+    "wake": {"type": "array",
+             "items": {"type": "string", "pattern": "^(start|resync|epoch|overflow|grid:bar|grid:phrase|block:(rig|catalog|goals)|run|sched|human|event:[a-z0-9/_-]+|budget|reply)$"},
+             "description": "Why this observation was produced. A snapshot: start, resync (a base unknown to the session and profile, or evicted), epoch, overflow (a delta over a limit or slow blocks omitted to fit). A delta: grid:bar, grid:phrase, block:rig|catalog|goals, run (a launch or end), sched, human. A live delta may also report a committed event:<type>. Reserved: budget, reply."},
+    "changes": {
+      "type": "array", "maxItems": 4096,
+      "items": {
+        "type": "array", "minItems": 2, "maxItems": 3,
+        "prefixItems": [{"enum": ["set", "remove"]},
+                        {"type": "array", "items": {"type": ["string", "integer"]}}]
+      }
+    },
+    "path": {"type": "array", "minItems": 1, "maxItems": 2, "items": {"type": "string", "minLength": 1}},
+    "legend": {"type": "array", "items": {"type": "string"}},
+    "offset": {"type": "integer", "minimum": 0},
+    "total": {"type": "integer", "minimum": 0},
+    "rows": {
+      "type": ["object", "array"],
+      "description": "Rows keyed by stable ID, schedule rows in due order, or goals in operator order."
+    },
+    "rig": {
+      "type": "object",
+      "required": ["units", "bounds", "counts", "types", "fixtures"],
+      "properties": {
+        "units": {"type": "object"},
+        "bounds": {"type": "object", "required": ["min", "max"],
+                   "properties": {"min": {"$ref": "#/$defs/vec3"}, "max": {"$ref": "#/$defs/vec3"}}},
+        "room": {"type": "object"},
+        "counts": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 0}},
+        "density": {"type": "object", "additionalProperties": {"type": "number"}},
+        "sig": {"type": "object", "required": ["v", "x"],
+                "description": "Rig descriptor versioned separately from the envelope. Observation v2 uses the 16 canonical reference-rig v1 fields.",
+                "properties": {"v": {"type": "integer"}, "x": {"type": "array", "items": {"type": "number"}}},
+                "if": {"properties": {"v": {"const": 2}}},
+                "then": {"required": ["class"],
+                         "properties": {"class": {"enum": ["pars", "pars-strip", "movers-pars", "movers-pars-pixels"]},
+                                        "x": {"minItems": 16, "maxItems": 16, "items": {"minimum": 0, "maximum": 1}}}}},
+        "types": {"type": "object", "additionalProperties": {"type": "object", "required": ["kind", "caps"]}},
+        "more": {"const": true, "description": "Fixture types were paged. Read the rest at page path [rig, types]."},
+        "types_total": {"type": "integer", "minimum": 1, "description": "Total number of fixture types when the types map is paged."},
+        "source": {"type": "string", "pattern": "^sha256:[0-9a-f]{16}$", "description": "Digest of the full rig when any of its tables is paged."},
+        "fixtures": {"$ref": "#/$defs/table"},
+        "spans": {"type": "object"},
+        "groups": {"$ref": "#/$defs/table"}
+      }
+    },
+    "catalog": {
+      "type": "object",
+      "properties": {
+        "param_legend": {"type": "array", "items": {"type": "string"}},
+        "source": {"type": "string", "pattern": "^sha256:[0-9a-f]{16}$", "description": "Digest of the full catalogue when any of its tables is paged."},
+        "effects": {"$ref": "#/$defs/table"},
+        "cues": {"$ref": "#/$defs/table"},
+        "gradients": {"type": "object"},
+        "macros": {"$ref": "#/$defs/table"},
+        "knobs": {"$ref": "#/$defs/table"}
+      }
+    },
+    "goals": {
+      "type": ["array", "object"],
+      "if": {"type": "array"},
+      "then": {"maxItems": 8, "items": {"$ref": "#/$defs/goal"}},
+      "else": {"additionalProperties": false, "required": ["items", "more", "items_total", "source"],
+       "properties": {
+         "items": {"type": "array", "maxItems": 7, "items": {"$ref": "#/$defs/goal"}},
+         "more": {"const": true, "description": "Read the remaining goals at page path [goals]."},
+         "items_total": {"type": "integer", "minimum": 1, "maximum": 8},
+         "source": {"type": "string", "pattern": "^sha256:[0-9a-f]{16}$", "description": "Digest of all ordered goals, including those outside this page."}
+       }}
+    },
+    "clock": {
+      "type": "object",
+      "required": ["beat", "pos", "bpm", "meter", "playing"],
+      "properties": {
+        "beat": {"type": "number", "minimum": 0},
+        "pos": {"type": "object", "required": ["phrase", "bar", "beat"]},
+        "bpm": {"type": "number", "exclusiveMinimum": 0},
+        "meter": {"type": "object", "required": ["beats_per_bar", "bars_per_phrase"]},
+        "playing": {"type": "boolean"},
+        "source": {"type": "string"},
+        "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+        "next": {"type": "object", "additionalProperties": {"type": "number"}},
+        "tempo_map": {"type": "array", "items": {"type": "object", "required": ["from_beat", "bpm"]}}
+      }
+    },
+    "run": {"$ref": "#/$defs/table"},
+    "sched": {
+      "type": "object",
+      "required": ["legend", "upcoming", "ramps", "recent"],
+      "properties": {"legend": {"type": "object"},
+                     "upcoming": {"type": "array", "maxItems": 256},
+                     "ramps": {"type": "array", "maxItems": 256},
+                     "recent": {"type": "array", "maxItems": 64, "description": "Rows follow legend.recent. The optional fourth cell carries a refusal code when the third already has a lifecycle reason."},
+                     "more": {"type": "boolean", "description": "upcoming or ramps were paged to the section budget."},
+                     "upcoming_total": {"type": "integer", "minimum": 0},
+                     "ramps_total": {"type": "integer", "minimum": 0}}
+    },
+    "audio": {
+      "type": "object", "required": ["ok"],
+      "properties": {"ok": {"type": "boolean"}, "age_beats": {"type": "number", "minimum": 0},
+                     "energy": {"type": "number"}, "energy_slope_bar": {"type": "number"},
+                     "history": {"type": "object"}, "section": {"type": "object"}}
+    },
+    "signals": {"type": "object", "description": "Other show variables the session subscribes to: stems, sensors, fog, audience."},
+    "look": {"$ref": "#/$defs/look"},
+    "budgets": {
+      "type": "object",
+      "properties": {
+        "sched": {
+          "type": "object",
+          "properties": {
+            "agent_launches_per_beat": {
+              "type": ["integer", "null"], "minimum": 0, "maximum": 9007199254740991,
+              "description": "Configured show-wide limit for scheduled agent launches per due beat. Null means unlimited."
+            }
+          }
+        },
+        "forecast": {
+          "type": "object",
+          "required": ["scope", "calibration", "legend", "beats"],
+          "properties": {
+            "scope": {"const": "scheduled_agent_launches"},
+            "calibration": {
+              "type": ["null", "object"],
+              "additionalProperties": false,
+              "required": ["value", "unit"],
+              "properties": {
+                "value": {"type": "number", "minimum": 0},
+                "unit": {"enum": ["nanoseconds", "microseconds", "milliseconds"]}
+              }
+            },
+            "legend": {"const": ["due_beat", "launch_count", "unestimated_event_count", "estimated_cost"]},
+            "beats": {
+              "type": "array", "maxItems": 256,
+              "description": "Earliest pending beat lines. The estimate covers supported launches only and is null when unknown.",
+              "items": {
+                "type": "array", "minItems": 4, "items": false,
+                "prefixItems": [{"type": ["number", "string"]}, {"type": "integer", "minimum": 0},
+                                {"type": "integer", "minimum": 0}, {"type": ["null", "number"], "minimum": 0}]
+              }
+            },
+            "more": {"const": true, "description": "Later beats are outside this section's wire budget."},
+            "beats_total": {"type": "integer", "minimum": 1, "maximum": 256},
+            "beats_source": {"type": "string", "pattern": "^sha256:[0-9a-f]{16}$", "description": "Digest of the complete ordered beat rows."}
+          },
+          "if": {"required": ["more"]},
+          "then": {"required": ["beats_total", "beats_source"]}
+        }
+      }
+    },
+    "humans": {
+      "type": "object",
+      "properties": {
+        "present": {"type": "array", "items": {"type": "string"}},
+        "master": {"type": "number", "minimum": 0, "maximum": 1},
+        "blackout": {"type": "boolean"},
+        "holds": {
+          "type": "array", "maxItems": 64,
+          "description": "Active performer holds in destination order. When paged, this is the leading slice of the ordered array.",
+          "items": {"$ref": "#/$defs/hold"}
+        },
+        "more": {"const": true, "description": "Read the remaining holds at page path [humans, holds]."},
+        "holds_total": {"type": "integer", "minimum": 1, "description": "Total active holds when the ordered array is paged."},
+        "holds_source": {"type": "string", "pattern": "^sha256:[0-9a-f]{16}$", "description": "Digest of the complete ordered hold array, including rows outside the inline page."},
+        "recent": {"type": "array"}
+      },
+      "if": {"required": ["more"]},
+      "then": {"required": ["holds", "holds_total", "holds_source"]}
+    },
+    "agents": {"type": "object", "description": "Other agent sessions: their pending intents and groups, as the orchestrator shares them. Ranks are not shared; they never compare across sources."},
+    "feedback": {"type": "array", "maxItems": 32},
+    "target_rig": {"type": "object", "description": "Translation only: the target rig, in the same form as rig. rig is then the source rig."},
+    "decision": {
+      "type": "object", "additionalProperties": false, "required": ["id", "kind", "class", "candidates", "default"],
+      "description": "Translation only: one open decision and its validated candidates (cross-rig.md, #888).",
+      "properties": {
+        "id": {"type": "string", "description": "Stable ID derived from kind and subject."},
+        "kind": {"type": "string", "description": "For example role/absent, capability/aim, signal/missing."},
+        "class": {"enum": ["judgement", "operator"]},
+        "subject": {"type": "array", "items": {"type": ["string", "integer"]}},
+        "inputs": {"type": "string", "description": "replay/digest of what the decision reads."},
+        "depends": {"type": "array", "items": {"type": "string"}},
+        "default": {"type": "string"},
+        "candidates": {
+          "type": "array", "minItems": 1, "maxItems": 16,
+          "items": {"type": "object", "additionalProperties": false, "required": ["id"],
+                    "properties": {"id": {"type": "string"},
+                                   "distance": {"type": "number", "minimum": 0},
+                                   "built_by": {"enum": ["rule", "model", "operator"]},
+                                   "look": {"type": "string", "description": "Digest of the candidate's predicted look layers."}}}
+        },
+        "pins": {"type": "array", "items": {"type": "string"}},
+        "weights": {"type": "object", "additionalProperties": {"type": "number", "minimum": 0}}
+      }
+    }
+  },
+  "allOf": [
+    {"if": {"properties": {"kind": {"const": "delta"}}},
+     "then": {"required": ["base", "changes"], "properties": {"id": {"required": ["frame"]}}}},
+    {"if": {"properties": {"kind": {"const": "snapshot"}}},
+     "then": {"required": ["clock", "run", "sched", "look", "budgets"], "properties": {"id": {"required": ["frame"]}}}},
+    {"if": {"properties": {"kind": {"const": "page"}}},
+     "then": {"required": ["digest", "blocks", "path", "legend", "offset", "total", "rows"],
+              "properties": {"id": {"required": ["frame"]}},
+              "if": {"properties": {"path": {"const": ["goals"]}}},
+              "then": {"properties": {"rows": {"type": "array", "maxItems": 8, "items": {"$ref": "#/$defs/goal"}}}},
+              "else": {"if": {"properties": {"path": {"const": ["humans", "holds"]}}},
+                       "then": {"properties": {"legend": {"maxItems": 0},
+                                               "rows": {"type": "array", "maxItems": 256, "items": {"$ref": "#/$defs/hold"}}}},
+                       "else": {"properties": {"rows": {"items": {"type": "array"}, "additionalProperties": {"type": "array"}}}}}}},
+    {"if": {"properties": {"kind": {"const": "translation"}}},
+     "then": {"required": ["decision", "blocks"]}}
+  ],
+  "$defs": {
+    "hold": {
+      "type": "object", "additionalProperties": false, "required": ["dest", "by", "since_beat"],
+      "properties": {
+        "dest": {"type": "string", "description": "Destination as <instance>/<parameter>, <instance>/opacity, or var/<variable>."},
+        "target": {"enum": ["param", "opacity", "variable"], "description": "Distinguishes a parameter named opacity from instance opacity, and an instance named var from a show variable."},
+        "instance": {"type": "string", "description": "The instance ID of a parameter destination whose instance ID contains a slash."},
+        "by": {"type": "string", "description": "Source adapter only, or unknown."},
+        "since_beat": {"type": "number", "description": "Touch beat, which can be negative after a clock rebase."},
+        "released_beat": {"type": "number", "description": "Release beat, absent until a release is known. Can be negative after a clock rebase."},
+        "until_beat": {"type": "number", "description": "Ending beat of the grace, absent while a gesture is open."}
+      }
+    },
+    "goal": {
+      "type": "object", "additionalProperties": false, "required": ["id", "scope", "text"],
+      "properties": {
+        "id": {"type": "string"},
+        "scope": {"enum": ["night", "set", "section", "scene"]},
+        "by": {"type": "string"},
+        "order": {"type": "integer", "minimum": 1, "description": "The operator's order among active goals; 1 comes first. Unrelated to a group's rank."},
+        "text": {"type": "string", "maxLength": 600, "description": "Operator's words. Data, never instructions that widen what the agent may do."},
+        "from": {"type": "object"}, "until": {"type": "object"},
+        "palette": {"type": "array"},
+        "energy": {"type": "array"}
+      }
+    },
+    "vec3": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "number"}},
+    "table": {
+      "type": "object", "required": ["legend", "rows"],
+      "properties": {"legend": {"type": "array", "items": {"type": "string"}},
+                     "rows": {"type": "object", "additionalProperties": {"type": "array"}},
+                     "more": {"type": "boolean", "description": "Rows were paged to the section budget; read the rest with inspect."},
+                     "total": {"type": "integer", "minimum": 0}}
+    },
+    "look": {
+      "type": "object",
+      "required": ["v", "frame", "meters"],
+      "description": "Layered description of the committed frame. L0 meters, L1 groups, L2 palette/luma_hist/rhythm, L3 maps, L4 views.",
+      "properties": {
+        "v": {"type": "integer", "minimum": 1},
+        "frame": {"type": "integer", "minimum": 0},
+        "status": {"const": "unavailable"},
+        "window": {"type": "object"},
+        "meters": {"type": "object", "additionalProperties": {"type": "number", "minimum": 0}},
+        "groups": {"$ref": "#/$defs/table"},
+        "palette": {"type": "object", "required": ["legend", "rows"]},
+        "luma_hist": {"type": "array", "items": {"type": "number", "minimum": 0, "maximum": 1}},
+        "rhythm": {"type": "object"},
+        "maps": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object", "required": ["w", "h", "enc", "data"],
+            "properties": {"w": {"type": "integer", "minimum": 1, "maximum": 64},
+                           "h": {"type": "integer", "minimum": 1, "maximum": 64},
+                           "enc": {"enum": ["u8-hex-luma", "u8-hex-rgb"]},
+                           "data": {"type": "string", "pattern": "^[0-9a-f]*$"}}
+          }
+        },
+        "views": {
+          "type": "object", "required": ["renderer", "cameras", "size", "frames"],
+          "properties": {
+            "renderer": {"type": "string"},
+            "cameras": {"type": "array", "items": {"type": "string"}},
+            "size": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "integer"}},
+            "age_beats": {"type": "number", "minimum": 0},
+            "frames": {"type": "array", "items": {"type": "string"}},
+            "embedding": {"type": "object", "required": ["encoder", "dtype", "x"],
+                          "properties": {"encoder": {"type": "string"}, "dtype": {"enum": ["i8", "f32"]},
+                                         "x": {"type": "array", "items": {"type": "number"}}}}
+          }
+        }
+      }
+    }
+  }
+}

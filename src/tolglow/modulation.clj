@@ -177,6 +177,9 @@
   (and (map? hold) (contains? hold :until-beat)
        (or (nil? (:until-beat hold)) (time/finite-number? (:until-beat hold)))))
 
+(defn- gesture-owners [hold]
+  (or (::gesture-owners hold) (when-let [owner (::gesture-owner hold)] #{owner})))
+
 (defn- valid-state! [state]
   (when-not (and (map? state) (registry/data? state) (= 1 (:schema-version state))
                  (integer? (:next-order state)) (not (neg? (:next-order state)))
@@ -220,12 +223,15 @@
     (doseq [[param hold] holds]
       (when-not (and (keyword? param) (hold-record? hold))
         (fail! ::invalid-state "Invalid manual parameter hold" {:instance-id id :param param}))
-      (when (contains? hold ::gesture-owner)
-        (let [{::keys [gesture-owner previous-hold]} hold]
-          (when-not (and (vector? gesture-owner) (= 3 (count gesture-owner)) (every? id? gesture-owner)
+      (when (or (contains? hold ::gesture-owners) (contains? hold ::gesture-owner))
+        (let [owners (gesture-owners hold)
+              previous-hold (::previous-hold hold)]
+          (when-not (and (set? owners) (seq owners)
+                         (every? #(and (vector? %) (= 3 (count %)) (every? id? %)) owners)
                          (nil? (:until-beat hold))
                          (or (nil? previous-hold)
-                             (and (hold-record? previous-hold) (not (contains? previous-hold ::gesture-owner)))))
+                             (and (hold-record? previous-hold)
+                                  (not-any? #(contains? previous-hold %) [::gesture-owners ::gesture-owner]))))
             (fail! ::invalid-state "Invalid gesture parameter hold" {:instance-id id :param param}))))))
   state)
 
@@ -307,31 +313,36 @@
   (update-in state [:holds instance-id] #(apply dissoc (or % {}) parameter-keys)))
 
 (defn hold-gesture-param
-  "Hold a sampled parameter until the gesture settles. A new explicit hold or
-  resume replaces this entry through the regular hold operations."
+  "Hold a sampled parameter until all its gestures settle. A new explicit hold
+  or resume replaces this entry through the regular hold operations."
   [state instance-id param owner]
   (let [path [:holds instance-id param]
-        previous (get-in state path)]
-    (if (= owner (::gesture-owner previous))
-      state
-      (-> (hold state {:instance-id instance-id :params [param]})
-          (update-in path assoc ::gesture-owner owner ::previous-hold previous)))))
+        previous (get-in state path)
+        owners (gesture-owners previous)]
+    (cond
+      (contains? owners owner) state
+      (seq owners) (assoc-in state path (assoc (dissoc previous ::gesture-owner) ::gesture-owners (conj owners owner)))
+      :else (-> (hold state {:instance-id instance-id :params [param]})
+                (update-in path assoc ::gesture-owners #{owner} ::previous-hold previous)))))
 
 (defn- committed-hold [hold]
-  (dissoc hold ::gesture-owner ::previous-hold))
+  (dissoc hold ::gesture-owner ::gesture-owners ::previous-hold))
 
 (defn settle-gesture-hold
-  "Settle only the hold the gesture still owns. Cancel restores the displaced
-  deadline, if any. Controller cells and schedules keep their current state."
+  "Settle one owner. The last cancel restores the displaced hold, and a commit
+  leaves a permanent hold after other owners settle."
   [state instance-id param owner commit?]
   (let [path [:holds instance-id param]
-        hold (get-in state path)]
-    (if (= owner (::gesture-owner hold))
-      (if commit?
-        (update-in state path committed-hold)
-        (if-let [previous (::previous-hold hold)]
-          (assoc-in state path previous)
-          (release-hold state instance-id [param])))
+        hold (get-in state path)
+        owners (gesture-owners hold)]
+    (if (contains? owners owner)
+      (let [remaining (disj owners owner)
+            previous (if commit? (committed-hold hold) (::previous-hold hold))]
+        (cond
+          (seq remaining) (assoc-in state path (assoc (committed-hold hold)
+                                                    ::gesture-owners remaining ::previous-hold previous))
+          previous (assoc-in state path previous)
+          :else (release-hold state instance-id [param])))
       state)))
 
 (defn portable-holds
@@ -339,7 +350,7 @@
   [holds]
   (reduce-kv (fn [projected instance-id parameters]
                (reduce-kv (fn [projected param hold]
-                            (if (contains? hold ::gesture-owner)
+                            (if (gesture-owners hold)
                               (assoc-in projected [instance-id param] (committed-hold hold))
                               projected))
                           projected parameters))
@@ -599,7 +610,10 @@
                    {:instance-id (:id instance) :param key :schema schema :current (get values key)})))))
          (sort-by :id (vals (:instances model))))))
 
-(defn- constrain [schema value]
+(defn constrain
+  "A numeric value kept inside its schema: clamped to :bounds (a colour to
+  [0 1]), rounded for :integer and sorted for :range."
+  [schema value]
   (let [bounds (or (:bounds schema) (when (= :color (:type schema)) [0 1]))
         clamp (fn [x] (if bounds (max (first bounds) (min (second bounds) x)) x))
         result (cond

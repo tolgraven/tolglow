@@ -157,7 +157,9 @@ function liveSet({ tracks = [], host = 0, canCapture = true, slots = 4, joinsGro
         if (o.kind === "song" && method === "create_scene") { for (const t of o.tracks) t.slots.push(add({ kind: "slot", clip: null })); return null; }
         if (o.kind === "track" && method === "duplicate_clip_to_arrangement") {
           const source = entities[Number(/^id (\d+)$/.exec(args[0])[1])];
-          const placed = add({ kind: "clip", props: { name: source.props.name, start_time: args[1], end_time: args[1] + source.props.length, length: source.props.length, is_midi_clip: 1 } });
+          const placed = makeClip(source.props.length);
+          Object.assign(placed.props, { name: source.props.name, start_time: args[1], end_time: args[1] + source.props.length });
+          placed.notes = source.notes.map(note => ({ ...note, note_id: ++next }));
           o.props.arrangement_clips = o.props.arrangement_clips.concat(["id", placed.id]);
           return null;
         }
@@ -278,10 +280,15 @@ function liveSet({ tracks = [], host = 0, canCapture = true, slots = 4, joinsGro
   const adapter = new Adapter({ api, session, dictionaryCall: (o, m, d) => o.call(m, d), readDictionary: JSON.parse });
   let n = 0;
   const request = (op, payload = {}) => adapter.handle({ id: "r" + (++n), op, payload });
+  const watchTracks = (payload) => {
+    const layout = request("inspect-set").result;
+    return request("watch-run-tracks", { "parameter-layout-id": layout["parameter-layout-id"],
+      "run-watch-revision": layout["run-watch-revision"], ...payload });
+  };
   const rackOf = (index) => song.tracks[index].props.devices.filter((x, i) => i % 2 === 1).map(id => entities[id]).find(e => e && e.kind === "rack");
   const parameterDevicesOf = (index) => song.tracks[index].props.devices.filter((x, i) => i % 2 === 1).map(id => entities[id])
     .filter(e => e && e.runtime);
-  return { song, device, view, appView, entities, writes, calls, request, adapter, session, api, setDictionary, moveCompanion, rackOf,
+  return { song, device, view, appView, entities, writes, calls, request, watchTracks, adapter, session, api, setDictionary, moveCompanion, rackOf,
     observers, emitted, play, fire, inGroup, relayed, relayTo, automate, turn, parameterDevicesOf };
 }
 

@@ -98,7 +98,7 @@
     (is (not (contains? (:studio/http loading) :body)))
     (is (str/includes? markup "aria-labelledby=\"show-checkpoint-title\""))
     (is (every? #(str/includes? markup %) ["Working autosave" "Named save" "Previous session"
-                                         "2023-11-14T22:13:20.000Z" "Automatic recovery is off."]))
+                                         "2023-11-14T22:13:20.000Z" "Working autosave is off."]))
     (is (nil? (:studio/http (transition db [:checkpoints/submit]))))
     (is (nil? (get-in (transition db [:checkpoints/confirm :discard :named]) [:db :show-checkpoints :confirmation])))
     (is (= "/api/show/checkpoints/restore" (get-in request [:studio/http :path])))
@@ -110,6 +110,23 @@
     (is (= {:message "Previous session checkpoint discarded." :error? false}
            (get-in accepted [:db :show-checkpoints :feedback])))
     (is (= [:checkpoints/refresh] (:dispatch accepted)))))
+
+(deftest timeline-checkpoint-selection-is-read-only-until-the-exact-entry-is-confirmed
+  (let [{:keys [db]} (checkpoint-db)
+        id "1700000000000-c8e35707-2d38-4f2c-a01f-e1c03df9ca54"
+        entry {:id id :captured-at-ms 1700000000000 :bytes 8192}
+        db (assoc-in db [:show-checkpoints :catalog :timeline]
+                     {:enabled? true :entries [entry] :retain 3 :interval-ms 60000})
+        confirming (transition db [:checkpoints/confirm :restore id])
+        requested (transition (:db confirming) [:checkpoints/submit])
+        markup (renderToStaticMarkup (r/as-element [checkpoints/panel (checkpoints/view-props db)]))]
+    (is (str/includes? markup "Checkpoint timeline"))
+    (is (str/includes? markup "Capture interval 60 s · 1 of 3 retained"))
+    (is (str/includes? markup "8 KiB on disk"))
+    (is (nil? (:studio/http confirming)))
+    (is (= (assoc checkpoint-owner :kind :timeline :checkpoint-id id) (get-in requested [:studio/http :body])))
+    (is (nil? (:studio/http (transition (assoc-in (:db confirming) [:show-checkpoints :catalog :timeline :entries] [])
+                                       [:checkpoints/submit]))))))
 
 (def show-folder {:id "5f0c3c1e-0000-4000-8000-000000000001" :file ".tolglow-folder-id"
                   :path "/Users/op/Shows/Club" :new? true})
@@ -162,6 +179,23 @@
     (is (true? error?))
     (is (str/includes? message "Restored Previous session from before the update, but Tolglow could not record it"))
     (is (str/includes? message "Read-only file system"))))
+
+(deftest a-checkpoint-receipt-distinguishes-show-restore-from-signal-recovery
+  (let [{:keys [db]} (checkpoint-db)
+        posted (transition (:db (transition db [:checkpoints/confirm :restore :named])) [:checkpoints/submit])
+        restored-view (:db (full-frame (:db posted) (merge (:show base) checkpoint-owner {:epoch 8 :revision 4})))
+        on-success (get-in posted [:studio/http :on-success])
+        feedback (fn [result]
+                   (get-in (transition restored-view
+                                       (conj on-success {:status :accepted :epoch 8 :signal-track-recovery result}))
+                           [:db :show-checkpoints :feedback]))]
+    (is (= {:message "Restored Named save. Recovered 1 archived signal recording." :error? false}
+           (feedback {:status :recovered :recordings ["cross-track"]})))
+    (is (= {:message "Restored Named save. Archived signal recordings still need recovery (cross-track)." :error? true}
+           (feedback {:status :not-recovered :problems [{:id "cross-track" :reason :hash-mismatch}]})))
+    (is (= {:message "Restored Named save. Archived signal recordings exceed the recovery limits. Their references were kept."
+            :error? true}
+           (feedback {:status :not-recovered :problems [{:reason :backup-limit}]})))))
 
 (deftest a-new-show-folder-explains-its-identity-file-once
   (let [render #(renderToStaticMarkup (r/as-element [checkpoints/folder-notice (checkpoints/notice-props %)]))
@@ -531,6 +565,55 @@
     (is (< (js/Math.abs (- 0.7 (get-in updated [:show :instances 0 :params :level]))) 0.000001))
     (is (< (js/Math.abs (- 0.7 (get-in updated [:drafts ["7:9" :level] :fields :value]))) 0.000001))))
 
+(deftest a-cue-authored-as-held-is-momentary-in-any-launch-mode
+  (doseq [authored [{:launch-mode :held} {:launch-mode "held"} {:held true}]
+          ui-mode ["toggle" "one-shot" "held"]]
+    (let [db (-> base (assoc-in [:ui :launch-mode] ui-mode)
+                 (update-in [:show :cues] conj (merge {:id "left-out" :effect-id "blackout"} authored)))
+          down (transition db [:studio/gesture-down {:pointer-id 5 :cue-id "left-out"}])
+          press (first-command down)
+          holding (:db (transition (:db down) (conj (:on-success press) {:instance-id "7:20"})))
+          release (first-command (transition holding [:studio/gesture-up 5]))]
+      (is (= "held" (events/press-mode db "left-out")))
+      (is (= {:cue-id "left-out" :launch {:mode "held"}} (select-keys (:fields press) [:cue-id :launch])))
+      (is (= {:op "instance/end" :fields {:instance-id "7:20"}}
+             (select-keys (update release :fields dissoc :command-id) [:op :fields]))
+          (str authored " " ui-mode))))
+  (testing "pointer-cancel and a window blur release the authored hold too"
+    (let [db (-> base (assoc-in [:ui :launch-mode] "toggle")
+                 (update-in [:show :cues] conj {:id "left-out" :effect-id "blackout" :launch-mode :held}))
+          holding (fn [pointer]
+                    (let [down (transition db [:studio/gesture-down {:pointer-id pointer :cue-id "left-out"}])]
+                      (:db (transition (:db down) (conj (:on-success (first-command down)) {:instance-id "7:21"})))))
+          cancelled (first-command (transition (holding 6) [:studio/gesture-cancel 6]))
+          blurred (transition (holding 7) [:studio/release-pointers true])]
+      (is (= {:op "instance/end" :fields {:instance-id "7:21"}}
+             (select-keys (update cancelled :fields dissoc :command-id) [:op :fields])))
+      (is (= "instance/end" (:op (first-command blurred))))
+      (is (true? (:beacon? (first-command blurred))) "A page-hide release still reaches the show")
+      (is (empty? (get-in blurred [:db :pointers])))))
+  (testing "other cues keep the selected launch mode"
+    (is (= "toggle" (events/press-mode (assoc-in base [:ui :launch-mode] "toggle") "ember")))
+    (is (= "one-shot" (events/press-mode (assoc-in base [:ui :launch-mode] "one-shot") "ember")))))
+
+(deftest a-resolved-blackout-pad-holds-without-an-authored-launch-mode
+  (doseq [ui-mode ["toggle" "one-shot"]]
+    (let [db (-> base
+                 (assoc-in [:ui :launch-mode] ui-mode)
+                 (assoc-in [:server-projection :view :held-blackout-cue-ids] [:stage/effect-only-out])
+                 (update-in [:show :cues] conj {:id "stage/effect-only-out" :effect-id "mask"}))
+          down (transition db [:studio/gesture-down {:pointer-id 5 :cue-id "stage/effect-only-out"}])
+          launch (first-command down)
+          holding (when launch (:db (transition (:db down) (conj (:on-success launch) {:instance-id "7:22"}))))
+          release (when holding (first-command (transition holding [:studio/gesture-up 5])))
+          cancel (when holding (first-command (transition holding [:studio/gesture-cancel 5])))]
+      (is (= "held" (events/press-mode db "stage/effect-only-out")))
+      (is (= {:cue-id "stage/effect-only-out" :launch {:mode "held"}}
+             (select-keys (:fields launch) [:cue-id :launch])))
+      (doseq [request [release cancel]]
+        (is (= ["instance/end" "7:22"] [(:op request) (get-in request [:fields :instance-id])])))
+      (is (= ui-mode (events/press-mode db "ember"))))))
+
 (deftest reused-pointer-and-late-held-acknowledgement-stay-independent
   (let [gesture [:studio/gesture-down {:pointer-id 11 :cue-id "ember" :x 0 :y 0}]
         db (-> base (assoc-in [:ui :launch-mode] "held") (assoc-in [:show :runtime-id] "first-show"))
@@ -677,14 +760,19 @@
 
 (deftest schedule-projection-lists-events-and-ramps-with-cancel-by-id
   (let [schedule {:beat 2.0 :upcoming [{:event-id "drop" :origin :scheduled :op :cue/launch :category :cue
-                                        :label "Drop" :due-beat 8.0}
+                                        :label "Drop" :due-beat 8.0 :source {:adapter "agent" :session-id "c"}}
                                        {:event-id "subscriber/kicks/3" :origin :subscriber :op :cue/launch
                                         :category :cue :due-beat 2.5}]
                   :ramps [{:event-id "swell" :label "Swell" :to 0.8 :start 2.0 :end 10.0 :unit :beats
                            :destination {:target :param :instance-id "1:1" :param :level}}
                           {:event-id "fade" :label "Fade" :to 0 :start 120000.0 :end 124000.0 :unit :ms
                            :destination {:target :master}}]
-                  :recent []}
+                  :recent []
+                  ;; Performer holds against agents (#854), as the owner projects them.
+                  :holds [{:destination {:target :param :instance-id "1:1" :param :level} :touched? false
+                           :touched-beat 2.0 :until-beat 8.0 :source {:adapter :push-3 :session-id "push"}}
+                          {:destination {:target :opacity :instance-id "1:2"} :touched? true
+                           :touched-beat 3.0 :until-beat nil :source {:adapter :x-touch :session-id "xt"}}]}
         installed (:db (full-frame base (assoc (:show base) :show-id :main :runtime-id "host" :schedule schedule
                                                          :time-ms 121000.0
                                                          :transport (assoc (get-in base [:show :transport]) :beat 4.0))))
@@ -699,6 +787,20 @@
     (is (not (str/includes? html "beat 124000")))
     (is (str/includes? html "Cancel scheduled Drop"))
     (is (str/includes? html "Stop ramp Swell"))
+    (is (str/includes? html "Held from agents: 1:1 level · until beat 8"))
+    (is (str/includes? html "Held from agents: 1:2 opacity · while touched"))
+    (is (str/includes? html "Held from agents (2)") "holds collapse under a count")
+    (is (str/includes? html "Clear hold on 1:1 level"))
+    (let [clear (first-command (transition installed [:studio/command "holds/clear"
+                                                      {:destination {:target :param :instance-id "1:1" :param :level}}]))]
+      (is (= "holds/clear" (:op clear)))
+      (is (= {:target :param :instance-id "1:1" :param :level} (get-in clear [:fields :destination]))))
+    (let [no-agent (update-in installed [:show :schedule] assoc :upcoming [] :ramps [])]
+      (is (nil? (views/scheduled-events no-agent))
+          "with no agent working the show, holds do not open the Scheduled list")
+      (is (str/includes? (renderToStaticMarkup (r/as-element [views/scheduled-events (assoc-in no-agent [:chat :conversation-id] "c")]))
+                         "Held from agents (2)")
+          "this tab's agent chat shows them"))
     (is (= "schedule/cancel" (:op cancel)))
     (is (= {:event-ids ["drop"]} (select-keys (:fields cancel) [:event-ids])))
     (is (nil? (views/scheduled-events (assoc-in installed [:show :schedule] {:upcoming [] :ramps []}))))))
@@ -1327,7 +1429,7 @@
       (is (= {:sources []} (get-in full [:db :server-projection :view :output :atmosphere]))))
     (testing "the whole lane frame installs before the ACK and consumers hear of it after"
       (is (= [:studio/frame-install :studio/stream-reply :studio/frame-notify] (replies full)))
-      (is (= [:studio/frame-notify [:room :clock :remote]] (last (:fx full))))
+      (is (= [:studio/frame-notify [:room :clock :remote :connections :signals]] (last (:fx full))))
       (is (= {:token "full" :identity (projection/identity-of view) :revision 3 :frame-number 12 :time-ms 500
               :master 0.7 :blackout? nil :cut? nil :last-intents nil :atmosphere {:sources []}
               :view-token "full" :value {:values {:head-1 {:intensity 0.2}}}}
@@ -1592,6 +1694,90 @@
                                           [:studio/rig-nudge :fixtures 0 0.1 0]) [:db :ui :rig-draft :fixtures 0 :position])))
     (is (true? (get-in nudged [:db :ui :rig-dirty?])))))
 
+(defn- toasts
+  "The toast events an effect map dispatches, directly or through :fx."
+  [effects]
+  (into (filterv #(= :studio/toast (first %)) (keep identity [(:dispatch effects)]))
+        (keep (fn [[id event]] (when (and (= :dispatch id) (= :studio/toast (first event))) event)) (:fx effects))))
+
+(defn- next-full-frame
+  "A later full frame of `view` on the open stream, with its own token."
+  [db view token]
+  (stream-event db {:protocol projection/protocol :kind :full :token token
+                    :identity (projection/identity-of view) :view view}))
+
+(deftest a-pending-rig-save-without-a-receipt-settles-from-the-rig
+  ;; An older server's pending reply carries no receipt: Studio keeps the
+  ;; draft dirty and settles by watching the projection's rig (#811).
+  (let [owner {:runtime-id "host" :show-id :venue :epoch 7}
+        old-rig {:fixtures [] :trusses [{:id "rail" :position [0 3 0] :length 4}]}
+        new-rig (assoc-in old-rig [:trusses 0 :length] 5)
+        held (merge (:show base) owner {:rig old-rig :revision 4 :status {:rig-edit-pending {:programs 32 :programs-ready 3}}})
+        db (-> (:db (full-frame base held)) (assoc-in [:ui :rig-draft] new-rig) (assoc-in [:ui :rig-dirty?] true))
+        save (transition db [:studio/rig-save])
+        pending (transition db (conj (get-in save [:studio/http :on-success]) {:status "pending" :message "Command remains queued"}))]
+    (is (true? (get-in pending [:db :ui :rig-dirty?])) "A pending save leaves the draft unsaved")
+    (is (= [[:studio/toast "The show is compiling the new rig. It applies when ready." false]] (toasts pending)))
+    (is (not-any? #(re-find #"Rig saved" (second %)) (toasts pending)))
+    (testing "still held: nothing settles"
+      (let [frame (next-full-frame (:db pending) (assoc held :revision 5) "held-2")]
+        (is (= [] (toasts frame)))
+        (is (true? (get-in frame [:db :ui :rig-dirty?])))
+        (is (some? (get-in frame [:db :ui :rig-pending])))))
+    (testing "applied: the projection carries the new rig"
+      (let [frame (next-full-frame (:db pending) (-> held (assoc :revision 6 :rig new-rig) (dissoc :status)) "applied")]
+        (is (= [[:studio/toast "Rig saved. Preview and output use this layout." false]] (toasts frame)))
+        (is (false? (get-in frame [:db :ui :rig-dirty?])))
+        (is (nil? (get-in frame [:db :ui :rig-pending])))))
+    (testing "refused: no pending edit and the old rig"
+      (let [frame (next-full-frame (:db pending) (-> held (assoc :revision 6) (dissoc :status)) "refused")]
+        (is (= [[:studio/toast "The show did not apply the rig edit. Your draft is still unsaved." true]] (toasts frame)))
+        (is (true? (get-in frame [:db :ui :rig-dirty?])))
+        (is (= new-rig (get-in frame [:db :ui :rig-draft])) "The draft is kept")
+        (is (nil? (get-in frame [:db :ui :rig-pending])))))))
+
+(deftest a-pending-rig-save-settles-by-its-receipt
+  ;; A rig edit waits while the show compiles for the new rig (#811). The
+  ;; server answers "pending" after 5 s with the save's receipt: Studio keeps
+  ;; the draft dirty and settles only on that receipt, so another rig change
+  ;; landing meanwhile is not taken for this save.
+  (let [owner {:runtime-id "host" :show-id :venue :epoch 7}
+        old-rig {:fixtures [] :trusses [{:id "rail" :position [0 3 0] :length 4}]}
+        new-rig (assoc-in old-rig [:trusses 0 :length] 5)
+        other-rig (assoc-in old-rig [:trusses 0 :position] [1 3 0])
+        held (merge (:show base) owner {:rig old-rig :revision 4 :status {:rig-edit-pending {:programs 32 :programs-ready 3}}})
+        db (-> (:db (full-frame base held)) (assoc-in [:ui :rig-draft] new-rig) (assoc-in [:ui :rig-dirty?] true))
+        save (transition db [:studio/rig-save])
+        receipt-id (get-in save [:studio/http :body :receipt-id])
+        pending (transition db (conj (get-in save [:studio/http :on-success])
+                                     {:status "pending" :receipt-id receipt-id :message "Command remains queued"}))
+        receipt (fn [status & [message]] {:id receipt-id :identity owner :status status :message message})]
+    (is (string? receipt-id) "The save asks for a receipt")
+    (is (= receipt-id (get-in pending [:db :ui :rig-pending :receipt-id])))
+    (is (true? (get-in pending [:db :ui :rig-dirty?])))
+    (testing "a concurrent rig change without its receipt settles nothing"
+      (let [frame (next-full-frame (:db pending) (-> held (assoc :revision 5 :rig other-rig) (dissoc :status)) "other")]
+        (is (= [] (toasts frame)))
+        (is (true? (get-in frame [:db :ui :rig-dirty?])))
+        (is (some? (get-in frame [:db :ui :rig-pending])))))
+    (testing "its receipt accepted"
+      (let [frame (next-full-frame (:db pending) (-> held (assoc :revision 6 :rig new-rig :rig-edit-results [(receipt "accepted")])
+                                                     (dissoc :status)) "accepted")]
+        (is (= [[:studio/toast "Rig saved. Preview and output use this layout." false]] (toasts frame)))
+        (is (false? (get-in frame [:db :ui :rig-dirty?])))
+        (is (nil? (get-in frame [:db :ui :rig-pending])))))
+    (testing "its receipt rejected, though the rig changed for another reason"
+      (let [frame (next-full-frame (:db pending)
+                                   (-> held (assoc :revision 6 :rig other-rig
+                                                   :rig-edit-results [(receipt "rejected" "Rig changed while editing; reload the current patch before saving")])
+                                       (dissoc :status)) "rejected")]
+        (is (= [[:studio/toast (str "The show did not apply the rig edit: Rig changed while editing; reload the current patch "
+                                    "before saving. Your draft is still unsaved.") true]]
+               (toasts frame)))
+        (is (true? (get-in frame [:db :ui :rig-dirty?])))
+        (is (= new-rig (get-in frame [:db :ui :rig-draft])))
+        (is (nil? (get-in frame [:db :ui :rig-pending])))))))
+
 (deftest rig-save-acknowledgement-keeps-newer-edits-unsaved
   (let [rig {:fixtures [] :trusses [{:id "rail" :position [0 3 0] :length 4}]}
         db (assoc-in base [:ui :rig-draft] rig)
@@ -1618,6 +1804,17 @@
     (is (every? #(nil? (:body %)) requests))
     (is (= #{:db} (set (keys (transition (:db pushed) [:connections/pushed])))))))
 
+(deftest push-room-preferences-keep-the-existing-display-settings
+  (let [db (assoc-in base [:show :settings :controllers :push-display]
+                     {:mode "parameters" :camera "panorama" :history-beats 8})
+        submit #(get-in (transition db %) [:fx 0 1 :body :values :push-display])]
+    (is (= {:mode "simulator" :camera "panorama" :history-beats 8}
+           (submit [:connections/push-mode "simulator"])))
+    (doseq [enabled? [false true]]
+      (is (= {:mode "parameters" :camera "panorama" :history-beats 8 :room-parameter-overlay? enabled?}
+             (submit [:connections/parameter-view :room-parameter-overlay? enabled?]))))
+    (is (nil? (submit [:connections/parameter-view :room-parameter-overlay? "false"])))))
+
 (deftest reconnecting-the-track-reference-sends-only-show-session-identity
   (let [reference {:configured? true :status "stale" :reason "show-changed" :override? true}
         db (-> base (assoc-in [:show :runtime-id] "reference-host")
@@ -1640,6 +1837,37 @@
            (get-in refused [:connections :errors :reference-reconnect])))
     (is (true? (get-in refused [:connections :section-reference :override?])))
     (is (nil? (get-in (transition pushed [:connections/close]) [:db :connections :section-reference])))))
+
+(deftest saved-track-selection-uses-registered-id-and-follows-the-pushed-selection
+  (let [reference {:status "aligned" :selected-profile-id "first"
+                   :profiles [{:id "first" :label "First"} {:id "revised" :label "Revised"} {:id "latest" :label "Latest"}]}
+        db (-> base (assoc-in [:show :runtime-id] "reference-host")
+                    (assoc-in [:show :epoch] 5)
+                    (assoc-in [:show :connection-status :section-reference] reference))
+        opened (:db (transition db [:connections/open]))
+        pushed (:db (transition opened [:connections/pushed]))
+        edited (:db (transition pushed [:connections/edit [:profile-choice] "revised"]))
+        action (transition edited [:connections/action :reference-select-profile "revised"])
+        request (get-in action [:fx 0 1])
+        waiting (:db action)
+        receipt (conj (:on-success request) {:status "accepted"})
+        acknowledged (:db (transition waiting receipt))
+        selected (assoc-in acknowledged [:show :connection-status :section-reference :selected-profile-id] "revised")
+        committed (:db (transition selected [:connections/pushed]))
+        replaced (assoc-in edited [:show :connection-status :section-reference :selected-profile-id] "latest")
+        changed-by-repl (:db (transition replaced [:connections/pushed]))]
+    (is (= "/api/section-reference/select-profile" (:path request)))
+    (is (= {:runtime-id "reference-host" :expected-epoch 5 :profile-id "revised"} (:body request)))
+    (is (contains? (get-in waiting [:connections :pending]) :reference-select-profile))
+    (is (nil? (:db (transition (assoc-in waiting [:show :epoch] 6) receipt))))
+    (is (= "first" (get-in acknowledged [:connections :section-reference :selected-profile-id])))
+    (is (nil? (get-in acknowledged [:connections :profile-choice])))
+    (is (= "revised" (get-in committed [:connections :section-reference :selected-profile-id])))
+    (is (nil? (get-in committed [:connections :profile-choice])))
+    (is (= "latest" (get-in changed-by-repl [:connections :section-reference :selected-profile-id])))
+    (is (nil? (get-in changed-by-repl [:connections :profile-choice])))
+    (is (nil? (get-in (transition edited [:connections/close]) [:db :connections :profile-choice])))
+    (is (nil? (get-in (transition committed [:connections/action :reference-select-profile ""]) [:fx 0 1 :body :profile-id])))))
 
 (deftest device-refresh-failure-leaves-a-running-stage-operable
   (let [running (-> base
@@ -1995,7 +2223,7 @@
         db (assoc-in base [:ui :rig-draft] draft)
         change (fn [db k v] (:db (transition db [:studio/rig-atmosphere k v])))
         edited (-> db (change :air-changes-per-hour 1.5) (change :fog-half-life-s 150))
-        saved #(dissoc (get-in (transition % [:studio/rig-save]) [:studio/http :body]) :expected-epoch)]
+        saved #(dissoc (get-in (transition % [:studio/rig-save]) [:studio/http :body]) :expected-epoch :receipt-id)]
     (is (= (update draft :room assoc :air-changes-per-hour 1.5 :fog-half-life-s 150) (saved edited)))
     (is (= draft (saved (-> edited (change :air-changes-per-hour nil) (change :fog-half-life-s nil)))))
     (is (true? (get-in edited [:ui :rig-dirty?])))
@@ -2197,23 +2425,38 @@
                                    :last-outcome {:status :applied :draft-id "scene" :draft-revision 2}})))))))
 
 (deftest the-capture-button-posts-capture-and-shows-the-server-summary
-  (let [requested (transition base [:connections/capture])
+  (let [db (assoc-in base [:show :runtime-id] "capture-runtime")
+        open (:db (transition db [:connections/open]))
+        requested (transition open [:connections/capture])
         [effect request] (first (:fx requested))
         token (connections/token (:db requested))
-        summary {:status "captured" :capture-id 2 :bars 4 :notes 3 :cues ["wash" "aim"] :lane-points 1}
+        summary {:status "captured" :capture-id 2 :download-id "capture-runtime.7.2" :bars 4 :notes 3 :cues ["wash" "aim"] :lane-points 1}
         done (transition (:db requested) [:connections/captured token :capture summary])
         stale (transition (:db requested) [:connections/captured [:other] :capture summary])
+        pushed (fn [db take]
+                 (:db (transition (assoc-in db [:show :connection-status :last-capture] take) [:connections/pushed])))
+        saved (pushed (:db done) (dissoc summary :status))
+        empty-take (-> (transition saved [:connections/capture]) :db
+                       (transition [:connections/captured token :capture {:status "empty" :message "Nothing ran in the captured bars"}]) :db)
+        external (pushed empty-take (assoc (dissoc summary :status) :capture-id 3 :download-id "capture-runtime.7.3"))
         markup (fn [db] (renderToStaticMarkup (r/as-element [connections/connection-view db (connections/state db)])))]
     (is (= :studio/http effect))
-    (is (= ["/api/capture/capture" {}] [(:path request) (:body request)]))
+    (is (= "/api/capture/capture" (:path request)))
+    (is (= {:runtime-id "capture-runtime" :expected-epoch 7} (:body request)))
     (is (contains? (get-in requested [:db :connections :pending]) :capture))
-    (is (= summary (get-in done [:db :connections :capture])))
     (is (not (contains? (get-in done [:db :connections :pending]) :capture)))
     (is (nil? stale) "a reply for another show session is ignored")
     (is (= "Capture 2 · 4 bars · 3 activations of wash, aim · 1 parameter move" (connections/capture-text summary)))
     (is (= "Nothing ran in the captured bars" (connections/capture-text {:status "empty" :message "Nothing ran in the captured bars"})))
-    (is (str/includes? (markup (:db done)) "Download MIDI clip"))
-    (is (str/includes? (markup (:db done)) "/api/capture/last.mid"))
+    (is (str/includes? (markup saved) "Download MIDI clip"))
+    (is (str/includes? (markup saved) "/api/capture/last.mid?take=capture-runtime.7.2"))
+    (is (str/includes? (markup empty-take) "Nothing ran in the captured bars"))
+    (is (str/includes? (markup empty-take) "Download MIDI clip"))
+    (is (str/includes? (markup external) "Capture 3"))
+    (is (str/includes? (markup external) "/api/capture/last.mid?take=capture-runtime.7.3"))
+    (is (not (str/includes? (markup external) "take=capture-runtime.7.2")))
+    (is (not (str/includes? (markup external) "Nothing ran in the captured bars")))
+    (is (not (str/includes? (markup (pushed external nil)) "Download MIDI clip")))
     (is (not (str/includes? (markup base) "Download MIDI clip")))))
 
 (deftest the-live-runs-panel-reads-the-run-record-projection

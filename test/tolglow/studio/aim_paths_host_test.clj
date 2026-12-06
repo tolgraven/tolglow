@@ -1,11 +1,12 @@
 (ns tolglow.studio.aim-paths-host-test
-  (:require [clojure.test :refer [deftest is]]
+  (:require [clojure.test :refer [deftest is testing]]
             [clojure.data.json :as json]
             [afterglow.control.model :as control]
             [afterglow.render.frame :as frame]
             [tolglow.aim-paths-test :as paths]
             [tolglow.show :as show]
-            [tolglow.studio :as studio])
+            [tolglow.studio :as studio]
+            [tolglow.transit :as wire])
   (:import [java.io ByteArrayInputStream]))
 
 (def path-spec
@@ -17,20 +18,31 @@
     (show/tick! runtime t)
     (deref reply 1000 ::missing)))
 
-(defn- post! [runtime path payload t]
+(defn- post-encoded! [runtime path {:keys [headers body decode]} t]
   ;; Run the actual Ring request while the explicit host owner drains its queue.
   (let [result (future ((studio/handler runtime)
-                       {:request-method :post :uri path :headers {"host" "localhost"}
-                        :body (ByteArrayInputStream. (.getBytes (json/write-str payload) "UTF-8"))}))
+                       {:request-method :post :uri path :headers (assoc headers "host" "localhost")
+                        :body (ByteArrayInputStream. (.getBytes ^String body "UTF-8"))}))
         deadline (+ (System/nanoTime) 3000000000)]
     (try
       (loop []
         (cond
           (realized? result) (let [response @result]
-                              (assoc response :data (json/read-str (:body response) :key-fn keyword)))
+                              (assoc response :data (decode (:body response))))
           (> (System/nanoTime) deadline) (throw (ex-info "Ring path request timed out" {}))
           :else (do (show/tick! runtime t) (Thread/sleep 5) (recur))))
       (finally (future-cancel result)))))
+
+(defn- post! [runtime path payload t]
+  (post-encoded! runtime path {:body (json/write-str payload)
+                               :decode #(json/read-str % :key-fn keyword)} t))
+
+(defn- save-rig! [runtime rig t]
+  (let [epoch (get-in @(:state runtime) [:model :epoch])
+        payload (assoc rig :runtime-id (:id runtime) :expected-epoch epoch :receipt-id (str "motor-rates-" t))]
+    (post-encoded! runtime "/api/rig" {:headers {"accept" "application/transit+json" "content-type" "application/transit+json"
+                                                 "x-tolglow-form" "studio-v1"}
+                                       :body (wire/encode payload) :decode wire/decode} t)))
 
 (deftest ring-publication-is-atomic-and-only-explicit-launch-moves-a-head
   (let [runtime (show/create-runtime {:workspace-options nil})]
@@ -192,6 +204,67 @@
         (is (nil? (get-in (show/snapshot runtime) [:status :error]))))
       (finally (show/stop! runtime)))))
 
+(deftest malformed-motor-rates-leave-the-committed-rig-intact
+  (let [rig {:fixtures paths/paired-heads}
+        path [:fixtures 1 :calibration :motor-rate-deg-per-sec]
+        runtime (show/create-runtime {:workspace-options nil :model (control/new-show {:rig rig})
+                                      :sink {:send! (fn [_ _])}})]
+    (try
+      (doseq [[index [rates axis]] (map-indexed vector [[{:pan 0 :tilt 45} :pan]
+                                                      [{:pan 90 :tilt -5} :tilt]
+                                                      [{:pan "fast"} :pan]
+                                                      [[90 45] nil]])]
+        (testing (pr-str rates)
+          (let [replacement (assoc-in rig path rates)
+                t (* 25 (inc index))
+                repl (submit-at! runtime :rig replacement t)
+                form (save-rig! runtime (assoc-in replacement [:fixtures 1 :id] "slow-motor") t)
+                problem (first (get-in repl [:details :errors]))]
+            (is (= [:rejected 422 repl] [(:status repl) (:status form) (:data form)]))
+            (is (= [(cond-> path axis (conj axis)) :slow-motor :invalid-motor-rate]
+                   ((juxt :path :fixture-id :code) problem)))
+            (is (= (:message problem) (:message repl)))
+            (is (re-find #"slow-motor.*degrees per second" (str (:message repl))))
+            (is (= rig (get-in @(:state runtime) [:model :rig]))))))
+      (finally (show/stop! runtime)))))
+
+(deftest valid-rig-saves-feed-paired-arrival-and-survive-full-restore
+  (let [calibrated {:fixtures paths/paired-heads}
+        path [:fixtures 0 :calibration :motor-rate-deg-per-sec]
+        without-rates (update calibrated :fixtures (partial mapv #(update % :calibration dissoc :motor-rate-deg-per-sec)))
+        partial-rig (assoc-in without-rates path {:pan 90})
+        runtime (show/create-runtime {:workspace-options nil :model (control/new-show {:rig without-rates})
+                                      :sink {:send! (fn [_ _])}})]
+    (try
+      (let [saved (save-rig! runtime partial-rig 25)
+            arrival (submit-at! runtime :aim-path paths/synchronized-spec 50)]
+        (is (= [200 :accepted] [(:status saved) (get-in saved [:data :status])]))
+        (is (= partial-rig (get-in @(:state runtime) [:model :rig])))
+        (is (= :rejected (:status arrival)))
+        (is (re-find #"needs positive calibrated pan and tilt rates" (str (:message arrival)))))
+      (let [saved (show/export-show-source runtime)]
+        (is (= :accepted (:status (submit-at! runtime :rig calibrated 75))))
+        (is (= :accepted (:status (submit-at! runtime :import {:source saved} 100))))
+        (is (= partial-rig (get-in @(:state runtime) [:model :rig]))))
+      (let [saved (save-rig! runtime calibrated 125)
+            arrival (submit-at! runtime :aim-path paths/synchronized-spec 150)]
+        (is (= [200 :accepted] [(:status saved) (get-in saved [:data :status])]))
+        (is (= :accepted (:status arrival)))
+        (is (< (abs (- 2000.0 (get arrival :arrival-duration-ms 0))) 1.0e-9)))
+      (let [source (show/export-show-source runtime)
+            broken (assoc-in (wire/decode source) (into [:model :rig] (conj path :pan)) 0)]
+        (is (= :accepted (:status (submit-at! runtime :rig without-rates 175))))
+        (let [epoch (get-in @(:state runtime) [:model :epoch])
+              refused (submit-at! runtime :import {:source (wire/encode broken)} 200)]
+          (is (= :rejected (:status refused)))
+          (is (= [(into [:rig] (conj path :pan)) :far-travel :invalid-motor-rate]
+                 ((juxt :path :fixture-id :code) (first (get-in refused [:details :errors])))))
+          (is (= [epoch without-rates] ((juxt :epoch :rig) (:model @(:state runtime))))))
+        (is (= :accepted (:status (submit-at! runtime :import {:source source} 225))))
+        (is (= calibrated (get-in @(:state runtime) [:model :rig])))
+        (is (= :accepted (:status (submit-at! runtime :command {:op :cue/launch :cue-id :paired} 250)))))
+      (finally (show/stop! runtime)))))
+
 (def ^:private head-words
   "Captured [coarse fine] slots of each paired head's pan and tilt."
   {:far-travel {:pan [[1 510] [2 0]] :tilt [[1 511] [2 1]]}
@@ -343,6 +416,11 @@
       (let [preposition (submit-at! runtime :command {:op :cue/launch :cue-id :preposition} 0)]
         (doseq [t (range 50 1101 50)] (show/tick! runtime t))
         (is (< (abs (- 190.0 (committed-pan-deg runtime head))) 1.0e-3))
+        (let [before @(:state runtime)
+              forecast (try (show/hypothetical-frame runtime [{:id :wrapped}]) nil
+                            (catch clojure.lang.ExceptionInfo error (ex-data error)))]
+          (is (= [:rejected :start-wrap-mismatch] ((juxt :status :code) (:ack forecast))))
+          (is (identical? before @(:state runtime))))
         (let [refused (submit-at! runtime :command {:op :cue/launch :cue-id :wrapped} 1150)]
           (is (= :rejected (:status refused)))
           (is (= :start-wrap-mismatch (:code refused))))

@@ -2,6 +2,7 @@
   "Settings and frame ordering for Tolglow's optical and performance controls."
   (:require [tolglow.autopilot.config :as autopilot]
             [tolglow.autopilot.signal :as signal]
+            [tolglow.flash-guard :as flash-guard]
             [tolglow.lighting-activity :as activity]
             [tolglow.lighting-budget :as budget]
             [tolglow.output-response :as response]))
@@ -51,6 +52,9 @@
   (or (get-in settings [:lighting-capacity :enabled?]) (get-in settings [:lighting-budget :enabled?])
       (get-in settings [:lighting-activity :enabled?])))
 
+(defn guard-active? [model before]
+  (flash-guard/active? model (get-in before [:lighting-history :flash-guard])))
+
 (defn prepare-budget [before model patch meter-plan calibration? hard-off?]
   (when (and (budget/enabled? model) (not calibration?) (not hard-off?))
     (budget/prepare-frame-context (get-in before [:lighting-history :budget]) model patch meter-plan)))
@@ -72,7 +76,7 @@
 (defn finish-frame
   "Apply responses to the resolved look, enforce the shared budget and score
   the actual result. Only committed frames carry temporal state forward."
-  [before model patch plan budget-context frame blocks time-ms calibration? hard-off? ceiling]
+  [before model patch plan budget-context frame blocks time-ms calibration? hard-off? ceiling blackout-ids guard?]
   (let [same-epoch? (= (:epoch model) (get-in before [:model :epoch]))
         rig (:rig model)
         before-rig (get-in before [:model :rig])
@@ -93,19 +97,34 @@
                    ;; and the ambient pause look still bypass it.
                    (response/advance (when same-response-rig? (get-in before [:lighting-history :response]))
                      (show-time model) patch frame (or calibration? hard-off? (ambient-pause? model))
-                     ceiling (when same-response-rig? (:output before)) blocks)))
+                     ceiling (when same-response-rig? (:output before)) blocks blackout-ids)))
         shaped-frame (or (:frame shaped) frame)
-        delivered (if budget-context (budget/apply-frame budget-context shaped-frame) shaped-frame)
+        budgeted (if budget-context (budget/apply-frame budget-context shaped-frame) shaped-frame)
+        history (get-in before [:lighting-history :flash-guard])
+        guarded (when guard?
+                  (if (or calibration? hard-off?)
+                    {:state (flash-guard/idle history time-ms)}
+                    (flash-guard/advance history model patch plan (when same-rig? (:output before))
+                                         budgeted blocks time-ms)))
+        guarded-frame (or (:frame guarded) budgeted)
+        delivered (if (and budget-context (not (identical? budgeted guarded-frame)))
+                    (budget/measure-delivery budget-context shaped-frame guarded-frame)
+                    guarded-frame)
         scoring? (get-in settings [:lighting-activity :enabled?])
         scored (when scoring?
                  (activity/advance-meter (:activity previous) patch plan delivered blocks time-ms))]
-    {:frame (cond-> delivered scored (assoc :lighting-activity (:report scored)))
-     :state (when (or budget-context shaped scored)
-              {:budget budget-context :response (:state shaped) :activity (:state scored)})}))
+    {:frame (cond-> delivered
+              scored (assoc :lighting-activity (:report scored))
+              (:report guarded) (assoc :flash-guard (:report guarded)))
+     :state (cond-> (when (or budget-context shaped scored)
+                     {:budget budget-context :response (:state shaped) :activity (:state scored)})
+              (:state guarded) (assoc :flash-guard (:state guarded)))}))
 
-(defn publish [model frame]
-  (let [usage (:lighting-budget frame)]
-    (cond-> (activity/publish model (:lighting-activity frame))
+(defn publish [model frame guard-enabled? previous-frame]
+  (let [usage (:lighting-budget frame)
+        published (activity/publish model (:lighting-activity frame))]
+    (cond-> published
+      guard-enabled? (flash-guard/publish (:flash-guard previous-frame) (:flash-guard frame))
       usage (assoc-in [:variables :lighting/budget] usage)
       (and (nil? usage) (contains? (:variables model) :lighting/budget))
       (update :variables dissoc :lighting/budget))))

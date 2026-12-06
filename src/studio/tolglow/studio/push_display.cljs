@@ -9,6 +9,7 @@
             [tolglow.studio.page-overview :as pages]
             [tolglow.studio.parameter-widgets :as widgets]
             [tolglow.studio.param-visualization :as visualization]
+            [tolglow.surface.waveform-picker-display :as waveform-picker]
             [tolglow.visualization.parameter-views :as views]))
 
 (defn- saved-show-catalog [catalog]
@@ -47,9 +48,11 @@
 (defn normalize-view [view]
   (let [view (if (map? view) view {})]
     (-> (select-keys view [:title :page :origin :status :master :blackout? :bpm :selected
-                          :cue :effect :swatch :category-colors :page-overview :display-mode :scene :audio-waveform :instance-id
+                          :cue :effect :swatch :category-colors :page-overview :display-mode :scene :room-parameter-overlay?
+                          :audio-waveform :instance-id
                           :parameter-bank :active-effect-navigation :touched-parameter :fine? :musical-timing])
-        (assoc :touched-parameters (vec (take 8 (:touched-parameters view)))
+        (assoc :effect-selection (select-keys (:effect-selection view) [:soloed? :muted? :suppressed-by])
+               :touched-parameters (vec (take 8 (:touched-parameters view)))
                :personality (personality (:personality view))
                :saved-show-catalog (saved-show-catalog (:saved-show-catalog view))
                :pad-overlay (when-let [overlay (:pad-overlay view)]
@@ -62,6 +65,27 @@
                                 (assoc (select-keys overlay [:layout :ratio-mode :param :title :current-ratio])
                                        :cells (mapv #(select-keys % [:position :label :selected?])
                                                     (take 16 (:cells overlay))))
+                                (#{:waveform-period "waveform-period"} (:layout overlay))
+                                (cond-> (assoc (select-keys overlay [:layout :title :mode :next-mode :current-period
+                                                                    :pending-period :shape-name :current-shape :pending-shape])
+                                               :beats (vec (take 8 (:beats overlay)))
+                                               :cycles (vec (take 8 (:cycles overlay)))
+                                               :cells (mapv #(select-keys % [:position :label :selected?])
+                                                            (take 64 (:cells overlay))))
+                                  (contains? overlay :rows) (assoc :rows (vec (take 8 (:rows overlay))))
+                                  (contains? overlay :modes) (assoc :modes (vec (take 3 (:modes overlay)))))
+                                (#{:xyz-pads "xyz-pads"} (:layout overlay))
+                                (assoc (select-keys overlay [:layout :title])
+                                       :coordinates (vec (take 3 (:coordinates overlay)))
+                                       :cells (mapv #(select-keys % [:position :selected?])
+                                                    (take 64 (:cells overlay))))
+                                (#{:color-pads "color-pads"} (:layout overlay))
+                                (let [{:keys [kind draft cells]} overlay]
+                                  (assoc (select-keys overlay [:layout :kind :title])
+                                         :draft (if (#{:gradient "gradient"} kind)
+                                                  (mapv #(select-keys % [:position :color]) draft)
+                                                  (vec (take 3 draft)))
+                                         :cells (mapv #(select-keys % [:position :color :order]) (take 64 cells))))
                                 ;; Knob looks (#547): the top pad row's eight saved knob positions.
                                 (#{:knob-presets "knob-presets"} (:layout overlay))
                                 (assoc (select-keys overlay [:layout :title])
@@ -237,21 +261,36 @@
      (when-let [label (bank-label (:parameter-bank view))] [:span.push-bank label])
      (when (:fine? view) [:span.push-fine "Fine"])]))
 
+(defn- effect-selection-status [{:keys [soloed? muted? suppressed-by]}]
+  (when (or soloed? muted? (#{:solo "solo"} suppressed-by))
+    [:div.push-effect-selection {:aria-label "Effect Solo and Mute"}
+     (when soloed? [:span {:data-effect-selection "solo"} "Solo"])
+     (when muted? [:span {:data-effect-selection "mute"} "Mute"])
+     (when (#{:solo "solo"} suppressed-by)
+       [:span {:data-effect-selection "excluded"} "Excluded by Solo"])]))
+
 (defn- parameter-id [parameter] (or (:param parameter) (:id parameter)))
 
-(defn encoder-slots [view]
-  (let [touches (cons (:touched-parameter view) (:touched-parameters view))]
-    (mapv (fn [index]
-            (let [parameter (get (:parameters view) index)
-                  id (parameter-id parameter)
-                  touched? (and parameter
-                                (some (fn [{:keys [encoder param instance-id]}]
-                                        (and (or (nil? instance-id) (= instance-id (:instance-id view)))
-                                             (or (nil? param) (= param id))
-                                             (if (some? encoder) (= index encoder) (and param (= param id)))))
-                                      touches))]
-              {:index index :parameter parameter :touched? touched?}))
-          (range 8))))
+(defn encoder-slots
+  ([view] (encoder-slots view false))
+  ([{:keys [parameters touched-parameter touched-parameters instance-id]} per-encoder?]
+   (let [slots (mapv #(get parameters %) (range 8))
+         touched (into #{}
+                       (mapcat (fn [{:keys [encoder param component] target :instance-id}]
+                                 (when (or (nil? target) (= target instance-id))
+                                   (let [matches (keep-indexed
+                                                  (fn [index parameter]
+                                                    (when (and parameter (or (nil? param) (= param (parameter-id parameter)))
+                                                               (if (some? encoder)
+                                                                 (= index encoder)
+                                                                 (and param (or (not per-encoder?) (nil? component)
+                                                                                (= component (:component parameter))))))
+                                                      index))
+                                                  slots)]
+                                     (if per-encoder? (take 1 matches) matches)))))
+                       (cons touched-parameter touched-parameters))]
+     (mapv (fn [index parameter] {:index index :parameter parameter :touched? (contains? touched index)})
+           (range 8) slots))))
 
 (defn- compound-key [parameter]
   (when (#{:color :range :vector} (widgets/parameter-kind (:schema parameter)))
@@ -259,13 +298,16 @@
 
 (defn compound-areas [slots]
   (keep (fn [group]
-          (when-let [selected (first (filter :touched? group))]
-            (let [start (:index (first group))
-                  end (inc (:index (last group)))
-                  free (take-while #(nil? (:parameter %)) (subvec slots end))
-                  width (+ (count group) (count free))]
-              (when (and (> width 1) (compound-key (:parameter selected)))
-                {:start start :width width :parameter (:parameter selected)}))))
+          (let [first-slot (first group)
+                ;; The takeover keeps its slots through the pause between encoder touches.
+                takeover? (true? (get-in first-slot [:parameter :vector-component?]))
+                selected (if takeover? first-slot (first (filter :touched? group)))]
+            (when selected
+              (let [end (inc (:index (last group)))
+                    free (when-not takeover? (take-while #(nil? (:parameter %)) (subvec slots end)))
+                    width (+ (count group) (count free))]
+                (when (and (> width 1) (compound-key (:parameter selected)))
+                  {:start (:index first-slot) :width width :parameter (:parameter selected)})))))
         (partition-by (fn [{:keys [index parameter]}]
                         (if-let [id (compound-key parameter)] [:compound id] [:encoder index]))
                       slots)))
@@ -279,6 +321,68 @@
       [:output.push-axis-reading
        (widgets/number-label (get (:component-schemas schema) component (if color? {:bounds [0 1]} schema)) shown)])))
 
+(defn- parameter-readout [{:keys [schema component component-label ratio-label effective-value value]}]
+  (let [value (if (some? effective-value) effective-value value)
+        kind (widgets/parameter-kind schema)
+        color? (= :color (views/color-kind schema))
+        layout (when color? (views/color-space schema))
+        colors (when color? (visualization/components schema value))
+        colors (if (and (= kind :color) (widgets/numeric-range schema))
+                 (mapv #(widgets/proportion schema %) colors)
+                 colors)
+        axis? (and (int? component) (<= 0 component) (#{:color :vector :range} kind))
+        axis-label (when axis?
+                     (or (get (:component-labels schema) component)
+                         (case kind
+                           :range (get ["Lower" "Upper"] component)
+                           :vector (when-not color? (get (views/component-labels schema) component))
+                           nil)
+                         component-label
+                         (get (views/component-labels schema) component)))
+        display-schema (cond-> (merge schema (when axis? (get (:component-schemas schema) component)))
+                         color? (assoc :bounds [0 1]))
+        shown (if axis?
+                (if color?
+                  (widgets/component-amount colors component-label component layout)
+                  (when (sequential? value) (get value component)))
+                value)
+        ramp (when (= :gradient kind) (widgets/gradient-stops-css value))]
+    {:text (cond
+             (string? ratio-label) ratio-label
+             ramp (str (count value) (if (= 1 (count value)) " stop" " stops"))
+             :else (widgets/value-label display-schema shown))
+     :numeric? (or (number? shown) (string? ratio-label))
+     :component (some-> axis-label widgets/label)
+     :unit (widgets/unit-label display-schema)
+     :amount (when (or axis? (#{:number :integer} kind)) (widgets/proportion display-schema shown))
+     :swatch (or ramp (when (<= 3 (count colors)) (widgets/color-css (views/color-rgba layout colors))))}))
+
+(defn- room-parameters [view]
+  (when (some some? (:parameters view))
+    [:section.push-room-parameters {:aria-label "Cue parameter overlay"}
+     (for [{:keys [index parameter touched?]} (encoder-slots view true)]
+       ^{:key index}
+       [:div.push-room-parameter {:data-encoder index
+                                  :class (cond (nil? parameter) "empty" touched? "touched")}
+        (when parameter
+          (let [{:keys [text numeric? component unit amount swatch]} (parameter-readout parameter)
+                label (or (:name parameter) (widgets/label (parameter-id parameter)))]
+            [:<>
+             [:div.push-room-parameter-name
+              [:span.push-room-parameter-label {:title label} label]
+              (when component [:span.push-room-parameter-component {:title component} component])]
+             [:div.push-room-parameter-reading
+              (when swatch [:i.push-room-parameter-swatch {:style {:background swatch} :aria-hidden true}])
+              [:span.push-room-parameter-value
+               {:class (str (when numeric? "numeric ") (when (> (count text) 8) "long"))
+                :title (str text (when unit (str " " unit)))} text]
+              (when (and unit (not touched?)) [:span.push-room-parameter-unit unit])]
+             (when touched?
+               [:div.push-room-parameter-detail
+                (when (some? amount)
+                  [:span.push-room-parameter-track {:aria-hidden true} [:i {:style {:width (str (* amount 100) "%")}}]])
+                (when unit [:span.push-room-parameter-unit unit])])]))])]))
+
 (defn- parameters [view compact?]
   (let [slots (encoder-slots view)
         areas (when-not compact? (compound-areas slots))
@@ -286,7 +390,8 @@
     [:section.push-parameters {:aria-label "Eight encoder parameters" :class (when compact? "compact")}
      (for [{:keys [index parameter touched?]} slots
            :let [expanded? (contains? expanded index)
-                 component (visualization/component-label parameter)]]
+                 {:keys [text unit] :as readout} (when (and compact? parameter) (parameter-readout parameter))
+                 component (if compact? (:component readout) (visualization/component-label parameter))]]
        ^{:key index}
        [:article.push-parameter {:data-encoder index
                                  :style {:grid-column (inc index)}
@@ -305,11 +410,9 @@
              [:span.push-component {:title "Encoder component"} (widgets/label component)])])
         (cond
           (nil? parameter) nil
-          compact? [:div.push-compact-value
-                    (widgets/value-label (:schema parameter)
-                                         (if (some? (:effective-value parameter))
-                                           (:effective-value parameter)
-                                           (:value parameter)))]
+          compact? [:div.push-compact-value {:title (str text (when unit (str " " unit)))}
+                    text
+                    (when unit [:small unit])]
           expanded? (when touched? [axis-reading parameter])
           :else [:div.push-slot-content
                  [visualization/push view parameter touched?]
@@ -364,6 +467,83 @@
                :aria-label (when selected? (str label ", current"))}
          (or label "—")])]]))
 
+(defn- waveform-period-overlay
+  [{:keys [title beats current-period pending-period current-shape pending-shape cells] :as overlay}]
+  (let [{:keys [heading columns-label rows-label rows shape-label fixed-shape? button-label]} (waveform-picker/panel overlay)
+        by-position (into {} (map (juxt :position identity)) cells)]
+    [:section.push-waveform-period {:aria-label (str heading " pad picker")}
+     [:div.push-period-state
+      [:h2 heading]
+      [:div.push-period-context
+       [:span.push-period-target {:title title} title]
+       (when fixed-shape? [:small "Shape fixed"])]
+      (if shape-label
+        [:table.push-period-readout {:aria-label "Current and staged period and shape"}
+         [:thead [:tr [:td] [:th {:scope "col"} "Period"] [:th {:scope "col"} shape-label]]]
+         [:tbody
+          [:tr [:th {:scope "row"} "Current"] [:td current-period] [:td (or current-shape "—")]]
+          [:tr.push-period-staged [:th {:scope "row"} "Staged"]
+           [:td (or pending-period "Choose a pad")] [:td (or pending-shape "—")]]]]
+        [:dl
+         [:dt "Current"] [:dd current-period]
+         [:dt "Staged"] [:dd.push-period-staged (or pending-period "Choose a pad")]])
+      [:small (str "Period · " button-label "   /   Lift encoder · Cancel")]]
+     [:table.push-period-matrix {:aria-label "Beats per cycle"}
+      [:caption columns-label]
+      [:thead [:tr [:th {:scope "col"} rows-label]
+               (for [[column beat] (map-indexed vector beats)]
+                 ^{:key column} [:th {:scope "col"} beat])]]
+      [:tbody
+       (for [[row axis-value] (map-indexed vector rows)]
+         ^{:key row} [:tr [:th {:scope "row"} axis-value]
+                      (for [column (range (count beats))
+                            :let [{:keys [label selected?]} (get by-position [column (- 7 row)])]]
+                        ^{:key column}
+                        [:td {:class (cond selected? "selected" (nil? label) "unavailable")
+                              :aria-label (cond selected? (str label (if (= "1" label) " beat" " beats") " per cycle, "
+                                                               (when (= "Beats per cycle" columns-label)
+                                                                 (str rows-label " " axis-value ", "))
+                                                               "staged")
+                                                (nil? label) "Unavailable pad")}
+                         (or label "—")])])]]]))
+
+(defn- xyz-overlay [{:keys [title coordinates cells]}]
+  (let [by-position (into {} (map (juxt :position identity)) cells)]
+    [:section.push-targets.push-xyz {:aria-label "XYZ pad chooser"}
+     [:div.push-xyz-pads {:aria-label "X columns and Y rows"}
+      (for [y (range 7 -1 -1), x (range 8)
+            :let [{:keys [selected?] :as cell} (get by-position [x y])]]
+        ^{:key (str x "-" y)}
+        [:div {:class (cond selected? "selected" (nil? cell) "unavailable")}])]
+     [:div.push-xyz-readout
+      [:strong title]
+      [:div.push-xyz-values
+       (for [[axis value] (map vector ["X" "Y" "Z"] coordinates)]
+         ^{:key axis} [:span [:small axis] (widgets/number-label value)])]
+      [:small "Pads X/Y · Turn for Z · Lift to apply"]]]))
+
+(defn- color-pad-overlay [{:keys [kind title draft cells]}]
+  (let [gradient? (#{:gradient "gradient"} kind)
+        by-position (into {} (map (juxt :position identity)) cells)]
+    [:section.push-targets.push-color-pads {:aria-label (if gradient? "Gradient pad chooser" "Color pad chooser")}
+     [:div.push-color-palette {:aria-label "Pad swatches"}
+      (for [y (range 7 -1 -1), x (range 8)
+            :let [{:keys [color order] :as cell} (get by-position [x y])
+                  swatch (when cell (widgets/color-css color))]]
+        ^{:key (str x "-" y)}
+        [:div {:class (cond order "selected" (nil? cell) "unavailable")
+               :style (when swatch {:background-color swatch})
+               :aria-label (when swatch (str "Pad " (inc x) ", " (- 8 y) ", " swatch
+                                            (when order (if gradient? (str ", stop " order) ", selected"))))}
+         (when (and gradient? order) [:span order])])]
+     [:div.push-color-draft
+      [:strong title]
+      [:div.push-color-ramp {:role "img"
+                             :aria-label (if gradient? (str "Gradient with " (count draft) " stops") "Color preview")
+                             :style {:background (if gradient? (widgets/gradient-stops-css draft)
+                                                     (widgets/color-css draft))}}]
+      [:small (if gradient? "Tap pads in stop order · Lift to apply" "Tap a pad · Lift to apply")]]]))
+
 (defn- knob-preset-overlay
   "Knob looks (#547): one column per top-row pad. Push 3 lists only the pads
   its captured layout has; the others read as not captured."
@@ -393,6 +573,7 @@
 (defn- live-display [view]
   (let [cue (:cue view) effect (:effect view) accent (widgets/color-css (or (:swatch view) (:color cue)))
         active? (:active? cue) audio? (contains? #{:audio "audio"} (:display-mode view))
+        room? (#{:simulator "simulator"} (:display-mode view))
         global (global-control-model view)]
     [:main#push-display {:style {"--push-accent" accent} :aria-label "Push lighting display"
                         :class (str (when audio? "audio-mode ") (when global "global-control-active"))}
@@ -402,6 +583,7 @@
         [:span.push-personality {:title name} [:img {:src icon :alt (or name "Track feel")}]])
       [:span.push-page (widgets/label (:page view))]
       [:strong.push-selection (or (:name cue) (:name effect) (some-> (:selected view) widgets/label) "Choose a cue")]
+      [effect-selection-status (:effect-selection view)]
       (if-let [armed (get-in view [:target-picker :armed])]
         [:span.push-armed-target (str "Next cue → " (:label armed))]
         [navigation view])
@@ -415,7 +597,11 @@
       [:span.push-status {:class (cond (:blackout? view) "blackout" (:releasing? cue) "releasing" active? "active")}
        (cond (:blackout? view) "BLACKOUT" (:releasing? cue) "RELEASE" active? "PLAYING" :else (widgets/label (:status view)))]]
      (cond
+       (#{:waveform-period "waveform-period"} (get-in view [:pad-overlay :layout]))
+       [waveform-period-overlay (:pad-overlay view)]
        (#{:beat-ratios "beat-ratios"} (get-in view [:pad-overlay :layout])) [ratio-overlay (:pad-overlay view)]
+       (#{:xyz-pads "xyz-pads"} (get-in view [:pad-overlay :layout])) [xyz-overlay (:pad-overlay view)]
+       (#{:color-pads "color-pads"} (get-in view [:pad-overlay :layout])) [color-pad-overlay (:pad-overlay view)]
        ;; A touched knob encoder shows its value even while knob looks are open.
        (= :knob (:kind (knob-model view))) [knob-display (knob-model view)]
        (#{:knob-presets "knob-presets"} (get-in view [:pad-overlay :layout])) [knob-preset-overlay (:pad-overlay view)]
@@ -423,7 +609,8 @@
        [variation-overlay (:pad-overlay view)]
        (get-in view [:target-picker :open?]) [target-choices (:target-picker view)]
        (knob-model view) [knob-display (knob-model view)]
-       (contains? #{:simulator :rig "simulator" "rig"} (:display-mode view)) [scene/view view]
+       room? [scene/view view (when (true? (:room-parameter-overlay? view)) [room-parameters view])]
+       (#{:rig "rig"} (:display-mode view)) [scene/view view]
        (contains? #{:pages "pages"} (:display-mode view)) [pages/view view]
        (contains? #{:block-trace "block-trace"} (:display-mode view)) [trace/plot (:trace-samples view) true (:trace-options view)]
        audio? [:<> [:section.push-audio {:aria-label "Captured audio display"} [widgets/audio-waveform (:audio-waveform view)]]

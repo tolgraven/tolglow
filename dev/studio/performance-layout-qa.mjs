@@ -14,6 +14,7 @@ const browser = webkitRun
   : await chromium.launch({executablePath:process.env.CHROMIUM_PATH || '/usr/bin/chromium',
       args:['--disable-dev-shm-usage','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
 const profiles = [
+  ['narrow-phone', 320, 720, true, 'iPhone SE'],
   ['phone', 390, 844, true, 'iPhone 15'],
   ['ipad', 1024, 768, true, 'iPad Pro 11 landscape'],
   ['desktop', 1440, 900, false, 'Desktop Safari'],
@@ -172,8 +173,11 @@ async function verifyControls(page,touch,profile) {
   const current=await scope.locator('svg path').first().getAttribute('d');
   await page.waitForFunction(previous=>document.querySelector('.strip-monitor svg path')?.getAttribute('d')!==previous,current);
   assert.equal(await period.inputValue(),'1/4','A real pushed sample preserves the edited draft');
+  const draftPeriod=await period.elementHandle();
   await activate(edit.getByRole('button',{name:'Update LFO',exact:true}));
-  await page.waitForFunction(()=>document.querySelector('input[aria-label="Source period"]').value==='0.25');
+  await page.waitForFunction(previous=>!previous.isConnected,draftPeriod);
+  await draftPeriod.dispose();
+  assert.equal(await period.inputValue(),'1/4','The new committed source keeps its exact period');
   await activate(edit.getByRole('button',{name:'Use base value',exact:true}));
   await edit.getByRole('button',{name:'Resume LFO',exact:true}).waitFor();
   await scope.waitFor({state:'detached'});
@@ -329,6 +333,11 @@ try {
     await page.locator('[data-live-instance]').first().waitFor({state:'attached',timeout:60000});
     const live=page.getByRole('button',{name:/^Live ·/});
     if(await live.isVisible()) await (touch ? live.tap() : live.click());
+    // The Timeline's sampling status can move the entire Live board between
+    // measurements. Collapse it through Studio before checking card geometry.
+    const timeline=page.getByRole('region',{name:'Musical timeline'});
+    await timeline.getByRole('button',{name:'Hide',exact:true}).click();
+    await timeline.locator('.timeline-body').waitFor({state:'detached'});
     await positionBoard(page);
     // The desktop run leaves the Wave selector running with a fixture-driven sample.
     const waveSelector=page.locator('article',{has:page.getByRole('heading',{name:'Wave selector',exact:true})});
@@ -341,8 +350,8 @@ try {
     await checkStripContainment(page, name);
     await checkCardGrid(page, name, directory, measurements[name]);
     await positionBoard(page);
-    // The wide run checks layout only; the source and shell flows ran at desktop.
-    if(process.env.STUDIO_CARD_LAYOUT_ONLY==='1' || name==='wide') {
+    // The extra-small phone and wide runs exercise the card layout only.
+    if(process.env.STUDIO_CARD_LAYOUT_ONLY==='1' || name==='wide' || name==='narrow-phone') {
       if(name==='desktop') {
         await checkOutsideUnbind(page);
         measurements[name].detached=await checkDetachedRepack(page,directory);

@@ -10,9 +10,20 @@
 (def max-points 256)
 
 (def ^:dynamic *committed-values*
-  "ID -> committed output row lookup, bound by the runtime owner for one cycle.
-  Nil outside an owner cycle, which skips only the start-wrap launch check."
+  "ID -> committed output row lookup, bound for an owner cycle or forecast.
+  Nil without a snapshot, which skips only the start-wrap launch check."
   nil)
+
+(defn committed-value-lookup
+  "Build an ID -> row lookup from a committed rich or compact output. Compact
+  rows and their index are projected only on the first relevant lookup."
+  [{:keys [values compact] :as output}]
+  (when output
+    (let [indices (delay (when compact (zipmap (:target-order compact) (range))))]
+      (fn [id]
+        (or (get values id)
+            (when-let [index (and compact (get @indices id))]
+              (first (frame/project-compact compact [index]))))))))
 
 (defn- fail! [path message]
   (throw (ex-info message {:errors [{:path path :message message}]})))

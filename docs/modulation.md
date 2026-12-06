@@ -452,11 +452,34 @@ Studio uses the same operations through typed Transit POSTs to `/api/modulation/
 
 Holding the parameter exposes its base while the waveform keeps its clock reference. Ending the activation releases its bindings and the compiled plan is retired on the next frame.
 
+To change only the period, take the source's `:identity` from the snapshot that the editor used. Pass it as `:expected-source` with a binding containing just the new period.
+
+```clojure
+(let [{:keys [instances runtime-id epoch]} (show/snapshot runtime)
+      instance (some #(when (= instance-id (:id %)) %) instances)
+      source (some #(when (= :lfo (:type %)) %)
+                   (get-in instance [:parameter-sources :level :sources]))]
+  (show/submit! runtime :modulation-bind
+    {:runtime-id runtime-id :expected-epoch epoch
+     :instance-id instance-id :param :level :expected-source (:identity source)
+     :binding {:period {:beats 1/3}}}))
+```
+
+The owner changes the period on the current binding and keeps its other settings. A full binding also checks `:expected-source` when supplied. A changed source gives `:stale-source`, and a removed source gives `:no-source` in the acknowledgement's `[:details :reason]`. An accepted edit produces a new source identity, so retrying with the old identity leaves the binding intact.
+
+For a waveform with available `:shape-axes`, the same command can set one shape input. Pulse width uses `:duty`, the fraction of each cycle assigned to the high part. Edge slope uses `:slope`, the normalized amount of edge smoothing. A slope of zero keeps the abrupt edges. The projected source describes the axes its current waveform exposes, along with the current and default values. Older waveforms with only `:duty` expose width. Sine, Triangle and Saw offer the period grid.
+
+Pulse v2 starts its rise at the start of each cycle and begins falling at the selected width. Each linear transition lasts `:slope × min(duty, 1 − duty)` cycles. For example, width ¼ and slope ½ give a rise and fall of ⅛ cycle each. The mean brightness over a cycle stays at ¼ of the range. Width zero stays dark and width one stays high with soft edges. Version-one Pulse remains available for saved definitions and has its original hard edges. The sampled signal channel `:slope` continues to report amplitude change per cycle.
+
+With the source identity above, `:binding {:period {:beats 2} :inputs {:duty 1/3}}` sets one cycle to two beats and the width to one third in the same command. Use `:binding {:inputs {:slope 1/3}}` to change just the edge slope. The owner preserves the remaining waveform inputs, endpoints and phase settings. Unsupported axes give `:unsupported-shape-axis` and values outside the supported axis give `:invalid-shape-value`.
+
 A bound waveform is sampled against the destination schema of the revision the engine evaluates. While a hot reload of its instance is pending, the owner samples it for both outcomes, as it does for [random controllers](#a-frame-with-a-pending-hot-reload). A rejected revision therefore leaves the waveform's value and a modulated layer priority's held tier as they were.
 
-To switch a running waveform to another parameter, open its **Source** editor, choose a **Destination**, set that parameter's **From** and **To** values, and select **Move LFO**. Studio lists parameters on the same activation that can accept a waveform. The move takes effect together at the next owner update. The original parameter returns to its underlying input, and the waveform keeps its shape, period, inputs, and clock phase. Manual holds stay with their parameters.
+To switch a running waveform to another parameter, open its **Source** editor, choose a **Destination**, set that parameter's **From** and **To** values, and select **Move LFO**. Studio lists parameters on the same activation that can accept a waveform, then the free parameters of every other running activation, grouped by activation in show order. The move takes effect together at the next owner update. The original parameter returns to its underlying input, and the waveform keeps its shape, period, inputs, and clock phase. Manual holds stay with their parameters: a hold on the source parameter does not travel, and a hold already on the destination applies to the arriving waveform.
 
-The same operation is available through the typed bind endpoint or the show API. Pass `:from-param` to identify the currently bound parameter, its projected LFO source `:identity` as `:expected-source`, and the destination's typed endpoints in `:binding`.
+On another activation, a cue-launch waveform keeps its phase. The move shifts the binding's `:phase` by the difference between the two activations' launch phases at the command's frame clock, each measured in the meter its activation captured, so the destination samples the value the source would have produced. From there it advances in the destination's meter: a one-bar period that took four beats on a 4/4 source takes three on a 3/4 destination. For the built-in and audio-shaped waveforms, whose phase repeats every cycle, the carried `:phase` is wrapped into [0, 1); a custom waveform keeps the unwrapped offset. The source may be paused, and the transport may already be stopped: the phase is carried from each activation's own clock at that frame. A transport-referenced waveform keeps its binding unchanged. A paused destination holds the carried phase until it resumes, and a stopped transport freezes both clocks; neither catches up. Both activations keep their IDs, parameters, clocks and order. The destination must still be running; a releasing activation refuses the move.
+
+The same operation is available through the typed bind endpoint or the show API. Pass `:from-param` to identify the currently bound parameter, its projected LFO source `:identity` as `:expected-source`, and the destination's typed endpoints in `:binding`. When the source parameter belongs to another activation, also pass that activation's ID as `:from-instance-id`; `:instance-id` names the destination.
 
 ```clojure
 (let [{:keys [instances runtime-id epoch]} (show/snapshot runtime)
@@ -470,7 +493,18 @@ The same operation is available through the typed bind endpoint or the show API.
      :binding {:from 1 :to 5}}))
 ```
 
-An occupied destination, invalid endpoints, or an intervening source or effect revision change reject the move and retain both parameters' previous sources. Studio waits for the committed projection before releasing a pending edit. For clients that supply `:request-id`, the projection's bounded `:parameter-source-outcomes` also exposes terminal results for requests whose HTTP reply is pending.
+An occupied destination, invalid endpoints, or an intervening source or effect revision change reject the move and retain both parameters' previous sources. The refusal's `:message` says what changed, for example that the effect revision changed from 1 to 2, and the acknowledgement's `[:details :reason]` names it as a keyword: `:stale-source`, `:no-source`, `:occupied-destination`, `:invalid-endpoints`, `:same-destination`, `:unknown-instance`, `:unknown-parameter`, `:destination-ended`, `:clock-unavailable`, `:native-layer-priority` (a priority destination on a compound layer member) or `:period-out-of-range` (the period is outside the controller range in the destination's meter). Studio waits for the committed projection before releasing a pending edit. For clients that supply `:request-id`, the projection's bounded `:parameter-source-outcomes` also exposes terminal results, including a refusal's `:message` and `:reason`, for requests whose HTTP reply is pending. Studio and the REPL read refusals from that same projection:
+
+```clojure
+(some #(when (= "my-move" (:request-id %)) %)
+      (:parameter-source-outcomes (show/snapshot runtime)))
+;; => {:request-id "my-move" :epoch 0 :status :rejected :reason :stale-source
+;;     :message "The source or its effect revision changed: the effect revision changed from 1 to 2. ..."}
+```
+
+When Studio's move is refused, the editor shows the refusal with its destination and reason, for example **Moving the LFO to Step was refused. The source or its effect revision changed: … It stays on Level.**, and the **Destination** select returns to the parameter the waveform is actually on. A move chosen before the show restarted or reconnected is refused in Studio without being sent, with the reason `:stale-show-session`. A committed move also releases the select.
+
+Attach and move validate against the definition the last frame sampled, which is also what the projected source `:identity` shows: `tolglow.modulation/owner-definition` read through that frame's program view (`tolglow.show.programs/frame-view`). That is the revision of a pending hot reload once its programs are compiled, or the captured definition while they are still compiling ([#774](https://github.com/tolgraven/tolglow/issues/774)), while the activation is paused or pinned, or when there is no newer revision. A move shown during a deferred compile is therefore accepted against the revision the frame is running. When the revision is adopted later, or refused by the engine, the waveform is sampled against that frame's schema; endpoints that do not fit it show as that input's diagnostic. `:modulation-bind` is an independent message: it does not wait behind a publication that is still held for its check ([#784](https://github.com/tolgraven/tolglow/issues/784)), and validates against the definitions in place before that publication lands.
 
 ### Layer priority as a destination
 

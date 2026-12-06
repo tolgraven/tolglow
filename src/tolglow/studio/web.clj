@@ -4,6 +4,8 @@
   (:require [tolglow.studio.access :as access]
             [tolglow.studio.origin :as origin]
             [clojure.data.json :as json]
+            [tolglow.agent-launch-budget :as launch-budget]
+            [tolglow.cue-staging :as cue-staging]
             [tolglow.data :as data]
             [tolglow.effects.group-channels :as group-channels]
             [tolglow.operator-history :as operator-history]
@@ -57,11 +59,15 @@
                                (if transit? (transit/encode %) (json/write-str (json-data %)))))))
         response))))
 
+(def ^:private block-query-path "/api/translation/blocks/query")
+
+(def ^:private look-preview-path "/api/agent/observation/preview")
+
 (defn- read-body-text [request]
   (with-open [reader (io/reader (or (:body request) (java.io.StringReader. "")) :encoding "UTF-8")]
     (let [buffer (char-array 4096) text (StringBuilder.)
           limit (cond
-                  (#{"/api/import" "/api/fixtures/import" "/api/fixtures/publish"} (:uri request)) (* 32 1024 1024)
+                  (#{"/api/import" "/api/fixtures/import" "/api/fixtures/publish" block-query-path} (:uri request)) (* 32 1024 1024)
                   (= "/api/workspaces/write" (:uri request)) (* 13 1024 1024)
                   :else 262144)]
       (loop []
@@ -137,9 +143,12 @@
 
 (defn- wrap-api-body [handler]
   (fn [request]
-    (let [text (read-body-text request)
-          mime (some-> (get-in request [:headers "content-type"]) (str/split #";" 2) first str/trim str/lower-case)
+    (let [mime (some-> (get-in request [:headers "content-type"]) (str/split #";" 2) first str/trim str/lower-case)
           transit? (= mime transit-type)
+          _ (when (and (= block-query-path (:uri request)) (not transit?))
+              (throw (ex-info "Block assignments require typed Transit input"
+                              {:http/status 415 :code :transit-required})))
+          text (read-body-text request)
           decoded (cond transit? (transit/decode-command text)
                      (str/blank? text) {}
                      :else (json/read-str text :key-fn keyword))
@@ -148,10 +157,12 @@
                  {:source text}
                  decoded)
           form? (and (or (not transit?) (= "studio-v1" (get-in request [:headers "x-tolglow-form"])))
+                     (not= block-query-path (:uri request))
                      (not (str/starts-with? (:uri request) "/api/fixtures/")))
           params (cond
                    (str/starts-with? (:uri request) "/api/show/checkpoints/")
                    (assoc data ::text-checkpoint-id? (not transit?))
+                   (= look-preview-path (:uri request)) data
                    form? (cond->> (normalize-form (:uri request) data)
                            (not transit?) (normalize-group-json (:uri request)))
                    :else data)]
@@ -237,7 +248,7 @@
    "/api/composition/stop" :composition-stop "/api/import" :import "/api/auto" :auto
    "/api/response" :response "/api/response/release" :response-release
    "/api/response/delete" :response-delete "/api/page/generate" :page-generate "/api/settings" :settings
-   "/api/variable-block" :variable-block
+   "/api/variable-block" :variable-block "/api/agent-goal" :agent-goal
    "/api/modulation/bind" :modulation-bind "/api/modulation/unbind" :modulation-unbind
    "/api/modulation/start" :modulation-start "/api/modulation/stop" :modulation-stop
    "/api/modulation/hold" :modulation-hold "/api/modulation/resume" :modulation-resume
@@ -261,15 +272,21 @@
         unavailable-message (constantly (data-response 503 {:message unavailable-message}))
         :else not-found))
 
-(defn- await-acknowledgement [reply]
-  (acknowledgement (deref reply 5000 {:status :pending :message "Command remains queued"})))
+(defn- await-acknowledgement
+  ([reply] (await-acknowledgement reply nil))
+  ([reply receipt-id]
+   ;; A pending reply names the client's receipt, which the projection
+   ;; settles later (#811).
+   (acknowledgement (deref reply 5000 (cond-> {:status :pending :message "Command remains queued"}
+                                        (string? receipt-id) (assoc :receipt-id receipt-id))))))
 
 (def issuer-operations
   "Operations whose :source names who issued them, which decides human
   override precedence, agent limits and who owns a scheduled event, a held
   launch or a connected surface. Elsewhere :source is request data, such as
-  definition text or a video source."
-  #{:command :auto :settings :lighting-scene})
+  definition text or a video source. Goals (#857) join them, so a client
+  cannot claim the REPL, an agent or automation as a goal's author."
+  #{:command :auto :settings :lighting-scene :agent-goal})
 
 (defn listener-source
   "The source this listener assigns to a request: every HTTP client speaks as
@@ -291,8 +308,31 @@
                          (vector? (get-in json-params [:page :cells])))
                     (update-in [:page :cells] #(into {} (map (fn [{:keys [x y cue-id]}] [[x y] cue-id])) %))
                     (and (= operation :definition) (contains? json-params :source))
-                    (assoc :definition (data/read-edn (:source json-params))))]
-      (await-acknowledgement (submit! operation payload)))))
+                    (assoc :definition (data/read-edn (:source json-params)))
+                    (#{:definition :composition-run} operation)
+                    (assoc :origin (listener-source json-params)))]
+      (await-acknowledgement (submit! operation payload) (:receipt-id payload)))))
+
+(defn- agent-launch-budget-handler [submit!]
+  (fn [{:keys [json-params] :as request}]
+    (let [authority (access/operator-authority request)
+          {:keys [runtime-id expected-epoch expected-launches-per-beat launches-per-beat]} json-params]
+      (cond
+        (nil? authority)
+        (acknowledgement {:status :rejected :code :operator-required
+                          :message "The agent launch budget requires a trusted operator"})
+
+        (not (and (string? runtime-id) (not (str/blank? runtime-id)) (nat-int? expected-epoch)
+                  (launch-budget/valid-limit? expected-launches-per-beat) (launch-budget/valid-limit? launches-per-beat)))
+        (acknowledgement {:status :rejected :code :invalid-agent-launch-budget
+                          :message "Share the current show identity, configured limit and requested launch limit"})
+
+        :else
+        (await-acknowledgement
+         (submit! {:scope launch-budget/settings-scope :values {:launches-per-beat launches-per-beat}
+                   :runtime-id runtime-id :expected-epoch expected-epoch :expected-launches-per-beat expected-launches-per-beat
+                   :source (listener-source json-params)}
+                  authority))))))
 
 (def ^:private history-operations #{:history/undo :history/redo :history/select})
 
@@ -326,11 +366,39 @@
                             (deref reply history-ack-timeout-ms {:status :pending :message "Command remains queued"}))]
           (if (= :pending (:status result)) (data-response 202 result) (acknowledgement result)))))))
 
-(defn- command-handler [submit! heartbeat! submit-history!]
+(defn- staged-edit?
+  "A staged cue edit (#477) records operator history, so it carries the
+  listener's operator authority like history travel does."
+  [{:keys [op] :as payload}]
+  (or (= :cue-stage/edit op)
+      (and (#{:gesture/begin :gesture/sample :gesture/end :gesture/cancel} op) (contains? payload :stage-id))))
+
+(def ^:private staged-edit-keys
+  [:op :stage-id :stage-sequence :param :value :command-id :control-id :gesture-id :sequence :last-sequence
+   :temporary? :epoch :show-id :runtime-id])
+
+(defn- staged-edit-handler [submit-history! heartbeat!]
+  (fn [{:keys [json-params] :as request}]
+    (heartbeat! (get-in json-params [:source :session-id]))
+    (if-let [authority (access/operator-authority request)]
+      ;; Only the edit's own fields pass; the listener assigns the source (#895).
+      (let [payload (assoc (select-keys json-params staged-edit-keys) :source (listener-source json-params))]
+        (await-acknowledgement (submit-history! payload (assoc authority ::operator-history/stream-outcome? true))))
+      (acknowledgement {:status :rejected :code :operator-required :command-id (:command-id json-params)
+                        :message "Edit history requires a trusted operator"}))))
+
+(defn- command-handler [submit! heartbeat! submit-history! submit-staged-action!]
   (let [submit (submit-handler submit! heartbeat! :command)
-        history (available submit-history! "Operator history unavailable" (history-handler submit-history!))]
+        stage-action (submit-handler submit-staged-action! heartbeat! :command)
+        history (available submit-history! "Operator history unavailable" (history-handler submit-history!))
+        staged (available submit-history! "Operator history unavailable" (staged-edit-handler submit-history! heartbeat!))]
     (fn [request]
-      (if (history-operations (get-in request [:json-params :op])) (history request) (submit request)))))
+      (cond
+        (history-operations (get-in request [:json-params :op])) (history request)
+        (staged-edit? (:json-params request)) (staged request)
+        (and submit-staged-action! (access/operator-authority request)
+             (cue-staging/stage-actions (get-in request [:json-params :op]))) (stage-action request)
+        :else (submit request)))))
 
 (defn- query-fields [request defaults]
   (reduce-kv (fn [result k v] (assoc result k (get (:query-params request) (name k) v)))
@@ -347,14 +415,30 @@
 (defn- get-routes
   [{:keys [snapshot! materials! definition! export! heartbeat! provider-get! chat-history! patch! checkpoint!
            app-agent! fixture! rdm! audio! video! sync! section-reference! waveform! workspace! terminal! sensor! repl! calibration! photometry! fog-calibration! event-subscribers! show-identity!
-           capture! live-runs! live-launcher! parameter-frames!]}]
+           capture! live-runs! live-launcher! run-signals! parameter-frames! agent-observation!]}]
   (merge
    {;; The runtime, show and epoch a window binds to before it loads Studio (#669).
     "/api/identity" (available show-identity! "Show identity unavailable" (fn [_] (ok (show-identity!))))
+    "/api/run-signals" (read-action run-signals! :status "Signal capture unavailable")
+    "/api/run-signals/recordings" (read-action run-signals! :recordings "Signal capture unavailable")
+    "/api/run-signals/summary" (read-action run-signals! :summary "Signal capture unavailable"
+                                             #(query-fields % {:recording-id nil :track-id nil :from nil}))
     "/api/event-subscribers" (available event-subscribers! "Event subscribers unavailable" (fn [_] (ok (event-subscribers!))))
     "/api/fog-calibration" (available fog-calibration! "Venue calibration unavailable" (fn [_] (ok (fog-calibration!))))
     "/api/photometry" (available photometry! "Fixture photometry unavailable" (fn [_] (ok (photometry!))))
     "/api/calibration" (available calibration! "Rig calibration unavailable" (fn [_] (ok (calibration!))))
+    ;; tolglow-agent-obs/1 (#849): the projection show/agent-observation returns,
+    ;; as its canonical wire JSON. Read-only; base, profile and have are optional.
+    "/api/agent/observation"
+    (available agent-observation! "Agent observation unavailable"
+               (fn [{:keys [query-params]}]
+                 {:status 200 :headers {"Content-Type" "application/json; charset=utf-8" "Cache-Control" "no-store"}
+                  :body (agent-observation! :observe query-params)}))
+    "/api/agent/observation/page"
+    (available agent-observation! "Agent observation unavailable"
+               (fn [{:keys [query-params]}]
+                 {:status 200 :headers {"Content-Type" "application/json; charset=utf-8" "Cache-Control" "no-store"}
+                  :body (agent-observation! :page query-params)}))
     "/api/state" (fn [{:keys [query-params]}]
                    (heartbeat! (get query-params "session"))
                    (ok (snapshot! query-params)))
@@ -412,8 +496,9 @@
     ;; The cue launcher's 64 pads (#228): the same projection as show/live-launcher.
     "/api/live-launcher" (read-action live-launcher! :status "Cue launcher unavailable" #(query-fields % {:page-id nil}))
     "/api/capture/last.mid" (available capture! "Phrase capture unavailable"
-                                       (fn [_]
-                                         (let [{:keys [filename bytes]} (capture! :smf {})]
+                                       (fn [request]
+                                         (let [id (get-in request [:query-params "take"])
+                                               {:keys [filename bytes]} (capture! :smf (if (nil? id) {} {:download-id id}))]
                                            {:status 200 :body bytes
                                             :headers {"Content-Type" "audio/midi" "Cache-Control" "no-store"
                                                       "Content-Disposition" (str "attachment; filename=\"" filename "\"")}})))
@@ -493,15 +578,19 @@
              [(str prefix suffix)
               (available service unavailable-message #(respond (service operation (:json-params %))))])))
 
-(defn- post-routes [{:keys [material-preview! variable-sources! spatial-search! submit! submit-history! heartbeat! provider-put! chat! chat-select!
-                             app-agent! checkpoint! cue-variation-preview!
+(defn- post-routes [{:keys [material-preview! variable-sources! spatial-search! submit! submit-history! submit-staged-action! heartbeat! provider-put! chat! chat-select!
+                             submit-agent-launch-budget!
+                             app-agent! checkpoint! cue-variation-preview! block-assignment-query! agent-look-preview!
                              sensor! terminal! workspace! repl! repl-eval! waveform! expressive! fixture! rdm! audio! sync! section-reference!
-                             capture! video! live-launcher! live-runs! parameter-frames!]
+                             capture! video! live-launcher! live-runs! run-signals! parameter-frames!]
                      :or {material-preview! materials/preview}}]
   (merge
    (into {} (for [[path op] operations]
-              [path (if (= :command op) (command-handler submit! heartbeat! submit-history!)
+              [path (if (= :command op) (command-handler submit! heartbeat! submit-history! submit-staged-action!)
                                       (submit-handler submit! heartbeat! op))]))
+   {"/api/agent/launch-budget"
+    (available submit-agent-launch-budget! "Agent launch budget unavailable"
+               (agent-launch-budget-handler submit-agent-launch-budget!))}
    (post-actions "/api/application-agents/" app-agent! ok
                  {"configure" :configure "start" :start "cancel" :cancel} "Application agents unavailable")
    (post-actions "/api/show/checkpoints/" checkpoint! acknowledgement
@@ -517,7 +606,17 @@
    (post-actions "/api/video/shader/" video! ok {"audition" :audition} "Video mapping unavailable")
    {"/api/video/shader/save"
     (available video! "Video mapping unavailable"
-               #(await-acknowledgement (video! :save-glsl (:json-params %))))}
+               #(await-acknowledgement (video! :save-glsl (:json-params %))))
+    ;; Uniforms, size and rate as the next version, and its undo/redo (#673).
+    "/api/video/shader/edit"
+    (available video! "Video mapping unavailable"
+               #(await-acknowledgement (video! :save-shader (:json-params %))))
+    "/api/video/shader/undo"
+    (available video! "Video mapping unavailable"
+               #(await-acknowledgement (video! :undo-shader (:json-params %))))
+    "/api/video/shader/redo"
+    (available video! "Video mapping unavailable"
+               #(await-acknowledgement (video! :redo-shader (:json-params %))))}
    (post-actions "/api/fixtures/" fixture! acknowledgement
                  {"search" :search "refresh" :refresh "fetch" :fetch "import" :import "publish" :publish "patch" :patch
                   "aim-check" :aim-check "aim-fit" :aim-fit})
@@ -528,10 +627,16 @@
    (post-actions "/api/audio/returns/" audio! ok {"start" :return-start "stop" :return-stop})
    (post-actions "/api/sync/" sync! ok {"configure" :configure "start" :start "stop" :stop "source" :source "handoff" :handoff "arrange" :arrange
                                       "learn-parameter" :learn-parameter "forget-parameter" :forget-parameter})
-   (post-actions "/api/section-reference/" section-reference! acknowledgement {"reconnect" :reconnect})
+   (post-actions "/api/section-reference/" section-reference! acknowledgement
+                 {"reconnect" :reconnect "select-profile" :select-profile})
    ;; The browser receives the capture summary; the phrase itself stays on the host.
-   (post-actions "/api/capture/" (when capture! (fn [op payload] (dissoc (capture! op payload) :phrase))) ok
-                 {"capture" :capture} "Phrase capture unavailable")
+   {"/api/capture/capture"
+    (available capture! "Phrase capture unavailable"
+               (fn [{:keys [json-params]}]
+                 (let [{:keys [runtime-id expected-epoch]} json-params]
+                   (when-not (and (string? runtime-id) (not (str/blank? runtime-id)) (nat-int? expected-epoch))
+                     (throw (ex-info "Capture requires a runtime ID and expected show epoch" {:code :invalid-capture-session})))
+                   (ok (dissoc (capture! :capture json-params) :phrase)))))}
    (post-actions "/api/" sync! ok {"live" :live})
    ;; The cue launcher's Live setup and pad-clip write go through the running
    ;; Live bridge, as show/setup-live-launcher! does at the REPL (#228).
@@ -539,9 +644,15 @@
    ;; Mirror the run record into Live over the running bridge, configuring each
    ;; run track's parameter devices (#625), as show/sync-live-runs! does.
    (post-actions "/api/live-runs/" live-runs! ok {"sync" :sync} "Run record unavailable")
+   (post-actions "/api/run-signals/" run-signals! ok {"arm" :arm "finish" :finish "cancel" :cancel}
+                 "Signal capture unavailable")
    (post-actions "/api/parameter-frames/" parameter-frames! ok {"subscribe" :subscribe "unsubscribe" :unsubscribe}
                  "Parameter frames unavailable")
-   {"/api/cue-variations/preview"
+   {block-query-path
+    (available block-assignment-query! "Block assignments unavailable" #(ok (block-assignment-query! (:json-params %))))
+    look-preview-path
+    (available agent-look-preview! "Candidate look preview unavailable" #(ok (agent-look-preview! (:json-params %))))
+    "/api/cue-variations/preview"
     (available cue-variation-preview! "Cue variations unavailable" #(ok (cue-variation-preview! (:json-params %))))
     "/api/materials/preview" #(ok (material-preview! (:json-params %)))
     "/api/variable-block/sources" (available variable-sources! "Show variables unavailable" #(ok (variable-sources! (:json-params %))))
@@ -580,6 +691,9 @@
                                    ["/api/compute/stream" {:get (available (:compute-stream! services) "Compute unavailable" (:compute-stream! services))}]
                                    ["/api/debug/events" {:name :api/debug-events
                                                          :get (available (:debug-stream! services) "Debug stream unavailable" (:debug-stream! services))}]
+                                   ["/api/agent/observation/stream"
+                                    {:get (available (:agent-observation-stream! services) "Observation stream unavailable"
+                                                     (:agent-observation-stream! services))}]
                                    ["/api/preview/airplay/interfaces"
                                     {:get (available (:airplay-interfaces services) "Preview receiver unavailable"
                                                      (fn [_] (ok ((:airplay-interfaces services)))))}]

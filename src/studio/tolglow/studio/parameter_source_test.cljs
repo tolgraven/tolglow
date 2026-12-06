@@ -2,7 +2,8 @@
   (:require [cljs.test :refer-macros [deftest is testing]]
             [tolglow.studio.parameter-source :as source]
             [tolglow.studio.events]
-            [tolglow.studio.performance :as performance]))
+            [tolglow.studio.performance :as performance]
+            [tolglow.transit :as transit]))
 
 (deftest monitors-follow-active-drivers-and-editors-retain-held-or-faulted-bindings
   (let [manual {:parameter :level :schema {:type :number}}
@@ -38,7 +39,9 @@
     (let [binding {:type :lfo :waveform id :period {:phrases 0.5} :phase 0.25 :inputs {:slope 0.8}
                    :phase-reference phase-reference :from :lamp/red :to "lamp/red"}
           form (source/draft {:type :enum :values [:lamp/red "lamp/red"]} :lamp/red binding)]
-      (is (= binding (source/binding-config (assoc form :period "1/2"))))))
+      (is (= binding (source/binding-config form)))
+      (is (= (assoc binding :period {:phrases (transit/->BeatFraction "1" "2")})
+             (source/binding-config (assoc form :period "1/2"))))))
   (doseq [[schema base endpoints] [[{:type :boolean} true [false true]]
                                   [{:type :integer :bounds [0 255]} 64 [0 255]]
                                   [{:type :integer :bounds [1.2 4.8]} 2 [2 4]]
@@ -54,6 +57,70 @@
     (is (= endpoints ((juxt :from :to) (source/draft schema base nil)))))
   (is (thrown? js/Error (source/binding-config (assoc (source/draft {} 0 nil) :period "0")))))
 
+(deftest period-picker-puts-beats-per-cycle-in-the-draft
+  (let [form (assoc (source/draft {} 0 nil) :period "2" :unit :bars)
+        chosen (source/choose-period form [2 4])
+        duplicate (source/choose-period form [3 6])]
+    (is (= {:period "4/3" :unit :beats :period-choice [2 4]}
+           (select-keys chosen [:period :unit :period-choice])))
+    (is (= "4/3" (:period duplicate)))
+    (is (= [3 6] (:period-choice duplicate)))
+    (is (= "1/8" (:period (source/choose-period form [0 7]))))
+    (is (= "512" (:period (source/choose-period form [7 0]))))
+    (is (= {:period "2" :unit :bars} (select-keys form [:period :unit])))
+    (is (= [2 4] (source/period-picker-position [1 4] "ArrowRight")))
+    (is (= [1 3] (source/period-picker-position [1 4] "ArrowUp")))
+    (is (= [0 4] (source/period-picker-position [2 4] "Home")))
+    (is (= [7 4] (source/period-picker-position [2 4] "End")))
+    (is (= [7 4] (source/period-picker-position [7 4] "ArrowRight")))
+    (is (= [0 7] (source/period-picker-position [0 7] "ArrowDown")))
+    (is (nil? (source/period-picker-position [1 4] "Enter")))))
+
+(deftest selected-and-typed-periods-use-exact-transit-and-reopen-as-fractions
+  (let [form (source/draft {} 0 nil)
+        db {:show {:runtime-id "studio" :epoch 2}}
+        check (fn [draft displayed expected]
+                (let [binding (source/binding-config draft)
+                      {:keys [path typed? body]} (:studio/http (source/request db "bind" "2:1" :level binding "exact"))
+                      decoded (:binding (transit/decode (transit/encode body)))]
+                  (is (= "/api/modulation/bind" path))
+                  (is typed?)
+                  (is (= expected (:period decoded)))
+                  (is (= displayed (:period (source/draft {} 0 decoded))))))]
+    (check (source/choose-period form [2 4]) "4/3" {:beats (transit/->BeatFraction "4" "3")})
+    (check (assoc form :period " 5 / 7 " :unit :phrases) "5/7" {:phrases (transit/->BeatFraction "5" "7")})
+    (check (assoc form :period "0.75" :unit :bars) "0.75" {:bars 0.75})
+    (doseq [invalid ["0/3" "1/0" "1/-3" "1/"]]
+      (is (thrown? js/Error (source/binding-config (assoc form :period invalid)))))))
+
+(deftest the-shape-grid-stages-one-exact-input-with-its-beat-period
+  (let [one-third (transit/->BeatFraction "1" "3")
+        two-thirds (transit/->BeatFraction "2" "3")
+        opened (source/draft {} 0 {:waveform :pulse :period {:beats 4}
+                                  :inputs {:duty 0.5 :slope 0.25} :phase 0.2})
+        width (source/choose-shape opened :width [1 3])
+        both (source/choose-shape width :slope [1 5])
+        axes {:width {:input :duty} :slope {:input :slope}}]
+    (is (= "2" (:period width)))
+    (is (= :beats (:unit width)))
+    (is (= {:duty one-third :slope 0.25} (:inputs width)))
+    (is (= {:duty one-third :slope two-thirds} (:inputs both)))
+    (is (= {:period {:beats 2} :inputs {:duty one-third}}
+           (source/update-binding opened width axes)))
+    (is (= {:inputs {:duty one-third}}
+           (source/update-binding (assoc opened :period "2") width axes)))
+    (is (= (source/binding-config both) (source/update-binding opened both axes)))
+    (is (= (source/binding-config width) (source/update-binding opened width)))
+    (is (= (source/binding-config (assoc width :phase "0.4"))
+           (source/update-binding opened (assoc width :phase "0.4") axes)))
+    (let [binding (source/update-binding opened width axes)
+          request (:studio/http (source/request {:show {:runtime-id "studio" :epoch 2}}
+                                                "bind" "2:1" :level binding "exact-width"
+                                                {:update? true :owner ["studio" 2] :expected-source [[2 3] :pulse]}))
+          payload (transit/decode (transit/encode (:body request)))]
+      (is (= [[2 3] :pulse] (:expected-source payload)))
+      (is (= binding (:binding payload))))))
+
 (deftest a-binding-request-retains-its-show-and-locks-only-its-own-control
   (let [db {:show {:runtime-id "studio" :epoch 2}}
         result (source/request db "bind" "2:1" :level {:type :lfo} "attach")]
@@ -63,6 +130,50 @@
     (is (empty? (source/request (:db result) "unbind" "2:1" :level nil "detach")))
     (is (seq (source/request (:db result) "unbind" "2:2" :level nil "detach")))
     (is (seq (source/request (assoc-in (:db result) [:show :epoch] 3) "unbind" "2:1" :level nil "detach")))))
+
+(deftest an-update-uses-the-opened-source-and-only-sends-the-period-when-that-is-the-only-edit
+  (let [db {:show {:runtime-id "studio" :epoch 2}}
+        identity [[2 11] :wash 4 1]
+        opening {:update? true :owner ["studio" 2] :expected-source identity}
+        opened (source/draft {} 0 {:waveform :triangle :period {:bars 2} :phase 0.25 :inputs {:slope 0.8}})
+        chosen (source/choose-period opened [0 4])
+        payload (fn [form original]
+                  (get-in (source/request db "bind" "2:1" :level
+                                          (source/update-binding original form) "write" (when original opening))
+                          [:studio/http :body]))]
+    (is (= {:period {:beats (transit/->BeatFraction "1" "3")}} (:binding (payload chosen opened))))
+    (is (= identity (:expected-source (payload chosen opened))))
+    (is (= (source/binding-config (assoc chosen :phase "0.5"))
+           (:binding (payload (assoc chosen :phase "0.5") opened))))
+    (is (= identity (:expected-source (payload (assoc chosen :phase "0.5") opened))))
+    (is (= (source/binding-config chosen) (:binding (payload chosen nil))))
+    (is (not (contains? (payload chosen nil) :expected-source)))
+    (is (nil? (:studio/http (source/request db "bind" "2:1" :level {:type :lfo} "missing"
+                                            (dissoc opening :expected-source)))))
+    (is (nil? (:studio/http (source/request db "bind" "2:1" :level {:type :lfo} "older"
+                                            (assoc opening :owner ["old-process" 2])))))))
+
+(deftest an-update-conflict-resyncs-the-current-session-and-locks-only-the-stale-editor
+  (let [identity [[2 11] :wash 4 1]
+        instance {:id "2:1" :parameter-sources {:level {:sources [{:type :lfo :identity identity}]}}}
+        view {:runtime-id "studio" :epoch 2 :revision 12 :instances [instance]}
+        db {:show view :server-projection {:view view} :stream-id "socket" :connection {:connected? true}}
+        key [["studio" 2] "2:1" :level]
+        initial (:db (source/request db "bind" "2:1" :level {:period {:beats 2}} "update"
+                                     {:update? true :owner ["studio" 2] :expected-source identity}))]
+    (doseq [reason [:stale-source :no-source]]
+      (let [reply {:status :rejected :message "Refused" :details {:reason reason}}
+            result (source/reply-effects initial key "update" reply)
+            rejected (:db result)
+            fresh (assoc-in rejected [:server-projection :view :instances] [])]
+        (is (= ["socket" {:op :resync}] (:studio/stream-reply result)))
+        (is (nil? (:studio/stream-reply (source/reply-effects initial key "old-request" reply))))
+        (is (nil? (:studio/stream-reply (source/reply-effects (assoc initial :awaiting-full? true) key "update" reply))))
+        (is (true? (:refreshing? (source/request-state rejected "2:1" :level))))
+        (is (false? (:refreshing? (source/request-state fresh "2:1" :level))))
+        (is (re-find #"Your edit was discarded" (source/refusal-text (source/request-state fresh "2:1" :level) "Level" false)))
+        (is (empty? (source/request rejected "bind" "2:1" :level {:type :lfo} "retry")))
+        (is (:studio/http (source/request rejected "bind" "2:2" :level {:type :lfo} "other")))))))
 
 (deftest a-destination-move-sends-one-typed-binding-request
   (let [db {:show {:runtime-id "studio" :epoch 2}}
@@ -77,7 +188,11 @@
            (get-in result [:studio/http :body])))
     (is (empty? (source/request (:db result) "unbind" "2:1" :cue/level nil "other")))
     (is (empty? (source/request (:db result) "bind" "2:1" :cue/step {:type :lfo} "other")))
-    (is (empty? (source/request (assoc-in db [:show :runtime-id] "replaced") "bind" "2:1" :cue/step endpoints "move" move))))
+    (let [replaced (source/request (assoc-in db [:show :runtime-id] "replaced") "bind" "2:1" :cue/step endpoints "move" move)]
+      (is (nil? (:studio/http replaced)) "a move chosen in another show session is not sent")
+      (is (= {:pending? false :error source/stale-session-message :reason :stale-show-session}
+             (source/request-state (:db replaced) "2:1" :cue/level))
+          "and is refused with its reason instead of being dropped")))
   (let [hue {:type :number :bounds [0 360]}
         step {:type :enum :values [:step/one "step/two"]}
         instance {:definition {:params {:cue/level {} :cue/hue hue :cue/step step :occupied {}}}
@@ -150,6 +265,95 @@
     (let [stale (assoc-in pending [:show :runtime-id] "replaced")]
       (is (nil? (status stale)))
       (is (= stale (response stale {:status :rejected :message "Late response"}))))))
+
+(deftest a-settled-move-releases-the-destination-select-and-names-its-refusal
+  (let [view {:runtime-id "studio" :epoch 2 :revision 12}
+        db {:show view :server-projection {:view view}}
+        move {:from-param :level :owner ["studio" 2] :expected-source [[2 11] :wash 4 1] :label "Step"}
+        sent (:db (source/request db "bind" "2:1" :step {:from 1 :to 5} "move" move))
+        key [["studio" 2] "2:1" :level]
+        result #(source/move-result % "2:1" :level "move")
+        receipt (fn [db outcome] (assoc-in db [:server-projection :view :parameter-source-outcomes]
+                                           [(merge {:request-id "move" :epoch 2} outcome)]))]
+    (is (nil? (source/move-result db "2:1" :level "move")) "an unsent move keeps its draft")
+    (is (nil? (source/move-result sent "2:1" :level nil)))
+    (is (nil? (result sent)) "a pending move keeps its draft")
+    (is (nil? (source/move-result sent "2:1" :level "older")) "another request does not settle this draft")
+    (testing "a refusal reaches the editor from the HTTP reply, then with its reason from the projection"
+      (let [replied (source/record-reply sent key "move" {:status :rejected :message "The source or its effect revision changed: the effect revision changed from 1 to 2. Reopen the source and try again."})
+            ;; The projection may carry the reason keyword as text.
+            projected (receipt replied {:status :rejected :reason "stale-source" :message "Changed"})]
+        (is (= {:status :rejected :error (:error (source/request-state replied "2:1" :level)) :move-label "Step"} (result replied)))
+        (is (= {:status :rejected :error "Changed" :reason :stale-source :move-label "Step"} (result projected)))
+        (is (= "Moving the LFO to Step was refused. Changed. It stays on Level."
+               (source/refusal-text {:error "Changed" :move-label "Step"} "Level" true)))
+        (is (= "Moving the LFO to Step was refused. Try again." (source/refusal-text {:error "Try again." :move-label "Step"} "Level" false)))
+        (is (= "Plain" (source/refusal-text {:error "Plain"} "Level" true)))
+        (is (nil? (source/refusal-text nil "Level" true)))))
+    (testing "a committed move also releases the draft"
+      (is (= {:status :accepted} (result (receipt sent {:status :accepted :revision 13})))))
+    (testing "a move chosen before the show restarted is refused here with that reason"
+      (let [stale (:db (source/request (assoc-in db [:show :epoch] 3) "bind" "2:1" :step {:from 1 :to 5} "move" move))]
+        (is (= {:status :rejected :error source/stale-session-message :reason :stale-show-session :move-label "Step"}
+               (source/move-result stale "2:1" :level "move")))))))
+
+(deftest a-session-change-settles-a-draft-and-http-refusals-keep-their-reason
+  (let [draft {:param :step :label "Step" :source {:owner ["studio" 2] :from-param :level}}]
+    (testing "a draft chosen in the current session waits for its own result"
+      (is (nil? (source/settled-move draft ["studio" 2] nil)))
+      (is (= {:status :accepted} (source/settled-move draft ["studio" 2] {:status :accepted}))))
+    (testing "a restart or reconnect settles it at once, sent or not"
+      (is (= {:status :rejected :reason :stale-show-session :error source/stale-session-message :move-label "Step"}
+             (source/settled-move draft ["studio" 3] nil)))
+      (is (= {:status :rejected :reason :stale-show-session :error source/stale-session-message :move-label "Step"}
+             (source/settled-move draft ["replaced" 2] nil))))
+    (is (nil? (source/settled-move nil ["studio" 3] nil)) "no draft, nothing to settle"))
+  (testing "the HTTP refusal carries the binding reason, and an epoch refusal is a stale session"
+    (is (= :occupied-destination (source/rejection-reason {:details {:reason :occupied-destination}})))
+    (is (= :stale-source (source/rejection-reason {:details {:reason "stale-source"}})))
+    (is (= :stale-show-session (source/rejection-reason {:details {:expected-epoch 3 :received-epoch 2}})))
+    (is (nil? (source/rejection-reason {:message "No details"}))))
+  (let [view {:runtime-id "studio" :epoch 2 :revision 12}
+        db {:show view :server-projection {:view view}}
+        sent (source/request db "bind" "2:1" :step {:from 1 :to 5} "move"
+                             {:from-param :level :owner ["studio" 2] :expected-source [[2 11] :wash 4 1] :label "Step"})
+        key [["studio" 2] "2:1" :level]]
+    (is (= (get-in sent [:studio/http :on-success]) (get-in sent [:studio/http :on-rejection]))
+        "a refusal reaches the same reply, whole")
+    (is (= {:status :rejected :error "Operation belongs to a previous show session" :reason :stale-show-session
+            :move-label "Step"}
+           (source/move-result (source/record-reply (:db sent) key "move"
+                                                    {:status :rejected :message "Operation belongs to a previous show session"
+                                                     :details {:expected-epoch 3 :received-epoch 2}})
+                               "2:1" :level "move")))))
+
+(deftest a-move-to-another-activation-names-both-and-locks-both-inputs
+  (let [db {:show {:runtime-id "studio" :epoch 2}}
+        move {:from-param :level :from-instance-id "2:1" :owner ["studio" 2] :expected-source [[2 11] :wash 4 1]
+              :label "Level on Wash · 2:2"}
+        result (source/request db "bind" "2:2" :level {:from 0 :to 1} "across" move)]
+    (is (= {:runtime-id "studio" :expected-epoch 2 :instance-id "2:2" :param :level
+            :from-instance-id "2:1" :from-param :level :expected-source [[2 11] :wash 4 1]
+            :binding {:from 0 :to 1} :request-id "across"}
+           (get-in result [:studio/http :body])))
+    (is (= [::source/reply [["studio" 2] "2:1" :level] "across"] (get-in result [:studio/http :on-success])))
+    (is (:pending? (source/request-state (:db result) "2:1" :level)) "the source input waits")
+    (is (:pending? (source/request-state (:db result) "2:2" :level)) "the destination input waits")
+    (is (not (:pending? (source/request-state (:db result) "2:2" :hue))))
+    (is (empty? (source/request (:db result) "bind" "2:2" :level {:type :lfo} "other"))))
+  (let [hue {:type :number :bounds [0 360]}
+        wash (fn [id phase & [sources]] {:id id :cue-id :wash :phase phase
+                                         :definition {:params {:level {} :hue hue}}
+                                         :parameter-sources sources})
+        instances [(wash "2:1" :running) (wash "2:2" "running" {:level {:sources [{:type :lfo}]}})
+                   (wash "2:3" :releasing) (wash "2:4" :running)]]
+    (is (= [["2:2" [[:hue hue]]] ["2:4" [[:hue hue] [:level {}]]]]
+           (mapv (fn [[instance options]] [(:id instance) options]) (source/other-destinations instances "2:1")))
+        "running activations in show order with their free inputs")
+    (is (= "wash · 2:4" (source/activation-label (last instances))))
+    (is (= "Wash · 2:4" (source/activation-label (assoc-in (last instances) [:definition :name] "Wash"))))
+    (is (= "[\"2:4\" :hue]" (source/destination-value "2:4" :hue)))
+    (is (= ":hue" (source/destination-value nil :hue)))))
 
 (deftest fixture-blocks-observe-real-members-of-a-restricted-rig
   (let [rig (mapv #(hash-map :id % :position [1 2 3]) [:a :b :c])]

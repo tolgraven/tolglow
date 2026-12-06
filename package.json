@@ -23,6 +23,7 @@
   "devDependencies": {
     "esbuild": "0.28.2",
     "playwright-core": "1.65.1",
-    "shadow-cljs": "3.5.14"
+    "shadow-cljs": "3.5.14",
+    "transit-js": "0.8.874"
   }
 }

@@ -1,13 +1,12 @@
 (ns tolglow.studio.timeline-model
-  "Pixel mapping for the musical timeline. Every musical quantity (beats, bars,
-  phrases, ramp spans, easing samples, section boundaries) arrives in the shared
-  [:timeline/view] projection. This namespace only turns beats into pixels,
-  smooths the playhead between committed samples and lays items out."
-  (:require [clojure.string :as str]))
+  "Zoom choices and pixel mapping for the musical timeline. The transport meter
+  orders the zoom choices. Every musical quantity drawn on the timeline arrives
+  in the shared [:timeline/view] projection."
+  (:require [clojure.string :as str]
+            [tolglow.timeline.zoom :as zoom-scale]
+            [tolglow.transit :as transit]))
 
-(def zoom-steps [1 2 4 8 16 32])
-
-(def default-bars 8)
+(def default-bars zoom-scale/default-bars)
 
 (def target 44)
 
@@ -15,12 +14,15 @@
 
 (def max-lines 6)
 
-(defn zoom
-  "Next window size in bars: :in shows fewer bars, :out more."
-  [bars direction]
-  (let [index (or (first (keep-indexed #(when (= bars %2) %1) zoom-steps)) 3)
-        next-index (case direction :in (dec index) :out (inc index))]
-    (nth zoom-steps (max 0 (min (dec (count zoom-steps)) next-index)))))
+(defn zoom [request meter direction]
+  (zoom-scale/zoom request meter direction))
+
+(defn window-label [{:keys [bars phrases]}]
+  (let [[count unit] (if bars [bars "bar"] [phrases "phrase"])]
+    (str count " " unit (when (not= 1 count) "s"))))
+
+(defn overview? [window]
+  (zoom-scale/overview? window))
 
 ;; Beats to pixels -------------------------------------------------------------
 
@@ -88,7 +90,7 @@
         step (when previous (- beat (:beat previous)))]
     (cond
       (not (number? beat)) state
-      (and previous (= beat (:beat previous)) (= time-ms (:time-ms previous))) state
+      (= sample previous) state
       (and previous playing? (:playing? previous) (= epoch (:epoch previous))
            (number? period) (< 0 period max-period-ms) (<= 0 step max-step-beats))
       {:sample sample :from (min beat (position state now)) :to beat :start now :duration period}
@@ -100,18 +102,31 @@
 
 (def ^:private min-label-px 34)
 
+(def ^:private min-phrase-label-px 96)
+
+(defn- mark-stride [pixels separation]
+  (loop [stride 1]
+    (if (and (pos? pixels) (< (* pixels stride) separation))
+      (recur (* 2 stride))
+      stride)))
+
 (defn grid-marks
-  "Choose which projected lines to draw and label at this zoom, from their
-  pixel spacing alone. Phrase boundaries are always drawn and labelled."
+  "Choose which projected lines to draw and label at this zoom. Phrase mark
+  strides start at phrase zero so labels stay put as the window rolls."
   [lines {:keys [ppb]} {:keys [beats-per-bar bars-per-phrase]}]
-  (let [bar-px (* ppb beats-per-bar)
-        phrase-px (* bar-px bars-per-phrase)]
+  (let [bar-px (* ppb (transit/fraction-value beats-per-bar))
+        phrase-px (* bar-px bars-per-phrase)
+        phrase-mark (mark-stride phrase-px min-line-px)
+        bar-label (mark-stride phrase-px min-label-px)
+        phrase-label (mark-stride phrase-px min-phrase-label-px)]
     (into []
-          (keep (fn [{:keys [kind] :as line}]
+          (keep (fn [{:keys [kind phrase] :as line}]
                   (case kind
                     :beat (when (>= ppb min-line-px) line)
                     :bar (when (>= bar-px min-line-px) (assoc line :label? (>= bar-px min-label-px)))
-                    :phrase (assoc line :label? true :phrase-label? (>= phrase-px 96))
+                    :phrase (when (zero? (mod phrase phrase-mark))
+                              (assoc line :label? (zero? (mod phrase bar-label))
+                                          :phrase-label? (zero? (mod phrase phrase-label))))
                     nil)))
           lines)))
 
@@ -123,6 +138,28 @@
   (cond (and event-id destination) (str event-id "|" (pr-str destination))
         event-id event-id
         :else key))
+
+(defn selection-id [item]
+  (cond-> {:key (:key item)}
+    (and (= :pending (:state item)) (= :scheduled (:origin item)))
+    (assoc :scheduled-event (:event-id item))))
+
+(defn- only-match [pred items]
+  (let [matches (filter pred items)]
+    (when-not (next matches) (first matches))))
+
+(defn selected-item
+  "Keep the exact occurrence selected. A scheduled event changes its key on
+  firing and can resolve to several destinations. Follow a unique outcome."
+  [items selection]
+  (cond
+    (map? selection)
+    (or (some #(when (= (:key selection) (:key %)) %) items)
+        (when-let [id (:scheduled-event selection)]
+          (only-match #(and (= id (:event-id %)) (not= :pending (:state %))) items)))
+
+    (some? selection)
+    (only-match #(= selection (stack-id %)) items)))
 
 (def ^:private caption-limit 110)
 
@@ -140,13 +177,17 @@
            :centre centre :caption caption)))
 
 (defn ramp-box
-  "A ramp spans its start to its end, or to where it was stopped. It is never
-  narrower than a touch target."
+  "Keep the drawn span and elapsed curve on the beat axis, with a separate
+  minimum touch width for the button."
   [scale origin {:keys [start-beat end-beat stopped-beat state] :as ramp}]
-  (let [left (x scale origin start-beat)
-        end (if (and (= :cancelled state) (number? stopped-beat)) (min end-beat stopped-beat) end-beat)
-        span (- (x scale origin end) left)]
-    (assoc ramp :kind :ramp :left left :right (+ left (max target span)) :span (max 0 span))))
+  (when (and (js/Number.isFinite start-beat) (js/Number.isFinite end-beat))
+    (let [left (x scale origin start-beat)
+          stopped? (and (= :cancelled state) (js/Number.isFinite stopped-beat))
+          end (if stopped? (min end-beat stopped-beat) end-beat)
+          length (max 0 (- end start-beat))
+          span (* (:ppb scale) length)]
+      (assoc ramp :kind :ramp :left left :right (+ left (max target span)) :span span
+             :shape-progress (if (pos? length) (/ length (- end-beat start-beat)) 0)))))
 
 (defn- compact
   "An event without its caption: still a full touch target, a third the width."
@@ -175,8 +216,8 @@
   when its neighbours leave the window; new items then take the lowest line
   free of everything already placed. When every line is taken, an event drops
   its caption, and it or a ramp may sit over a neighbour's caption, which is
-  shortened or dropped; touch targets and ramp bars never overlap. Only what still does not fit shares
-  the last line. Returns {:items :lines :assignment}."
+  shortened or dropped. Only what still does not fit shares the last line.
+  Returns {:items :lines :assignment}."
   ([items] (stack items {} 2))
   ([items previous gap]
    (let [ordered (sort-by (juxt :left :key) items)
@@ -207,16 +248,49 @@
       :lines (if (seq placed) (inc (apply max (map :line placed))) 0)
       :assignment (into {} (mapcat (fn [item] [[(stack-id item) (:line item)] [(:event-id item) (:line item)]])) placed)})))
 
-(defn curve-points
-  "SVG polyline points for a ramp's sampled easing in a box
-  (count shape - 1) wide and 1 high. A falling ramp is mirrored vertically.
-  Overshoot (a spring) is kept, clipped to a tenth beyond the box."
-  [shape falling?]
-  (when (and (vector? shape) (<= 2 (count shape)) (every? number? shape))
-    (str/join " " (map-indexed (fn [index value]
-                                 (let [level (max -0.1 (min 1.1 value))]
-                                   (str index "," (.toFixed (if falling? level (- 1 level)) 4))))
-                               shape))))
+(defn group-overflow
+  "Replace overlapping groups on the last line with touch-sized picker boxes.
+  `items` are in stack order. Keep the picker in view for a group that starts
+  off the left edge, without extending it past the group's original bounds."
+  [items visible-left]
+  (let [last-line (dec max-lines)
+        {last-row true other-rows false} (group-by #(= last-line (:line %)) items)
+        groups (reduce (fn [groups item]
+                         (let [group (peek groups)]
+                           (if (and group (< (:left item) (:right group)))
+                             (conj (pop groups) (-> group (update :items conj item) (update :right max (:right item))))
+                             (conj groups {:items [item] :right (:right item)}))))
+                       [] last-row)]
+    (->> groups
+         (map (fn [{:keys [items right]}]
+                (let [head (first items)]
+                  (if (next items)
+                    (let [left (min (- right target) (max visible-left (:left head)))]
+                      {:kind :overflow :key (str "overflow/" (:key head))
+                       :line last-line :left left :right (+ left target) :items items})
+                    head))))
+         (concat other-rows)
+         (sort-by (juxt :left :key)))))
+
+(defn curve-path
+  "SVG polyline in the planned curve's sample coordinates, ending at elapsed
+  progress. Use the owner's stop level when present, or interpolate between
+  the adjacent samples. Mirror falling ramps and keep a little overshoot."
+  [shape falling? progress stopped-level]
+  (when (and (pos? progress) (vector? shape) (<= 2 (count shape)) (every? js/Number.isFinite shape))
+    (let [last-index (dec (count shape))
+          end-x (* last-index progress)
+          index (js/Math.floor end-x)
+          level (nth shape index)
+          end-level (if (js/Number.isFinite stopped-level)
+                      stopped-level
+                      (+ level (* (- end-x index) (- (nth shape (min last-index (inc index))) level))))
+          point (fn [x value]
+                  (let [level (max -0.1 (min 1.1 value))]
+                    (str x "," (.toFixed (if falling? level (- 1 level)) 4))))]
+      {:end-x end-x
+       :points (str/join " " (conj (mapv #(point % (nth shape %)) (range (js/Math.ceil end-x)))
+                                   (point end-x end-level)))})))
 
 (defn falling? [{:keys [from to]}]
   (and (number? from) (number? to) (< to from)))
@@ -230,17 +304,25 @@
   (let [left (x scale origin start-beat)]
     {:left left :width (max 2 (- (x scale origin (or end-beat to-beat)) left))}))
 
-(defn column-rect
-  "Screen rectangle [x width y height] of one captured-audio column
-  [start-beat end-beat min max ...], or nil when it is off the lane."
-  [column playhead {:keys [ppb centre width]} height]
-  (let [from (nth column 0) to (min (nth column 1) playhead)
-        low (nth column 2) high (nth column 3)
-        left (+ centre (* ppb (- from playhead)))
+(defn- wave-rect [from to low high playhead {:keys [ppb centre width]} height]
+  (let [left (+ centre (* ppb (- from playhead)))
         right (+ centre (* ppb (- to playhead)))
         mid (/ height 2) half (- mid 1)]
     (when (and (< left right) (> right 0) (< left width))
       [left (max 1 (- right left)) (- mid (* half high)) (max 1 (* half (- high low)))])))
+
+(defn column-rect
+  "Screen rectangle for a captured audio column, clipped at now."
+  [column playhead scale height]
+  (wave-rect (nth column 0) (min (nth column 1) playhead) (nth column 2) (nth column 3)
+             playhead scale height))
+
+(defn recording-rect
+  "Place a recording bin on the show's beat grid and clip its valid interval."
+  [index row {:keys [origin-beat beats-per-bin from-beat to-beat]} playhead scale height]
+  (let [start (+ origin-beat (* index beats-per-bin))]
+    (wave-rect (max from-beat playhead start) (min to-beat (+ start beats-per-bin))
+               (nth row 0) (nth row 1) playhead scale height)))
 
 ;; Text -------------------------------------------------------------------------------
 

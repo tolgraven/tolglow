@@ -368,21 +368,23 @@
       (dotimes [i n] (aset ring (mod (+ (long at) i) size) (aget filtered i))))
     (assoc front :at (if (>= n size) 0 (mod (+ (long at) n) size)) :filled (min size (+ (long filled) n)))))
 
-(defn- new-lfo [spec digest points]
-  {:spec spec :digest digest :window nil :seq 0 :status :waiting
+(defn- new-lfo [spec digest extractor-generation points]
+  {:spec spec :digest digest :extractor-generation extractor-generation :window nil :seq 0 :status :waiting
    :squares (double-array points) :counts (long-array points) :sum-sq 0.0 :n 0})
 
 (defn- reconcile
   "Fit the bank to the requested specs ({id spec}, each with an optional
-  :digest): new or changed specs start fresh, missing ones are dropped, and
-  a front lives exactly as long as an LFO uses its band."
+  digest and generation). A retune starts a new window, even if the spec
+  has returned to the same digest. The front follows the band's lifetime."
   [bank specs]
   (let [lfos (into {} (for [[id spec] specs
                             :let [digest (get spec :digest spec)
+                                  generation (:extractor-generation spec)
                                   current (get-in bank [:lfos id])]]
-                        [id (if (= digest (:digest current)) current
-                                (let [spec (merge default-spec (dissoc spec :digest))]
-                                  (new-lfo spec digest (:points spec))))]))
+                        [id (if (and (= digest (:digest current)) (= generation (:extractor-generation current)))
+                              current
+                              (let [spec (merge default-spec (dissoc spec :digest :extractor-generation))]
+                                (new-lfo spec digest generation (:points spec))))]))
         bands (set (map (comp :band :spec) (vals lfos)))]
     (assoc bank :lfos lfos
            :fronts (into {} (for [band bands]
@@ -407,8 +409,10 @@
 (defn- window-job
   "The immutable hand-off for a closed window. A cycle job carries a fresh copy
   of the band's samples up to the window edge; nothing else holds it."
-  [id {:keys [spec digest] :as lfo} window sum-sq n ^doubles squares ^longs counts front filtered at-sample sample-rate]
-  (cond-> {:id id :spec spec :digest digest :seq (inc (:seq lfo)) :sample-rate sample-rate
+  [id {:keys [spec digest extractor-generation seq]} window sum-sq n ^doubles squares ^longs counts
+   front filtered at-sample sample-rate]
+  (cond-> {:id id :spec spec :digest digest :extractor-generation extractor-generation
+           :seq (inc seq) :sample-rate sample-rate
            :window (assoc (select-keys window [:index :start-beat :end-beat]) :samples n)
            :sum-sq sum-sq :n n}
     (= :envelope (:extract spec)) (assoc :squares (vec squares) :counts (vec counts))
@@ -461,7 +465,7 @@
 
 (defn advance-bank
   "Feed one captured mono block to every requested LFO. specs maps an LFO ID
-  to its extractor spec (with an optional :digest identity); block has
+  to its extractor spec (with optional digest and generation metadata); block has
   :samples (-1..1), :sample-rate, :started-at-ms and :clock (transport at
   capture: :time-ms, :beat, :bpm, :playing?, :meter, optional bar and phrase
   origins). Each distinct band is filtered once into its shared ring. A stopped
@@ -497,11 +501,12 @@
 (defn finish-job
   "Turn a window job into an extraction. Pure and potentially costly (cycle
   mode runs YIN): call it off the capture thread."
-  [{:keys [spec digest seq window sum-sq n squares counts samples sample-rate]}]
+  [{:keys [spec digest extractor-generation seq window sum-sq n squares counts samples sample-rate]}]
   (let [{:keys [extract points silence-db min-confidence band]} spec
         rms (Math/sqrt (/ sum-sq (max 1 n)))
         level-db (* 20.0 (Math/log10 (max rms 1.0e-9)))]
-    (merge {:seq seq :level-db level-db :window window :spec-digest digest}
+    (merge (cond-> {:seq seq :level-db level-db :window window :spec-digest digest}
+             (some? extractor-generation) (assoc :extractor-generation extractor-generation))
            (cond
              (< level-db silence-db) {:status :silent}
              (= :envelope extract) (analyze-envelope squares counts)

@@ -184,6 +184,65 @@
     (is (every? #(false? (get-in % [:capture :timing-valid?])) @features))
     (audio/close! manager)))
 
+(deftest a-possible-overflow-mid-block-discards-the-old-prefix
+  (doseq [post-gap-frames [240 480]]
+    (testing (str post-gap-frames " silent frames after the warning")
+      (let [reads (atom 0) clock-calls (atom 0)
+            manager (audio/create-manager
+                     {:now-ms (constantly 16.0)
+                      :open-source! (fn [_]
+                                      {:started-at-ms 0.0 :sample-clock :device
+                                       :read! (fn [^bytes buffer offset length]
+                                                (let [n (min 480 length)]
+                                                  (case (swap! reads inc)
+                                                    1 (do (java.util.Arrays/fill buffer (int offset) (+ (int offset) n) (byte 70)) n)
+                                                    2 (do (java.util.Arrays/fill buffer (int offset) (+ (int offset) n) (byte 0))
+                                                          {:bytes n :possible-overflow? true})
+                                                    3 (if (= post-gap-frames 240) -1
+                                                          (do (java.util.Arrays/fill buffer (int offset) (+ (int offset) n) (byte 0)) n))
+                                                    -1)))
+                                       :close! (fn [])})})]
+        (try
+          (let [handle (audio/start! manager (assoc config :stems [{:id :kick :channel 1 :preset :kick}])
+                                     {:events! identity :clock! #(swap! clock-calls inc)})
+                result (deref (:result handle) 2000 ::timeout)
+                {:keys [metrics waveform timing-valid? sample-counter features]} (audio/status manager)]
+            (is (= :completed (:status result)))
+            (is (= 1 (:possible-overflows metrics)))
+            (is (= 0 (:dropped-input-frames metrics)))
+            (is (= 240 (:discarded-input-frames metrics)))
+            (is (= post-gap-frames (:frames metrics) (:sample-end waveform)))
+            (is (= (+ 240 post-gap-frames) sample-counter))
+            (is (= 5.0 (:start-time-ms waveform)))
+            (is (= [0.0] (mapv :rms (:bins waveform))))
+            (is (false? timing-valid?))
+            (is (false? (:timing-valid? waveform)))
+            (is (= 0 @clock-calls))
+            (if (= post-gap-frames 240)
+              (is (nil? features) "a short final block cannot complete a fresh feature hop")
+              (do (is (= 0.0 (:audio/energy features)))
+                  (is (= 0.0 (get-in features [:stems :kick :envelope]))))))
+          (finally (audio/close! manager)))))))
+
+(deftest a-possible-overflow-cannot-join-two-halves-of-a-pcm-frame
+  (let [reads (atom 0)
+        manager (audio/create-manager
+                 {:now-ms (constantly 16.0)
+                  :open-source! (fn [_]
+                                  {:started-at-ms 0.0 :sample-clock :device
+                                   :read! (fn [_ _ _] (case (swap! reads inc)
+                                                        1 1
+                                                        2 {:bytes 1 :possible-overflow? true}
+                                                        -1))
+                                   :close! (fn [])})})]
+    (try
+      (let [handle (audio/start! manager config {:events! identity})
+            result (deref (:result handle) 2000 ::timeout)]
+        (is (= :error (:status result)))
+        (is (= :unaligned-gap (get-in result [:error :code])))
+        (is (= 0 (get-in (audio/status manager) [:metrics :frames]))))
+      (finally (audio/close! manager)))))
+
 (deftest event-queue-rejection-and-subscriber-errors-are-visible
   (let [closed (atom 0) subscriptions (analysis/subscribe (analysis/new-subscriptions) :broken :all
                                                                         (fn [_] (throw (ex-info "subscriber" {}))))
