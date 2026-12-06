@@ -523,6 +523,12 @@
 (defn- own [source entries]
   (filter #(= (source-key source) (source-key (:source %))) entries))
 
+(defn- own-plan-outcomes [source recent]
+  ;; Schedule history also includes launches refused before they entered the plan.
+  (remove (fn [{:keys [status reason stage]}]
+            (and (= :rejected status) (= :over-budget reason) (= :admission stage)))
+          (own source recent)))
+
 (def ^:private proceeding
   "Outcome statuses in the schedule's recent list that mean the plan went on:
   an event fired (a ramp started) or a ramp completed."
@@ -566,7 +572,7 @@
   (let [view (subscribers/schedule-view model)]
     {:upcoming (vec (sort-by (comp str :event-id) (map plan-entry (own source (:upcoming view)))))
      :ramps (vec (sort-by (comp str first) (map ramp-key (own source (:ramps view)))))
-     :settled (vec (sort-by (comp str first) (distinct (map outcome-key (own source (:recent view))))))}))
+     :settled (vec (sort-by (comp str first) (distinct (map outcome-key (own-plan-outcomes source (:recent view))))))}))
 
 (defn- history-overflow?
   "Whether outcomes newer than requested-ms may have left the schedule's
@@ -616,12 +622,13 @@
 
   The plan proceeding is not a change: an event firing, a ramp starting or
   completing, an own takeover, and a relative due beat moving with a clock
-  rebase. An own event posted and finished between request and check whose
-  outcome then left the recent list is not seen as :added."
+  rebase. A launch refused at admission never enters the plan. An own event
+  posted and finished between request and check whose outcome then left the
+  recent list is not seen as :added."
   [recorded model source requested-ms]
   (let [view (subscribers/schedule-view model)
         recent (:recent view)
-        mine (own source recent)
+        mine (own-plan-outcomes source recent)
         now (into {} (map (juxt posting-key plan-entry)) (own source (:upcoming view)))
         running (into #{} (map ramp-key) (own source (:ramps view)))
         posting-prefix (juxt first second)
@@ -794,13 +801,15 @@
       :else [{:path [:proposals i] :message (:message ack)}])))
 
 (defn post-proposal!
-  "Post lowered proposal i's events as one atomic schedule_events batch through
+  "Post lowered proposal i's events as one schedule_events batch through
   dispatch! [tool arguments metadata] (show/dispatch-tool! on a runtime).
   expected-revision is the revision of the snapshot the arbiter checked the
   basis against (check-basis); the owner refuses the batch as :stale-revision
   if any command committed after it. The owner also refuses unknown IDs and
-  passed positions; a refusal gains :errors with the wire path it names. A
-  reply's :command-id names each alternative's command as
+  passed positions; a rejected batch gains :errors with the wire path it
+  names. For a valid batch, :event-ids and :due-beats name the retained
+  events and :refusals names launches dropped at admission. A reply's
+  :command-id names each alternative's command as
   <command-id>/<proposal id>. A proposal without events posts nothing."
   [dispatch! i proposal expected-revision metadata]
   (when-not (and (integer? expected-revision) (not (neg? expected-revision)))

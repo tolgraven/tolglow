@@ -4,17 +4,22 @@
   a capture sink. Observations are read with `show/agent-observation` on the
   test thread from committed state, encoded to wire JSON and parsed back
   before they are checked."
-  (:require [clojure.data.json :as json]
+  (:require [afterglow.control.model :as control]
+            [clojure.data.json :as json]
             [clojure.java.io :as io]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
+            [tolglow.agent-launch-budget :as launch-budget]
             [tolglow.agent-observation :as ao]
             [tolglow.agents :as agents]
             [tolglow.agents.venue :as venue]
             [tolglow.automation.red-show :as red-show]
+            [tolglow.demo :as demo]
             [tolglow.event-subscribers :as subscribers]
+            [tolglow.human-holds :as holds]
             [tolglow.json-schema :as schema]
             [tolglow.perf.mixed-rig :as mixed]
+            [tolglow.persistence :as persistence]
             [tolglow.rig.geometry :as geometry]
             [tolglow.rig.reference :as reference]
             [tolglow.rig.roles :as roles]
@@ -22,8 +27,9 @@
             [tolglow.signal-tracks :as tracks]
             [tolglow.spatial.targets :as targets]
             [tolglow.studio :as studio]
+            [tolglow.studio.access :as access]
             [tolglow.transit :as transit])
-  (:import [java.io ByteArrayInputStream]
+  (:import [java.io ByteArrayInputStream StringReader]
            [java.nio.file Files]
            [java.nio.file.attribute FileAttribute]
            [java.util.concurrent CountDownLatch TimeUnit]))
@@ -51,10 +57,12 @@
                                 :sink {:send! (fn [_ _])}}
                                options))))
 
-(defn- submit! [rt t type payload]
-  (let [reply (show/submit! rt type payload)]
-    (show/tick! rt t)
-    (deref reply 2000 ::missing)))
+(defn- submit!
+  ([rt t type payload] (submit! rt t type payload nil))
+  ([rt t type payload authority]
+   (let [reply (show/submit! rt type payload authority)]
+     (show/tick! rt t)
+     (deref reply 2000 ::missing))))
 
 (defn- start-auto! [rt]
   (show/tick! rt 0.0)
@@ -274,6 +282,126 @@
           (is (false? (get-in before ["run" "rows" id 10])))))
       (finally (show/stop! rt)))))
 
+(deftest performer-holds-follow-touch-release-and-expiry-in-agent-observations
+  (let [rt (runtime)
+        opts {:profile :full :session "hold-observer"}
+        source {:adapter :push-3 :session-id "private-session" :device-id "private-device"
+                :operator-id "private-operator"}
+        authority {:operator-id :operator}]
+    (try
+      (let [launched (submit! rt 0.0 :command {:op :cue/launch :cue-id :wash-color :source push})
+            id (:instance-id launched)
+            gesture {:instance-id id :param :level :control-id :encoder :gesture-id :held :source source}
+            row {"dest" (str id "/level") "target" "param" "by" "push-3" "since_beat" 1}
+            initial (wire (show/agent-observation rt opts))
+            read-next #(wire (show/agent-observation rt (assoc opts :base (get % "token"))))
+            touch (submit! rt 500.0 :command (assoc gesture :op :gesture/begin) authority)
+            active (read-next initial)
+            active-state (ao/apply-delta (ao/sections-of initial) active)
+            release (submit! rt 1500.0 :command (assoc gesture :op :gesture/end :last-sequence 0) authority)
+            grace (read-next active)
+            grace-state (ao/apply-delta active-state grace)
+            grace-snapshot (show/agent-observation rt opts)
+            end-beat (:until-beat (first (:holds (show/schedule rt))))]
+        (is (= [:accepted :accepted :accepted] (mapv :status [launched touch release])))
+        (is (= [] (get-in initial ["humans" "holds"])))
+        (is (= [row] (get-in active-state ["humans" "holds"])))
+        (is (= 8.0 end-beat))
+        (is (= [(assoc row "released_beat" 3 "until_beat" 8)] (get-in grace-state ["humans" "holds"])))
+        (is (= (ao/sections-of (wire grace-snapshot)) grace-state))
+        (is (every? #(empty? (schema-errors %)) [active grace grace-snapshot]))
+        (is (not (str/includes? (ao/encode grace-snapshot) "private-")))
+        (show/tick! rt 4000.0)
+        (let [expired (read-next grace)
+              expired-state (ao/apply-delta grace-state expired)]
+          (is (every? #(= "delta" (get % "kind")) [active grace expired]))
+          (is (every? #(some #{"human"} (get % "wake")) [active grace expired]))
+          (is (= [] (get-in expired-state ["humans" "holds"])))
+          (is (empty? (:holds (show/schedule rt))))
+          (is (= (get expired "digest") (ao/content-digest expired-state)))))
+      (finally (show/stop! rt)))))
+
+(deftest holds-preserve-destination-identity-and-signed-clock-anchors
+  (let [private-parameter (keyword "private parameter with spaces")
+        model (-> (red-show/model)
+                  (assoc-in [:transport :beat] 2.2501234)
+                  (holds/touch [{:target :param :instance-id "0:1" :param :opacity}
+                                {:target :opacity :instance-id "0:1"}
+                                {:target :param :instance-id "custom/right" :param :level}
+                                {:target :param :instance-id "custom" :param :right/level}
+                                {:target :param :instance-id "0:1" :param private-parameter}
+                                {:target :variable :variable :wash/level}]
+                               push nil)
+                  (assoc-in [:transport :beat] 0.0)
+                  (update :event-subscribers holds/rebase -3.0))
+        input {:runtime-id "rebased-holds" :frame-rate 40 :state {:model model :output {}}}
+        page (ao/inspect (ao/create-store) input ["humans" "holds"] {})
+        rows (get (wire page) "rows")]
+    (is (= [["0:1/opacity" "opacity" nil]
+            ["0:1/opacity" "param" nil]
+            [(str "0:1/" (ao/wire-id private-parameter)) "param" nil]
+            ["custom/right/level" "param" nil]
+            ["custom/right/level" "param" "custom/right"]
+            ["var/wash/level" "variable" nil]]
+           (mapv (juxt #(get % "dest") #(get % "target") #(get % "instance")) rows)))
+    (is (every? #(= [-0.749877 -0.749877 4] (mapv % ["since_beat" "released_beat" "until_beat"])) rows))
+    (is (empty? (schema-errors page)))
+    (is (not (str/includes? (ao/encode page) "private parameter")))))
+
+(deftest off-page-hold-changes-update-the-basis-and-repl-and-http-read-the-same-page
+  (let [variables (mapv #(keyword (format "fader-%03d" %)) (range 90))
+        last-variable (peek variables)
+        model (-> (red-show/model)
+                  (assoc-in [:transport :playing?] false)
+                  (holds/touch (map #(hash-map :target :variable :variable %) variables) {:adapter :studio} nil))
+        rt (runtime {:model model})
+        opts {:profile :compact :session "paged-holds"}
+        path ["humans" "holds"]
+        request {:uri "/api/agent/observation/page" :request-method :get
+                 :headers {"host" "localhost" "accept" "application/json"}}
+        page-opts #(assoc opts :base (get % "token") :offset 89 :limit 2)]
+    (try
+      (show/tick! rt 0.0)
+      (doseq [profile [:tick :compact :full]]
+        (let [envelope (show/agent-observation rt {:profile profile})
+              humans (get envelope "humans")]
+          (is (true? (get humans "more")))
+          (is (= 90 (get humans "holds_total")))
+          (is (re-matches #"sha256:[0-9a-f]{16}" (get humans "holds_source")))
+          (is (< (count (get humans "holds")) 64))
+          (is (<= (tokens envelope) (ao/caps profile)))
+          (is (empty? (schema-errors envelope)))))
+      (let [original (wire (show/agent-observation rt opts))
+            original-humans (get original "humans")
+            app (studio/handler rt)
+            http-page #(app (assoc request :query-string
+                                  (str "path=humans.holds&profile=compact&session=paged-holds&offset=89&limit=2&base="
+                                       (get % "token"))))
+            first-page (show/agent-observation-page rt path (page-opts original))]
+        (is (= [] (get first-page "legend")))
+        (is (= 90 (get first-page "total")))
+        (is (= ["var/fader-089" "studio"] ((juxt #(get % "dest") #(get % "by")) (first (get first-page "rows")))))
+        (is (empty? (schema-errors first-page)))
+        (show/tick! rt 125.0)
+        (is (= first-page (show/agent-observation-page rt path (page-opts original))) "unchanged rows keep the page basis")
+        (is (= :accepted (:status (submit! rt 250.0 :command {:op :variable/set :source {:adapter :push-3}
+                                                             :variable last-variable :value 0.5}))))
+        (let [delta (wire (show/agent-observation rt (assoc opts :base (get original "token"))))
+              updated (get (ao/apply-delta (ao/sections-of original) delta) "humans")
+              response (http-page delta)
+              page (wire (show/agent-observation-page rt path (page-opts delta)))]
+          (is (= "delta" (get delta "kind")))
+          (is (some #{"human"} (get delta "wake")))
+          (is (not= (get original "digest") (get delta "digest")))
+          (is (not= (get original-humans "holds_source") (get updated "holds_source")))
+          (is (= (dissoc original-humans "holds_source") (dissoc updated "holds_source")))
+          (is (= 409 (:status (http-page original))))
+          (is (= 200 (:status response)))
+          (is (= (get delta "token") (get page "token")))
+          (is (= page (json/read-str (:body response))))
+          (is (= "push-3" (get-in page ["rows" 0 "by"])))))
+      (finally (show/stop! rt)))))
+
 (deftest a-slow-block-change-mid-stream-replaces-the-block
   (let [rt (runtime)]
     (try
@@ -453,8 +581,16 @@
           (testing (str profile " snapshot")
             (is (<= (tokens snap) (ao/caps profile)) (str (tokens snap)))
             (is (empty? (schema-errors snap)))
-            (when-not (= :tick profile)
-              (is (true? (get-in snap ["rig" "fixtures" "more"]))))
+            (if (= :tick profile)
+              (is (nil? (get-in snap ["budgets" "forecast"])))
+              (let [forecast (get-in snap ["budgets" "forecast"])
+                    beats (get forecast "beats")]
+                (is (true? (get-in snap ["rig" "fixtures" "more"])))
+                (is (true? (get forecast "more")))
+                (is (= 240 (get forecast "beats_total")))
+                (is (seq beats))
+                (is (= (map #(* 4.0 (+ 200 %)) (range (count beats))) (map first beats)))
+                (is (every? #(nil? (peek %)) beats))))
             (is (true? (get-in snap ["sched" "more"])))
             (is (= 240 (get-in snap ["sched" "upcoming_total"]))))
           (loop [i 20 base (get snap "token")]
@@ -469,6 +605,18 @@
           (is (= 10 (count (get page "rows"))))
           (is (= "event-239" (get-in page ["rows" 9 1])))
           (is (= (get (show/agent-observation rt {:profile :compact :session "page-check"}) "blocks") (get page "blocks")))))
+      (testing "a move beyond the inline rows changes the forecast source digest"
+        (let [opts {:profile :compact :session "forecast-tail"}
+              path ["budgets" "forecast"]
+              before (show/agent-observation rt opts)]
+          (is (= :accepted (:status (submit! rt 700.0 :command {:op :schedule/move :event-id "event-239"
+                                                                 :source {:adapter :agent :session-id "planner"}
+                                                                 :at {:bar 450}}))))
+          (let [after (show/agent-observation rt (assoc opts :base (get before "token")))
+                forecast (get-in (ao/apply-delta (ao/sections-of before) after) path)]
+            (is (= "delta" (get after "kind")))
+            (is (= (get-in before (conj path "beats")) (get forecast "beats")))
+            (is (not= (get-in before (conj path "beats_source")) (get forecast "beats_source"))))))
       (finally (show/stop! rt)))))
 
 (deftest observation-uses-the-canonical-descriptor-and-role-groups
@@ -961,6 +1109,220 @@
             "read-only"))
       (finally (show/stop! rt)))))
 
+(deftest launch-budget-settings-survive-a-show-file-and-default-for-older-files
+  (let [older-model (demo/model)
+        restored (fn [model] (persistence/thaw older-model (persistence/freeze model)))
+        path [:settings :agent-launch-budget :launches-per-beat]]
+    (is (= 8 (launch-budget/configured-limit (restored older-model))))
+    (doseq [[limit effective] [[12 12] [0 0] [:unlimited nil]]]
+      (let [model (restored (assoc-in older-model path limit))]
+        (is (= limit (get-in model path)))
+        (is (= effective (launch-budget/configured-limit model)))))
+    (doseq [invalid [-1 2.5 "unlimited" nil 9007199254740992]]
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Agent launch budget requires"
+                            (persistence/freeze (assoc-in older-model path invalid)))))
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Agent launch budget requires"
+                          (runtime {:agent-launch-budget {:typo 12}})))))
+
+(deftest launch-budget-edits-are-local-and-visible-in-the-shared-observation
+  (let [rt (runtime {:model (demo/model) :agent-launch-budget {:launches-per-beat 12}})
+        path ["budgets" "sched" "agent_launches_per_beat"]
+        committed-model #(:model @(:state rt))
+        opts {:profile :compact :session "launch-limit"}]
+    (try
+      (show/tick! rt 0.0)
+      (is (= 12 (show/agent-launch-limit rt)))
+      (doseq [profile [:tick :compact :full]]
+        (let [snapshot (show/agent-observation rt {:profile profile})]
+          (is (= 12 (get-in (wire snapshot) path)))
+          (is (empty? (schema-errors snapshot)))
+          (is (<= (tokens snapshot) (ao/caps profile)))))
+      (doseq [[adapter tick] [[:agent 25.0] [:web 50.0]]]
+        (let [ack (submit! rt tick :settings {:scope :agent-launch-budget
+                                             :source {:adapter adapter :session-id "remote"}
+                                             :values {:launches-per-beat :unlimited}})]
+          (is (= :rejected (:status ack)))
+          (is (= :operator-required (get-in ack [:details :code])))))
+      (is (= 12 (show/agent-launch-limit rt)))
+      (let [reply (show/configure-agent-launch-budget! rt -1)]
+        (show/tick! rt 75.0)
+        (is (= :invalid-agent-launch-budget (get-in @reply [:details :code])))
+        (is (= 12 (show/agent-launch-limit rt))))
+      (let [snapshot (wire (show/agent-observation rt opts))
+            before (ao/stream-marker {:model (committed-model)})
+            reply (show/configure-agent-launch-budget! rt :unlimited)]
+        (show/tick! rt 100.0)
+        (is (= :accepted (:status @reply)))
+        (is (nil? (show/agent-launch-limit rt)))
+        (is (contains? (ao/stream-wakes before (ao/stream-marker {:model (committed-model)}) {}) "sched"))
+        (let [delta (wire (show/agent-observation rt (assoc opts :base (get snapshot "token"))))
+              reconstructed (ao/apply-delta (ao/sections-of snapshot) delta)
+              response ((studio/handler rt) {:request-method :get :uri "/api/agent/observation"
+                                             :query-string "profile=compact&session=studio-debug"
+                                             :headers {"host" "localhost" "accept" "application/json"}})
+              studio-view (json/read-str (:body response))]
+          (is (some #{"sched"} (get delta "wake")))
+          (is (= 200 (:status response)))
+          (is (contains? (get-in studio-view (pop path)) (peek path)))
+          (is (nil? (get-in studio-view path)))
+          (is (= (get-in studio-view (pop path)) (get-in reconstructed (pop path))))))
+      (finally (show/stop! rt)))))
+
+(deftest studio-launch-budget-edits-require-listener-authority-and-the-current-show
+  (let [rt (runtime {:model (demo/model)})
+        app (studio/handler rt)
+        token "test-only-launch-budget-operator-token"
+        signed (access/authenticated app token)
+        login {"authorization" (str "Bearer " token)}
+        media "application/transit+json"
+        path "/api/agent/launch-budget"
+        edit {:runtime-id (:id rt) :expected-epoch 0 :launches-per-beat 3 :expected-launches-per-beat 8}
+        forged (assoc edit ::access/operator-authority {:operator-id "forged"}
+                      :authority {:operator-id "forged"} :source {:adapter :repl :session-id "forged"})
+        request! (fn [handler path payload headers]
+                   (let [response (handler {:request-method :post :uri path
+                                            :headers (merge {"host" "localhost" "content-type" media "accept" media} headers)
+                                            :body (StringReader. (transit/encode payload))})]
+                     (cond-> response
+                       (str/starts-with? (get-in response [:headers "Content-Type"] "") media)
+                       (update :body transit/decode))))
+        apply! (fn [path payload time]
+                 (let [reply (future (request! signed path payload login))
+                       deadline (+ (System/nanoTime) 3000000000)]
+                   (try
+                     (loop []
+                       (cond (realized? reply) @reply
+                             (< (System/nanoTime) deadline) (do (show/tick! rt time) (Thread/sleep 5) (recur))
+                             :else (throw (ex-info "Studio launch-budget request timed out" {}))))
+                     (finally (future-cancel reply)))))]
+    (try
+      (testing "request payloads cannot claim listener authority"
+        (is (= 401 (:status (request! signed path forged {}))))
+        (is (= :operator-required (get-in (request! app path forged {}) [:body :code])))
+        (is (= :operator-required
+               (get-in (apply! "/api/settings" (assoc forged :scope :agent-launch-budget :values {:launches-per-beat 3}) 0)
+                       [:body :details :code])))
+        (is (= 8 (show/agent-launch-limit rt))))
+      (testing "only an authenticated current operator can submit a valid update"
+        (doseq [invalid [(dissoc edit :expected-launches-per-beat) (assoc edit :launches-per-beat 2.5)
+                         (dissoc edit :runtime-id) (dissoc edit :expected-epoch)]]
+          (is (= :invalid-agent-launch-budget (get-in (request! signed path invalid login) [:body :code]))))
+        (doseq [stale [(assoc edit :runtime-id "other-show") (assoc edit :expected-epoch 1)]]
+          (is (= :stale-epoch (get-in (request! signed path stale login) [:body :code]))))
+        (is (= :accepted (get-in (apply! path edit 25) [:body :status])))
+        (is (= 3 (show/agent-launch-limit rt) (:agent-launches-per-beat (show/snapshot rt)))))
+      (testing "the owner refuses a stale browser edit after a local operator's update"
+        (let [reply (show/configure-agent-launch-budget! rt 5)]
+          (show/tick! rt 50)
+          (is (= :accepted (:status @reply))))
+        (is (= {:code :stale-agent-launch-budget :current 5}
+               (get-in (apply! path (assoc edit :expected-launches-per-beat 3 :launches-per-beat :unlimited) 75)
+                       [:body :details])))
+        (is (= 5 (show/agent-launch-limit rt)))
+        (is (= :accepted (get-in (apply! path (assoc edit :expected-launches-per-beat 5 :launches-per-beat :unlimited) 100)
+                                 [:body :status])))
+        (is (nil? (show/agent-launch-limit rt)))
+        (is (= :unlimited (:agent-launches-per-beat (show/snapshot rt)))))
+      (finally (show/stop! rt)))))
+
+(deftest scheduled-launch-forecast-continues-across-repl-and-studio
+  (let [model (-> (demo/model)
+                  (assoc-in [:registry :effects :forecast-dimmer]
+                            {:id :forecast-dimmer :version 1 :targets [:head-1]
+                             :outputs {:dimmer {:op :const :value 0.5}}})
+                  (assoc-in [:registry :cues :forecast-preview]
+                            {:id :forecast-preview :version 1 :effect-id :forecast-dimmer}))
+        new-runtime #(runtime {:model model :launch-unit-cost %})
+        agent {:adapter :agent :session-id "forecast-planner"}
+        post {:op :schedule/post :source agent
+              :events [{:id "wash-a" :op :cue/launch :cue-id :forecast-preview :at {:beat 40.5}}
+                       {:id "wash-b" :op :cue/launch :cue-id :forecast-preview :at {:beat 40.5}}
+                       {:id "sweep" :op :cue/launch :cue-id :sweep :at {:beat 40.5}}]}
+        opts {:profile :compact :session "forecast"}
+        path ["budgets" "forecast"]]
+    (doseq [[calibration wire-value] [[nil nil]
+                                      [{:value 0.2 :unit :milliseconds :provenance {:fixture "synthetic-test-coefficient"}} 0.2]
+                                      [{:value 0.0000005 :unit :milliseconds} nil]
+                                      [{:value 1e22 :unit :milliseconds} nil]]]
+      (let [rt (new-runtime calibration)]
+        (try
+          (show/tick! rt 0.0)
+          (is (= :accepted (:status (submit! rt 25.0 :command post))))
+          (let [app (studio/handler rt)
+                get! (fn [query] (app {:request-method :get :uri "/api/agent/observation" :query-string query
+                                       :headers {"host" "localhost" "accept" "application/json"}}))
+                reply (get! "profile=compact&session=forecast&launch-unit-cost=0&unit=milliseconds")
+                body (json/read-str (:body reply))
+                forecast (get-in body path)
+                repl (show/launch-forecast rt)]
+            (is (= 200 (:status reply)))
+            (is (empty? (schema-errors body)))
+            (is (= forecast (get-in (wire (show/agent-observation rt opts)) path)))
+            (is (= [[40.5 2 1 (when wire-value (* 2 wire-value))]] (get forecast "beats")))
+            (is (= (when wire-value {"value" wire-value "unit" "milliseconds"}) (get forecast "calibration")))
+            (is (= calibration (:unit-cost repl)))
+            (is (not (str/includes? (:body reply) "synthetic-test-coefficient")))
+            (is (= :accepted (:status (submit! rt 50.0 :command
+                                                {:op :schedule/move :source agent :event-id "wash-b" :at {:beat 44}}))))
+            (let [delta (json/read-str (:body (get! (str "profile=compact&session=forecast&base=" (get body "token")))))
+                  after (get-in (ao/apply-delta (ao/sections-of body) delta) path)]
+              (is (= "delta" (get delta "kind")))
+              (is (= [[40.5 1 1 wire-value] [44 1 0 wire-value]] (get after "beats")))
+              (is (not= (get forecast "beats_source") (get after "beats_source")))
+              (is (= after (get-in (wire (show/agent-observation rt opts)) path)))))
+          (finally (show/stop! rt)))))))
+
+(deftest forecast-reader-reuses-unchanged-pending-work-across-owner-commits
+  (let [model (assoc-in (demo/model) [:registry :cues :spot :selector] {:fixture-ids [:head-4]})
+        captured (atom [])
+        rt (runtime {:model model :sink {:send! (fn [universes _] (swap! captured conj (vec (get universes 1))))}})
+        pending #(get-in @(:state rt) [:model :event-subscribers :runs])
+        agent {:adapter :agent :session-id "forecast-cache"}
+        calls (atom 0)
+        project subscribers/launch-forecast
+        read-beats! (fn []
+                      (let [before @(:state rt)
+                            packets @captured
+                            snapshot (wire (show/agent-observation rt {:profile :compact}))]
+                        (is (identical? before @(:state rt)))
+                        (is (= packets @captured))
+                        (get-in snapshot ["budgets" "forecast" "beats"])))]
+    (try
+      (with-redefs [subscribers/launch-forecast (fn [model unit-cost]
+                                                (swap! calls inc)
+                                                (project model unit-cost))]
+        (show/tick! rt 0.0)
+        (is (= :accepted (:status (submit! rt 25.0 :command {:op :cue/launch :cue-id :spot}))))
+        (is (= :accepted (:status (submit! rt 50.0 :command
+                                            {:op :schedule/post :source agent
+                                             :events (mapv (fn [id] {:id id :op :cue/launch :cue-id :spot :at {:beat 40.5}})
+                                                           ["spot-a" "spot-b"])}))))
+        (is (seq @captured))
+        (let [previous-runs (pending)]
+          (is (= [[40.5 2 0 nil]] (read-beats!)))
+          (show/tick! rt 75.0)
+          (is (= previous-runs (pending)))
+          (is (not (identical? previous-runs (pending))))
+          (is (= [[40.5 2 0 nil]] (read-beats!)))
+          (is (= 1 @calls)))
+        (is (= :accepted (:status (submit! rt 100.0 :command
+                                            {:op :schedule/move :source agent :event-id "spot-b" :at {:beat 44}}))))
+        (is (= [[40.5 1 0 nil] [44 1 0 nil]] (read-beats!)))
+        (is (= 2 @calls))
+        (is (= :accepted (:status (submit! rt 125.0 :command
+                                            {:op :schedule/cancel :source agent :event-ids ["spot-b"]}))))
+        (is (= [[40.5 1 0 nil]] (read-beats!)))
+        (is (= 3 @calls))
+        (let [previous-runs (pending)
+              revised (-> (get-in model [:registry :cues :spot])
+                          (update :version inc)
+                          (assoc :selector {:fixture-ids [:head-4 :head-5]}))]
+          (is (= :accepted (:status (submit! rt 150.0 :definition {:kind :cues :definition revised}))))
+          (is (= previous-runs (pending)))
+          (is (= [[40.5 0 1 nil]] (read-beats!)))
+          (is (= 4 @calls))))
+      (finally (show/stop! rt)))))
+
 ;; Observed IDs at the action boundary (#923) -----------------------------------------------------
 
 (def ^:private red-cue (keyword "Röd tvätt"))
@@ -1352,6 +1714,63 @@
     (testing "an ID of another type is digested, not printed or refused"
       (is (re-matches #"~[0-9a-f]{12}" (ao/wire-id (java.util.UUID/fromString "00000000-0000-0000-0000-000000000001")))))))
 
+(deftest a-scheduled-batch-builds-cue-candidates-once-per-call
+  (let [ids (mapv #(keyword (str "head-" %)) (range 1 65))
+        model (reduce (fn [m id]
+                        (assoc-in m [:registry :cues id] {:id id :effect-id :wash-color :version 1}))
+                      (red-show/model) ids)
+        arguments {:events (mapv (fn [id] {:op "cue/launch" :cue-id (name id) :at {:beat 40}}) ids)}
+        resolved (update arguments :events #(mapv (fn [event id] (assoc event :cue-id id)) % ids))
+        cue-ids (set (keys (get-in model [:registry :cues])))
+        builds (atom [])
+        wire-names ao/wire-names]
+    (with-redefs [ao/wire-names (fn [ids]
+                                (swap! builds conj (set ids))
+                                (wire-names ids))]
+      (is (= {:value resolved :errors []} (ao/resolve-tool model "schedule_events" arguments)))
+      (is (= [cue-ids] @builds))
+      (testing "a later call builds from its own model and forwards a removed plain cue ID"
+        (let [removed (first ids)
+              changed (update-in model [:registry :cues] dissoc removed)]
+          (is (= {:value (assoc-in resolved [:events 0 :cue-id] (name removed)) :errors []}
+                 (ao/resolve-tool changed "schedule_events" arguments)))
+          (is (= [cue-ids (disj cue-ids removed)] @builds)))))))
+
+(deftest direct-and-selector-references-share-candidates
+  (let [warm (keyword "warm amount")
+        warm-wire (ao/wire-id warm)
+        tagged (ao/tagged-id "wash-color")
+        model (-> (red-show/model)
+                  (assoc-in [:registry :cues 7] {:id 7 :effect-id :wash-color :version 1})
+                  (assoc-in [:registry :cues "wash-color"] {:id "wash-color" :effect-id :wash-color :version 1})
+                  (assoc-in [:registry :effects :wash-color :params warm] {:type :number :default 0.5}))
+        events [{:op "cue/launch" :cue-id "7"}
+                {:op "cue/launch" :cue-id "wash-color"}
+                {:op "cue/launch" :cue-id tagged}
+                {:op "param/set" :select {:ids ["wash-color"]} :param warm-wire}
+                {:op "param/set" :select {:ids ["spot"]} :param warm-wire}
+                {:op "cue/launch" :select {:ids ["missing"]}}
+                {:op "param/set" :select {:ids ["missing"]}}]
+        expected (-> events
+                     (assoc-in [0 :cue-id] 7)
+                     (assoc-in [2 :cue-id] "wash-color")
+                     (assoc-in [3 :select :ids 0] :wash-color)
+                     (assoc-in [3 :param] warm)
+                     (assoc-in [4 :select :ids 0] :spot))
+        cue-ids (set (keys (get-in model [:registry :cues])))
+        builds (atom 0)
+        wire-names ao/wire-names]
+    (with-redefs [ao/wire-names (fn [ids]
+                                (when (= cue-ids (set ids)) (swap! builds inc))
+                                (wire-names ids))]
+      (let [{:keys [value errors]} (ao/resolve-tool model "schedule_events" {:events events})]
+        (is (= {:events expected} value))
+        (is (= [[[:events 1 :cue-id] :cue "wash-color" :ambiguous-id]
+                [[:events 4 :param] :param warm-wire :unknown-id]
+                [[:events 6 :select :ids 0] :selector "missing" :unknown-id]]
+               (mapv (juxt :path :kind :id :reason) errors)))
+        (is (= 1 @builds))))))
+
 (deftest parameters-resolve-among-their-own-instance-or-cue
   (let [warm (keyword "warm amount")
         model (-> (red-show/model)
@@ -1495,6 +1914,84 @@
         (with-redefs [ao/caps (assoc ao/caps :compact 40)]
           (is (thrown-with-msg? clojure.lang.ExceptionInfo #"exceeds its profile cap"
                                 (ao/observe (ao/create-store) input {:session "s"})))))
+      (finally (show/stop! rt)))))
+
+(deftest tick-snapshots-page-digit-heavy-washes-and-keep-a-readable-floor
+  (let [effect {:id :wash :version 1 :category :light
+                :params (zipmap [:level :accent :opacity]
+                                (repeat {:type :number :default 0.1 :bounds [0.0 1.0]}))
+                :outputs {:dimmer {:op :param :key :level}}}
+        model (control/new-show {:show-id :hold-evidence
+                                 :transport {:playing? true :beat 0.0 :bpm 120.0}
+                                 :registry {:effects {:wash effect}
+                                            :cues {:wash {:id :wash :effect-id :wash :version 1}}}
+                                 :rig {:fixtures [{:id :front-wash :universe 1 :address 1 :channels {:dimmer 1}}]}})
+        rt (runtime {:model model :workers 1})
+        opts {:profile :tick :session "five-washes"}
+        cap (ao/caps :tick)
+        weighted-bytes (fn [envelope]
+                         (let [wire (ao/encode envelope)]
+                           (+ (ao/utf8-size wire) (* 2 (count (re-seq #"[0-9]" wire))))))
+        identity-fields ["id" "token" "digest" "blocks"]]
+    (try
+      (show/tick! rt 0.0)
+      (let [ids (mapv (fn [n]
+                        (let [time (+ 800 (* 5 n))
+                              launch (submit! rt time :command {:op :cue/launch :cue-id :wash :source {:adapter :repl}})
+                              id (:instance-id launch)
+                              hold (submit! rt (+ time 2) :command {:op :param/set :instance-id id :param :level
+                                                                    :value 0.35 :source {:adapter :push-3}})]
+                          (is (= [:accepted :accepted] (mapv :status [launch hold])))
+                          id))
+                      (range 1 6))
+            input {:runtime-id (:id rt) :frame-rate (:frame-rate rt) :state @(:state rt)}
+            snapshot-at (fn [scale] (ao/snapshot-envelope (ao/document (atom {}) input :tick {:scale scale}) ["start"] nil))
+            unscaled (snapshot-at 1.0)
+            snap (show/agent-observation rt opts)
+            inline (get-in snap ["run" "rows"])
+            page (show/agent-observation-page rt ["run"] (assoc opts :base (get snap "token") :offset (count inline)))]
+        (is (= 5 (count (:holds (show/schedule rt)))))
+        (is (= 5 (count (get-in unscaled ["run" "rows"]))))
+        (is (<= (tokens unscaled) cap))
+        (is (> (weighted-bytes unscaled) (* 3 cap)))
+        (is (<= (weighted-bytes snap) (* 3 cap)))
+        (is (true? (get-in snap ["run" "more"])))
+        (is (= (select-keys snap identity-fields) (select-keys page identity-fields)))
+        (is (= ids (vec (sort (concat (keys inline) (keys (get page "rows")))))))
+        (is (every? #(empty? (schema-errors %)) [snap page]))
+        (testing "UUID and token digits cannot change the page of an equivalent show"
+          (let [[letters digits] (mapv #(ao/observe (ao/create-store) (assoc input :runtime-id %) opts)
+                                       ["ffffffff-ffff-ffff-ffff-ffffffffffff" "11111111-1111-1111-1111-111111111111"])]
+            (is (not= (get letters "token") (get digits "token")))
+            (is (= (get letters "digest") (get digits "digest") (get snap "digest")))
+            (is (= (get-in letters ["run" "rows"]) (get-in digits ["run" "rows"]) inline))))
+        (testing "the digest-only floor stays readable under the byte cap"
+          (let [floor (snapshot-at 0.0)
+                floor-cap (tokens floor)
+                floor-opts (assoc opts :session "lean-floor")]
+            (is (> (weighted-bytes floor) (* 3 floor-cap)))
+            (with-redefs [ao/caps (assoc ao/caps :tick floor-cap)]
+              (let [lean (show/agent-observation rt floor-opts)
+                    page (show/agent-observation-page rt ["humans" "holds"] (assoc floor-opts :base (get lean "token")))]
+                (is (= floor lean))
+                (is (empty? (get-in lean ["run" "rows"])))
+                (is (empty? (get-in lean ["humans" "holds"])))
+                (is (= (select-keys lean identity-fields) (select-keys page identity-fields)))
+                (is (= 5 (get page "total")))
+                (is (= 5 (count (get page "rows"))))))
+            (with-redefs [ao/caps (assoc ao/caps :tick (dec floor-cap))]
+              (is (thrown-with-msg? clojure.lang.ExceptionInfo #"exceeds its profile cap"
+                                    (show/agent-observation rt floor-opts))))))
+        (testing "a small delta reconstructs the same page as a fresh snapshot"
+          (show/tick! rt 830.0)
+          (let [delta (wire (show/agent-observation rt (assoc opts :base (get snap "token"))))
+                fresh (wire (show/agent-observation rt (assoc opts :session "fresh-five-washes")))
+                rebuilt (ao/apply-delta (ao/sections-of (wire snap)) delta)]
+            (is (= "delta" (get delta "kind")))
+            (is (<= (tokens delta) cap))
+            (is (= (ao/sections-of fresh) rebuilt))
+            (is (= (get fresh "digest") (get delta "digest")))
+            (is (= (get delta "digest") (ao/digest {"blocks" (get delta "blocks") "sections" rebuilt}))))))
       (finally (show/stop! rt)))))
 
 (deftest a-ramp-selecting-a-cue-by-its-text-fires-through-the-owner

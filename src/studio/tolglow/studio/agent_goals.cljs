@@ -11,6 +11,7 @@
   (:require [clojure.string :as str]
             [re-frame.core :as rf]
             [tolglow.agent-goal-text :as goal-text]
+            [tolglow.studio.agent-launch-budget :as launch-budget]
             [tolglow.studio.agent-retarget-settings :as retarget-settings]
             [tolglow.studio.db-slice :as db-slice]
             [tolglow.studio.events :as events]))
@@ -340,4 +341,5 @@
              (str/join "; " (map (fn [{:keys [id message]}] (str (wire id) " (" message ")")) dropped)))])
      (when notice [:p.agent-goal-notice {:role "status"} notice])
      (when error [:p.agent-goal-error {:role "alert"} error])
-     [db-slice/view retarget-settings/paths retarget-settings/view]]))
+     [db-slice/view retarget-settings/paths retarget-settings/view]
+     [db-slice/view launch-budget/paths launch-budget/view]]))

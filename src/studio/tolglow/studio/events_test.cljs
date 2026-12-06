@@ -2426,24 +2426,37 @@
 
 (deftest the-capture-button-posts-capture-and-shows-the-server-summary
   (let [db (assoc-in base [:show :runtime-id] "capture-runtime")
-        requested (transition db [:connections/capture])
+        open (:db (transition db [:connections/open]))
+        requested (transition open [:connections/capture])
         [effect request] (first (:fx requested))
         token (connections/token (:db requested))
-        summary {:status "captured" :capture-id 2 :bars 4 :notes 3 :cues ["wash" "aim"] :lane-points 1}
+        summary {:status "captured" :capture-id 2 :download-id "capture-runtime.7.2" :bars 4 :notes 3 :cues ["wash" "aim"] :lane-points 1}
         done (transition (:db requested) [:connections/captured token :capture summary])
         stale (transition (:db requested) [:connections/captured [:other] :capture summary])
+        pushed (fn [db take]
+                 (:db (transition (assoc-in db [:show :connection-status :last-capture] take) [:connections/pushed])))
+        saved (pushed (:db done) (dissoc summary :status))
+        empty-take (-> (transition saved [:connections/capture]) :db
+                       (transition [:connections/captured token :capture {:status "empty" :message "Nothing ran in the captured bars"}]) :db)
+        external (pushed empty-take (assoc (dissoc summary :status) :capture-id 3 :download-id "capture-runtime.7.3"))
         markup (fn [db] (renderToStaticMarkup (r/as-element [connections/connection-view db (connections/state db)])))]
     (is (= :studio/http effect))
     (is (= "/api/capture/capture" (:path request)))
     (is (= {:runtime-id "capture-runtime" :expected-epoch 7} (:body request)))
     (is (contains? (get-in requested [:db :connections :pending]) :capture))
-    (is (= summary (get-in done [:db :connections :capture])))
     (is (not (contains? (get-in done [:db :connections :pending]) :capture)))
     (is (nil? stale) "a reply for another show session is ignored")
     (is (= "Capture 2 · 4 bars · 3 activations of wash, aim · 1 parameter move" (connections/capture-text summary)))
     (is (= "Nothing ran in the captured bars" (connections/capture-text {:status "empty" :message "Nothing ran in the captured bars"})))
-    (is (str/includes? (markup (:db done)) "Download MIDI clip"))
-    (is (str/includes? (markup (:db done)) "/api/capture/last.mid"))
+    (is (str/includes? (markup saved) "Download MIDI clip"))
+    (is (str/includes? (markup saved) "/api/capture/last.mid?take=capture-runtime.7.2"))
+    (is (str/includes? (markup empty-take) "Nothing ran in the captured bars"))
+    (is (str/includes? (markup empty-take) "Download MIDI clip"))
+    (is (str/includes? (markup external) "Capture 3"))
+    (is (str/includes? (markup external) "/api/capture/last.mid?take=capture-runtime.7.3"))
+    (is (not (str/includes? (markup external) "take=capture-runtime.7.2")))
+    (is (not (str/includes? (markup external) "Nothing ran in the captured bars")))
+    (is (not (str/includes? (markup (pushed external nil)) "Download MIDI clip")))
     (is (not (str/includes? (markup base) "Download MIDI clip")))))
 
 (deftest the-live-runs-panel-reads-the-run-record-projection

@@ -57,6 +57,10 @@ async function verifySize(name, width, height, profile, cue) {
     assert.ok(await page.getByText('Manual reads', {exact: true}).isVisible());
     assert.ok(await page.getByRole('button', {name: 'Read delta'}).isDisabled());
     assert.equal(requests.length, 0);
+    if (name === 'desktop') {
+      await page.locator('.debug-observation-tools').evaluate(node => node.scrollIntoView());
+      await page.screenshot({path: join(output, 'forecast-00-ready.png')});
+    }
 
     const snapshot = await read(page, 'Read snapshot');
     const snapshotRegion = page.getByRole('region', {name: 'Snapshot', exact: true});
@@ -71,6 +75,23 @@ async function verifySize(name, width, height, profile, cue) {
     assert.deepEqual(JSON.parse(await snapshotText.innerText()), snapshot.document);
     await section.selectOption('clock');
     await snapshotText.filter({hasNotText: '"schema"'}).waitFor();
+    if (name === 'desktop') await page.screenshot({path: join(output, 'forecast-01-snapshot.png')});
+    if (profile === 'tick') {
+      assert.equal(snapshot.document.budgets?.forecast, undefined);
+    } else {
+      await section.selectOption('budgets');
+      await snapshotText.filter({hasText: '"forecast"'}).waitFor();
+      const budgets = JSON.parse(await snapshotText.innerText());
+      assert.deepEqual(budgets, snapshot.document.budgets);
+      assert.deepEqual(budgets.forecast.beats, [[200.5, 1, 1, null]]);
+      assert.equal(budgets.forecast.calibration, null);
+      await writeFile(join(output, `forecast-${name}.json`), JSON.stringify(budgets.forecast, null, 2) + '\n');
+      if (name === 'desktop') {
+        await snapshotRegion.screenshot({path: join(output, 'forecast-desktop.png')});
+        await page.screenshot({path: join(output, 'forecast-02-budgets.png')});
+      }
+      await section.selectOption('clock');
+    }
     for (const reason of snapshot.document.wake) assert.ok(await snapshotRegion.getByText(reason, {exact: true}).isVisible());
     assert.ok(await page.getByText(snapshot.params.get('session'), {exact: true}).isVisible());
     assert.equal(snapshot.params.get('base'), null);

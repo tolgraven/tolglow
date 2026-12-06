@@ -275,6 +275,7 @@
         receive (atom nil)
         transfer (atom nil)
         display-handle (atom nil)
+        first-presentation (promise)
         staged (LinkedBlockingQueue.)
         image (BufferedImage. 960 160 BufferedImage/TYPE_INT_RGB)
         sink (push-3-display/sink {:backend {:open! (constantly :captured)
@@ -282,16 +283,16 @@
                                   :schedule! #(do (reset! transfer %) (fn []))})
         transport (display/transport
                     {:presentation-receipts? true :max-fps 60
+                     :presented! #(deliver first-presentation %)
                      :capture {:open! (constantly :capture) :capture! (fn [_ view] view) :close! (fn [_])}
                      :sink (assoc sink :render-with-receipt!
                                        (fn [handle view receipt]
                                          ((:render-with-receipt! sink) handle image receipt)
-                                         (.add staged
-                                               (if-let [overlay (:pad-overlay view)]
+                                         (when-let [overlay (:pad-overlay view)]
+                                           (.add staged
                                                  (assoc overlay :captured-level
                                                         (some #(when (= :level (:param %)) (:value %))
-                                                              (:parameters view)))
-                                                 {}))))})
+                                                              (:parameters view)))))))})
         screen (assoc transport :device :push-3 :input :view
                       :open! #(reset! display-handle ((:open! transport))))
         options {:session-id "push3-variation-capture" :user-mode? true :expression-mode :poly-aftertouch
@@ -309,6 +310,9 @@
                         :send! (fn [_ batch] (when-not (every? pad-led? batch)
                                                (throw (ex-info "Unexpected Push 3 MIDI output" {:batch batch}))))
                         :close! (fn [_])}}
+        worker-status #(when-let [handle @display-handle]
+                         (select-keys ((:status! transport) handle)
+                                      [:status :submitted :captured :dropped :error]))
         next-frame! (fn [expected?]
                       (loop [attempt 0]
                         (let [started (System/nanoTime)
@@ -319,9 +323,7 @@
                             (throw (ex-info "Expected captured display projection"
                                             {:frame frame :poll-attempt (inc attempt)
                                              :poll-elapsed-ms (/ (- (System/nanoTime) started) 1.0e6)
-                                             :display-worker (when-let [handle @display-handle]
-                                                               (select-keys ((:status! transport) handle)
-                                                                            [:status :submitted :captured :dropped :error]))}))
+                                             :display-worker (worker-status)}))
                             :else (recur (inc attempt))))))]
     (try
       (let [{id :instance-id} (submit! runtime {:op :cue/launch :cue-id :ember})
@@ -334,7 +336,14 @@
             button! (fn [button] (cc! button 127) (cc! button 0))
             pad! (fn [note] (packet! [0x93 note 100]) (packet! [0x93 note 0]))
             saved? #(some (fn [cell] (= :saved (:kind cell))) (:cells %))]
-        (next-frame! empty?)
+        ;; The sink transfers its first frame immediately. Establish the live
+        ;; presentation before opening the overlay, whose transfer we control.
+        (let [started (System/nanoTime)
+              live (deref first-presentation 6000 nil)]
+          (when-not (and live (nil? (:pad-overlay live)))
+            (throw (ex-info "Expected initial live Push 3 display presentation"
+                            {:frame live :startup-elapsed-ms (/ (- (System/nanoTime) started) 1.0e6)
+                             :display-worker (worker-status)}))))
         (button! 28)
         (let [full (next-frame! #(= :full (:layout %)))]
           (is (= [[0 1]] (mapv :position (:cells full)))))

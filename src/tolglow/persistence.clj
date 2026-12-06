@@ -41,6 +41,7 @@
             [tolglow.composition.sequence :as sequence]
             [tolglow.composition :as composition]
             [tolglow.agents :as agents]
+            [tolglow.agent-launch-budget :as launch-budget]
             [tolglow.agent-retargets :as retargets]
             [tolglow.autopilot.actions :as conductor-actions]
             [tolglow.automation.policy :as policy]
@@ -468,6 +469,8 @@
          (catch clojure.lang.ExceptionInfo error (fail! [:settings human-holds/settings-scope] (ex-message error)))))
   (try (retargets/validate-settings! (get-in model [:settings retargets/settings-scope] {}))
        (catch clojure.lang.ExceptionInfo error (fail! [:settings retargets/settings-scope] (ex-message error))))
+  (try (launch-budget/validate-settings! (get-in model [:settings launch-budget/settings-scope] {}))
+       (catch clojure.lang.ExceptionInfo error (fail! [:settings launch-budget/settings-scope] (ex-message error))))
   ;; Control surfaces and links (#705, #706): a malformed link would break every snapshot.
   (try (surface/validate-state! model)
        (when-let [s (get-in model [:settings :controllers])] (surface/validate-settings! s))

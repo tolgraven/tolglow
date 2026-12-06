@@ -75,6 +75,7 @@
             [tolglow.audio-lfo :as audio-lfo]
             [tolglow.knob-presets :as knob-presets]
             [tolglow.agent-goals :as agent-goals]
+            [tolglow.agent-launch-budget :as launch-budget]
             [tolglow.agent-retargets :as retargets]
             [tolglow.lighting-capacity :as capacity]
             [tolglow.lighting-scenes :as lighting-scenes]
@@ -358,6 +359,7 @@
             :knob-presets (knob-presets/projection model) ; knob looks (#547)
             :agent-goals (agent-goals/projection model) ; operator goals for the agent (#857)
             :agent-rate-limits (retargets/projection model)
+            :agent-launches-per-beat (launch-budget/setting-value model)
             :operator-history (operator-history/project (:id runtime) model)
             :staged-cues (cue-staging/projection model) ; staged cue launches (#477)
             :history-command-outcomes (:history-command-outcomes snapshot [])
@@ -446,7 +448,8 @@
    (prediction/committed-frame @(:state runtime) cues @(:patch runtime) options)))
 
 (defn- agent-observation-input [runtime state]
-  {:runtime-id (:id runtime) :frame-rate (:frame-rate runtime) :state state})
+  {:runtime-id (:id runtime) :frame-rate (:frame-rate runtime) :state state
+   :launch-unit-cost (:launch-unit-cost runtime)})
 
 (defn- hypothetical-look-from [runtime state cues options]
   (let [result (try
@@ -801,10 +804,15 @@
                    prefabs/startup
                    (update :rig pixel-layout/prepare-startup)
                    calibration/disarm-restored photometry/disarm fog-scan/disarm)
+         model (cond-> model
+                 (contains? options launch-budget/settings-scope)
+                 (assoc-in [:settings launch-budget/settings-scope] (get options launch-budget/settings-scope)))
+         _ (launch-budget/validate-settings! (get-in model [:settings launch-budget/settings-scope] {}))
          _ (when-not (or (nil? (:effect-log! options)) (ifn? (:effect-log! options)))
              (throw (ex-info "Effect log sink must be callable" {})))
          _ (when-not (boolean? (get options :typed-layers? true))
              (throw (ex-info "Typed layers must be true or false" {:typed-layers? (:typed-layers? options)})))
+         launch-unit-cost (subscribers/validate-launch-unit-cost (:launch-unit-cost options))
          compile-worker (compile-worker options)
          reference (:section-reference options)
          profiles (prepare-section-profiles reference (:section-patterns options))
@@ -939,6 +947,7 @@
       :variable-plan (volatile! nil) :scene-eligible (atom {}) :scene-plans (volatile! {})
       :personality-views (atom nil)
       :agent-observations (agent-observation/create-store)
+      :launch-unit-cost launch-unit-cost
       :scene-draft (atom nil) :audition-options (:audition options)
       :audition-worker (delay (java.util.concurrent.Executors/newSingleThreadExecutor
                                 (reify java.util.concurrent.ThreadFactory
@@ -1007,6 +1016,10 @@
   :compute-backend :native-gpu acquires one session owned by this show.
   :worker-timeout-ms sets the per-frame effect worker deadline (default 500).
   :timeline-window sets this runtime's initial timeline zoom in bars or phrases.
+  :launch-unit-cost supplies measured time per supported agent launch to the
+  REPL and Studio forecast. See launch-forecast for its measurement scope.
+  :agent-launch-budget {:launches-per-beat n} sets the initial model's
+  scheduled agent launch limit. The default is 8. Use :unlimited to disable it.
   :serial-effects? true evaluates effects synchronously on logical ticks.
   :background-compile true compiles the programs of published revisions and
   first launches on an owned worker, off the frame: a revision is adopted,
@@ -1997,8 +2010,13 @@
     (knobs/set-value model payload time-ms nil command)
     (command model payload time-ms)))
 
-(defn- require-import-device! [runtime {:keys [session-id lease]}]
-  (when-not (and lease (identical? lease (get-in @(:devices runtime) [session-id ::restore-lease])))
+(defn device-restore-registered?
+  "Read whether the owner has registered this exact in-process checkpoint lease."
+  [runtime {:keys [session-id lease]}]
+  (and lease (identical? lease (get-in @(:devices runtime) [session-id ::restore-lease]))))
+
+(defn- require-import-device! [runtime device]
+  (when-not (device-restore-registered? runtime device)
     (throw (ex-info "Checkpoint restore belongs to a retired device session" {:code :stale-device-session}))))
 
 (def ^:private publication-types
@@ -2366,11 +2384,21 @@
     :audio-return-configure
     (apply-message model {:type :settings :payload {:scope :audio-returns :values (:config payload)}} time-ms runtime)
     :settings
-    (let [{:keys [scope values]} payload]
+    (let [{:keys [scope source values]} payload]
       (when-not (and (keyword? scope) (map? values) (registry/data? values))
         (throw (ex-info "Settings require a named scope and portable values" {})))
       (when (and (= scope capability-rules/settings-scope) (human-holds/agent-source? (:source payload)))
         (throw (ex-info "Capability substitutions are operator settings" {:code :operator-required})))
+      (when (= scope launch-budget/settings-scope)
+        (let [adapter (:adapter source)]
+          (when-not (or (nil? source) (= :repl adapter)
+                        (and (= :web adapter) (string? (:operator-id authority))))
+            (throw (ex-info "The agent launch budget requires a trusted operator" {:code :operator-required}))))
+        (when (contains? payload :expected-launches-per-beat)
+          (let [current (launch-budget/setting-value model)]
+            (when (not= current (:expected-launches-per-beat payload))
+              (throw (ex-info "The configured limit changed. Edit your value again or use the configured limit."
+                              {:code :stale-agent-launch-budget :current current}))))))
       (when (= scope retargets/settings-scope)
         (when (human-holds/agent-source? (:source payload))
           (throw (ex-info "Agent rate limits are operator settings" {:code :operator-required})))
@@ -2409,6 +2437,7 @@
                     (throw (ex-info "Agents cannot change how long a performer's hold keeps them off a control" {})))
                   (human-holds/validate-settings! settings))
               _ (when (= scope retargets/settings-scope) (retargets/validate-settings! settings))
+              _ (when (= scope launch-budget/settings-scope) (launch-budget/validate-settings! settings))
               _ (when (= scope :audio-returns) (audio-return/validate-config model settings))
               settings (if (= scope :expressive) (expressive-mapping/normalize-config settings) settings)
               model (cond-> model
@@ -5290,7 +5319,16 @@
    (let [reply (promise) candidate (volatile! nil)]
      (try
        (let [before (:model @(:state runtime))
+             launch-budget? (and (= :settings type) (= launch-budget/settings-scope (:scope payload)))
+             web-launch-budget? (and launch-budget? (= :web (get-in payload [:source :adapter]))
+                                     (string? (:operator-id authority)))
              epoch (get payload :expected-epoch (:epoch before))]
+         (when web-launch-budget?
+           (when-not (launch-budget/valid-limit? (:expected-launches-per-beat payload))
+             (throw (ex-info "Agent launch budget edits need the previously configured limit"
+                             {:code :invalid-agent-launch-budget})))
+           (when-not (and (= epoch (:expected-epoch payload) (:epoch before)) (= (:id runtime) (:runtime-id payload)))
+             (throw (ex-info "The show changed. Reload its launch limit and try again." {:code :stale-epoch}))))
          (when-not (and @(:running runtime) (= epoch (:epoch before))
                         (or (not (#{:photometry :fog-calibration :venue-surface} type)) (and (= epoch (:expected-epoch payload)) (= (:id runtime) (:runtime-id payload))))
                         (or (nil? (:runtime-id payload)) (= (:id runtime) (:runtime-id payload))))
@@ -5349,7 +5387,7 @@
                              :stale-epoch
                              (let [message (cond-> {:type type :payload payload :reply reply :expected-epoch epoch
                                                     :ingress-order (vswap! (:ingress-order runtime) inc)}
-                                             (and (#{:command :import} type) authority) (assoc :authority authority)
+                                             (and authority (or (#{:command :import} type) web-launch-budget?)) (assoc :authority authority)
                                              checkpoint-request (assoc ::checkpoint-request checkpoint-request)
                                              staged-outcome? (assoc ::cue-staging/stream-outcome? true)
                                              (string? receipt-id)
@@ -5424,6 +5462,35 @@
    (case form
      :compact (subscribers/compact-view (:model @(:state runtime)))
      :full (schedule runtime))))
+
+(defn agent-launch-limit
+  "Read the committed limit for scheduled agent launches per beat.
+  A nil result means unlimited. Studio Debug shows the same limit."
+  [runtime]
+  (launch-budget/configured-limit (:model @(:state runtime))))
+
+(defn configure-agent-launch-budget!
+  "Queue a local operator's limit change and return an acknowledgement promise.
+
+    @(configure-agent-launch-budget! runtime 12)
+    @(configure-agent-launch-budget! runtime :unlimited)"
+  [runtime limit]
+  (submit! runtime :settings {:scope launch-budget/settings-scope :values {:launches-per-beat limit}
+                             :source {:adapter :repl}}))
+
+(defn launch-forecast
+  "Read committed agent cue launch demand per due beat. This uses the same
+  projection as Studio's agent observation. Pass a measured cost per supported
+  launch in nanoseconds, microseconds or milliseconds to override the runtime's
+  :launch-unit-cost calibration for this read.
+
+    (launch-forecast runtime)
+    (launch-forecast runtime {:value 0.12 :unit :milliseconds})
+
+  See tolglow.event-subscribers/launch-forecast for scope and provenance."
+  ([runtime] (launch-forecast runtime (:launch-unit-cost runtime)))
+  ([runtime unit-cost]
+   (subscribers/launch-forecast (:model @(:state runtime)) unit-cost)))
 
 (defn- timeline-lock
   "Place recording geometry at the physical instant of the committed beat.
@@ -6766,13 +6833,40 @@
             (shutdown!))
     (throw (ex-info "Unknown audio operation" {:operation operation}))))
 
-(defn- capture-summary [{:keys [id phrase layout]}]
+(defn- capture-download-id [runtime {:keys [epoch id]}]
+  (str (:id runtime) "." epoch "." id))
+
+(defn- capture-summary [runtime {:keys [id phrase layout] :as entry}]
   (let [bpb (get-in phrase [:meter :beats-per-bar] 4)]
-    {:capture-id id :length-beats (double (:length-beats phrase)) :bars (long (/ (:length-beats phrase) bpb))
+    {:capture-id id :download-id (capture-download-id runtime entry)
+     :length-beats (double (:length-beats phrase)) :bars (long (/ (:length-beats phrase) bpb))
      :start-beat (some-> (get-in phrase [:source :start-beat]) double)
      :notes (count (:notes phrase)) :cues (vec (distinct (map :cue-id (:notes phrase))))
      :lane-points (reduce + 0 (map (comp count :points) (:lanes phrase)))
      :unassigned (:unassigned layout)}))
+
+(defn- capture-in-epoch [entry epoch]
+  (when (= (:epoch entry) epoch) entry))
+
+(defn last-capture-at-commit
+  "Freeze the latest take for the Studio status worker. An outcome from a
+  retired show epoch cannot become the new show's downloadable take."
+  [runtime]
+  (let [entry (some-> (:phrase-capture runtime) deref :last)
+        epoch (:epoch entry)
+        summary (when entry (capture-summary runtime entry))]
+    (fn [committed]
+      (when (= epoch (get-in committed [:model :epoch])) summary))))
+
+(defn observe-last-capture!
+  "Notify status consumers only when the saved take changes."
+  [runtime invalidate!]
+  (let [state (:phrase-capture runtime)
+        key (Object.)]
+    (add-watch state key (fn [_ _ before after]
+                           (when-not (identical? (:last before) (:last after))
+                             (invalidate!))))
+    #(remove-watch state key)))
 
 (defn- require-capture-session! [runtime {:keys [runtime-id expected-epoch]}]
   (let [{:keys [epoch] :as model} (:model @(:state runtime))]
@@ -6812,10 +6906,20 @@
         ;; A restore can commit before the first observer fold of the new epoch.
         phrase (when (= epoch (:epoch buffer)) (phrase-capture/capture buffer options))]
     (if (seq (:notes phrase))
-      (assoc (capture-summary (save-capture! runtime state epoch registry phrase)) :status :captured :phrase phrase)
+      (assoc (capture-summary runtime (save-capture! runtime state epoch registry phrase)) :status :captured :phrase phrase)
       (locking (:lock runtime)
         (require-capture-session! runtime {:expected-epoch epoch})
         {:status :empty :message "Nothing ran in the captured bars"}))))
+
+(defn- capture-for-download [runtime state request]
+  (locking (:lock runtime)
+    (let [epoch (:epoch (require-capture-session! runtime {}))
+          take (capture-in-epoch (:last @state) epoch)]
+      (when (and (contains? request :download-id)
+                 (or (nil? take) (not= (capture-download-id runtime take) (:download-id request))))
+        (throw (ex-info "The displayed capture is no longer available"
+                        {:http/status 409 :code :capture-superseded})))
+      (or take (throw (ex-info "Capture a phrase first" {}))))))
 
 (defn capture-action!
   "Retrospective Capture (#671) for the REPL and Studio. The runtime folds
@@ -6825,7 +6929,8 @@
     :capture -> capture the last bars ({:bars n :end-beat b} optional) as a
                 phrase, extend the saved MIDI layout and keep it as the last capture
     :smf     -> {:filename :bytes} Standard MIDI File of the last capture on the
-                layout's cue channel (cue notes and lanes share it by default)
+                layout's cue channel. Pass {:download-id id} from a summary to
+                require that take; a superseded take returns a conflict.
   The layout is kept for the runtime's lifetime, so later captures address
   the same pitches and controllers; it is not yet saved with the show."
   [runtime operation payload]
@@ -6835,22 +6940,20 @@
       (throw (ex-info "Phrase capture is disabled for this show" {:operation operation})))
     (case operation
       :status (let [{:keys [buffer cost captures last]} @state
+                    epoch (get-in @(:state runtime) [:model :epoch])
                     n (max 1 (:samples cost))]
                 {:enabled? true :bars (:bars buffer) :grid-beats (double (:grid-beats buffer))
                  :retained-events (count (:events buffer)) :running (count (:open buffer))
                  :latest-beat (:last-beat buffer)
                  :cost {:cycles (:samples cost) :mean-us (/ (:total-ns cost) n 1000.0)
                         :max-us (/ (:max-ns cost) 1000.0) :last-us (/ (:last-ns cost) 1000.0)}
-                 :captures captures :last (some-> last capture-summary)})
+                 :captures captures :last (when-let [take (capture-in-epoch last epoch)] (capture-summary runtime take))})
       :capture (capture-last-bars! runtime state payload)
-      :smf (let [{:keys [last]} @state]
-             (when-not last (throw (ex-info "Capture a phrase first" {})))
-             (let [{:keys [id phrase layout]} last
-                   clips (phrase-clip/phrase->clips phrase layout)
-                   channel (:channel layout)]
-               {:filename (str "tolglow-capture-" id ".mid")
-                :bytes (phrase-clip/clip->smf (get clips channel) channel
-                                              {:bpm (or (get-in phrase [:source :bpm]) 120)})}))
+      :smf (let [{:keys [id phrase layout]} (capture-for-download runtime state payload)
+                 channel (:channel layout)
+                 clip (get (phrase-clip/phrase->clips phrase layout) channel)]
+             {:filename (str "tolglow-capture-" id ".mid")
+              :bytes (phrase-clip/clip->smf clip channel {:bpm (or (get-in phrase [:source :bpm]) 120)})})
       (throw (ex-info "Unknown capture operation" {:operation operation})))))
 
 (defn capture-phrase!
