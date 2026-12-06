@@ -302,6 +302,12 @@
   cannot claim the REPL, an agent or automation as a goal's author."
   #{:command :auto :settings :lighting-scene :agent-goal})
 
+(def ^:private agent-claim-operations
+  "Issuer operations on which a client may choose agent limits (#903). A goal
+  keeps the listener's own author: Studio speaks as the web operator whatever
+  it claims (#857)."
+  #{:command :auto :settings :lighting-scene})
+
 (defn listener-source
   "The source this listener assigns to a request: every HTTP client speaks as
   the web operator surface. A client's own :adapter and any other field are
@@ -309,22 +315,24 @@
   connection. Its :session-id is kept as the tab's label (heartbeat lease, held
   launches, its own cancels); it confers no adapter rights.
 
-  The one exception gives rights up (#903): a client claiming
-  {:adapter \"agent\"} becomes {:adapter :agent :session-id \"http/<session>\"}
-  and is held to agent limits. The prefix keeps it apart from tool-call
-  conversations; without a usable session it owns nothing past this request."
-  [json-params]
-  (let [session (get-in json-params [:source :session-id])
-        session (when (and (string? session) (<= 1 (count session) 128)) session)]
-    (if (agent-claim? json-params)
-      {:adapter :agent :session-id (str "http/" (or session (random-uuid)))}
-      (cond-> {:adapter :web} session (assoc :session-id session)))))
+  The one exception gives rights up (#903): on an operation in
+  agent-claim-operations, a client claiming {:adapter \"agent\"} becomes
+  {:adapter :agent :session-id \"http/<session>\"} and is held to agent limits.
+  The prefix keeps it apart from tool-call conversations; without a usable
+  session it owns nothing past this request."
+  ([json-params] (listener-source json-params nil))
+  ([json-params operation]
+   (let [session (get-in json-params [:source :session-id])
+         session (when (and (string? session) (<= 1 (count session) 128)) session)]
+     (if (and (agent-claim-operations operation) (agent-claim? json-params))
+       {:adapter :agent :session-id (str "http/" (or session (random-uuid)))}
+       (cond-> {:adapter :web} session (assoc :session-id session))))))
 
 (defn- submit-handler [submit! heartbeat! operation]
   (fn [{:keys [json-params]}]
     (heartbeat! (get-in json-params [:source :session-id]))
     (let [payload (cond-> json-params
-                    (issuer-operations operation) (assoc :source (listener-source json-params))
+                    (issuer-operations operation) (assoc :source (listener-source json-params operation))
                     (and (= operation :command) (= :page/put (:op json-params))
                          (vector? (get-in json-params [:page :cells])))
                     (update-in [:page :cells] #(into {} (map (fn [{:keys [x y cue-id]}] [[x y] cue-id])) %))
