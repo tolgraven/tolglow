@@ -25,6 +25,14 @@ changes. Camera tours and raymarched fog use the allocated lights; every other
 emitter is a faked beam with a painted floor/wall footprint. Both Transit state pushes and Ring inspection use the same projection.
 The device-tier budgets and selection order are in `js/preview/README.md`.
 
+A visible Room leases the committed diffuser pixels separately from the
+bounded fixture view. Slots follow the first appearance of each layout and
+the physical index within it. Colours and flags use a Float32 array. Two
+Float64 shutter fields preserve discrete transitions through interpolation.
+The worker receives owned copies of both buffers and the remaining fixture
+rows. The stream follows the authored rig's pixel budget. A Room without a
+matching sample or with invalid slot metadata displays the ordinary fixture view.
+
 Where OffscreenCanvas workers are available, the one scene implementation runs
 in a worker. The main thread owns OrbitControls and visibility. Only one state
 message may await acknowledgement. Intermediate snapshots coalesce to the latest

@@ -7,6 +7,7 @@
             [tolglow.agent-observation :as agent-observation]
             [tolglow.studio.access :as access]
             [tolglow.show :as show]
+            [tolglow.show.preview :as preview]
             [tolglow.signal-tracks.session :as run-signals]
             [tolglow.spatial.targets :as targets]
             [tolglow.effects.faults :as faults]
@@ -73,6 +74,7 @@
                                  (partial observations/provider-lease (:browser-observations runtime) #(:model @(:state runtime)))
                                  :development/task-events #(app-agents/event-source (get-in runtime [:development :app-agents]) %)
                                  :development/terminal-output #(terminal/output-source (get-in runtime [:development :terminal]) %)
+                                 :room/pixels preview/diffuser-sampler
                                  :development/workspace
                                  (fn [[_ id & extra]]
                                    (workspace/status-source (get-in runtime [:development :workspaces])

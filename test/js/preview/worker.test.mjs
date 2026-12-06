@@ -219,6 +219,8 @@ test('actual worker renders while input runs, fences epochs, resizes and safely 
         `self.onmessage = ({data}) => {if (data === 'fail') postMessage({type:'error',message:'deliberate startup failure'});};`
       ], {type: 'text/javascript'}));
       Object.defineProperty(document, 'hidden', {configurable: true, value: true});
+      const activity = [];
+      canvas.addEventListener('tolglow-preview-activity', event => activity.push(event.detail));
       const renderer = new RoomPreview(canvas, document.querySelector('#status'), {workerFactory: () => new Worker(url)});
       const lease = detail => canvas.dispatchEvent(new CustomEvent('tolglow-preview-external', {detail}));
       const withDeadline = async (operation, failure) => {
@@ -243,12 +245,12 @@ test('actual worker renders while input runs, fences epochs, resizes and safely 
         const stopped = await renderer.draw() === false;
         renderer.dispose();
         lease(true);
-        return {active, ready, pipKeepsDrawing, stopped, disposed: !renderer.fallback.activity.active && !canvas.tolglowPreview};
+        return {activity, active, ready, pipKeepsDrawing, stopped, disposed: !renderer.fallback.activity.active && !canvas.tolglowPreview};
       } finally {
         renderer.dispose(); URL.revokeObjectURL(url); delete document.hidden; canvas.remove();
       }
     });
-    assert.deepEqual(sharedFallback, {active: true, ready: true, pipKeepsDrawing: true, stopped: true, disposed: true});
+    assert.deepEqual(sharedFallback, {activity: [true, false, true, false], active: true, ready: true, pipKeepsDrawing: true, stopped: true, disposed: true});
     assert.deepEqual(errors, []);
     t.diagnostic(JSON.stringify({scope: 'Chromium SwiftShader, not physical GPU/Safari', first, heartbeat, starved, fenced, readers, resized, fallback}));
   } finally {await browser?.close(); await new Promise(resolve => server.close(resolve));}
