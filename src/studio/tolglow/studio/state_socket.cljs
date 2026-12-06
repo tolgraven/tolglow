@@ -1,7 +1,8 @@
 (ns tolglow.studio.state-socket
   "Own the Studio browser's single state subscription and reconnect timer.
   Each callback carries its original connection identity through re-frame."
-  (:require [re-frame.core :as rf]
+  (:require [clojure.set :as set]
+            [re-frame.core :as rf]
             [reagent.core :as reagent]
             [reagent.ratom :as ratom]
             [tolglow.studio.frame-stream :as frame-stream]
@@ -14,7 +15,7 @@
 
 (defonce ^:private connections-open? (atom false))
 
-(defonce ^:private preview-surfaces (atom #{}))
+(defonce ^:private external-surfaces (atom {}))
 
 (defn- current? [id] (and id (= id (:id @owner))))
 
@@ -56,17 +57,16 @@
   (fn [fault]
     (when-let [id (:id @owner)] (reply! [id {:op :client-fault :fault fault}]))))
 
-(defn visible-queries [requested visible? external?]
-  (cond visible? requested
-        external? (into #{} (filter #{[:spatial/scene]}) requested)
-        :else #{}))
+(defn visible-queries [requested visible? external]
+  (if visible? requested (set/intersection requested external)))
 
 (defn- update-interest! []
   (let [{:keys [id socket subscribed? queries]} @owner]
     (when (and id socket (= 1 (.-readyState socket)))
       (let [visible? (not (.-hidden js/document))
             enabled? (and @connections-open? visible?)
-            wanted (visible-queries (set (keys @demand)) visible? (seq @preview-surfaces))]
+            external (into #{} cat (vals @external-surfaces))
+            wanted (visible-queries (set (keys @demand)) visible? external)]
         (when (not= (boolean subscribed?) enabled?)
           (reply! [id {:op :connections :enabled? enabled?}])
           (swap! owner assoc :subscribed? enabled?))
@@ -74,11 +74,19 @@
           (reply! [id {:op :queries :queries (vec wanted)}])
           (swap! owner assoc :queries wanted))))))
 
+(defn present-queries!
+  "Keep a surface's requested queries eligible while the Studio document is hidden.
+  Pass nil when the surface becomes hidden or closes."
+  [surface queries]
+  (if (seq queries)
+    (swap! external-surfaces assoc surface queries)
+    (swap! external-surfaces dissoc surface))
+  (update-interest!))
+
 (defn present-preview!
   ([enabled?] (present-preview! :pip enabled?))
   ([surface enabled?]
-   (swap! preview-surfaces (if enabled? conj disj) surface)
-   (update-interest!)))
+   (present-queries! surface (when enabled? #{[:spatial/scene]}))))
 
 (defn- release! [query]
   (swap! demand (fn [refs]
@@ -113,16 +121,24 @@
 (rf/reg-sub-raw :studio/remote-result
   ;; Results arrive on the :remote frame lane, outside app-db, so a changing
   ;; result re-renders only its own readers.
-  (fn [_ [_ query]]
+  (fn [_ [_ query mode]]
     (let [active? (volatile! false)
+          cached-entry (volatile! nil)
           lane (frame-stream/published-ref :remote)]
       (ratom/make-reaction
         (fn []
-          (when-not @active?
-            (vreset! active? true)
-            (swap! demand update query (fnil inc 0))
-            (update-interest!))
-          (get-in @lane [:value :results query]))
+          (let [result (get-in @lane [:value :results query])]
+            (when-not @active?
+              (vreset! active? true)
+              ;; A new lease receives a full response even if the show is
+              ;; paused. Ignore the old entry, allowing an equal new entry.
+              (when (and (= :fresh mode) (not (contains? @demand query)))
+                (vreset! cached-entry result))
+              (swap! demand update query (fnil inc 0))
+              (update-interest!))
+            (when-not (identical? @cached-entry result)
+              (when (and @cached-entry result) (vreset! cached-entry nil))
+              result)))
         :on-dispose (fn [_] (when @active? (release! query)))))))
 
 (rf/reg-sub :studio/remote

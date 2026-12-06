@@ -2,9 +2,11 @@
   "Read-only operator history shared by the runtime snapshot and REPL."
   (:require [afterglow.control.edit-history :as history]
             [afterglow.control.model :as control]
+            [afterglow.control.parameter-edit :as edit]
             [afterglow.control.params :as params]
             [clojure.string :as str]
-            [tolglow.cue-staging :as cue-staging]))
+            [tolglow.cue-staging :as cue-staging]
+            [tolglow.operator-levels :as operator-levels]))
 
 (def ^:private outcome-limit 256)
 
@@ -33,15 +35,18 @@
                   (string? actor) (first (str/split actor #"/" 2)))]
     (case channel
       "push-2" "Push 2"
+      "push-3" "Push 3"
       "studio" "Studio"
       "repl" "REPL"
       "Operator")))
 
-(defn- target-unavailability [instance parameter]
-  (let [schema (get-in instance [:definition :params parameter])]
+(defn- target-unavailability [instance parameter component]
+  (let [{:keys [type] :as schema} (get-in instance [:definition :params parameter])]
     (cond
       (not= :running (:phase instance)) "The edited instance is no longer running."
-      (not (and (#{:number :integer :vector} (:type schema))
+      (not (and (if (some? component)
+                  (edit/component-schema? schema component)
+                  (or (#{:number :integer} type) (history/compound-types type)))
                 (params/valid-value? schema (get-in instance [:params parameter]))))
       "The edited parameter is no longer available.")))
 
@@ -49,17 +54,26 @@
   (let [node {:id id :parent-id parent :sequence id}]
     (if (nil? target)
       node
-      (let [[target-kind target-id parameter] target
+      (let [[target-kind target-id parameter extra archived-component] target
             ;; An edit to a staged cue (#477); its launch hands the edit to the instance.
             stage-id (when (= cue-staging/target-kind target-kind) target-id)
-            target-unavailable (if stage-id
-                                 (cue-staging/unavailable-reason model target)
-                                 (target-unavailability (when (= :instance-param target-kind)
-                                                          (get-in model [:instances target-id]))
-                                                        parameter))]
-        (cond-> (merge (assoc node :actor (actor-label actor) :parameter parameter :before before :after after)
+            mixer-label (operator-levels/target-label model target)
+            instance (when (= :instance-param target-kind) (get-in model [:instances target-id]))
+            schema (get-in instance [:definition :params parameter])
+            component (case target-kind :instance-param extra :unavailable-instance-param archived-component nil)
+            target-unavailable (cond
+                                 stage-id (cue-staging/unavailable-reason model target)
+                                 mixer-label (operator-levels/unavailable-reason model target)
+                                 :else (target-unavailability instance parameter component))]
+        (cond-> (merge (assoc node :actor (actor-label actor) :parameter (if mixer-label :level parameter)
+                                  :before before :after after)
                        (select-keys (or target-display (control/edit-target-display model target cue-staging/edit-targets))
                                     [:cue-id :cue-label :effect-id :effect-label]))
+          mixer-label (assoc :target-label mixer-label)
+          (some? component) (assoc :component component
+                                   :component-name (if (edit/component-schema? schema component)
+                                                     (get (edit/components schema) component)
+                                                     (keyword (str "component-" (inc component)))))
           target-unavailable (assoc :target-unavailable-reason target-unavailable)
           stage-id (assoc :stage-id stage-id))))))
 

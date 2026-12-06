@@ -1,10 +1,12 @@
 (ns tolglow.studio.state-stream-test
   (:require [afterglow.reactive :as rx]
+            [afterglow.control.model :as model]
             [afterglow.sync :as sync]
             [tolglow.connections :as connections]
             [tolglow.development.observation :as observation]
             [tolglow.development.workspace :as workspace]
             [tolglow.development.workspace-test :as fixture]
+            [tolglow.integrations.phrase-capture-host-test :as capture-fixture]
             [tolglow.application :as app]
             [tolglow.rig.rdm-gateway :as gateway]
             [tolglow.rig.rdm-test :as rdm-peer]
@@ -200,7 +202,8 @@
             undo (merge scope {:op :history/undo :command-id "delayed-undo"
                                :expected-cursor 1 :expected-history-position 1})
             reject (merge scope {:op :history/redo :command-id "delayed-rejection" :node-id 99
-                                 :expected-cursor 0 :expected-history-position 2})]
+                                 :expected-cursor 0 :expected-history-position 2})
+            conflict (assoc reject :command-id "delayed-conflict" :node-id 1)]
         (is (= :accepted (:status (submit (assoc gesture :op :gesture/begin) 1 operator))))
         (is (= :accepted (:status (submit (assoc gesture :op :gesture/sample :sequence 1 :value 0.7) 2 operator))))
         (is (= :accepted (:status (submit (assoc gesture :op :gesture/end :last-sequence 1) 3 operator))))
@@ -218,18 +221,27 @@
               ;; Hold the baseline ACK through a subsequent commit to exercise
               ;; coalescing, including the rejection that made no model edit.
               (show/tick! runtime 4)
-              (show/tick! runtime 5)
+              (is (= 0.2 (get-in @(:state runtime) [:model :instances id :params :level])))
+              (let [outside-write (show/submit! runtime {:op :param/set :instance-id id :param :level :value 0.8})
+                    [status receipt] (post conflict)]
+                (is (= 202 status))
+                (is (= :pending (:status receipt)))
+                (show/tick! runtime 5)
+                (is (= :accepted (:status (deref outside-write 1000 ::missing)))))
               (acknowledge client baseline)
               (let [message (receive client)
                     view (apply-patch (:view baseline) message)
-                    [accepted rejected] (:history-command-outcomes view)]
+                    [accepted rejected conflicted] (:history-command-outcomes view)]
                 (is (= ["delayed-undo" 0 :accepted 0 2]
                        (mapv accepted [:command-id :epoch :status :history-cursor :history-position])))
                 (is (= ["delayed-rejection" 0 :rejected :unknown-history-node]
                        (mapv rejected [:command-id :epoch :status :code])))
-                (is (every? #(not-any? % [:authority :operator-id :source :details]) [accepted rejected]))
+                (is (= ["delayed-conflict" 0 :rejected :history-conflict
+                        "A parameter changed after this edit was recorded. History kept the current value."]
+                       (mapv conflicted [:command-id :epoch :status :code :message])))
+                (is (every? #(not-any? % [:authority :operator-id :source :details]) [accepted rejected conflicted]))
                 (is (= [0 2] ((juxt :current-id :position) (:operator-history view))))
-                (is (= 0.2 (get-in @(:state runtime) [:model :instances id :params :level])))
+                (is (= 0.8 (get-in @(:state runtime) [:model :instances id :params :level])))
                 (is (= :accepted (:status (submit {:op :show/restart} 6))))
                 (acknowledge client message)
                 (let [restart (receive client)]
@@ -529,6 +541,84 @@
       (is (empty? (.getWatches ^clojure.lang.IRef (:state manager))))
       (finally
         (doseq [client [observer tablet phone]] (.abort ^WebSocket (:socket client)))
+        (show/stop! runtime)
+        (.stop server)))))
+
+(defn- download-take [server client id]
+  (let [port (.getLocalPort (first (.getConnectors server)))
+        url (str "http://127.0.0.1:" port "/api/capture/last.mid" (when id (str "?take=" id)))
+        request (.build (HttpRequest/newBuilder (URI/create url)))]
+    (.send ^HttpClient client request (HttpResponse$BodyHandlers/ofByteArray))))
+
+(deftest connections-pushes-a-take-without-waiting-for-another-show-frame
+  (let [runtime (show/create-runtime
+                  {:workspace-options nil :sink {:send! (fn [_ _])}
+                   :model (model/new-show {:registry capture-fixture/registry
+                                           :rig {:fixtures [{:id :left :universe 1 :address 1 :channels {:dimmer 1}}]}
+                                           :transport {:playing? true :bpm 120.0 :beat 0.0}})})
+        server (jetty/run-jetty (studio/handler runtime) {:host "127.0.0.1" :port 0 :join? false})
+        submit! (fn [command ms]
+                  (let [completion (show/submit! runtime command)]
+                    (show/tick! runtime ms)
+                    (deref completion 1000 ::no-command-result)))
+        http (HttpClient/newHttpClient)
+        client (connect server "capture-status")]
+    (try
+      (acknowledge client (receive client))
+      (send-control client {:op :connections :enabled? true})
+      (let [base (receive client)]
+        (is (nil? (get-in base [:view :connection-status :last-capture])))
+        (acknowledge client base))
+      (show/tick! runtime 0)
+      (let [launched (submit! {:op :cue/launch :cue-id :wash :launch {:mode :persistent}} 500)]
+        (is (= :accepted (:status launched)))
+        (is (= :accepted (:status (submit! {:op :instance/end :instance-id (:instance-id launched)} 1500)))))
+      (show/tick! runtime 3500)
+      (send-control client {:op :resync})
+      (letfn [(receive-until [pred]
+                (loop [remaining 8]
+                  (let [frame (receive client)]
+                    (if (or (pred frame) (zero? remaining)) frame
+                        (do (acknowledge client frame) (recur (dec remaining)))))))]
+        (let [base (receive-until #(and (= :full (:kind %)) (= 3500 (get-in % [:view :time-ms]))))
+              take (show/capture-phrase! runtime)
+              change (do (acknowledge client base) (receive client))
+              captured (if (= :patch (:kind change)) (apply-patch (:view base) change) (:view change))]
+          (is (= :captured (:status take)))
+          (is (= (get-in captured [:connection-status :last-capture])
+                 (:last (show/capture-action! runtime :status {}))))
+          (is (= 1 (get-in captured [:connection-status :last-capture :capture-id])))
+          (let [id (get-in captured [:connection-status :last-capture :download-id])
+                download #(download-take server http %)
+                first-file (download id)]
+            (is (string? id))
+            (is (= 200 (.statusCode first-file)))
+            (is (= (seq (:bytes (show/capture-action! runtime :smf {:download-id id}))) (seq (.body first-file))))
+            ;; The subscriber still displays the first take while the REPL saves another.
+            (let [next-id (:download-id (show/capture-phrase! runtime))
+                  second-file (download next-id)]
+              (is (not= id next-id))
+              (is (= 409 (.statusCode (download id))))
+              (is (= 200 (.statusCode second-file)))
+              (is (= "attachment; filename=\"tolglow-capture-2.mid\""
+                     (.orElse (.firstValue (.headers second-file) "Content-Disposition") "")))
+              (is (= (seq (.body second-file)) (seq (.body (download nil)))))
+              (acknowledge client change)
+              (is (= :accepted (:status (submit! {:op :show/restart} 4000))))
+              (let [fresh (receive-until #(= 1 (get-in % [:identity :epoch])))]
+                (is (nil? (get-in fresh [:view :connection-status :last-capture])))
+                (is (nil? (:last (show/capture-action! runtime :status {})))))
+              (is (= 409 (.statusCode (download next-id))))
+              (let [launched (submit! {:op :cue/launch :cue-id :wash :launch {:mode :persistent}} 4500)]
+                (is (= :accepted (:status launched)))
+                (submit! {:op :instance/end :instance-id (:instance-id launched)} 5500))
+              (show/tick! runtime 7500)
+              (let [after-restart (:download-id (show/capture-phrase! runtime))]
+                (is (string? after-restart))
+                (is (= 200 (.statusCode (download after-restart))))
+                (is (= 409 (.statusCode (download next-id)))))))))
+      (finally
+        (.abort ^WebSocket (:socket client))
         (show/stop! runtime)
         (.stop server)))))
 
@@ -850,9 +940,7 @@
       (stream/publish! hub {:model {:show-id :fixture-show :epoch 0}})
       (let [first-reader (connect server "original&view=queries")]
         (try
-          (take! first-reader)
-          (send-control first-reader {:op :queries :queries [query]})
-          (is (= {:value :blue} (get-in (take! first-reader) [:view :subscriptions query])))
+          (subscribe-and-await-value! first-reader query :blue)
           (send-control first-reader {:op :queries :queries []})
           (is (= {} (get-in (take! first-reader) [:view :subscriptions])))
           (let [replacement (connect server "replacement&view=queries")]
@@ -1670,6 +1758,8 @@
           (is (deref entered bound-ms false))
           (follow #(= 1 (:frame-number %)))
           (send-control reader {:op :queries :queries []})
+          ;; A completed send can precede the server applying the new query set.
+          (follow #(and (= 1 (:frame-number %)) (empty? (:subscriptions %))))
           (doseq [frame (range 2 6)] (publish! frame) (Thread/sleep 5))
           (let [view (follow #(= 5 (:frame-number %)))]
             (is (empty? (:subscriptions view))))

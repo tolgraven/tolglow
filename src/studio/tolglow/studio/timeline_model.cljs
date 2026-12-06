@@ -2,13 +2,11 @@
   "Zoom choices and pixel mapping for the musical timeline. The transport meter
   orders the zoom choices. Every musical quantity drawn on the timeline arrives
   in the shared [:timeline/view] projection."
-  (:require [clojure.string :as str]))
+  (:require [clojure.string :as str]
+            [tolglow.timeline.zoom :as zoom-scale]
+            [tolglow.transit :as transit]))
 
-(def ^:private bar-steps (mapv #(hash-map :bars %) [1 2 4 8 16 32]))
-
-(def ^:private phrase-steps (mapv #(hash-map :phrases %) [1 2 4 8 16 32 64 128 256]))
-
-(def default-bars 8)
+(def default-bars zoom-scale/default-bars)
 
 (def target 44)
 
@@ -16,26 +14,15 @@
 
 (def max-lines 6)
 
-(defn zoom
-  "The next narrower or wider query window, or nil at the end of the range.
-  Keep the close bar steps and switch to phrases once the meter is known."
-  [request {:keys [bars-per-phrase]} direction]
-  (let [bars (fn [{:keys [bars phrases]}]
-               (or bars (when bars-per-phrase (* phrases bars-per-phrase))))]
-    (when-let [span (bars request)]
-      (let [steps (if bars-per-phrase
-                    (into bar-steps (filter #(> (bars %) (:bars (peek bar-steps)))) phrase-steps)
-                    bar-steps)]
-        (case direction
-          :in (first (filter #(< (bars %) span) (rseq steps)))
-          :out (first (filter #(> (bars %) span) steps)))))))
+(defn zoom [request meter direction]
+  (zoom-scale/zoom request meter direction))
 
 (defn window-label [{:keys [bars phrases]}]
   (let [[count unit] (if bars [bars "bar"] [phrases "phrase"])]
     (str count " " unit (when (not= 1 count) "s"))))
 
-(defn overview? [{:keys [bars]}]
-  (> bars (:bars (peek bar-steps))))
+(defn overview? [window]
+  (zoom-scale/overview? window))
 
 ;; Beats to pixels -------------------------------------------------------------
 
@@ -103,7 +90,7 @@
         step (when previous (- beat (:beat previous)))]
     (cond
       (not (number? beat)) state
-      (and previous (= beat (:beat previous)) (= time-ms (:time-ms previous))) state
+      (= sample previous) state
       (and previous playing? (:playing? previous) (= epoch (:epoch previous))
            (number? period) (< 0 period max-period-ms) (<= 0 step max-step-beats))
       {:sample sample :from (min beat (position state now)) :to beat :start now :duration period}
@@ -127,7 +114,7 @@
   "Choose which projected lines to draw and label at this zoom. Phrase mark
   strides start at phrase zero so labels stay put as the window rolls."
   [lines {:keys [ppb]} {:keys [beats-per-bar bars-per-phrase]}]
-  (let [bar-px (* ppb beats-per-bar)
+  (let [bar-px (* ppb (transit/fraction-value beats-per-bar))
         phrase-px (* bar-px bars-per-phrase)
         phrase-mark (mark-stride phrase-px min-line-px)
         bar-label (mark-stride phrase-px min-label-px)

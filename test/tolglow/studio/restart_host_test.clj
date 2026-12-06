@@ -113,6 +113,238 @@
       (finally (.countDown release) (show/stop! runtime)))
     (is (= [false] @closes))))
 
+(defn- await-live-value [read! expected]
+  (let [deadline (+ (System/nanoTime) 3000000000)]
+    (loop [value (read!)]
+      (if (or (= expected value) (>= (System/nanoTime) deadline))
+        value
+        (do (Thread/sleep 5) (recur (read!)))))))
+
+(defn- live-mode [manager]
+  (get-in (sync/export-state manager) [:config :live :mode]))
+
+(defn- exercise-interrupted-handoff! [interruption newer-request?]
+  (let [bad-mode? (= :invalid-mode interruption)
+        racing-readback? (= :racing-readback interruption)
+        held-lighting? (= :lost-lighting-receipt interruption)
+        before-send? (or bad-mode? racing-readback? (= :before-send interruption))
+        target-mode (if held-lighting? :lighting :live)
+        initial-mode (if held-lighting? :live :lighting)
+        old-blocked (promise)
+        release-old (promise)
+        fresh-inspect (promise)
+        release-inspect (promise)
+        retried-inspect (promise)
+        release-retry (promise)
+        newer-sent (promise)
+        release-newer (promise)
+        remote-mode (atom initial-mode)
+        surface-modes (atom [])
+        requests (atom [])
+        handoffs (atom [])
+        reads (atom 0)
+        retired-id (atom nil)
+        late-receipt (atom nil)
+        runtime (show/create-runtime
+                 {:model (fixture/model) :workspace-options nil :recovery false :workers 1
+                  :sync-options
+                  {:live-factory
+                   (fn [_]
+                     {:open! (constantly :fixture)
+                      :close! (constantly nil)
+                      :request! (fn [_ id op payload]
+                                  (swap! requests conj op)
+                                  (case op
+                                    :inspect
+                                    (let [sample (swap! reads inc)]
+                                      (when (= 2 sample)
+                                        (deliver fresh-inspect true)
+                                        (deref release-inspect 5000 nil))
+                                      (when (and racing-readback? (= 3 sample))
+                                        (deliver retried-inspect true)
+                                        (deref release-retry 5000 nil))
+                                      {:id id :status :executed
+                                       :result (cond
+                                                 (and bad-mode? (= 2 sample)) {:sample sample}
+                                                 (and bad-mode? (= 3 sample)) {:sample sample :mode "unknown"}
+                                                 :else {:sample sample :mode @remote-mode})})
+
+                                    :handoff
+                                    (do
+                                      (swap! handoffs conj (:mode payload))
+                                      (if before-send?
+                                        (do (deliver newer-sent true)
+                                            (deref release-newer 5000 nil)
+                                            (reset! remote-mode (:mode payload))
+                                            {:id id :status :executed})
+                                        (do (reset! retired-id id)
+                                            (reset! remote-mode (:mode payload))
+                                            (deliver old-blocked true)
+                                            (deref release-old 5000 nil)
+                                            (throw (ex-info "Lost the handoff receipt" {:sync/error :timeout})))))
+
+                                    {:id id :status :executed}))})}})
+        conn (:connections runtime)
+        manager (connections/sync conn)
+        callbacks (show/sync-callbacks runtime)
+        event! (:events! callbacks)]
+    (try
+      (show/sync-action! runtime :configure {:live {:enabled? true :mode initial-mode :poll-ms 10000
+                                                   :mappings {60 {:cue-id :wash :mode :held}}}})
+      (with-redefs [session/emit! (let [emit! session/emit!]
+                                   (fn [m run event]
+                                     (when (identical? m manager)
+                                       (when (= :surface/mode (:type event))
+                                         (swap! surface-modes conj (:mode event)))
+                                       (when (and @retired-id (= @retired-id (:id event)))
+                                         (reset! late-receipt event)))
+                                     (emit! m run event)))]
+        (connections/start-sync! conn
+          (assoc callbacks :events! (fn [event]
+                                     (when (and before-send? (= :surface/mode (:type event)) (= :live (:mode event)))
+                                       (deliver old-blocked true)
+                                       (deref release-old 5000 nil))
+                                     (event! event))))
+        (is (= 1 (await-live-value #(get-in (sync/status manager) [:recording :sample]) 1)))
+        (is (:accepted? (show/sync-action! runtime :handoff {:mode target-mode})))
+        (is (true? (deref old-blocked 3000 false)))
+        (let [run-id (sync/active-run-id manager)
+              epoch (get-in @(:state runtime) [:model :epoch])
+              before {:local (live-mode manager) :companion @remote-mode
+                      :handoffs @handoffs}]
+          (is (= :accepted (:status (fixture/apply-at! runtime :command {:op :show/restart} 20))))
+          (is (= (inc epoch) (get-in @(:state runtime) [:model :epoch])))
+          (is (= run-id (sync/active-run-id manager)))
+          (deliver release-old true)
+          (is (true? (deref fresh-inspect 3000 false)))
+          (when newer-request?
+            (is (:accepted? (show/sync-action! runtime :handoff {:mode :live})))
+            (is (session/flush! manager)))
+          (let [held (when held-lighting?
+                       (is (:accepted? (show/sync-action! runtime :live
+                                         {:protocol-version 1 :bridge-id "tolglow-m4l" :sync-session-id run-id
+                                          :event-id "new-held-note" :kind "midi"
+                                          :event {:type "note-on" :origin "live-input" :note 60 :velocity 100 :channel 1}})))
+                       (is (session/flush! manager))
+                       (show/tick! runtime 30)
+                       (let [ids (keys (get-in @(:state runtime) [:model :instances]))]
+                         (is (= 1 (count ids)))
+                         ids))]
+            (if racing-readback?
+              (let [^Thread owner @(:thread (:active @(:state manager)))]
+                (locking (:lock manager)
+                  (deliver release-inspect true)
+                  (is (= Thread$State/BLOCKED
+                         (await-live-value #(.getState owner) Thread$State/BLOCKED)))
+                  (is (= :accepted (:status (fixture/apply-at! runtime :command {:op :show/restart} 30))))
+                  (reset! remote-mode :live))
+                (is (true? (deref retried-inspect 3000 false)))
+                (is (= :live (live-mode manager)))
+                (is (:accepted? (show/sync-action! runtime :live
+                                  {:protocol-version 1 :bridge-id "tolglow-m4l" :sync-session-id run-id
+                                   :event-id "note-during-retry" :kind "midi"
+                                   :event {:type "note-on" :origin "live-input" :note 60 :velocity 100 :channel 1}})))
+                (is (session/flush! manager))
+                (show/tick! runtime 40)
+                (is (empty? (:instances (show/snapshot runtime))))
+                (deliver release-retry true)
+                (is (= 3 (await-live-value #(get-in (sync/status manager) [:recording :sample]) 3)))
+                (is (= [:live] @surface-modes)))
+              (do
+                (deliver release-inspect true)
+                (is (= 2 (await-live-value #(get-in (sync/status manager) [:recording :sample]) 2)))
+                (when held-lighting?
+                  (show/tick! runtime 40)
+                  (is (= held (keys (get-in @(:state runtime) [:model :instances]))))
+                  (is (= [:lighting] @surface-modes))))))
+          (when bad-mode?
+            (doseq [sample [2 3]]
+              (is (= [:live :lighting] [(live-mode manager) @remote-mode]))
+              ;; Advance the inspect deadline without waiting for the configured interval.
+              (reset! (:next-poll (:active @(:state manager))) 0)
+              (is (= (inc sample) (await-live-value #(get-in (sync/status manager) [:recording :sample])
+                                                     (inc sample))))))
+          (when newer-request?
+            (is (true? (deref newer-sent 3000 false)))
+            (is (= [:live :lighting] [(live-mode manager) @remote-mode]))
+            (deliver release-newer true)
+            (is (= :live (await-live-value #(deref remote-mode) :live))))
+          (let [drained (promise)]
+            (is (session/enqueue-io! manager (:active @(:state manager)) #(deliver drained true)))
+            (is (true? (deref drained 3000 false)))
+            (is (session/flush! manager)))
+          (let [never-sent? (and before-send? (not newer-request?))
+                reconciled-to-initial? (and never-sent? (not racing-readback?))
+                expected (if reconciled-to-initial? initial-mode target-mode)]
+            (is (= [expected expected] [(live-mode manager) @remote-mode]))
+            (is (= (if never-sent? [] [target-mode]) @handoffs))
+            (is (not-any? #{:show-clip} @requests))
+            (is (nil? @late-receipt))
+            {:interruption interruption
+             :newer-explicit-handoff? newer-request?
+             :before-restart before
+             :after-readback {:local (live-mode manager) :companion @remote-mode
+                              :handoffs @handoffs}
+             :epoch [epoch (get-in @(:state runtime) [:model :epoch])]
+             :retained-live-run? (= run-id (sync/active-run-id manager))
+             :companion-operations @requests
+             :retired-receipt-delivered? (some? @late-receipt)})))
+      (finally
+        (deliver release-old true)
+        (deliver release-inspect true)
+        (deliver release-newer true)
+        (deliver release-retry true)
+        (show/stop! runtime)))))
+
+(deftest restart-adopts-the-companion-mode-after-an-interrupted-live-handoff
+  (exercise-interrupted-handoff! :before-send false)
+  (exercise-interrupted-handoff! :lost-receipt false))
+
+(deftest restart-readback-ignores-an-inspect-without-a-valid-mode
+  (exercise-interrupted-handoff! :invalid-mode false))
+
+(deftest same-mode-restart-readback-leaves-new-held-notes-in-place
+  (exercise-interrupted-handoff! :lost-lighting-receipt false))
+
+(deftest a-fresh-explicit-handoff-takes-precedence-over-restart-readback
+  (exercise-interrupted-handoff! :before-send true))
+
+(deftest a-second-restart-can-retire-inspect-before-ownership-changes
+  (exercise-interrupted-handoff! :racing-readback false))
+
+(deftest restart-retains-a-confirmed-live-mode-without-a-takeover
+  (let [handoffs (atom [])
+        remote-mode (atom :lighting)
+        runtime (show/create-runtime
+                 {:model (fixture/model) :workspace-options nil :recovery false :workers 1
+                  :sync-options
+                  {:live-factory
+                   (fn [_]
+                     {:open! (constantly :fixture)
+                      :close! (constantly nil)
+                      :request! (fn [_ id op payload]
+                                  (when (= :handoff op)
+                                    (swap! handoffs conj (:mode payload))
+                                    (reset! remote-mode (:mode payload)))
+                                  {:id id :status :executed :result {:mode @remote-mode}})})}})
+        manager (connections/sync (:connections runtime))]
+    (try
+      (show/sync-action! runtime :configure {:live {:enabled? true :mode :lighting :poll-ms 100}})
+      (show/sync-action! runtime :start {})
+      (is (= :lighting (await-live-value #(get-in (sync/status manager) [:recording :mode]) :lighting)))
+      (is (:accepted? (show/sync-action! runtime :handoff {:mode :live})))
+      (is (= :live (await-live-value #(deref remote-mode) :live)))
+      (let [drained (promise)]
+        (is (session/enqueue-io! manager (:active @(:state manager)) #(deliver drained true)))
+        (is (true? (deref drained 3000 false)))
+        (is (session/flush! manager)))
+      (is (= :accepted (:status (fixture/apply-at! runtime :command {:op :show/restart} 20))))
+      (reset! remote-mode :lighting)
+      (is (= :lighting (await-live-value #(get-in (sync/status manager) [:recording :mode]) :lighting)))
+      (is (= :live (live-mode manager)))
+      (is (= [:live] @handoffs))
+      (finally (show/stop! runtime)))))
+
 (deftest delayed-stop-and-rebind-cannot-target-new-resource-ownership
   (let [closed (atom 0)
         capture (audio/create-manager {:open-source! (fn [_]

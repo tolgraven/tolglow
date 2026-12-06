@@ -50,6 +50,8 @@ try {
   await page.locator('a[data-view=perform]').click();
   await page.locator('#preview').scrollIntoViewIfNeeded();
   await watch('#preview');
+  const compute = page.locator('#frame-time');
+  await compute.waitFor();
   const live = await sample(3000);
   const fixtures = await page.evaluate(() => document.querySelector('#fixture-count').textContent);
   assert.ok(live.length >= 20, 'The visible Room receives show frames: ' + live.length);
@@ -60,6 +62,7 @@ try {
   // Scroll the Room out of view: the engine and its frame lane pause together.
   await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
   await page.waitForFunction(() => !document.querySelector('#preview').tolglowPreview.getTelemetry().visible, null, {timeout: 10000});
+  await compute.waitFor({state: 'detached'});
   await page.waitForTimeout(300);
   const paused = await sample(2000);
   const lastBefore = await page.evaluate(() => window.roomUpdates.at(-1).frame);
@@ -67,6 +70,7 @@ try {
 
   await page.locator('#preview').scrollIntoViewIfNeeded();
   await page.waitForFunction(() => document.querySelector('#preview').tolglowPreview.getTelemetry().visible, null, {timeout: 10000});
+  await compute.waitFor();
   const resumed = await sample(2000);
   assert.ok(resumed.length >= 10, 'The Room resumes: ' + resumed.length);
   assert.ok(resumed[0].frame > lastBefore + 10, 'It resumes with the newest whole frame, not the backlog: ' + resumed[0].frame + ' after ' + lastBefore);

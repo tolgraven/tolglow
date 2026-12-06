@@ -151,9 +151,8 @@
   "Cues whose resolved definitions require a held pad instead of staging."
   [model]
   (->> (vals (get-in model [:registry :cues]))
-       (keep (fn [cue]
-               (when (operator-owned/momentary-blackout? cue (effect-definition model cue))
-                 (:id cue))))
+       (filter #(operator-owned/momentary-blackout-cue? model %))
+       (map :id)
        (sort-by str)
        vec))
 
@@ -570,7 +569,7 @@
   ([model request]) queues a grid launch."
   [model {:keys [op] :as payload} authority {:keys [command] :as host}]
   (let [payload (cond-> payload (nil? (:command-id payload)) (assoc :command-id (str (random-uuid))))
-        model (refresh model)]
+        model (if (= :cue-stage/cancel op) model (refresh model))]
     (if (agent-source? payload)
       (rejected model payload :agent-refused "Agents cannot stage cues")
      (case op

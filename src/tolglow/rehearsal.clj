@@ -32,6 +32,7 @@
             [tolglow.routing :as routing]
             [tolglow.show :as show]
             [tolglow.signal-tracks :as signal-tracks]
+            [tolglow.signal-tracks.grid :as signal-grid]
             [tolglow.signal-tracks.recorder :as recorder]
             [tolglow.stems :as stems]))
 
@@ -223,8 +224,10 @@
     (let [{:keys [beat bpm playing? time-ms]} (:transport model)
           next-beat (if (false? playing?) beat (+ beat (/ (* (:frame-ms replay) bpm) 60000.0)))
           next-time (+ (or time-ms (:time-ms model)) (:frame-ms replay))
-          cursor (signal-tracks/replay-observe (:cursor replay) model)
-          [rows cursor] (signal-tracks/due cursor (if (= :beat (:layout cursor)) next-beat next-time))]
+          cursor (when-let [cursor (:cursor replay)] (signal-tracks/replay-observe cursor model))
+          [rows cursor] (if-let [lane (:grid replay)]
+                          [[(signal-grid/replay-row lane next-beat next-time)] nil]
+                          (signal-tracks/due cursor (if (= :beat (:layout cursor)) next-beat next-time)))]
       [rows (-> replay
                 (assoc :cursor cursor)
                 (update :delivered into (map (fn [{:keys [track row]}] [track (first row) next-beat])) rows))])))
@@ -246,14 +249,14 @@
   rows, as the capture worker would deliver it at host time t. Stem onset
   ports follow the onsets replayed so far."
   [rows t run-id onset-counts]
-  (let [ports (for [{:keys [source row track-data position]} rows :when (= :port source)]
-                [(:address track-data) row position])
+  (let [ports (for [{:keys [source row track-data position grid?]} rows :when (= :port source)]
+                [(:address track-data) row (or position grid?)])
         stems (into {} (for [[{:keys [signal stem]} [_ _ value]] ports :when (= :stem/level signal)]
                          [stem {:level value :onset-count (get onset-counts stem 0)}]))
         audio (reduce (fn [features [{:keys [signal]} [_ _ value confidence gate?] position]]
                         (if (some #{signal} routing/audio-keys)
                           (let [pitch? (= :bass-pitch-hz signal)
-                                ;; An archived closed gate keeps the last Hz for the release envelope.
+                                ;; A recorded closed gate keeps the last Hz for the release envelope.
                                 measured (when-not (and pitch? (false? gate?)) value)]
                             (cond-> (assoc features signal measured)
                               (and position (not pitch?)) (assoc :confidence confidence)
@@ -455,8 +458,10 @@
   "Play passage through a fresh show owner with captured output, ticking it
   in logical time. Returns the frames, the agent log, gesture and transport
   receipts, and the scheduler's recent outcomes. A failed tick retains the
-  latest owner error, count and first/last logical times in :status. Options:
-  :frame-ms (default 125), :max-frames, and for a retargeted take
+  latest owner error, count and first/last logical times in :status. Effects
+  evaluate synchronously by default. Supply :worker-timeout-ms to exercise
+  the timed effect executor. Other options: :frame-ms (default 125),
+  :max-frames, and for a retargeted take
   (tolglow.rehearsal.retarget) :model in place of the passage's own and :decide,
   applied to each recorded agent suggestion before it is delivered. A
   retargeted rehearsal can supply :recorded-auto-turns by decision identity.
@@ -469,17 +474,22 @@
   the take with that bundle as its only signal input: the passage's stem
   onsets, levels and Push parameter writes are left out (signal-input-passage)
   and recorded rows are placed on their resolving frames in recorded order.
-  The rows delivered are returned under :signal-replay."
+  The rows delivered are returned under :signal-replay. Supply :signal-grid
+  with :track-id to sample one recorded rhythmic lane on a tempo-independent
+  beat grid. The result also includes the chosen grid under :signal-replay."
   ([passage] (run-take passage {}))
   ([passage {:keys [frame-ms max-frames model decide recorded-auto-launches recorded-auto-turns
-                    record-signals? max-rows signal-tracks]
+                    record-signals? max-rows signal-tracks signal-grid worker-timeout-ms]
              :or {frame-ms default-frame-ms max-frames 20000 decide identity}}]
-   (let [passage (cond-> passage signal-tracks signal-input-passage)
+   (let [lane (when signal-grid (signal-grid/prepare signal-tracks signal-grid))
+         passage (cond-> passage signal-tracks signal-input-passage)
          model (or model (passage/model (:bpm passage)))
+         start-time (double (or (get-in model [:transport :time-ms]) (:time-ms model) 0.0))
          captured (atom nil)
-         rt (show/create-runtime {:model model :sink (capture-sink captured) :workspace-options nil
-                                  :capture-auto-turns? true :recorded-auto-launches recorded-auto-launches
-                                  :recorded-auto-turns recorded-auto-turns})
+         rt (show/create-runtime (cond-> {:model model :sink (capture-sink captured) :workspace-options nil
+                                         :capture-auto-turns? true :recorded-auto-launches recorded-auto-launches
+                                         :recorded-auto-turns recorded-auto-turns :serial-effects? (nil? worker-timeout-ms)}
+                                   (some? worker-timeout-ms) (assoc :worker-timeout-ms worker-timeout-ms)))
          status (volatile! {})
          turns (volatile! [])
          tick! (fn [t]
@@ -493,9 +503,9 @@
          categories (cue-categories model)
          end-beat (passage/length-beats passage)]
      (try
-       (tick! 0.0)
+       (tick! start-time)
        (observe!)
-       (route-stems! rt (:routes passage) #(tick! 0.0))
+       (route-stems! rt (:routes passage) #(tick! start-time))
        (observe!)
        (let [callbacks (show/audio-callbacks rt)
              signals (when record-signals?
@@ -503,12 +513,15 @@
                                                      :attached-to {:kind :rehearsal-take :passage (:id passage)
                                                                    :take (:take passage) :seed (:seed passage)}}
                                               max-rows (assoc :max-rows max-rows))))]
-         (loop [t 0.0
+         (loop [t start-time
                 progress (cond-> (initial-progress passage)
-                           signal-tracks (assoc :signal-replay {:cursor (-> (signal-tracks/validate-bundle signal-tracks)
-                                                                             signal-tracks/replay-cursor
-                                                                             (signal-tracks/replay-start (:model @(:state rt))))
-                                                                :frame-ms frame-ms :delivered []}))
+                           signal-tracks (assoc :signal-replay
+                                                (merge {:frame-ms frame-ms :delivered []}
+                                                       (if lane
+                                                         {:grid lane}
+                                                         {:cursor (-> (signal-tracks/validate-bundle signal-tracks)
+                                                                      signal-tracks/replay-cursor
+                                                                      (signal-tracks/replay-start (:model @(:state rt))))}))))
                 frames [] n 0]
            (let [beat (get-in @(:state rt) [:model :transport :beat])]
              (if (or (>= beat end-beat) (>= n max-frames))
@@ -516,10 +529,10 @@
                  (merge (select-keys progress [:gestures :transport])
                         (when signals {:signal-tracks (recorder/finish! signals)})
                         (when signal-tracks
-                          {:signal-replay (-> (:signal-replay progress)
-                                              (select-keys [:delivered])
-                                              (assoc :undelivered (let [{:keys [pending skipped]} (get-in progress [:signal-replay :cursor])]
-                                                                   (+ skipped (count pending)))))})
+                          (let [{:keys [cursor grid delivered]} (:signal-replay progress)
+                                {:keys [pending skipped]} cursor]
+                            {:signal-replay (cond-> {:delivered delivered :undelivered (+ (or skipped 0) (count pending))}
+                                              grid (assoc :grid (signal-grid/receipt grid)))}))
                         {:passage passage :frame-ms frame-ms :frames frames
                          ;; From receipts, so a launch ended in its own tick counts too.
                          :auto-launches (observe!)

@@ -823,3 +823,55 @@
       (set-playing! rt 2000 false)
       (is (= 0 (dmx rt)) "the ambient look (level zero here) replaces the shaped output; nothing is frozen")
       (finally (show/stop! rt)))))
+
+(defn- launch-hdr-saw! [rt scope]
+  (let [hdr {:gain {:waveform :saw :period {:ms 8000} :range [1.0 2.0]}}
+        settings (case scope
+                   :hdr (assoc hdr :enabled? true)
+                   :autopilot {:enabled? true :hdr hdr :interval {:ms 60000} :tolerance 1.0})]
+    (submit! rt 0 :settings {:scope scope :values settings})
+    (launch! rt 0 :quarter)))
+
+(deftest hdr-gain-holds-and-resumes-with-the-running-cues
+  (doseq [scope [:hdr :autopilot]]
+    (testing (name scope)
+      (let [rt (runtime) reference (runtime)
+            setup {:setup! #(launch-hdr-saw! % scope)}]
+        (try
+          (let [frames (run-scenario rt setup)
+                twin (run-continuous reference setup)
+                stopped (value-at twin stop-at)
+                held (into #{} (keep (fn [[t value]] (when (<= stop-at t play-at) value))) frames)]
+            (is (< (value-at twin 0) stopped))
+            (is (= #{stopped} held))
+            (is (true? (resumes-exactly? frames twin)) "the stop and play edges match show time")
+            (is (rising-after-play? frames)))
+          (finally (show/stop! rt) (show/stop! reference)))))))
+
+(deftest paused-hdr-respects-output-overrides
+  (let [rt (runtime)
+        pause-look! #(submit! rt 2000 :settings {:scope :output :values {:pause-look {:mode % :level 0.2}}})
+        blackout! #(command! rt 2000 {:op :blackout/set :value %})
+        master! #(command! rt 2000 {:op :master/set :value %})]
+    (try
+      (launch-hdr-saw! rt :hdr)
+      (tick! rt 2000)
+      (let [lit (dmx rt)]
+        (is (> lit 64))
+        (set-playing! rt 2000 false)
+        (pause-look! :ambient)
+        (is (= 51 (dmx rt)))
+        (pause-look! :blackout)
+        (is (zero? (dmx rt)))
+        (pause-look! :show)
+        (is (= lit (dmx rt)))
+        (blackout! true)
+        (is (zero? (dmx rt)))
+        (blackout! false)
+        (master! 0.5)
+        (is (= (Math/round (* lit 0.5)) (dmx rt)) "the live master attenuates the held look")
+        (master! 0.0)
+        (is (zero? (dmx rt)))
+        (master! 1.0)
+        (is (= lit (dmx rt))))
+      (finally (show/stop! rt)))))

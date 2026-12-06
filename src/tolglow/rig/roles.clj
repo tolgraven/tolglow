@@ -26,7 +26,8 @@
     ;; @(show/submit! runtime :rig (roles/assign (:rig (show/model runtime)) assignment))
 
   Everything here is pure."
-  (:require [clojure.string :as str]))
+  (:require [clojure.string :as str]
+            [tolglow.rig.geometry :as geometry]))
 
 (def vocabulary
   "The closed role vocabulary. A new version may add words; it never changes
@@ -87,9 +88,10 @@
 (defn bounds
   "The bounding box of every fixture and pixel head position, in metres."
   [fixtures]
-  (let [points (keep :position fixtures)]
+  (let [points (keep geometry/fixture-position fixtures)]
     (when (seq points)
-      {:min (apply mapv min points) :max (apply mapv max points)})))
+      (let [[lo hi] (geometry/bounds points)]
+        {:min lo :max hi}))))
 
 (defn npos
   "position mapped into the box so each axis runs from -1 to 1. An axis
@@ -129,7 +131,7 @@
         by-unit (group-by unit-id fixtures)]
     (mapv (fn [id]
             (let [heads (get by-unit id)
-                  points (keep :position heads)]
+                  points (keep geometry/fixture-position heads)]
               {:id id
                :heads (mapv :id heads)
                :position (when (seq points) (centroid points))
