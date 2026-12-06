@@ -31,12 +31,17 @@
 (defn pending [model]
   (mapv #(update % :due-beat quantization/beat-double) (quantization/pending (get-in model state-path))))
 
+(defn pending-launches
+  "The immutable pending queue for the launch preparation worker."
+  [model]
+  (get-in model (conj state-path :pending)))
+
 (defn scheduled-commands
   "The launch commands waiting for their grid boundary, in intake order, so
   the owner can prepare what they will need before they fire."
   [model]
   (mapv #(get-in % [:request :command])
-        (sort-by #(get-in % [:receipt :order]) (vals (:pending (get-in model state-path))))))
+        (sort-by #(get-in % [:receipt :order]) (vals (pending-launches model)))))
 
 (defn outcomes [model] (get-in model feedback-path []))
 

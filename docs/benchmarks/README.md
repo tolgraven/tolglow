@@ -319,6 +319,87 @@ settles it. What remains in the frame is the engine and renderer for 164
 instances, waveform sampling, and about 1.4 ms of launch admission proper
 (64 × 20 µs in isolation).
 
+## Prepared launches
+
+#918 moves part of that admission off the frame. When a launch is scheduled
+for a grid boundary, the show's preparation thread resolves its targets and
+works out its capability verdict against the committed model
+(`:prepare-launches`, on in `start!` and in this benchmark's background
+mode; the word `unprepared` turns it off). At the beat, admission installs
+that work if the epoch, rig, cue and scene-group members it read are
+unchanged and the launch (parameters aside) is equal, and the capability
+verdict if the definition is the same object. Otherwise, or when the worker
+has not finished, it admits inline. There is no frame budget. Work made
+stale while a launch waits (a rig, group, cue or definition edit) is
+prepared again from the edited model.
+
+The worker holds one active batch and one pending batch. An edit replaces
+obsolete pending work with work against the latest committed model. A result
+becomes visible only while its exact request is still pending. A target that
+could not be prepared can be tried again after its basis changes. The owner
+admits a launch inline on its beat when preparation is absent or stale.
+
+The capture-only regression holds the worker through eight accepted cue edits
+and a near burst. It compares every captured payload, instance, and receipt
+with inline admission. The near burst fires on time while the worker is
+blocked. Only the original and final preparation bases are processed, and
+the far burst uses the final cue targets.
+
+**Output.** `bin/repl run tolglow.bench-reload-takeover 6 capture` runs 6
+grid bursts of 64 launches on the mixed rig with manual ticks (260 frames,
+owner compiles) inline, with every preparation finished ahead, and with the
+preparation thread racing the ticks. The SHA-256 of every frame's Art-Net
+packets is identical in all three (`98a4e630…` over all frames), with
+explicit targets and with `selector-bursts` (each launch names its head
+through a fixture-ID selector); all 384 launches installed prepared work in
+every prepared run.
+
+**Cost.** JDK 25.0.2, Apple M4 Pro, Afterglow `c1e1e216`, Tolglow
+`e1762782`. The machine never got quiet.
+
+`bin/repl run tolglow.bench-reload-takeover 20 alternate [selector-bursts]`
+runs an inline and a preparing show side by side in one JVM and bursts them
+in turn, so load and JIT state fall on both alike. Beat frame p50, two runs
+each, load 11 to 13. Grid admission is the owner's CPU time inside
+`cue-timing/advance`, where due grid launches are admitted:
+
+| Launch targets | | Wall | Owner CPU | Grid admission CPU | Owner allocation |
+| --- | --- | --- | --- | --- | --- |
+| explicit | inline | 10.0, 8.9 ms | 8.7, 7.9 ms | 2.8, 2.5 ms | 14.8 MB |
+| explicit | prepared | 9.5, 9.0 ms | 8.4, 8.1 ms | 2.4, 2.3 ms | 13.9 MB |
+| fixture-ID selector | inline | 15.7, 14.0 ms | 14.6, 13.0 ms | 8.6, 7.5 ms | 23.6 MB |
+| fixture-ID selector | prepared | 9.6, 8.4 ms | 8.6, 7.4 ms | 2.3, 1.6 ms | 14.0 MB |
+
+All 1,472 launches of each preparing show installed prepared work. With
+explicit targets, preparation saves only the capability verdict: grid
+admission falls by 0.2 to 0.4 ms and the owner allocates 0.9 MB less, but
+the beat frame's wall and CPU time show no measurable gain at this load.
+With selectors, admission otherwise resolves each one against the whole
+rig, and preparation takes that off the beat: grid admission falls by about
+6 ms and the beat frame by about 6 ms CPU and wall.
+
+Paired fresh runs of `bin/repl run tolglow.bench-reload-takeover 20 mixed
+background bursts` (explicit targets) alternating with `unprepared`, three
+pairs at load 14 to 20 on Tolglow `878e860f`, also showed no measurable gain
+in wall or CPU time (inline 9.2 to 9.6 ms owner CPU, prepared 8.4 to 10.1
+ms); only the 0.8 MB allocation drop was steady. Every figure includes the
+benchmark's own timing wrappers.
+
+**Excluded.** The preparation thread's own CPU time (one rig index and 64
+resolutions and verdicts per burst, off the frame); the frames that schedule
+launches (the owner only hands the worker the committed model and, while
+launches wait, compares a few identities per frame); compile work (in the
+background, as before); output scheduling, physical output and any GPU path.
+
+**Acceptance.** A beat-frame p50 below 8 ms on a quiet machine is still not
+demonstrated for explicit targets. What preparation cannot reach stays on
+the owner, in launch order: Afterglow's admission of each launch (instance
+construction with its ID, order, clock and parameters, the command history
+and receipts, about 1 ms for 64 launches), settling and emitting the grid
+receipts, and the engine's first frame of 64 new instances (about 1.3 ms
+over an ordinary frame). #940 plans the Afterglow split that would let the
+instance itself be prepared.
+
 ## Publication checks
 
 #784 measured the owner cost of publishing effect revisions in the

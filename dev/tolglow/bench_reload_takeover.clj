@@ -24,7 +24,10 @@
   Each rig runs in two modes: :inline compiles new programs inside the frame,
   as before #774; :background compiles them on the show's worker and adopts
   the revision once they are ready, and folds committed models into the run
-  record and phrase capture on the show's observer thread (#810). Frames hold a 25 ms cadence with a spin.
+  record and phrase capture on the show's observer thread (#810), and prepares
+  each quantised launch's targets and capability verdict on the show's
+  preparation thread (#918; the word `unprepared` turns that off for a paired
+  comparison). Frames hold a 25 ms cadence with a spin.
   Publications arrive half a frame before the owner cycle, as an operator's
   do between frames; with a worker their checks run there first (#784), and
   :ack-latency-frames counts frames any of them still waited.
@@ -36,7 +39,12 @@
   2,048-pixel/64-head corpus of `tolglow.bench-show`. Capture sink, two
   effect workers. No network output or devices.
 
-    bin/repl run tolglow.bench-reload-takeover [rounds] [showcase|mixed ...] [inline|background ...] [bursts]
+    bin/repl run tolglow.bench-reload-takeover [rounds] [showcase|mixed ...] [inline|background ...] [bursts] [unprepared]
+    bin/repl run tolglow.bench-reload-takeover [rounds] capture [selector-bursts]
+    bin/repl run tolglow.bench-reload-takeover [rounds] alternate [selector-bursts]
+
+  `selector-bursts` launches each burst head through a fixture-ID selector,
+  which admission resolves, instead of explicit targets.
     lein with-profile +dev run -m tolglow.bench-reload-takeover 20
 
   Stage timings come from wrapping `engine/advance`, `engine/reject-output`,
@@ -48,7 +56,9 @@
             [tolglow.compiler.batch :as batch]
             [tolglow.effects.parameter-sources :as parameter-sources]
             [tolglow.modulation :as modulation]
+            [tolglow.cue-timing :as cue-timing]
             [tolglow.show :as show]
+            [tolglow.show.launch-prep :as launch-prep]
             [tolglow.showcase :as showcase]
             [tolglow.showcase.looks :as looks]
             [tolglow.showcase.rig :as rig]))
@@ -130,7 +140,8 @@
   compile, command-handling and modulation-sampling time for the frame being
   ticked. Commands include validating each published revision; sampling is
   waveform and controller sampling, done for both outcomes while a reload is
-  pending."
+  pending. Grid admission is `cue-timing/advance`, where due grid launches
+  are admitted, with the owner's CPU time in it besides wall time (#918)."
   [rt]
   (let [frame (volatile! nil)
         depth (volatile! 0)
@@ -144,7 +155,17 @@
                             result)))]
     {:rt rt
      :frame frame
-     :redefs {#'engine/advance (timed :engine engine/advance)
+     :redefs {#'cue-timing/advance (let [advance cue-timing/advance
+                                         cpu-bean (java.lang.management.ManagementFactory/getThreadMXBean)]
+                                     (fn [& args]
+                                       (let [start (System/nanoTime) cpu (.getCurrentThreadCpuTime cpu-bean)
+                                             result (apply advance args)]
+                                         (add! :grid-admission (/ (- (System/nanoTime) start) 1e6))
+                                         (when @frame
+                                           (vswap! frame update-in [:grid-admission :cpu-ms] (fnil + 0.0)
+                                                   (/ (- (.getCurrentThreadCpuTime cpu-bean) cpu) 1e6)))
+                                         result)))
+              #'engine/advance (timed :engine engine/advance)
               #'engine/reject-output (timed :reject-output engine/reject-output)
               #'parameter-sources/sample (timed :sampling parameter-sources/sample)
               #'modulation/advance (timed :sampling modulation/advance)
@@ -330,7 +351,8 @@
   targets, as firing a Live scene of per-fixture clips does. Tick until every
   launch has rendered. Launch latency counts frames from the frame that
   crosses the scheduled beat to the frame where all launches first render."
-  [{:keys [rt] :as recorder} clock heads]
+  ([recorder clock heads] (burst! recorder clock heads false))
+  ([{:keys [rt] :as recorder} clock heads selector?]
   (let [model (:model @(:state rt))
         version (inc (get-in model [:registry :effects :burst :version]))
         publication (show/submit! rt :definition {:kind :effects :definition (burst-effect heads version)})
@@ -338,7 +360,10 @@
                         (show/submit! rt :command {:op :cue/launch :cue-id :burst :grid {:beats 1}
                                                    :command-id (str "burst-" version "-" i)
                                                    :source {:adapter :repl :session-id "bench"}
-                                                   :launch {:mode :one-shot :duration {:beats 1/2} :targets [(:id fixture)]}}))
+                                                   ;; A fixture-ID selector makes admission resolve it.
+                                                   :launch (assoc {:mode :one-shot :duration {:beats 1/2}}
+                                                                  (if selector? :selector :targets)
+                                                                  (if selector? {:fixture-ids [(:id fixture)]} [(:id fixture)]))}))
                       (map-indexed vector heads))
         _ (mid-frame!)
         rendered #(count (filter (fn [instance] (and (= :burst (:effect-id instance)) (= version (:effect-version instance))
@@ -358,7 +383,7 @@
         landed (dec (count frames))]
     {:case [:grid-burst (count heads)] :publication (first frames) :beat-frame (nth frames beat-frame)
      :launch-latency-frames (- landed beat-frame)
-     :frame-compiles (reduce + (keep :frame-compiles frames))}))
+     :frame-compiles (reduce + (keep :frame-compiles frames))})))
 
 (defn- summary [observations]
   (let [stage (fn [k] (let [xs (keep #(get-in % [k :ms]) observations)] (when (seq xs) (bench/distribution xs))))]
@@ -369,6 +394,8 @@
              :engine-ms (stage :engine)
              :frame-compiles (bench/distribution (map #(:frame-compiles % 0) observations))}
       (stage :commands) (assoc :commands-ms (stage :commands))
+      (stage :grid-admission) (assoc :grid-admission-ms (stage :grid-admission)
+                                     :grid-admission-cpu-ms (bench/distribution (keep #(get-in % [:grid-admission :cpu-ms]) observations)))
       (stage :sampling) (assoc :sampling-ms (stage :sampling))
       (stage :reject-output) (assoc :reject-output-ms (stage :reject-output))
       (some :reload-inputs observations) (assoc :reload-inputs (frequencies (map #(or (:final-inputs %) (:reload-inputs %)) observations))))))
@@ -382,7 +409,9 @@
   behaviour before #774). With `bursts-only?` only the ordinary frames and
   the grid bursts are measured."
   ([rig rounds mode] (profile rig rounds mode false))
-  ([{:keys [model heads base-cues fan-heads] :as rig} rounds mode bursts-only?]
+  ([rig rounds mode bursts-only?] (profile rig rounds mode bursts-only? true))
+  ([rig rounds mode bursts-only? prepare?] (profile rig rounds mode bursts-only? prepare? false))
+  ([{:keys [model heads base-cues fan-heads] :as rig} rounds mode bursts-only? prepare? selector?]
   (let [rt (show/create-runtime {:model (cond-> model
                                           fan-heads (-> (bench/command [:fan :definition]
                                                                        {:op :registry/publish :kind :effects
@@ -393,6 +422,7 @@
                                                         (bench/command [:burst :cue] {:op :cue/put :cue {:id :burst :effect-id :burst}})))
                                  :workers 2 :sink (bench/capture-sink) :background-compile (= :background mode)
                                  :background-observers (= :background mode)
+                                 :prepare-launches (and prepare? (= :background mode))
                                  :workspace-options nil :effect-log! (fn [_]) :worker-timeout-ms 60000})
         clock (volatile! 0)
         {:keys [redefs frame] :as recorder} (stage-recorder rt)
@@ -415,7 +445,7 @@
             (takeover! recorder clock (revise) outcome label)
             (dotimes [_ 8] (measured-tick! recorder clock)))
           (when fan-heads
-            (burst! recorder clock fan-heads)
+            (burst! recorder clock fan-heads selector?)
             (dotimes [_ 30] (measured-tick! recorder clock)))
           (rig-edit! recorder clock heads 0)
           (dotimes [_ 8] (measured-tick! recorder clock))
@@ -427,7 +457,7 @@
                                    observed)))
                 bursts (when fan-heads
                          (vec (for [_ (range rounds)]
-                                (let [observed (burst! recorder clock fan-heads)]
+                                (let [observed (burst! recorder clock fan-heads selector?)]
                                   (dotimes [_ 30] (measured-tick! recorder clock))
                                   observed))))
                 edits (vec (for [round (range (if bursts-only? 0 rounds))]
@@ -456,7 +486,9 @@
                                                :compiles-in-frames-per-takeover (bench/distribution (map :frame-compiles xs))}
                                         (seq (mapcat :others xs)) (assoc :other-frames (summary (mapcat :others xs))))]))
              :grid-burst (when (seq bursts)
-                           {:heads (count fan-heads)
+                           {:heads (count fan-heads) :launch-targets (if selector? :fixture-id-selector :explicit)
+                            ;; How beat admission used launches prepared off the frame (#918).
+                            :prepared-launches (some-> (:launch-prep rt) launch-prep/counts)
                             :launch-latency-frames (bench/distribution (map :launch-latency-frames bursts))
                             :publication-frame (summary (map :publication bursts))
                             :beat-frame (summary (map :beat-frame bursts))
@@ -541,11 +573,134 @@
              :load-average-after (load-average)})))
       (finally (show/stop! rt)))))
 
+(defn- burst-runtime
+  "A mixed-rig show in background mode with the probes, per-head fan
+  launches and burst cue of `profile`, ready for grid bursts."
+  [prepare?]
+  (let [{:keys [model fan-heads]} (mixed-rig)
+        rt (show/create-runtime {:model (-> model
+                                            (bench/command [:fan :definition] {:op :registry/publish :kind :effects
+                                                                               :definition (fan-effect fan-heads 1 1.0)})
+                                            (bench/command [:burst :definition] {:op :registry/publish :kind :effects
+                                                                                 :definition (burst-effect fan-heads 1)})
+                                            (bench/command [:burst :cue] {:op :cue/put :cue {:id :burst :effect-id :burst}}))
+                                 :workers 2 :sink (bench/capture-sink) :background-compile true :background-observers true
+                                 :prepare-launches prepare?
+                                 :workspace-options nil :effect-log! (fn [_]) :worker-timeout-ms 60000})
+        clock (volatile! 0)]
+    (doseq [i (range probes)] (launch! rt clock (probe-id i) {:level level-binding}))
+    (doseq [fixture fan-heads]
+      (let [ack (request! rt clock :command {:op :effect/launch :effect-id :fan
+                                              :launch {:reload-policy :preserve-state :targets [(:id fixture)]}})]
+        (request! rt clock :modulation-bind {:instance-id (:instance-id ack) :param :level :binding level-binding})))
+    {:rt rt :clock clock :heads fan-heads}))
+
+(defn alternate
+  "An inline and a preparing show side by side in one JVM, bursting in turn
+  `rounds` times each, so load and JIT state fall on both alike (#918).
+  Reports each one's beat frame, including the owner's CPU time inside grid
+  admission (`cue-timing/advance`). The timing wrappers' own cost is
+  included in every figure."
+  [rounds selector?]
+  (let [inline (burst-runtime false)
+        prepared (burst-runtime true)
+        {:keys [redefs frame] :as recorder} (stage-recorder (:rt inline))
+        recorders {:inline recorder :prepared (assoc recorder :rt (:rt prepared))}
+        clocks {:inline (:clock inline) :prepared (:clock prepared)}
+        burst (fn [k] (burst! (recorders k) (clocks k) (:heads inline) selector?))
+        rest! (fn [k] (dotimes [_ 30] (measured-tick! (recorders k) (clocks k))))]
+    (try
+      (with-redefs-fn redefs
+        (fn []
+          (doseq [k [:inline :prepared]] (dotimes [_ 100] (measured-tick! (recorders k) (clocks k))))
+          (dotimes [_ 3] (doseq [k [:inline :prepared]] (burst k) (rest! k)))
+          (let [beats (reduce (fn [acc _]
+                                (reduce (fn [acc k] (let [observed (burst k)] (rest! k) (update acc k conj (:beat-frame observed))))
+                                        acc [:inline :prepared]))
+                              {:inline [] :prepared []} (range rounds))]
+            {:benchmark :alternate-grid-bursts :rounds rounds :heads (count (:heads inline))
+             :launch-targets (if selector? :fixture-id-selector :explicit)
+             :inline (summary (:inline beats)) :prepared (summary (:prepared beats))
+             :prepared-launches (launch-prep/counts (:launch-prep (:rt prepared)))
+             :load-average-after (load-average)})))
+      (finally (show/stop! (:rt inline)) (show/stop! (:rt prepared))))))
+
+;; Admission modes the capture check compares (#918).
+(def ^:private capture-modes
+  {:inline nil
+   ;; Every preparation finishes as soon as it is scheduled.
+   :prepared-ahead (fn [task] (task))
+   ;; The show's own preparation thread, racing the manual ticks.
+   :prepared-thread true})
+
+(defn- frame-digest [packets]
+  (let [digest (java.security.MessageDigest/getInstance "SHA-256")]
+    (doseq [^bytes packet packets] (.update digest packet))
+    (format "%064x" (BigInteger. 1 (.digest digest)))))
+
+(defn capture
+  "Grid bursts of 64 launches on the mixed rig with manual ticks, compiling
+  on the owner so every frame is deterministic. Returns the SHA-256 of each
+  frame's captured Art-Net packets and how admission used prepared work, for
+  one :prepare-launches mode (#918). With `selector?` each launch names its
+  head through a fixture-ID selector."
+  [rounds mode selector?]
+  (let [{:keys [model fan-heads]} (mixed-rig)
+        sink (bench/capture-sink)
+        rt (show/create-runtime {:model (-> model
+                                            (bench/command [:fan :definition] {:op :registry/publish :kind :effects
+                                                                               :definition (fan-effect fan-heads 1 1.0)})
+                                            (bench/command [:burst :definition] {:op :registry/publish :kind :effects
+                                                                                 :definition (burst-effect fan-heads 1)})
+                                            (bench/command [:burst :cue] {:op :cue/put :cue {:id :burst :effect-id :burst}}))
+                                 :workers 2 :sink sink :prepare-launches (get capture-modes mode)
+                                 :workspace-options nil :effect-log! (fn [_]) :worker-timeout-ms 60000})
+        clock (volatile! 0)
+        digests (volatile! [])
+        tick! (fn [] (show/tick! rt (vswap! clock + 25)) (vswap! digests conj (frame-digest @(:latest sink))))]
+    (try
+      (doseq [i (range probes)] (launch! rt clock (probe-id i) {:level level-binding}))
+      (doseq [fixture fan-heads]
+        (let [ack (request! rt clock :command {:op :effect/launch :effect-id :fan
+                                                :launch {:reload-policy :preserve-state :targets [(:id fixture)]}})]
+          (request! rt clock :modulation-bind {:instance-id (:instance-id ack) :param :level :binding level-binding})))
+      (dotimes [_ 20] (tick!))
+      (dotimes [round rounds]
+        (let [version (inc (get-in @(:state rt) [:model :registry :effects :burst :version]))]
+          (show/submit! rt :definition {:kind :effects :definition (burst-effect fan-heads version)})
+          (doseq [[i fixture] (map-indexed vector fan-heads)]
+            (show/submit! rt :command {:op :cue/launch :cue-id :burst :grid {:beats 1}
+                                       :command-id (str "burst-" version "-" i) :source {:adapter :repl :session-id "bench"}
+                                       :launch (assoc {:mode :one-shot :duration {:beats 1/2}}
+                                                      (if selector? :selector :targets)
+                                                      (if selector? {:fixture-ids [(:id fixture)]} [(:id fixture)]))}))
+          (dotimes [_ 40] (tick!))))
+      (when-let [error (get-in @(:state rt) [:status :error])] (throw (ex-info "Show error during the capture" {:error error})))
+      {:mode mode :frames (count @digests) :digests @digests
+       :prepared-launches (some-> (:launch-prep rt) launch-prep/counts)}
+      (finally (show/stop! rt)))))
+
+(defn- capture-report [rounds selector?]
+  (let [runs (mapv #(capture rounds % selector?) (keys capture-modes))
+        reference (:digests (first runs))
+        all (frame-digest (map #(.getBytes ^String %) reference))]
+    {:check :prepared-launch-capture :rounds rounds :launches-per-round 64
+     :launch-targets (if selector? :fixture-id-selector :explicit)
+     :runs (mapv (fn [{:keys [digests] :as run}]
+                   (assoc (dissoc run :digests) :identical-to-inline? (= reference digests)
+                          :first-different-frame (first (keep-indexed #(when (not= %2 (nth reference %1 nil)) %1) digests))))
+                 runs)
+     :inline-digest-of-all-frames all}))
+
 (defn -main [& args]
   (let [rounds (or (some-> (first args) parse-long) 20)
         words (map keyword (rest args))
         rigs (or (seq (filter #{:showcase :mixed :selectors} words)) [:showcase :mixed :selectors])
         bursts-only? (some #{:bursts} words)
+        prepare? (not (some #{:unprepared} words))
+        capture? (some #{:capture} words)
+        alternate? (some #{:alternate} words)
+        selector? (boolean (some #{:selector-bursts} words))
         modes (or (seq (filter #{:inline :background} words)) [:inline :background])
         build {:showcase showcase-rig :mixed mixed-rig}]
     (pprint/pprint {:benchmark :reload-takeover :measured-at (str (java.time.Instant/now))
@@ -555,8 +710,12 @@
                                   :processors (.availableProcessors (Runtime/getRuntime))
                                   :heap-bytes (.maxMemory (Runtime/getRuntime))
                                   :load-average (load-average)}})
+    (cond
+      capture? (pprint/pprint (capture-report rounds selector?))
+      alternate? (binding [pprint/*print-right-margin* 160] (pprint/pprint (alternate rounds selector?)))
+      :else
     (doseq [rig rigs mode modes]
       (binding [pprint/*print-right-margin* 160]
         (if (= :selectors rig)
           (doseq [n [100 500]] (pprint/pprint (selector-profile n rounds mode)))
-          (pprint/pprint (profile ((get build rig)) rounds mode bursts-only?)))))))
+          (pprint/pprint (profile ((get build rig)) rounds mode bursts-only? prepare? selector?))))))))
