@@ -13,6 +13,7 @@ import {TIERS, rasterBudget, rasterSizes, supportedSamples, sceneSamples, presen
 import {createMaterials, disposeMaterials} from './materials.js';
 import {createRoom} from './room.js';
 import {createDiffuserTubes} from './diffuser-tubes.js';
+import {diffusedPixel} from './pixel-frame.js';
 import {createMovingHead, createTruss, disposeGeometry} from './geometry.js';
 import {clamp, roomDimensions, fixtureDirection, emittedColor, beamAngle, structuralKey, axisDegrees} from './math.js';
 import {SurfaceReflections} from './reflections.js';
@@ -266,7 +267,7 @@ export class SceneRenderer {
     const key = rig === this.lastRig ? this.key : structuralKey(rig);
     if (rig !== this.lastRig) {
       this.fixtureById = new Map((rig.fixtures || []).map(f => [String(f.id), f]));
-      this.beamById = new Map([...this.fixtureById].filter(([, f]) => !(f['pixel-layout-id'] && f['diffuser-radius-m'])));
+      this.beamById = new Map([...this.fixtureById].filter(([, f]) => !diffusedPixel(f)));
     }
     this.lastRig = rig;
     if (force || this.key !== key) { this.ready = false; this.rebuild(rig); this.key = key; }
@@ -309,8 +310,9 @@ export class SceneRenderer {
       const fixture = this.beamById?.get(id);
       if (fixture && !meshed.has(id)) this.beamOnly.push({id, fixture});
     }
-    this.lightingFixtures = this.fixtureSamples.concat(this.beamOnly);
-    this.applyLighting(this.lighting.values(this.lightingFixtures, receivedAt), castersChanged);
+    const pixels = this.lighting.pixels(this.diffuserPixelCount, receivedAt);
+    this.lightingFixtures = (pixels ? this.fixtures : this.fixtureSamples).concat(this.beamOnly);
+    this.applyLighting(this.lighting.values(this.lightingFixtures, receivedAt), castersChanged, pixels);
   }
   // Rank emitting fixtures by prominence from the current camera and map the
   // most prominent onto the persistent SpotLight slots (#782). Slot handovers
@@ -377,9 +379,10 @@ export class SceneRenderer {
     }
     return beams;
   }
-  applyLighting(output, castersChanged = false) {
+  applyLighting(output, castersChanged = false, pixels = this.displayedPixels) {
     this.displayedValues = output;
-    for (const tube of this.diffuserTubes) tube.update(output);
+    this.displayedPixels = pixels;
+    for (const tube of this.diffuserTubes) tube.update(output, pixels);
     this.lightEntries = [];
     const candidates = [], lit = [];
     const head = new THREE.Quaternion(), inverseRoot = new THREE.Quaternion(), axis = new THREE.Vector3();
@@ -506,8 +509,10 @@ export class SceneRenderer {
     }
     this.spots = []; this.lightIds = [];
     const fixtures = rig.fixtures || [];
-    this.diffuserTubes = createDiffuserTubes(fixtures.filter(f => f['pixel-layout-id'] && f['diffuser-radius-m']), this.content);
-    this.fixtures = fixtures.filter(f => !(f['pixel-layout-id'] && f['diffuser-radius-m']))
+    const diffuserPixels = fixtures.filter(diffusedPixel);
+    this.diffuserPixelCount = diffuserPixels.length;
+    this.diffuserTubes = createDiffuserTubes(diffuserPixels, this.content);
+    this.fixtures = fixtures.filter(f => !diffusedPixel(f))
       .slice(0, this.options.fixtures).map((fixture, index) => {
       const entry = createMovingHead(fixture, this.materials); finiteApertureMaterial(entry.lensMaterial, this.apertureUniform, this.patchRadii); entry.id = String(fixture.id); entry.fixture = fixture;
       const rotation = (fixture['rotation-deg'] || [0, 0, 0]).map(v => (Number(v) || 0) * Math.PI / 180);
@@ -690,7 +695,10 @@ export class SceneRenderer {
     let relit = false;
     if (this.lighting.latest) {
       const values = this.lighting.values(this.lightingFixtures || this.fixtureSamples, started);
-      if (values !== this.displayedValues) {this.applyLighting(values); relit = true;}
+      const pixels = this.lighting.pixels(this.diffuserPixelCount, started);
+      if (values !== this.displayedValues || pixels !== this.displayedPixels) {
+        this.applyLighting(values, false, pixels); relit = true;
+      }
     }
     // Light detail follows the view: re-rank when the camera moved.
     this.camera.updateMatrixWorld();
@@ -765,7 +773,7 @@ export class SceneRenderer {
   }
   fail(error) {
     this.error = String(error?.message || error); this.ready = false; this.setStatus(`Preview unavailable: ${this.error}`);
-    this.pause(); this.resolveReady?.(false);
+    this.pause(); this.visible = false; this.activity?.dispose(); this.resolveReady?.(false);
     console.error('Tolglow preview', error);
   }
   dispose() {

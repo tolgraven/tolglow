@@ -11,5 +11,6 @@ export class RoomPreview {
   }
 }
 export {SceneRenderer};
+export {draftPixelProjector} from './pixel-frame.js';
 export {CanvasPlayback, canPresentCanvas} from './playback.js';
 export {PushScene} from './push-scene.js';
