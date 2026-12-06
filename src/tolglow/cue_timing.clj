@@ -29,7 +29,7 @@
   (quantization/receipt (get-in model state-path) id))
 
 (defn pending [model]
-  (mapv #(update % :due-beat double) (quantization/pending (get-in model state-path))))
+  (mapv #(update % :due-beat quantization/beat-double) (quantization/pending (get-in model state-path))))
 
 (defn pending-launches
   "The immutable pending queue for the launch preparation worker."

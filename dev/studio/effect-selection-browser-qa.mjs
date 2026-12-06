@@ -9,7 +9,7 @@
 // the cards. It writes stills and report.json. Headless desktop Chrome with
 // the real GPU is not evidence for a foreground display or a real touchscreen.
 import assert from 'node:assert/strict';
-import {mkdirSync, writeFileSync} from 'node:fs';
+import {mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {join, resolve} from 'node:path';
 import {chromium} from 'playwright-core';
 
@@ -22,7 +22,9 @@ const pass = (name, detail = true) => { report.checks[name] = detail; console.lo
 
 const context = await chromium.launchPersistentContext(resolve(output, 'chrome-profile'), {
   executablePath, headless: true,
-  args: ['--headless=new', '--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist', '--hide-scrollbars'],
+  args: ['--headless=new', '--hide-scrollbars', ...(process.platform === 'darwin'
+    ? ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist']
+    : ['--no-sandbox', '--enable-unsafe-swiftshader'])],
   viewport: {width: 1440, height: 1000},
 });
 const page = context.pages()[0] || await context.newPage();
@@ -54,6 +56,24 @@ async function waitForSolo(expected, step) {
 }
 
 try {
+  const push = await context.newPage();
+  push.on('pageerror', error => problems.push(error.message));
+  await push.setViewportSize({width: 960, height: 160});
+  await push.goto(origin + '/push-display');
+  await push.waitForFunction(() => globalThis.tolglowPushDisplay?.ready);
+  const frames = JSON.parse(readFileSync(join(output, 'push-views.json'), 'utf8'));
+  for (const [index, expected] of [['Excluded by Solo'], ['Solo'], ['Solo', 'Mute']].entries()) {
+    await push.evaluate(view => globalThis.tolglowPushDisplay.update(view), frames[index]);
+    const labels = push.locator('[data-effect-selection]');
+    assert.deepEqual(await labels.allTextContents(), expected);
+    for (const label of await labels.all()) {
+      const {x, y, width, height} = await label.boundingBox();
+      assert.ok(x >= 0 && y >= 0 && x + width <= 960 && y + height <= 160, 'Push status must fit the panel');
+    }
+    await push.screenshot({path: join(output, `push-${index}.png`)});
+    pass(`Push capture ${index + 1}`, expected);
+  }
+  await push.close();
   await page.goto(origin + '/perform');
   await card(c).waitFor({timeout: 20000});
   await waitForSolo([b], 'Studio shows the REPL exclusive Solo on B only');

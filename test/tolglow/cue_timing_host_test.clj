@@ -1,5 +1,6 @@
 (ns tolglow.cue-timing-host-test
-  (:require [afterglow.sync :as sync]
+  (:require [afterglow.control.quantization :as quantization]
+            [afterglow.sync :as sync]
             [afterglow.sync.session :as session]
             [clojure.data.json :as json]
             [clojure.test :refer [deftest is]]
@@ -166,6 +167,30 @@
       (is (empty? (:instances (model runtime))))
       (finally (show/stop! runtime)))))
 
+(deftest owner-tick-skips-the-lease-projection-for-non-held-grid-launches
+  (let [runtime (show/create-runtime {:workspace-options nil})
+        projections (volatile! 0)
+        project-pending quantization/pending
+        ids ["persistent" "timed" "one-shot"]]
+    (try
+      (let [requests [(launch "persistent" :ember {:bars 1})
+                      (assoc-in (launch "timed" :ember {:bars 1}) [:command :launch]
+                                {:mode :timed :duration {:beats 1}})
+                      (assoc-in (launch "one-shot" :ember {:bars 1}) [:command :launch]
+                                {:mode :one-shot :duration {:beats 1}})]
+            replies (mapv #(show/submit! runtime :cue-schedule %) requests)]
+        (show/tick! runtime 100)
+        (is (= [:pending :pending :pending] (mapv #(:status (deref % 1000 {})) replies)))
+        (with-redefs [quantization/pending (fn [state]
+                                            (vswap! projections inc)
+                                            (project-pending state))]
+          (show/tick! runtime 200))
+        (is (zero? @projections))
+        (is (= ids (mapv :command-id (:pending-cue-launches (show/snapshot runtime)))))
+        (show/tick! runtime 2000)
+        (is (= [:fired :fired :fired] (mapv #(:status (show/quantized-cue-status runtime %)) ids))))
+      (finally (show/stop! runtime)))))
+
 (deftest mixed-grid-launches-expire-web-holds-in-order
   (let [runtime (show/create-runtime {:workspace-options nil})
         events (atom [])
@@ -298,6 +323,49 @@
                :source {:adapter :web :session-id "touch"}}]
              (:cue-launch-outcomes (show/snapshot runtime))))
       (is (empty? (:instances (model runtime))))
+      (finally (show/stop! runtime)))))
+
+(deftest a-phase-nudge-keeps-a-pending-grid-launch-and-a-backward-seek-misses-it
+  ;; #936: a backward correction of at most 1/4 beat from the same source still
+  ;; rebases and fences presentation, but grid launches keep their boundary.
+  (let [runtime (show/create-runtime {:workspace-options nil})
+        manager (connections/sync (:connections runtime))
+        clock! (fn [position at & [epoch?]]
+                 (session/apply-clock! manager nil {:type :clock :source-id :midi-clock :time-ms at
+                                                    :beat position :bpm 120 :playing? true :confidence 1
+                                                    :discontinuity? (boolean epoch?)})
+                 (show/tick! runtime at))
+        launches (fn [] (count (filter #(= :ember (:cue-id %)) (vals (:instances (model runtime))))))]
+    (try
+      (sync/select-source! manager :midi-clock)
+      (clock! 4.03 100)
+      (is (= :pending (:status (apply-at! runtime :cue-schedule (launch "next-bar" :ember {:bars 1}) 100))))
+      (is (= 8 (:due-beat (show/quantized-cue-status runtime "next-bar"))))
+      (let [generation @(:presentation-clock runtime)]
+        (clock! 3.78 130)
+        (is (= 3.78 (get-in (model runtime) [:transport :beat])))
+        (is (= (inc generation) @(:presentation-clock runtime)) "output presentation is still fenced"))
+      (is (= :pending (:status (show/quantized-cue-status runtime "next-bar")))
+          "a nudge back across bar 1 keeps the launch on bar 2")
+      (clock! 4.1 160)
+      (clock! 7.9 200)
+      (is (zero? (launches)))
+      (clock! 8.02 230)
+      (is (= [:fired 1] [(:status (show/quantized-cue-status runtime "next-bar")) (launches)]))
+      (clock! 7.96 260)
+      (clock! 8.1 290)
+      (is (= 1 (launches)) "re-crossing the boundary after a nudge does not launch twice")
+      (is (= :pending (:status (apply-at! runtime :cue-schedule (launch "seek" :ember {:bars 1}) 290))))
+      (clock! 7.8 320)
+      (is (= :missed (:status (show/quantized-cue-status runtime "seek")))
+          "a backward seek beyond 1/4 beat misses the boundary, as before")
+      (is (= :clock-changed (:reason (show/quantized-cue-status runtime "seek"))))
+      (clock! 12.1 400)
+      (is (= 1 (launches)))
+      (is (= :pending (:status (apply-at! runtime :cue-schedule (launch "epoch-seek" :ember {:bars 1}) 400))))
+      (clock! 12.0 430 true)
+      (is (= [:missed :clock-changed]
+             ((juxt :status :reason) (show/quantized-cue-status runtime "epoch-seek"))))
       (finally (show/stop! runtime)))))
 
 (deftest one-clock-fence-projects-every-pending-miss-in-order

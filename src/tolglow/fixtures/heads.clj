@@ -63,6 +63,7 @@
                                  (if (keyword? parent) (keyword (namespace parent) id) id))
                            :optics (select-keys head [:beam-angle :zoom-range-deg :lens-radius-m :pseudo-fixture :fogger])
                            :head-bounds (select-keys head [:bounds-m])
+                           :pixel? (true? (:pixel? head))
                            :local (mapv #(get head % 0) [:x :y :z]) :channels (channel-map (:channels head))})
                         heads)
             parts (cond->> head-parts (seq channels) (cons {:id (:id options) :channels channels}))
@@ -90,7 +91,7 @@
                 (throw (ex-info "Fixture footprint excludes a head channel" {:id (:id options)})))]
         {:footprint footprint
          :fixtures
-         (mapv (fn [i {:keys [id local channels optics head-bounds first] :as part}]
+         (mapv (fn [i {:keys [id local channels optics head-bounds pixel? first] :as part}]
                  (let [start (if (zero? i) 1 first)
                        delta (dec start)
                        address (+ slot delta)
@@ -110,6 +111,7 @@
                    (cond-> (instance authored where)
                      (pos? emitters) (assoc :emission-share (if (emits? part) (/ 1.0 emitters) 0.0))
                      local (assoc :fixture-id (:id options))
+                     pixel? (assoc :pixel? true)
                      (and body-on-head? (zero? i)) (assoc :fixture-bounds-m (:bounds-m body)
                                                         :fixture-bounds-pose placement))))
                (range) sorted)}))))

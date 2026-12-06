@@ -29,7 +29,11 @@
             [tolglow.rehearsal.agent-script :as script]
             [tolglow.rehearsal.passage :as passage]
             [tolglow.rehearsal.review :as review]
+            [tolglow.routing :as routing]
             [tolglow.show :as show]
+            [tolglow.signal-tracks :as signal-tracks]
+            [tolglow.signal-tracks.grid :as signal-grid]
+            [tolglow.signal-tracks.recorder :as recorder]
             [tolglow.stems :as stems]))
 
 (def default-frame-ms 125.0)
@@ -213,6 +217,66 @@
   {:prev-beat 0.0 :first? true :next-section 0 :in-flight nil :agent [] :gestures [] :transport []
    :onset-counts {} :taken {} :stopped nil :pending-stops (:stops passage)})
 
+(defn- replay-due
+  "Select the rows for the next resolving owner frame."
+  [replay model]
+  (if-not replay [[] nil]
+    (let [{:keys [beat bpm playing? time-ms]} (:transport model)
+          next-beat (if (false? playing?) beat (+ beat (/ (* (:frame-ms replay) bpm) 60000.0)))
+          next-time (+ (or time-ms (:time-ms model)) (:frame-ms replay))
+          cursor (when-let [cursor (:cursor replay)] (signal-tracks/replay-observe cursor model))
+          [rows cursor] (if-let [lane (:grid replay)]
+                          [[(signal-grid/replay-row lane next-beat next-time)] nil]
+                          (signal-tracks/due cursor (if (= :beat (:layout cursor)) next-beat next-time)))]
+      [rows (-> replay
+                (assoc :cursor cursor)
+                (update :delivered into (map (fn [{:keys [track row]}] [track (first row) next-beat])) rows))])))
+
+(defn- replay-events
+  "The audio events of replayed event rows, captured at host time t."
+  [rows t]
+  (vec (for [{:keys [source row track-data archived-order?]} rows :when (= :event source)
+             :let [[_ _ value confidence event-beat fields] row
+                   template (:template track-data)
+                   event (if archived-order?
+                           (merge template fields)
+                           (cond-> (dissoc template :signal-tracks/valued?)
+                             (:signal-tracks/valued? template) (assoc :value value)))]]
+         (assoc event :time-ms t :beat event-beat :confidence confidence))))
+
+(defn- replay-features
+  "One capture feature block from replayed stem level and audio feature
+  rows, as the capture worker would deliver it at host time t. Stem onset
+  ports follow the onsets replayed so far."
+  [rows t run-id onset-counts]
+  (let [ports (for [{:keys [source row track-data position grid?]} rows :when (= :port source)]
+                [(:address track-data) row (or position grid?)])
+        stems (into {} (for [[{:keys [signal stem]} [_ _ value]] ports :when (= :stem/level signal)]
+                         [stem {:level value :onset-count (get onset-counts stem 0)}]))
+        audio (reduce (fn [features [{:keys [signal]} [_ _ value confidence gate?] position]]
+                        (if (some #{signal} routing/audio-keys)
+                          (let [pitch? (= :bass-pitch-hz signal)
+                                ;; A recorded closed gate keeps the last Hz for the release envelope.
+                                measured (when-not (and pitch? (false? gate?)) value)]
+                            (cond-> (assoc features signal measured)
+                              (and position (not pitch?)) (assoc :confidence confidence)
+                              (and position pitch?) (update :bass-pitch-confidence #(or % confidence))))
+                          features))
+                      {} ports)]
+    (when (or (seq stems) (seq audio))
+      (cond-> (assoc audio :time-ms t :capture {:run-id run-id})
+        (seq stems) (assoc :stems stems)))))
+
+(defn- replay-control-value [model instance-id param value]
+  ;; The original version-one recorder stored every controller value as a
+  ;; double. Convert only integers whose original value is unambiguous.
+  (if (and (double? value)
+           (= :integer (get-in model [:instances instance-id :definition :params param :type]))
+           (< (Math/abs (double value)) 9007199254740992.0)
+           (== value (Math/rint (double value))))
+    (long value)
+    value))
+
 (defn- deliver!
   "Deliver what the recording holds up to beat at host time t: the agent's
   suggestion when a section line has passed (wait! blocks for it), stem
@@ -220,9 +284,10 @@
   transport stops as shared commands. Inputs between the previous frame and
   this one reach the owner on its next tick, as a capture block does.
   Returns [progress pending], where pending holds unresolved receipts for
-  settle!."
+  settle!. decide turns the recorded suggestion into the one delivered
+  (identity, or a retargeting)."
   [rt callbacks passage {:keys [prev-beat first? next-section in-flight onset-counts taken stopped pending-stops] :as progress}
-   t beat wait!]
+   t beat wait! decide]
   (let [sections (:sections passage)
         ;; The agent hears of a section line on the first frame at or past
         ;; the line plus its offset: a bar ahead by default, as a song map
@@ -232,7 +297,7 @@
                       (when (and (< next-section (count sections))
                                  (>= beat (+ (* passage/beats-per-bar (:start-bar (nth sections next-section)))
                                              (passage/agent-heard-offset passage))))
-                        (assoc (script/suggestion passage next-section beat)
+                        (assoc (decide (script/suggestion passage next-section beat))
                                :asked-beat beat
                                ;; The first round is the agent's plan before the downbeat (a
                                ;; Room rehearsal takes it before play starts); later replies
@@ -242,23 +307,28 @@
         suggestion (when (and in-flight (>= beat (- (:arrives-beat in-flight) 1e-9)))
                      (run-agent! rt in-flight wait!))
         model (:model @(:state rt))
+        [replayed replay] (replay-due (:signal-replay progress) model)
         onsets (window (:onsets passage) prev-beat beat first?)
         levels (window (:levels passage) prev-beat beat first?)
         gestures (window (:gestures passage) prev-beat beat first?)
-        onset-counts (reduce #(update %1 (:stem %2) (fnil inc 0)) onset-counts onsets)
-        _ (when (seq onsets)
-            ((:events! callbacks)
-             (mapv (fn [{:keys [stem beat]}]
-                     {:type :audio/onset :time-ms t :beat beat :stem stem
-                      :source {:type :stem-analysis :id (keyword "stem" (name stem))}
-                      :inference :recorded-onset :confidence 1.0 :transport-playing? true})
-                   onsets)))
-        _ (when (seq levels)
-            ((:features! callbacks)
-             {:time-ms t :capture {:run-id (str "rehearsal-" (name (:id passage)) (some->> (:take passage) name (str "-")))}
-              :stems (into {} (map (fn [{:keys [stem level]}]
-                                     [stem {:level level :onset-count (get onset-counts stem 0)}]))
-                           (vals (into {} (map (juxt :stem identity)) levels)))}))
+        replayed-events (replay-events replayed t)
+        onset-counts (reduce #(update %1 (:stem %2) (fnil inc 0)) onset-counts (concat onsets (filter :stem replayed-events)))
+        events (into (mapv (fn [{:keys [stem beat]}]
+                             {:type :audio/onset :time-ms t :beat beat :stem stem
+                              :source {:type :stem-analysis :id (keyword "stem" (name stem))}
+                              :inference :recorded-onset :confidence 1.0 :transport-playing? true})
+                           onsets)
+                     replayed-events)
+        _ (when (seq events) ((:events! callbacks) events))
+        run-id (str "rehearsal-" (name (:id passage)) (some->> (:take passage) name (str "-")))
+        features (if replay
+                   (replay-features replayed t run-id onset-counts)
+                   (when (seq levels)
+                     {:time-ms t :capture {:run-id run-id}
+                      :stems (into {} (map (fn [{:keys [stem level]}]
+                                             [stem {:level level :onset-count (get onset-counts stem 0)}]))
+                                   (vals (into {} (map (juxt :stem identity)) levels)))}))
+        _ (when features ((:features! callbacks) features))
         [gesture-entries taken]
         (reduce (fn [[entries taken] {:keys [command select label] :as gesture}]
                   (let [target (when select (resolve-select model taken select))
@@ -276,6 +346,23 @@
                          (and target (= :param/set (:op command)) (= :auto (:adapter select)))
                          (assoc (:cue-id select) target))])))
                 [[] taken] gestures)
+        ;; Replayed controller writes, after the frame's other gestures.
+        [gesture-entries taken]
+        (reduce (fn [[entries taken] {:keys [track row track-data] :as entry}]
+                  (let [row-beat (first row)
+                        {:keys [value instance-id param] :as command} (signal-tracks/replay-command entry)
+                        value (if (= :ordered (get-in replay [:cursor :layout]))
+                                value
+                                (replay-control-value model instance-id param value))
+                        command (assoc command :value value)
+                        address (:address track-data)
+                        auto? (= :auto (get-in model [:instances instance-id :source :adapter]))]
+                    [(conj entries {:label (str "Signal track " track) :beat row-beat :op :param/set
+                                    :cue-id (:cue-id address) :param (:param address) :value value :target instance-id
+                                    :reply (show/submit! rt :command command)})
+                     ;; As a recorded gesture that takes an auto look's parameter.
+                     (cond-> taken auto? (assoc (:cue-id address) instance-id))]))
+                [gesture-entries taken] (filter #(= :control (:source %)) replayed))
         ;; Transport stops: stop on the first frame at the recorded beat,
         ;; play again after the recorded hold.
         stop-now (when (and (nil? stopped) (seq pending-stops) (>= beat (:beat (first pending-stops))))
@@ -285,7 +372,7 @@
                           stop-now (show/submit! rt :command {:op :transport/set :source transport-source :transport {:playing? false}})
                           resume? (show/submit! rt :command {:op :transport/set :source transport-source :transport {:playing? true}}))]
     [(-> progress
-         (assoc :prev-beat beat :first? false :onset-counts onset-counts :taken taken
+         (assoc :prev-beat beat :first? false :onset-counts onset-counts :taken taken :signal-replay replay
                 :in-flight (when-not suggestion in-flight)
                 :stopped (cond stop-now (assoc stop-now :at-ms t) resume? nil :else stopped)
                 :pending-stops (if stop-now (vec (rest pending-stops)) pending-stops))
@@ -346,6 +433,7 @@
           (vswap! launches conj {:id (:instance-id ack) :cue-id (:cue-id command) :adapter :auto
                                  :session (get-in command [:source :session-id])
                                  :params (get-in command [:launch :params])
+                                 :time-ms (:time-ms command)
                                  :started-at-beat beat :seen-beat beat}))
         (when (seq order) (vreset! seen (peek order)))
         @launches))))
@@ -353,39 +441,108 @@
 (defn- capture-sink [captured]
   {:send! (fn [universes _] (reset! captured (update-vals universes aclone)))})
 
+(defn recording-id
+  "The signal recording ID of a passage take."
+  [passage]
+  (str "rehearsal-" (name (:id passage)) (some->> (:take passage) name (str "-")) "-" (:seed passage)))
+
+(defn signal-input-passage
+  "passage without the signal inputs a signal track bundle replaces: stem
+  onsets, stem levels and Push parameter writes. Section lines, the agent,
+  Push launches and ends, transport stops and stem routes stay."
+  [passage]
+  (assoc passage :onsets [] :levels []
+         :gestures (filterv #(not= :param/set (get-in % [:command :op])) (:gestures passage))))
+
 (defn run-take
   "Play passage through a fresh show owner with captured output, ticking it
   in logical time. Returns the frames, the agent log, gesture and transport
   receipts, and the scheduler's recent outcomes. A failed tick retains the
-  latest owner error, count and first/last logical times in :status. Options are :frame-ms (default 125) and :max-frames."
+  latest owner error, count and first/last logical times in :status. Effects
+  evaluate synchronously by default. Supply :worker-timeout-ms to exercise
+  the timed effect executor. Other options: :frame-ms (default 125),
+  :max-frames, and for a retargeted take
+  (tolglow.rehearsal.retarget) :model in place of the passage's own and :decide,
+  applied to each recorded agent suggestion before it is delivered. A
+  retargeted rehearsal can supply :recorded-auto-turns by decision identity.
+  :auto-turns includes the accepted launches of each committed decision,
+  including decisions that stayed dark.
+
+  Signal tracks (#885): :record-signals? true records the take's signal
+  values (tolglow.signal-tracks.recorder) and returns the bundle under
+  :signal-tracks; :max-rows bounds each track. :signal-tracks bundle replays
+  the take with that bundle as its only signal input: the passage's stem
+  onsets, levels and Push parameter writes are left out (signal-input-passage)
+  and recorded rows are placed on their resolving frames in recorded order.
+  The rows delivered are returned under :signal-replay. Supply :signal-grid
+  with :track-id to sample one recorded rhythmic lane on a tempo-independent
+  beat grid. The result also includes the chosen grid under :signal-replay."
   ([passage] (run-take passage {}))
-  ([passage {:keys [frame-ms max-frames] :or {frame-ms default-frame-ms max-frames 20000}}]
-   (let [model (passage/model (:bpm passage))
+  ([passage {:keys [frame-ms max-frames model decide recorded-auto-launches recorded-auto-turns
+                    record-signals? max-rows signal-tracks signal-grid worker-timeout-ms]
+             :or {frame-ms default-frame-ms max-frames 20000 decide identity}}]
+   (let [lane (when signal-grid (signal-grid/prepare signal-tracks signal-grid))
+         passage (cond-> passage signal-tracks signal-input-passage)
+         model (or model (passage/model (:bpm passage)))
+         start-time (double (or (get-in model [:transport :time-ms]) (:time-ms model) 0.0))
          captured (atom nil)
-         rt (show/create-runtime {:model model :sink (capture-sink captured) :workspace-options nil})
+         rt (show/create-runtime (cond-> {:model model :sink (capture-sink captured) :workspace-options nil
+                                         :capture-auto-turns? true :recorded-auto-launches recorded-auto-launches
+                                         :recorded-auto-turns recorded-auto-turns :serial-effects? (nil? worker-timeout-ms)}
+                                   (some? worker-timeout-ms) (assoc :worker-timeout-ms worker-timeout-ms)))
          status (volatile! {})
-         tick! #(take-tick! rt status %)
+         turns (volatile! [])
+         tick! (fn [t]
+                 (let [before @(:state rt)]
+                   (take-tick! rt status t)
+                   (let [committed @(:state rt)]
+                     (when-not (identical? before committed)
+                       (vswap! turns into (:auto-turns committed))))))
+         observe! (launch-observer rt)
          meter (capacity/prepare (render/compile-patch (get-in model [:rig :fixtures])))
          categories (cue-categories model)
          end-beat (passage/length-beats passage)]
      (try
-       (tick! 0.0)
-       (route-stems! rt (:routes passage) #(tick! 0.0))
+       (tick! start-time)
+       (observe!)
+       (route-stems! rt (:routes passage) #(tick! start-time))
+       (observe!)
        (let [callbacks (show/audio-callbacks rt)
-             observe! (launch-observer rt)]
-         (loop [t 0.0 progress (initial-progress passage) frames [] n 0]
+             signals (when record-signals?
+                       (recorder/attach! rt (cond-> {:id (recording-id passage)
+                                                     :attached-to {:kind :rehearsal-take :passage (:id passage)
+                                                                   :take (:take passage) :seed (:seed passage)}}
+                                              max-rows (assoc :max-rows max-rows))))]
+         (loop [t start-time
+                progress (cond-> (initial-progress passage)
+                           signal-tracks (assoc :signal-replay
+                                                (merge {:frame-ms frame-ms :delivered []}
+                                                       (if lane
+                                                         {:grid lane}
+                                                         {:cursor (-> (signal-tracks/validate-bundle signal-tracks)
+                                                                      signal-tracks/replay-cursor
+                                                                      (signal-tracks/replay-start (:model @(:state rt))))}))))
+                frames [] n 0]
            (let [beat (get-in @(:state rt) [:model :transport :beat])]
              (if (or (>= beat end-beat) (>= n max-frames))
                (let [schedule (select-keys (show/schedule rt) [:recent])]
                  (merge (select-keys progress [:gestures :transport])
+                        (when signals {:signal-tracks (recorder/finish! signals)})
+                        (when signal-tracks
+                          (let [{:keys [cursor grid delivered]} (:signal-replay progress)
+                                {:keys [pending skipped]} cursor]
+                            {:signal-replay (cond-> {:delivered delivered :undelivered (+ (or skipped 0) (count pending))}
+                                              grid (assoc :grid (signal-grid/receipt grid)))}))
                         {:passage passage :frame-ms frame-ms :frames frames
                          ;; From receipts, so a launch ended in its own tick counts too.
                          :auto-launches (observe!)
+                         :auto-turns @turns
                          :agent (applied (:agent progress) (:recent schedule))
                          :schedule schedule
                          :status @status}))
                (let [[progress pending] (deliver! rt callbacks passage progress t beat
-                                                  (fn [result] (tick-until! tick! t #(realized? result)) (observe!)))
+                                                  (fn [result] (tick-until! tick! t #(realized? result)) (observe!))
+                                                  decide)
                      next-t (+ t frame-ms)
                      _ (tick! next-t)
                      _ (observe!)
@@ -430,7 +587,7 @@
              (assoc (select-keys progress [:gestures :transport])
                     :agent (applied (:agent progress) (:recent (show/schedule runtime)))
                     :ended-at-beat beat :timed-out? (< beat end-beat))
-             (let [[progress pending] (deliver! runtime callbacks passage progress (now) beat wait!)
+             (let [[progress pending] (deliver! runtime callbacks passage progress (now) beat wait! identity)
                    progress (settle progress pending (get-in @(:state runtime) [:model :transport :beat]))]
                (Thread/sleep (long poll-ms))
                (recur progress)))))))))

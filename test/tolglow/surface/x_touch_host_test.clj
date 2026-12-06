@@ -5,6 +5,7 @@
   (:require [afterglow.control.codecs.x-touch :as mcu]
             [afterglow.control.devices.session :as device-session]
             [afterglow.control.model :as control]
+            [afterglow.output.artnet :as artnet]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
             [tolglow.surface.descriptor :as descriptor]
@@ -12,6 +13,7 @@
             [tolglow.surface.mixer :as mixer]
             [tolglow.surface.virtual :as virtual]
             [tolglow.surface.x-touch :as x-touch]
+            [tolglow.persistence :as persistence]
             [tolglow.show :as show]))
 
 (def ^:private cue-ids (mapv #(keyword (str "c" %)) (range 8)))
@@ -35,8 +37,9 @@
                 cue-ids)
         (assoc-in [:registry :cues :c0 :color] [1 0 0]))))
 
-(defn- harness [& [initial-model]]
-  (let [runtime (show/create-runtime {:model (or initial-model (model)) :workspace-options nil})
+(defn- harness [& [initial-model runtime-options]]
+  (let [runtime (show/create-runtime (merge {:model (or initial-model (model)) :workspace-options nil}
+                                            runtime-options))
         time (atom 0)
         receivers (atom {})
         sent (atom {})
@@ -44,6 +47,7 @@
                     {:open! (fn [receive!] (swap! receivers assoc unit receive!) unit)
                      :send! (fn [_ batch] (swap! sent update unit (fnil into []) batch))
                      :close! (fn [_] (swap! sent update unit (fnil conj []) :closed))})
+        receive! (fn [unit & messages] (doseq [bytes messages] ((get @receivers unit) bytes)))
         submit! show/submit!
         owner! (fn [f]
                  (with-redefs [show/now-ms (constantly @time)
@@ -56,7 +60,8 @@
                                                  receipt)))]
                    (f)))]
     {:runtime runtime :time time :sent sent :transport transport :owner! owner!
-     :input! (fn [unit & messages] (owner! #(doseq [bytes messages] ((get @receivers unit) bytes))))
+     :receive! receive!
+     :input! (fn [unit & messages] (owner! #(apply receive! unit messages)))
      :tick! #(show/tick! runtime (swap! time inc))}))
 
 (defn- submit! [{:keys [runtime tick!]} payload]
@@ -122,6 +127,84 @@
 
 (defn- layout [h] (:layout (surface/strip-placement (model-of h) "xt-main")))
 
+(deftest push-and-x-touch-hold-the-same-cue-parameter-until-lift
+  (let [packets (atom [])
+        sink {:send! (fn [universes _] (reset! packets (artnet/artdmx-packet 1 1 (get universes 1))))}
+        running-model (update (model) :transport merge {:playing? true :beat 0.0 :bpm 120.0})
+        {:keys [runtime time transport input! tick!] :as h} (harness running-model {:sink sink})
+        tick-at! (fn [ms] (reset! time ms) (show/tick! runtime ms))
+        dimmer #(bit-and 255 (nth @packets 18))]
+    (try
+      (let [id (:instance-id (launch! h :c0))
+            destination {:target :param :instance-id id :param :level}
+            ;; Synthetic User Mode layout from push-vector-encoders-test.
+            push (show/connect-device! runtime :push-3
+                                       {:session-id "push" :user-mode? true :expression-mode :poly-aftertouch
+                                        :schedule! nil :transport (transport :push)
+                                        :layout {:pads {[0 0] {:channel 0 :note 36}}
+                                                 :encoder-touches {:e0 {:channel 0 :note 0}}
+                                                 :encoders {:e0 {:channel 0 :controller 71}}}
+                                        :encoder-bindings {:e0 {:param :level}}
+                                        :display {:device :push-3 :input :view :open! (constantly :capture)
+                                                  :render! (fn [_ _]) :close! (fn [_])}})
+            x-touch (connect! h "xt" :xt {:channels [{:cue-id :c0 :fader :level}]})
+            hold #(select-keys (first (:holds (show/schedule runtime))) [:destination :touched? :until-beat :source])
+            expected (fn [adapter id until] {:destination destination :touched? (nil? until)
+                                             :until-beat until :source {:adapter adapter :session-id id}})
+            agent! #(submit! h {:op :param/set :instance-id id :param :level :value %
+                               :source {:adapter :agent :session-id "agent"}})]
+        (tick!)
+        (run! device-session/refresh! [push x-touch])
+        (testing "a Push encoder opens a hold on touch and keeps it past eight bars without turning again"
+          (tick-at! 500)
+          (input! :push [0x90 0 127])
+          (is (= (expected :push-3 "push" nil) (hold)))
+          (input! :push [0xb0 71 10])
+          (is (= 153 (dimmer)))
+          (tick-at! 16500)
+          (is (= :human-held (:code (agent! 0.8))))
+          (input! :push [0x80 0 0])
+          (is (= (expected :push-3 "push" 40.0) (hold)))
+          (tick-at! 20000)
+          (is (= {} (hold))))
+        (testing "the same destination is held from X-Touch fader touch, through lift and the ending bar line"
+          (tick-at! 20500)
+          (input! :xt [0xe0 0 32])
+          (is (= 153 (dimmer)) "An untouched motor message is ignored")
+          ;; MCU fader 1 uses touch note 0x68 and pitch bend on channel 0 (docs/xtouch.md).
+          (input! :xt [0x90 104 127])
+          (is (= (expected :x-touch "xt" nil) (hold)))
+          (is (= (:holds (show/schedule runtime)) (get-in (show/snapshot runtime) [:schedule :holds])))
+          (input! :xt [0xe0 0 32])
+          (is (= 64 (dimmer)))
+          (tick-at! 37000)
+          (is (= (expected :x-touch "xt" nil) (hold)))
+          (is (= :human-held (:code (agent! 0.8))))
+          (input! :xt [0x90 104 0])
+          (is (= (expected :x-touch "xt" 80.0) (hold)))
+          (is (= :human-held (:code (agent! 0.8))))
+          (is (= 64 (dimmer)))
+          (tick-at! 40000)
+          (is (= :accepted (:status (agent! 0.8))))
+          (is (= 204 (dimmer))))
+        (is (every? #(empty? (:errors (device-session/snapshot %))) [push x-touch])))
+      (finally (show/stop! runtime)))))
+
+(deftest cue-faders-still-write-boolean-and-colour-component-bindings
+  (let [{:keys [runtime input! tick!] :as h} (harness)]
+    (try
+      (let [device (connect! h "xt" :xt {:channels [{:cue-id :c0 :fader :enabled}
+                                                    {:cue-id :c1 :fader {:param :color :component 1}}]})]
+        (tick!)
+        (launch! h :c0)
+        (launch! h :c1)
+        (device-session/refresh! device)
+        (input! :xt [0x90 104 127] [0xe0 127 127] [0x90 104 0]
+                    [0x90 105 127] [0xe1 0 64] [0x90 105 0])
+        (is (true? (get-in (latest h :c0) [:params :enabled])))
+        (is (= [1.0 (/ 8192.0 16383.0) 0.0] (mapv double (get-in (latest h :c1) [:params :color])))))
+      (finally (show/stop! runtime)))))
+
 (deftest faders-need-a-finger-and-keep-their-target-across-banks
   (let [{:keys [runtime input!] :as h} (harness)]
     (try
@@ -156,6 +239,324 @@
           (is (= (/ 8192.0 16383.0) (:master (model-of h))))
           (input! :ext [0x90 112 127] [0xe8 0 0])
           (is (= (/ 8192.0 16383.0) (:master (model-of h))) "The extender has no master fader")))
+      (finally (show/stop! runtime)))))
+
+(deftest absolute-cue-fader-samples-do-not-wait-for-the-show-owner
+  (let [{:keys [runtime input! receive!] :as h} (harness)]
+    (try
+      (let [{:keys [refresh!]} (desk! h)
+            level #(get-in (latest h :c0) [:params :level])
+            edits #(dec (count (:nodes (show/operator-history runtime))))]
+        (launch! h :c0)
+        (refresh!)
+        (input! :main [0x90 105 127])
+        (take-sent! h :main)
+        (let [ingress (future
+                        (receive! :main [0xe1 0 32] [0xe1 0 48] [0xe1 0 80])
+                        :queued)]
+          (try
+            (is (= :queued (deref ingress 1000 ::waiting))
+                "The receiver queues all positions while the show owner is between cycles")
+            (is (= 0.5 (level)) "Enqueueing leaves the committed level alone")
+            (is (zero? (edits)) "The touch is still open")
+            (is (not-any? #(= 0xe1 (first %)) (take-sent! h :main)))
+            (finally
+              (when-not (realized? ingress) (future-cancel ingress)))))
+        (input! :main [0x90 105 0])
+        (is (= (/ 10240.0 16383.0) (level)) "Release follows the last accepted position")
+        (is (= 1 (edits)))
+        (is (some #{[0xe1 0 80]} (take-sent! h :main)) "The motor reasserts the new value after lift")
+
+        (input! :main [0x90 105 127] [0xe1 0 20] [0x90 105 0])
+        (is (= (/ 2560.0 16383.0) (level)) "A new gesture has its own sample sequence")
+        (is (= 2 (edits))))
+      (finally (show/stop! runtime)))))
+
+(deftest a-rejected-cue-fader-sample-keeps-the-issued-sequence
+  (let [{:keys [runtime input! receive! tick!] :as h} (harness)]
+    (try
+      (let [{:keys [main refresh!]} (desk! h)
+            level #(get-in (latest h :c0) [:params :level])]
+        (launch! h :c0)
+        (refresh!)
+        (input! :main [0x90 105 127])
+        (receive! :main [0xe1 0 32] [0xe1 0 48])
+        (dotimes [_ 254]
+          (show/submit! runtime {:op :master/set :value 1.0 :source {:adapter :repl :session-id "xt-test"}}))
+        (receive! :main [0xe1 0 56])
+        (is (= :rejected (get-in (device-session/snapshot main) [:last-ack :status])))
+        (tick!)
+        (is (= (/ 6144.0 16383.0) (level)) "The owner committed both earlier queued positions")
+        (input! :main [0xe1 0 80] [0x90 105 0])
+        (is (= (/ 10240.0 16383.0) (level)) "A new position advances past already committed sequences")
+        (is (= 2 (count (:nodes (show/operator-history runtime))))))
+      (finally (show/stop! runtime)))))
+
+(defn- mixer-levels [h]
+  (let [model (model-of h)]
+    [(get-in model [:settings :effect-group-channels :manual 0 :level] 1.0) (:master model)]))
+
+(defn- navigate-history! [{:keys [runtime tick!]} operation node-id]
+  (let [{:keys [current-id position]} (show/operator-history runtime)
+        receipt (show/submit! runtime :command
+                              {:op operation :node-id node-id :expected-cursor current-id :expected-history-position position
+                               :source {:adapter :repl :session-id "xt-test"}}
+                              {:operator-id "repl/xt-test"})]
+    (tick!)
+    (deref receipt 1000 ::missing)))
+
+(deftest group-and-master-queue-moves-and-close-independent-history-steps
+  (let [{:keys [runtime input! receive!] :as h} (harness)
+        motor? (comp #{0xe0 0xe8} first)]
+    (try
+      (let [{:keys [refresh!]} (desk! h)]
+        (refresh!)
+        (input! :main [0x90 104 127] [0x90 112 127])
+        (take-sent! h :main)
+        (let [ingress (future
+                        (receive! :main [0xe0 0 32] [0xe8 0 48] [0xe0 0 64] [0xe8 0 80])
+                        :queued)]
+          (try
+            (is (= :queued (deref ingress 1000 ::waiting)) "Both faders enqueue between owner cycles")
+            (is (= [1.0 1.0] (mixer-levels h)))
+            (is (not-any? motor? (take-sent! h :main)))
+            (finally
+              (when-not (realized? ingress) (future-cancel ingress)))))
+        (input! :main [0x90 104 0])
+        (is (= [(/ 8192.0 16383.0) (/ 10240.0 16383.0)] (mixer-levels h)))
+        (is (= [[0xe0 0 64]] (filterv motor? (take-sent! h :main))) "Master motor stays quiet while still held")
+        (input! :main [0x90 112 0])
+        (is (= [[0xe8 0 80]] (filterv motor? (take-sent! h :main))))
+        (let [[group master :as edits] (rest (:nodes (show/operator-history runtime)))]
+          (is (= ["Group" "Lighting master"] (mapv :target-label edits)))
+          (when (and group master)
+            (is (= :accepted (:status (navigate-history! h :history/undo (:id master)))))
+            (is (= [(/ 8192.0 16383.0) 1.0] (mixer-levels h)))
+            (is (= :accepted (:status (navigate-history! h :history/undo (:id group)))))
+            (is (= [1.0 1.0] (mixer-levels h)))
+            (is (= :accepted (:status (navigate-history! h :history/redo (:id group)))))
+            (is (= [(/ 8192.0 16383.0) 1.0] (mixer-levels h)))))
+        (input! :main [0x90 112 127] [0xe8 0 20] [0x90 112 0])
+        (is (= (/ 2560.0 16383.0) (second (mixer-levels h))) "A new touch uses a fresh sequence"))
+      (finally (show/stop! runtime)))))
+
+(deftest mixer-history-refuses-to-replace-later-direct-writes
+  (doseq [[touch move release write] [[[0x90 104 127] [0xe0 0 64] [0x90 104 0]
+                                       {:op :effect-groups/level-set :channel-id [:manual :g0] :value 0.3}]
+                                      [[0x90 112 127] [0xe8 0 64] [0x90 112 0]
+                                       {:op :master/set :value 0.3}]]]
+    (let [{:keys [runtime input!] :as h} (harness)]
+      (try
+        (desk! h)
+        (input! :main touch move release)
+        (let [{:keys [current-id nodes]} (show/operator-history runtime)]
+          (is (= 2 (count nodes)))
+          (accepted! h write)
+          (let [levels (mixer-levels h)]
+            (is (= :history-conflict (:code (navigate-history! h :history/undo current-id))))
+            (is (= levels (mixer-levels h)))))
+        (finally (show/stop! runtime))))))
+
+(deftest mixer-lift-delivers-the-final-position-when-the-sample-queue-is-full
+  (let [{:keys [runtime input! receive!] :as h} (harness)]
+    (try
+      (let [{:keys [main]} (desk! h)]
+        (input! :main [0x90 104 127] [0x90 112 127])
+        (receive! :main [0xe0 0 32] [0xe8 0 48])
+        (dotimes [_ 254]
+          (show/submit! runtime {:op :variable/set :variable :queue-fill :value 1
+                                 :source {:adapter :repl :session-id "xt-test"}}))
+        (receive! :main [0xe0 0 64] [0xe8 0 80])
+        (is (= :rejected (get-in (device-session/snapshot main) [:last-ack :status])))
+        (take-sent! h :main)
+        (input! :main [0x90 104 0] [0x90 112 0])
+        (is (= [(/ 8192.0 16383.0) (/ 10240.0 16383.0)] (mixer-levels h)))
+        (is (= [[0xe0 0 64] [0xe8 0 80]] (filterv (comp #{0xe0 0xe8} first) (take-sent! h :main))))
+        (is (= [(/ 8192.0 16383.0) (/ 10240.0 16383.0)]
+               (mapv :after (rest (:nodes (show/operator-history runtime)))))))
+      (finally (show/stop! runtime)))))
+
+(deftest mixer-gestures-become-undoable-in-the-saved-show
+  (let [{:keys [runtime input!] :as h} (harness)]
+    (try
+      (desk! h)
+      (input! :main [0x90 104 127] [0x90 112 127] [0xe0 0 64] [0xe8 0 80])
+      (let [model (model-of h)
+            shared-history #(get-in % [:control :edit-history])
+            saved (persistence/read-string (persistence/write-string model))
+            restored (harness (persistence/thaw (control/new-show) saved))]
+        (try
+          (is (= 2 (count (:open (shared-history model)))))
+          (is (= 1 (count (:nodes (shared-history (model-of h))))))
+          (is (empty? (:open (shared-history (model-of restored)))))
+          (is (= (mixer-levels h) (mixer-levels restored)))
+          (let [{:keys [nodes current-id]} (show/operator-history (:runtime restored))]
+            (is (= #{"Group" "Lighting master"} (set (keep :target-label nodes))))
+            (is (= :accepted (:status (navigate-history! restored :history/undo current-id))))
+            (let [previous (:current-id (show/operator-history (:runtime restored)))]
+              (is (= :accepted (:status (navigate-history! restored :history/undo previous))))))
+          (is (= [1.0 1.0] (mixer-levels restored)))
+          (finally (show/stop! (:runtime restored)))))
+      (finally (show/stop! runtime)))))
+
+(deftest pending-mixer-lift-keeps-the-motor-quiet-until-the-owner-commits
+  (doseq [[note bend] [[104 0xe0] [112 0xe8]]]
+    (let [{:keys [runtime input! receive! tick!] :as h} (harness)]
+      (try
+        (let [{:keys [refresh!]} (desk! h)
+              motors #(filterv (fn [bytes] (= bend (first bytes))) (take-sent! h :main))]
+          (input! :main [0x90 note 127])
+          (motors)
+          (with-redefs-fn {#'show/device-command-wait-ms 1}
+            #(receive! :main [bend 0 80] [0x90 note 0]))
+          (is (empty? (motors)) "While lift is pending the old level is never sent")
+          (tick!)
+          (refresh!)
+          (is (= [[bend 0 80]] (motors))))
+        (finally (show/stop! runtime))))))
+
+(deftest mixer-retouch-retains-the-first-move-while-the-prior-lift-is-pending
+  (doseq [[note bend level-index] [[104 0xe0 0] [112 0xe8 1]]
+          early-lift? [false true]]
+    (testing (str "strip " note ", the second lift arrives " (if early-lift? "before" "after") " settlement")
+      (let [{:keys [runtime input! receive! tick!] :as h} (harness)]
+        (try
+          (let [{:keys [refresh!]} (desk! h)
+                motors #(filterv (fn [bytes] (= bend (first bytes))) (take-sent! h :main))]
+            (input! :main [0x90 note 127])
+            (motors)
+            (with-redefs-fn {#'show/device-command-wait-ms 1}
+              (fn []
+                (receive! :main [bend 0 80] [0x90 note 0] [0x90 note 127] [bend 0 24])
+                (when early-lift?
+                  (receive! :main [0x90 note 0] [bend 0 80]))))
+            (tick!)
+            (refresh!)
+            (when-not early-lift?
+              (is (empty? (motors)) "A retouched motor must stay quiet")
+              (input! :main [0x90 note 0]))
+            (refresh!)
+            (is (= (/ 3072.0 16383.0) (nth (mixer-levels h) level-index)))
+            (is (= [(/ 10240.0 16383.0) (/ 3072.0 16383.0)]
+                   (mapv :after (rest (:nodes (show/operator-history runtime))))))
+            (is (= [[bend 0 24]] (motors))))
+          (finally (show/stop! runtime)))))))
+
+(deftest a-mixer-retouch-retries-a-refused-begin-only-for-the-original-target
+  (doseq [[note bend level-index later-write] [[104 0xe0 0 {:op :effect-groups/level-set
+                                                            :channel-id [:manual :g0] :value 0.3}]
+                                             [112 0xe8 1 {:op :master/set :value 0.3}]]
+          superseded? [false true]]
+    (testing (str "strip " note ", a later direct write " (if superseded? "precedes" "does not precede") " retry")
+      (let [{:keys [runtime input! receive! tick!] :as h} (harness)
+            fill! #(dotimes [_ %]
+                     (show/submit! runtime {:op :variable/set :variable :queue-fill :value 1
+                                            :source {:adapter :repl :session-id "xt-test"}}))]
+        (try
+          (let [{:keys [main refresh!]} (desk! h)
+                motors #(filterv (fn [bytes] (= bend (first bytes))) (take-sent! h :main))
+                touch [0x90 note 127]
+                lift [0x90 note 0]]
+            (input! :main touch)
+            (motors)
+            (with-redefs-fn {#'show/device-command-wait-ms 1}
+              (fn []
+                (receive! :main [bend 0 32])
+                (fill! 255)
+                (receive! :main [bend 0 80] lift touch [bend 0 12] [bend 0 24] lift)
+                (tick!)
+                (dotimes [_ 2]
+                  (fill! 256)
+                  (device-session/refresh! main)
+                  (is (= :queue-full (get-in (device-session/snapshot main) [:last-ack :code])))
+                  (is (empty? (motors)))
+                  (tick!))))
+            (is (= [(/ 10240.0 16383.0)] (mapv :after (rest (:nodes (show/operator-history runtime))))))
+            (if superseded?
+              (let [write (show/submit! runtime (assoc later-write :source {:adapter :repl :session-id "xt-test"}))]
+                (device-session/refresh! main)
+                (tick!)
+                (refresh!)
+                (is (= :accepted (:status (deref write 1000 ::missing))))
+                (is (= 0.3 (nth (mixer-levels h) level-index)))
+                (is (= [[bend 51 38]] (motors)))
+                (is (= [(/ 10240.0 16383.0)] (mapv :after (rest (:nodes (show/operator-history runtime)))))))
+              (do
+                (refresh!)
+                (is (= (/ 3072.0 16383.0) (nth (mixer-levels h) level-index)))
+                (is (= [[bend 0 24]] (motors)))
+                (is (= [(/ 10240.0 16383.0) (/ 3072.0 16383.0)]
+                       (mapv :after (rest (:nodes (show/operator-history runtime))))))))
+            (is (empty? (get-in (device-session/snapshot main) [:local :touches])))
+            (is (empty? (get-in (device-session/snapshot main) [:local :encoder-gestures])))
+            (is (empty? (get-in (model-of h) [:control :edit-history :open])))
+            (refresh!)
+            (is (empty? (motors))))
+          (finally (show/stop! runtime)))))))
+
+(deftest removed-group-history-cannot-claim-a-recreated-channel
+  (let [{:keys [runtime input!] :as h} (harness)
+        configure (fn [manual] {:op :effect-groups/configure :config {:manual manual}})]
+    (try
+      (desk! h)
+      (input! :main [0x90 104 127] [0xe0 0 64] [0x90 104 0])
+      (let [{:keys [current-id]} (show/operator-history runtime)
+            level (/ 8192.0 16383.0)]
+        (accepted! h (configure []))
+        (is (:target-unavailable-reason (last (:nodes (show/operator-history runtime)))))
+        (accepted! h (configure [{:id :g0 :name "New group" :cue-ids [:c1] :level level}]))
+        (is (= :history-conflict (:code (navigate-history! h :history/undo current-id))))
+        (is (= level (first (mixer-levels h)))))
+      (finally (show/stop! runtime)))))
+
+(deftest a-first-touch-is-fenced-to-the-original-group-opening
+  (doseq [replace-touched-group? [false true]]
+    (let [{:keys [runtime time input! receive! tick!] :as h} (harness)]
+      (try
+        (let [{:keys [main refresh!]} (desk! h)
+              original-groups (get-in (model-of h) [:settings :effect-group-channels :manual])
+              configure! (fn [manual] (show/submit! runtime {:op :effect-groups/configure :config {:manual manual}}))
+              motors #(filterv (fn [bytes] (= 0xe0 (first bytes))) (take-sent! h :main))]
+          (is (empty? (get-in (model-of h) [:control :edit-history :generations])))
+          (motors)
+          (if replace-touched-group?
+            (do (configure! []) (configure! original-groups))
+            (configure! (conj original-groups {:id :spare :level 0.3})))
+          (with-redefs-fn {#'show/now-ms (constantly @time) #'show/device-command-wait-ms 1}
+            #(receive! :main [0x90 104 127] [0xe0 0 24] [0x90 104 0]))
+          (is (empty? (motors)))
+          (tick!)
+          (refresh!)
+          (let [expected (if replace-touched-group? 1.0 (/ 3072.0 16383.0))]
+            (is (= expected (first (mixer-levels h))))
+            (is (= (if replace-touched-group? [[0xe0 127 127]] [[0xe0 0 24]]) (motors)))
+            (is (= (if replace-touched-group? [] [expected])
+                   (mapv :after (rest (:nodes (show/operator-history runtime)))))))
+          (is (empty? (get-in (device-session/snapshot main) [:local :touches])))
+          (is (empty? (get-in (model-of h) [:control :edit-history :open])))
+          (input! :main [0x90 104 127] [0xe0 0 40] [0x90 104 0])
+          (is (= (/ 5120.0 16383.0) (first (mixer-levels h)))))
+        (finally (show/stop! runtime))))))
+
+(deftest mixer-gestures-require-the-device-and-do-not-cross-an-epoch
+  (let [{:keys [runtime input! receive! tick!] :as h} (harness)]
+    (try
+      (desk! h)
+      (let [forged (show/submit! runtime :command
+                                 {:op :gesture/begin :edit-target control/master-edit-target :control-id :master
+                                  :gesture-id "untrusted" :source {:adapter :x-touch :session-id "xt-main"}}
+                                 {:operator-id "studio/test"})]
+        (tick!)
+        (is (= :invalid-command (:code (deref forged 1000 ::missing)))))
+      (input! :main [0x90 104 127] [0x90 112 127])
+      (let [epoch (:epoch (model-of h))
+            restart (show/submit! runtime {:op :show/restart})]
+        (receive! :main [0xe0 0 64] [0xe8 0 80])
+        (tick!)
+        (is (= :accepted (:status (deref restart 1000 ::missing))))
+        (is (< epoch (:epoch (model-of h))))
+        (is (empty? (get-in (model-of h) [:control :edit-history :open])))
+        (is (= [1.0 1.0] (mixer-levels h))))
       (finally (show/stop! runtime)))))
 
 (deftest held-cues-select-launch-and-typed-encoders

@@ -3,7 +3,9 @@
   tool data; a supplied dispatcher owns the shared show-control operations.
   Calling run! is an explicit I/O boundary, never a fixture rendering step."
   (:refer-clojure :exclude [run!])
-  (:require [clojure.string :as str]
+  (:require [clojure.data.json :as json]
+            [clojure.string :as str]
+            [clojure.walk :as walk]
             [tolglow.integrations.providers :as providers])
   (:import [java.util UUID]))
 
@@ -53,11 +55,23 @@
                              :link {:type "object"} :link-id id-schema}
                 :required ["op"] :additionalProperties false}})
 
+(def look-preview-tool
+  {:name "preview_look"
+   :description "Measure a proposed cue launch against the committed packet. Supply optional cue parameter overrides and up to 16 increasing tick offsets from the committed clock. Returns the final measurement and changed look paths."
+   :parameters {:type "object"
+                :properties {:cue-id id-schema :params {:type "object"}
+                             :offsets {:type "array" :maxItems 16
+                                       :items (-> musical-duration
+                                                  (assoc :description "One positive tick offset in beats, bars, phrases or ms.")
+                                                  (assoc-in [:properties :ms] {:type "number" :minimum 0}))}}
+                :required ["cue-id"] :additionalProperties false}})
+
 (def default-tools
   "Provider-neutral tool declarations for the studio's semantic dispatcher.
   Definitions/auto policy still undergo domain validation in that dispatcher."
   [{:name "inspect_show" :description "Read rig, registry, pages, active instances and auto policy."
     :parameters {:type "object" :properties {} :additionalProperties false}}
+   look-preview-tool
    {:name "publish_effect" :description "Validate and publish a declarative effect definition with stable id and increasing version."
     :parameters {:type "object" :properties {:definition {:type "object"}} :required ["definition"] :additionalProperties false}}
    {:name "put_cue" :description "Create or update a cue referencing a registered effect."
@@ -149,9 +163,12 @@
                               :at {:description "Zero-based position object {bar, beat, phrase} or one of next-bar, next-phrase, next-section."}}
                  :required ["configuration"] :additionalProperties false}}
    {:name "schedule_events"
-    :description (str "Post up to 64 show events ahead of time on the beat clock in one atomic batch; one invalid event rejects all. "
+    :description (str "Post up to 64 show events ahead of time on the beat clock. One invalid event rejects the whole batch. "
+                      "The shared per-beat agent budget can drop cue or effect launches. The event-ids field lists the scheduled events. "
+                      "The refusals field lists drops with event-id, due-beat and reason over-budget. Leave those launches out of the plan for that beat. "
                       "Each event is an action {op, ...} with optional id, label and one timing key: at {bar|beat|phrase} (zero-based transport position), "
-                      "in {beats|bars|phrases} from now, or grid {bars:1} for the next boundary. Ops: cue/launch {cue-id, launch}, instance/end {instance-id}, "
+                      "in {beats|bars|phrases} from now, or grid {bars:1} for the next boundary. "
+                      "Ops: cue/launch {cue-id, launch}, effect/launch {effect-id, launch}, instance/end {instance-id}, "
                       "param/set {instance-id|cue-id, param, value}, param/ramp {instance-id|cue-id, param, to, over {beats:8}, curve} "
                       "(target opacity|variable instead of param; a cue-id addresses every running instance of that cue), variable/set {variable, value}, macro/run {macro-id}. "
                       "Master and blackout stay with the human operator and cannot be scheduled. A position already passed is rejected. "
@@ -164,7 +181,7 @@
                                              :destination {:type "object"} :mine? {:type "boolean"}}
                  :additionalProperties false}}
    {:name "inspect_schedule"
-    :description "Compact read-back of the beat clock: current beat/bar, upcoming events [due-beat id op label], active ramps [id destination progress value to end-beat] and recent outcomes [id status reason]."
+    :description "Compact read-back of the beat clock: current beat/bar, upcoming events [due-beat id op label], active ramps [id destination progress value to end-beat], recent outcomes [id status reason] and performer holds [destination until-beat or touched] you cannot write."
     :parameters {:type "object" :properties {} :additionalProperties false}}])
 
 (defn- field [m k] (if (contains? m k) (get m k) (get m (name k))))
@@ -245,10 +262,73 @@
          (reset! cancelled? true)
          (throw (ex-info "Agent event consumer disconnected" {:agent/error :cancelled} exception)))))
 
+(def max-logged-reply-chars
+  "An upper bound on the raw reply's UTF-16 units before the log measures
+  its UTF-8 bytes. Overflow discards the capture and keeps the live reply."
+  4194304)
+
+(defn reply-channels
+  "Strings from the raw reply, joined in stream order by field path and the
+  provider's stream indices. Choices, tool calls and content blocks have
+  independent channels even when their fragments arrive interleaved. Paths
+  for non-string scalars remain available for name-based redaction. The
+  map's ::field-names metadata holds every original decoded JSON key."
+  [raw]
+  (let [frames (str/split (str/replace (str raw) "\r\n" "\n") #"\n\n")
+        field-names (volatile! #{})
+        append (fn [acc path ^String s]
+                 (if-let [^StringBuilder channel (get acc path)]
+                   (do (.append channel s) acc)
+                   (assoc acc path (StringBuilder. s))))
+        add (fn add [acc path x]
+              (cond (string? x) (append acc path x)
+                    (map? x) (let [index (get x "index")
+                                   indexed-path (cond-> path (integer? index) (conj [:index index]))]
+                               (reduce-kv (fn [a k v]
+                                            (vswap! field-names conj k)
+                                            (add a (conj indexed-path (if (and (empty? path) (= k "content_block")) "delta" k)) v))
+                                          acc x))
+                    (vector? x) (reduce-kv (fn [a i v]
+                                             (add a (cond-> path
+                                                      (not (and (map? v) (integer? (get v "index")))) (conj [:index i])) v))
+                                           acc x)
+                    :else (if (contains? acc path) acc (assoc acc path nil))))
+        channels (reduce (fn [acc frame]
+                           (let [data (->> (str/split-lines frame) (filter #(str/starts-with? % "data:"))
+                                           (map #(str/triml (subs % 5))) (str/join "\n"))]
+                             (if (or (str/blank? data) (= "[DONE]" data))
+                               acc
+                               (try (add acc [] (json/read-str data))
+                                    (catch Exception _ (append acc ["unparsed"] data))))))
+                         {} frames)]
+    (with-meta (update-vals channels str) {::field-names @field-names})))
+
+(defn decode-reply
+  "Decode one provider's complete raw streamed reply exactly as a live round
+  does: {:text :tools :errors}. Decision replay (#856) feeds a logged reply
+  here in place of the model."
+  [provider raw]
+  (let [{:keys [state events]} (providers/parse-sse provider raw)]
+    {:text (apply str (keep #(when (= :text/delta (:type %)) (:text %)) events))
+     :errors (vec (keep #(when (= :error (:type %)) (:error %)) events))
+     :tools (providers/completed-tools state)}))
+
+(defn call-problems
+  "Validation problems for one completed provider tool call against the
+  session's declarations (tool name to declaration), before any dispatch."
+  [definitions {:keys [id name input error]}]
+  (let [declaration (get definitions name)]
+    (cond error [{:path [] :message "Provider tool arguments are invalid JSON"}]
+          (not (and (string? id) (not (str/blank? id)))) [{:path [:id] :message "Tool call needs an ID"}]
+          (nil? declaration) [{:path [:name] :message "Tool is not declared for this session"}]
+          :else (validate-arguments (:parameters declaration) input))))
+
 (defn- provider-round! [config credential messages tools transport emit! cancelled? options round]
   (let [req (providers/request (assoc config :stream? true :tools tools) messages credential)
         stream (atom (providers/new-stream (:provider config)))
         text (StringBuilder.)
+        raw (StringBuilder.)
+        raw-overflow? (volatile! false)
         errors (atom [])
         consume! (fn [events]
                    (doseq [event events]
@@ -258,6 +338,10 @@
         response (transport req
                             (fn [chunk]
                               (require-running! cancelled?)
+                              (when (and (:on-decision options) (not @raw-overflow?))
+                                (if (<= (+ (.length raw) (count chunk)) max-logged-reply-chars)
+                                  (.append raw ^String chunk)
+                                  (do (.setLength raw 0) (vreset! raw-overflow? true))))
                               (let [parsed (providers/stream-feed @stream chunk)]
                                 (reset! stream (:state parsed))
                                 (consume! (remove #(= :done (:type %)) (:events parsed)))))
@@ -270,16 +354,16 @@
       (reset! stream (:state finished))
       (consume! (:events finished)))
     (when (seq @errors) (throw (ex-info "Provider stream failed" {:agent/error :provider-stream :errors @errors})))
-    {:text (str text) :tools (providers/completed-tools @stream)}))
+    {:text (str text) :raw (when (and (:on-decision options) (not @raw-overflow?)) (str raw))
+     ;; Accumulated argument JSON per call, whole even when streamed in fragments.
+     :argument-texts (mapv #(str (:arguments %)) (vals (:tools @stream)))
+     :tools (providers/completed-tools @stream)}))
 
 (defn- execute-tool! [call definitions executed dispatch! emit! cancelled? metadata]
   (require-running! cancelled?)
-  (let [{:keys [id name input error]} call
-        declaration (get definitions name)
-        problems (cond error [{:path [] :message "Provider tool arguments are invalid JSON"}]
-                       (not (and (string? id) (not (str/blank? id)))) [{:path [:id] :message "Tool call needs an ID"}]
-                       (nil? declaration) [{:path [:name] :message "Tool is not declared for this session"}]
-                       :else (validate-arguments (:parameters declaration) input))
+  (let [{:keys [id name input]} call
+        problems (call-problems definitions call)
+        command-id (str (:run-id metadata) "/" id)
         previous (get executed id)
         same-call? (and previous (= name (:name previous)) (= input (:input previous)))
         result (cond
@@ -290,8 +374,7 @@
                  (do
                    (emit-event! emit! cancelled? {:type :tool/start :id id :name name :arguments input})
                    (try
-                     (dispatch! name input (assoc metadata :tool-call-id id
-                                                  :command-id (str (:run-id metadata) "/" id)))
+                     (dispatch! name input (assoc metadata :tool-call-id id :command-id command-id))
                      (catch Exception exception
                        {:ok? false :error :tool-failed :message (.getMessage exception)}))))]
     (require-running! cancelled?)
@@ -299,7 +382,44 @@
       (throw (ex-info "Tool dispatcher must return portable JSON result data" {:agent/error :invalid-tool-result :tool name})))
     (emit-event! emit! cancelled? {:type :tool/result :id id :name name :result result :replayed? (boolean same-call?)})
     {:executed (if (or previous (seq problems)) executed (assoc executed id {:name name :input input :result result}))
-     :message {:role :tool :tool-call-id (or id (str "invalid-" (:round metadata))) :name name :content result}}))
+     :message {:role :tool :tool-call-id (or id (str "invalid-" (:round metadata))) :name name :content result}
+     :record {:id id :name name :arguments input :command-id command-id :problems problems
+              :result result :dispatched? (and (nil? previous) (empty? problems)) :replayed? (boolean same-call?)}}))
+
+(defn- reply-contains-credential? [^String credential response]
+  (let [decoded (filter #(or (string? %) (keyword? %)) (tree-seq coll? seq (:tools response)))
+        channels (reply-channels (:raw response))]
+    (some #(str/includes? (str %) credential)
+          (concat [(:text response) (:raw response)] (:argument-texts response)
+                  decoded (::field-names (meta channels)) (vals channels)))))
+
+(defn- log-decision!
+  "Hand one round's decision to the caller's :on-decision (#856). The
+  credential is replaced in every string and keyword, map keys included.
+  Streamed text can split it across events, where no string holds it whole:
+  when the reply's assembled text, tool arguments or any streamed channel
+  (thinking and reasoning deltas too) contain it, the raw reply is dropped
+  (:reply-redacted?). :redacted? marks any replacement. A failing logger
+  never changes the run."
+  [on-decision credential decision response]
+  (when on-decision
+    (try
+      (on-decision
+       (if (str/blank? credential)
+         decision
+         (let [^String credential credential
+               in-reply? (reply-contains-credential? credential response)
+               replace (fn [x] (cond (string? x) (str/replace x credential "[REDACTED]")
+                                     (and (keyword? x) (str/includes? (str x) credential))
+                                     (keyword (str/replace (subs (str x) 1) credential "[REDACTED]"))
+                                     :else x))
+               portable (dissoc decision :raw)
+               scrubbed (walk/postwalk replace portable)]
+           (cond-> scrubbed
+             (not in-reply?) (assoc :raw (:raw decision))
+             in-reply? (assoc :raw nil :reply-redacted? true)
+             (or in-reply? (not= portable scrubbed)) (assoc :redacted? true)))))
+      (catch Throwable _ nil))))
 
 (defn run!
   "Run a bounded provider/tool conversation. Tools are generic declarations.
@@ -310,7 +430,19 @@
   (8), :max-tool-calls (32), and HTTP limits. No operation runs at namespace load.
   Same tool IDs/arguments within a run replay their prior result, never execute
   twice. Changed arguments with a reused ID are rejected. Model calls remain
-  off the render loop and root dispatch retains final domain authorization."
+  off the render loop and root dispatch retains final domain authorization.
+
+  :on-decision, when supplied, receives one portable map per provider round
+  after its tools ran (#856): :run-id, :round, :conversation-id, :provider,
+  :model, :messages (as sent), :tools (declarations), :raw (the streamed reply
+  text), :text, :results (per call :id :name :arguments :command-id :problems
+  :result :dispatched? :replayed?), :error for a reply rejected before dispatch,
+  :timing {:policy-ms :admit-ms} and :basis, the value of :decision-basis (a
+  function of no arguments, called on this thread before each round's
+  request, so a round records the show it asked about). The credential is
+  replaced first; a reply that held it keeps no :raw (:reply-redacted?). The
+  raw reply is only captured when :on-decision is supplied. The hook runs on
+  this thread, so it must hand off and return (tolglow.agent-log.writer)."
   ([config credential messages tools dispatch! emit!]
    (run! config credential messages tools dispatch! emit! {}))
   ([config credential messages tools dispatch! emit! options]
@@ -319,6 +451,19 @@
          max-rounds (get options :max-rounds 8) max-tools (get options :max-tool-calls 32)
          transport (get options :transport providers/http-transport!)
          definitions (into {} (map (juxt :name identity)) tools)
+         on-decision (:on-decision options)
+         decision-basis (:decision-basis options)
+         decision (fn [round sent basis response started dispatched results & [error]]
+                    (log-decision! on-decision credential
+                                   (cond-> {:run-id run-id :round round :conversation-id (:conversation-id options)
+                                            :provider (:provider config) :model (:model config)
+                                            :messages sent :tools tools :raw (:raw response) :text (:text response)
+                                            :results results
+                                            :timing {:policy-ms (/ (- dispatched started) 1e6)
+                                                     :admit-ms (/ (- (System/nanoTime) dispatched) 1e6)}}
+                                     basis (assoc :basis basis)
+                                     error (assoc :error error))
+                                   response))
          progress (atom {:messages messages :rounds 0 :tool-calls 0})]
      (when-not (and (every? #(and (integer? %) (pos? %)) [max-rounds max-tools])
                     (instance? clojure.lang.IAtom cancelled?) (ifn? dispatch!) (ifn? emit!)
@@ -331,29 +476,38 @@
          (require-running! cancelled?)
          (when (>= round max-rounds)
            (throw (ex-info "Agent round limit reached" {:agent/error :round-limit})))
-         (let [response (provider-round! config credential conversation tools transport emit! cancelled? options round)
+         (let [basis (when (and on-decision decision-basis)
+                       (try (decision-basis) (catch Throwable _ nil)))
+               started (System/nanoTime)
+               sent conversation
+               response (provider-round! config credential conversation tools transport emit! cancelled? options round)
+               dispatched (System/nanoTime)
                calls (:tools response)
                _ (when (some #(or (:error %) (not (and (string? (:id %)) (not (str/blank? (:id %)))))) calls)
+                   (decision round sent basis response started dispatched [] :invalid-tool-call)
                    (throw (ex-info "Provider returned invalid tool JSON or identity" {:agent/error :invalid-tool-call})))
                assistant {:role :assistant :content (:text response)
                           :tool-calls (mapv (fn [call] {:id (:id call) :name (:name call) :arguments (:input call)}) calls)}
                conversation (conj (vec conversation) assistant)]
            (reset! progress {:messages conversation :rounds (inc round) :tool-calls tool-count})
            (if (empty? calls)
-             (let [result {:status :completed :run-id run-id :text (:text response)
+             (let [_ (decision round sent basis response started dispatched [])
+                   result {:status :completed :run-id run-id :text (:text response)
                            :messages conversation :rounds (inc round) :tool-calls tool-count}]
                (emit-event! emit! cancelled? {:type :agent/done :run-id run-id :status :completed})
                result)
              (do
                (when (> (+ tool-count (count calls)) max-tools)
                  (throw (ex-info "Agent tool-call limit reached" {:agent/error :tool-limit})))
-               (let [processed (reduce (fn [{:keys [executed messages]} call]
+               (let [processed (reduce (fn [{:keys [executed messages records]} call]
                                          (let [result (execute-tool! call definitions executed dispatch! emit! cancelled?
                                                                      (cond-> {:run-id run-id :round round}
                                                                        (:conversation-id options)
                                                                        (assoc :conversation-id (:conversation-id options))))]
-                                           {:executed (:executed result) :messages (conj messages (:message result))}))
-                                       {:executed executed :messages []} calls)]
+                                           {:executed (:executed result) :messages (conj messages (:message result))
+                                            :records (conj records (:record result))}))
+                                       {:executed executed :messages [] :records []} calls)]
+                 (decision round sent basis response started dispatched (:records processed))
                  (reset! progress {:messages (into conversation (:messages processed))
                                    :rounds (inc round) :tool-calls (+ tool-count (count calls))})
                  (recur (:messages @progress) (inc round)

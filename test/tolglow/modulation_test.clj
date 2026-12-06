@@ -502,6 +502,20 @@
     (is (= {:until-beat nil} (get-in restored [:holds "1:1" :level])))
     (is (= (:controllers rebased) (:controllers canceled) (:controllers committed)))))
 
+(deftest concurrent-component-holds-settle-in-either-order
+  (let [a [:operator :lower :gesture-a]
+        b [:operator :upper :gesture-b]
+        held (-> (modulation/new-state)
+                 (modulation/hold {:instance-id "0:1" :params [:window] :until-beat 3})
+                 (modulation/hold-gesture-param "0:1" :window a)
+                 (modulation/hold-gesture-param "0:1" :window b))
+        path [:holds "0:1" :window]]
+    (doseq [[first last] [[a b] [b a]] commit? [true false]]
+      (let [intermediate (modulation/settle-gesture-hold held "0:1" :window first commit?)
+            settled (modulation/settle-gesture-hold intermediate "0:1" :window last false)]
+        (is (= {:until-beat nil} (get-in (modulation/portable-holds (:holds intermediate)) ["0:1" :window])))
+        (is (= {:until-beat (when-not commit? 3)} (get-in settled path)))))))
+
 (deftest explicit-loop-and-forward-seek-rebase-preserve-glide-phase-and-rng
   (let [show (model (assoc-in effect [:params :other] {:type :number :default 0.4 :bounds [0.0 1.0]}))
         initial (modulation/advance (start {:mode :glide}) show (frame 0))

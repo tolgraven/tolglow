@@ -249,10 +249,9 @@
         [state events]))
     [state events]))
 
-(defn- feature-step [state events hop received-at-ms clock]
+(defn- feature-step [state events hop end-ms received-at-ms clock]
   (let [opts (:options state) n (:n hop) rate (:sample-rate state)
         duration (* 1000.0 (/ n rate))
-        end-ms (+ (:origin-ms state) (* 1000.0 (/ (:sample-index state) rate)))
         time-ms (- end-ms (/ duration 2.0))
         age (* 1000.0 (/ (:sample-index state) rate))
         confidence (clamp (/ age (:calibration-ms opts)) 0.0 1.0)
@@ -372,10 +371,12 @@
   also accepts :epoch as a fallback for :source-epoch. Both timestamps use the
   same monotonic domain. received-at must follow the complete capture block.
   Blocks may have arbitrary lengths; a fixed hop is carried across calls.
+  For :sample-clock :device, each completed hop ends at its offset from
+  the corrected block start. Other streams use the nominal sample clock.
 
-  Discontinuities/rate changes reset filters/calibration and set :discontinuity?
-  rather than inventing onsets/breakdowns. Regressing/overlapping timestamps are
-  rejected. :audio/beat is a detected kick close to a supplied running clock beat;
+  Timestamp gaps, an explicit input :discontinuity? and rate changes reset
+  filters and calibration. Regressing or overlapping timestamps require an explicit
+  discontinuity. :audio/beat is a detected kick close to a supplied running clock beat;
   it is never a tempo estimate or clock mutation. Arrival age excludes actual
   execution/device latency, and timestamps are not filter-delay compensated.
 
@@ -389,7 +390,7 @@
   Capture times become beats through the clock snapshots seen in the last two
   seconds, so audio heard before a tempo change keeps the tempo it was heard
   at. Bass pitch counts at the centre of its analysis window."
-  [state {:keys [samples sample-rate started-at-ms received-at-ms clock]}]
+  [state {:keys [samples sample-rate started-at-ms received-at-ms sample-clock clock discontinuity?]}]
   (when-not (and (= 1 (:version state)) (map? (:options state))
                  (finite? sample-rate) (<= 8000 sample-rate 192000)
                  (every? finite? [started-at-ms received-at-ms]) (<= 0 started-at-ms)
@@ -400,11 +401,12 @@
         tolerance (/ 500.0 sample-rate)
         _ (when (< received-at-ms (- end-ms 1.0e-7))
             (throw (ex-info "received-at-ms cannot precede capture completion" {})))
-        _ (when (and (:last-end-ms state) (< started-at-ms (- (:last-end-ms state) tolerance)))
+        _ (when (and (not discontinuity?) (:last-end-ms state) (< started-at-ms (- (:last-end-ms state) tolerance)))
             (throw (ex-info "Audio blocks must not overlap or regress" {})))
         clock (validate-clock clock)
         discontinuity? (and (:sample-rate state)
-                            (or (not= (double sample-rate) (double (:sample-rate state)))
+                            (or discontinuity?
+                                (not= (double sample-rate) (double (:sample-rate state)))
                                 (> (Math/abs (- started-at-ms (:last-end-ms state))) tolerance)))
         state (if (or (nil? (:sample-rate state)) discontinuity?)
                 (initialize state (double sample-rate) started-at-ms) state)
@@ -418,7 +420,10 @@
                     state (-> state (update :sample-index + (- end offset))
                               (update :bands bands/accumulate values offset end))]
                 (if (= (:n hop) (:hop-samples state))
-                  (let [[state events] (feature-step state events hop received-at-ms clock)]
+                  (let [hop-end-ms (if (= :device sample-clock)
+                                     (+ started-at-ms (* 1000.0 (/ end sample-rate)))
+                                     (+ (:origin-ms state) (* 1000.0 (/ (:sample-index state) (:sample-rate state)))))
+                        [state events] (feature-step state events hop hop-end-ms received-at-ms clock)]
                     (recur end (assoc state :hop {:n 0 :energy 0.0 :kick-energy 0.0 :peak 0.0}) events))
                   (recur end (assoc state :hop hop) events)))))]
     {:state (assoc state :last-end-ms end-ms :filter-delay (vec delay))

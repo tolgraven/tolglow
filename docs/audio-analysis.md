@@ -352,16 +352,65 @@ To pause the pattern source from the REPL, submit
 `(show/submit! runtime :settings {:scope :section-patterns :values {:override? true}})`.
 Set the same override to `false` to resume future decisions.
 
-For earlier detection with a known recording, use
-`tolglow.integrations.track-profile/analyze-file` with a local WAV and its beat
-grid. Supply the result as `:profile` in the show's `:section-reference`
-configuration. `:provenance` identifies the trusted player's source, session
-and monotonic clock. Open `tolglow.integrations.mpv-player/open!` against an
-existing local mpv socket and pass `tolglow.show/section-reference-callbacks`
-from the running show. The player worker reads and publishes position in the
-same monotonic clock domain and revokes the lock on close. Use the recording's
-absolute path in mpv and in the catalog. Each show accepts one configured
-reference. [REPL example](../src/tolglow/integrations/README.md#observe-a-known-local-recording-in-mpv)
+### Prepare a local recording
+
+The REPL reads the recording directly through Java Sound. It runs as fast as
+the analysis can complete and needs only a supported local audio file, such as
+a WAV, and its constant beat grid. The returned map includes recording and
+analysis IDs, beat positions, section families, boundary confidence and a
+band-coloured waveform. Save it as EDN to reuse the result in another session.
+
+```clojure
+(require '[clojure.edn :as edn]
+         '[tolglow.integrations.track-profile :as track-profile])
+
+(def profile-path "/home/operator/music/known-track.sections.edn")
+(spit profile-path
+      (pr-str (track-profile/analyze-file "/home/operator/music/known-track.wav"
+                                         {:beat-grid {:bpm 120}})))
+
+;; Reuse in this or a later REPL session.
+(def profile (edn/read-string (slurp profile-path)))
+```
+
+Rescan after changing the recording, beat grid or analyzer settings. Studio's
+Perform Timeline displays the matched recording's waveform and sections with
+confirmed changes that meet the pattern policy's eligibility rules. The show
+host can supply a single profile or register saved versions for the operator
+to select.
+
+### Align the profile with a running show
+
+For operator selection, load the saved maps in the show host and register each
+version under a distinct ID. Give versions recognizable labels. Add these
+options alongside the enabled `:section-patterns` policy.
+
+```clojure
+{:section-reference
+ {:provenance {:source-id :local-observer :session-id (random-uuid)
+               :clock-id :show-monotonic}
+  :profiles {"known-track-v1" {:label "Known track · original grid" :profile profile}
+             "known-track-v2" {:label "Known track · revised grid" :profile revised-profile}}
+  :selected-profile-id "known-track-v1"}}
+```
+
+Open **Connections → Track reference**, choose a **Saved track profile** and
+press **Apply profile**. Choose **No saved profile** to clear the selection.
+The initial `:selected-profile-id` is optional. The list comes from the loaded
+show-host configuration. Studio sends the registered ID and session identity.
+
+Selecting a profile invalidates the previous alignment and its forecasts. A
+trusted observer obtains fresh `show/section-reference-callbacks`. Its
+`:reference` identifies the selected recording and analysis version, and its
+`:provenance` identifies the position source session. The observer supplies
+actual position observations. Until fresh ones establish a match, the show can
+still use confirmed live-capture changes under its existing pattern policy.
+[REPL selection](repl-studio-parity.md#select-a-saved-track-profile)
+
+For a single fixed reference, supply the map as `:profile` in the same
+configuration. The optional mpv observer uses this form and reads position from
+an already-running local player. Use the recording's absolute path in mpv and
+in its player catalog. [mpv setup](../src/tolglow/integrations/README.md#observe-a-known-local-recording-in-mpv)
 
 Reference forecasts expire on uncertainty or a playback discontinuity. The
 live capture can then supply a newly confirmed section. The show still owns

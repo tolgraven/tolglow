@@ -420,7 +420,9 @@
         (is (thrown-with-msg? clojure.lang.ExceptionInfo #"previous show session"
                               (show/dispatch-tool! rt "configure_energy_autopilot" {:enabled? true} {:expected-epoch -1})))
         (is (= :rejected (:status (call {:window {:beats 0 :bars 1}}))))
-        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Ambiguous" (call {:group-id "shared"})))
+        ;; The agent boundary refuses a name two groups share (#923).
+        (is (= [:rejected :unresolved-id [:ambiguous-id]]
+               ((juxt :status :code #(map :reason (:errors %))) (call {:group-id "shared"}))))
         (is (= before (settings)))
         (is (= :accepted (:status (call {:page-id "music/front"}))))
         (is (= {:page-id "music/front"} (:scope (settings)))))

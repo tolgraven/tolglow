@@ -25,6 +25,11 @@ Run identities and connection generations both matter. A delayed rebind cannot r
 
 Queued synchronization IO checks its generation before execution, and old in-flight responses cannot re-enter the event queue. A remote write already in progress cannot be rolled back by changing ownership; the host does not claim transactional cancellation of an external device or LiveAPI request.
 
+If restart interrupts an explicit Live handoff before a definite receipt, the
+first valid mode from a fresh inspect reconciles local surface ownership with
+the companion. Reconciliation sends no handoff. A newer explicit operator
+handoff takes precedence.
+
 ## Verification
 
 `tolglow.studio.restart-host-test` covers an active composition, auto mode, modulation/holds, response, routing, and a live REPL local across restart; rejection of a same-frame stale cue launch; a blocked MIDI callback plus queued old input; a blocked audio read and block-boundary handoff; unchanged open run identities; preserved wanted flags; inactive settings through save/restore; and stale stop/rebind operations after ownership changes. Injected source closure checks confirm it runs outside the host lock. No physical hardware is opened in these tests.

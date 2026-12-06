@@ -5,8 +5,11 @@
 (defn- wire-id [id]
   (if (keyword? id) (subs (str id) 1) id))
 
-(defn- resolve-id [known value]
-  (let [matches (distinct (filter #(= (wire-id %) (wire-id value)) known))]
+(defn- resolve-id
+  "The known identity `value` names. An identity the agent boundary already
+  resolved (show/dispatch-tool!, #923) is passed through as it is."
+  [known value]
+  (let [matches (if (some #(= value %) known) [value] (distinct (filter #(= (wire-id %) (wire-id value)) known)))]
     (case (count matches)
       0 (keyword value)
       1 (first matches)

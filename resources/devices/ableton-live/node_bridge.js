@@ -149,6 +149,7 @@ function createBridge({ sendToMax, log = () => {}, timeoutMs = 3000, maxBody = 6
       // waiting (#625): Studio needs the latest value, not every intermediate.
       if (event.kind === "parameter-device" && last && last.body.kind === "parameter-device" &&
           last.body["sync-session-id"] === syncSessionId && last.body.event && body.event &&
+          last.body.event["parameter-layout-id"] === body.event["parameter-layout-id"] &&
           last.body.event["track-id"] === body.event["track-id"] && last.body.event.slot === body.event.slot &&
           last.body.event["automation-state"] === body.event["automation-state"]) {
         events[events.length - 1] = {body, resolve, reject};
