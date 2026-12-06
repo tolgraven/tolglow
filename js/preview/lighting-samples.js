@@ -2,6 +2,7 @@
 // monotonic clock. Hold the latest committed result when the pair is incomplete.
 import {axisDegrees, servoValue} from './math.js';
 import {showIdentity} from './presentation.js';
+import {pixelFrame, samplePixelColors} from './pixel-frame.js';
 
 const EMPTY = Object.freeze({});
 const rgb = value => Array.isArray(value) && value.length === 3 && value.every(Number.isFinite);
@@ -62,5 +63,15 @@ export class LightingSamples {
     const previous = this.previous.output?.values || {}, values = Object.create(null);
     for (const {id, fixture} of fixtures) values[id] = between(previous[id], current[id], fixture, amount);
     return values;
+  }
+  pixels(count, now) {
+    const current = this.latest?.output?.pixels;
+    if (!pixelFrame(current, count)) return null;
+    const previous = this.previous?.output?.pixels;
+    if (!pixelFrame(previous, count)) return current.rgba;
+    const amount = Math.max(0, (now - this.receivedAt) / this.period);
+    if (amount >= 1) return current.rgba;
+    if (this.pixelSample?.length !== current.rgba.length) this.pixelSample = new Float32Array(current.rgba.length);
+    return samplePixelColors(previous, current, amount, this.pixelSample);
   }
 }

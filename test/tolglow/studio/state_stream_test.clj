@@ -16,6 +16,7 @@
             [ring.adapter.jetty :as jetty]
             [ring.middleware.params :refer [wrap-params]]
             [tolglow.show :as show]
+            [tolglow.show.preview :as preview]
             [tolglow.show.recovery :as recovery]
             [tolglow.studio :as studio]
             [tolglow.studio.access :as access]
@@ -403,6 +404,66 @@
                   "Acknowledging a publication never generates another snapshot of it")))
           (finally (.abort ^WebSocket (:socket slow)) (.abort ^WebSocket (:socket fast)))))
       (finally (show/stop! runtime) (.stop server)))))
+
+(deftest the-room-leases-a-packed-window-from-the-committed-pixel-frame
+  (let [n 173
+        fixtures (mapv (fn [index]
+                         (let [first-strip? (< index 93)]
+                           {:id (keyword (str "diffuser-" index))
+                            :pixel-layout-id (if first-strip? :linear :folded)
+                            :pixel-index (if first-strip? index (- index 93))
+                            :diffuser-radius-m 0.02 :position [(/ index 20.0) 1.0 0.0]
+                            :emission-color [(/ (inc index) 174.0) 0.25 0.75]
+                            :universe 1 :address (inc (* index 2)) :channels {:dimmer 1 :shutter 2}}))
+                       (range n))
+        wash {:id :diffuser-wash :version 1
+              :outputs {:dimmer {:op :const :value 0.8} :shutter {:op :const :value 0.2}}}
+        model (model/new-show {:show-id :diffuser-stream :rig {:fixtures (vec (reverse fixtures))}
+                                 :registry {:effects {:diffuser-wash wash}
+                                            :cues {:wash {:id :wash :effect-id :diffuser-wash :version 1}}}})
+        runtime (show/create-runtime {:model model :workers 1 :workspace-options nil :recovery false
+                                      :sink {:send! (fn [_ _])}})
+        server (jetty/run-jetty (studio/handler runtime) {:host "127.0.0.1" :port 0 :join? false})
+        query [:room/pixels]]
+    (try
+      (let [reply (show/submit! runtime :command {:op :cue/launch :cue-id :wash})]
+        (show/tick! runtime 25)
+        (is (= :accepted (:status @reply))))
+      (let [client (connect server "diffuser-lease") cursor (atom nil)]
+        (try
+          (let [initial (await-stream-state! client cursor :room-baseline #(= :full (:kind %)))]
+            (is (= 128 (count (get-in initial [:view :output :values]))))
+            (is (empty? (get-in initial [:view :subscriptions]))))
+          (send-control client {:op :queries :queries [query]})
+          (let [sample (await-stream-state! client cursor :room-pixels (fresh-result? query some?))
+                view (:view sample)
+                {:keys [^floats rgba ^doubles shutters frame-number]} (get-in view [:subscriptions query :value])]
+            (is (= [(* n 4) (* n 2)] [(alength rgba) (alength shutters)]))
+            (is (= (:frame-number view) frame-number))
+            (is (= 128 (count (get-in view [:output :values]))))
+            (is (every? pos? (take-nth 4 rgba)))
+            ;; The reversed patch makes the folded layout appear first,
+            ;; then its slots recover increasing physical index.
+            (is (< (Math/abs (- (* 0.8 (/ 94.0 174.0)) (aget rgba 0))) 1.0e-6))
+            (is (< (Math/abs (- (* 0.8 (/ 1.0 174.0)) (aget rgba (* 80 4)))) 1.0e-6))
+            (is (= 0.2 (aget shutters 0))))
+          (send-control client {:op :queries :queries []})
+          (is (empty? (get-in (await-stream-state! client cursor :room-unsubscribe
+                                                  #(empty? (get-in % [:view :subscriptions])))
+                              [:view :subscriptions])))
+          (finally (.abort ^WebSocket (:socket client)))))
+      (finally (show/stop! runtime) (.stop server)))))
+
+(deftest packed-slots-match-the-browser-spelling-and-refuse-unknown-indices
+  (let [sample! (:sample! (preview/diffuser-sampler [:room/pixels]))
+        fixtures [{:id :second :pixel-layout-id "group/strip" :pixel-index 1 :diffuser-radius-m 0.02}
+                  {:id :first :pixel-layout-id :group/strip :pixel-index 0 :diffuser-radius-m 0.02}]
+        frame {:model {:rig {:fixtures fixtures}}
+               :output {:target-order [:second :first]
+                        :values {:second {:emitted-color [0 1 0]} :first {:emitted-color [1 0 0]}}}}]
+    (is (= [1.0 0.0 0.0 0.0 0.0 1.0 0.0 0.0] (vec (:rgba (sample! frame)))))
+    (is (nil? (sample! (assoc-in frame [:model :rig :fixtures 0 :pixel-index] nil))))
+    (is (nil? (sample! (assoc-in frame [:output :target-order] [:first :second]))))))
 
 (deftest common-view-reconstructs-show-fields-and-spatial-members-are-leased
   (let [runtime (show/create-runtime {:workspace-options nil})

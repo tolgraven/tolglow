@@ -385,8 +385,9 @@
 (defn- overlay-feedback [{:keys [layout leds]} underlying state model envelope]
   (let [base (or (underlying state model envelope) {:state state})
         current (:state base state)
-        open? (some? (:pad-overlay current))
-        intents (when open? (overlay-intents (:pad-overlay-projection current)))
+        controls (:controls current current)
+        open? (some? (:pad-overlay controls))
+        intents (when open? (overlay-intents (:pad-overlay-projection controls)))
         sent (::overlay-sent current {})
         desired (into {} (keep (fn [[xy {:keys [note]}]]
                                  ;; A closed overlay turns off only what it lit.

@@ -60,16 +60,30 @@
         hat (* 0.22 (Math/exp (* -18.0 half)) (- (* 2.0 (.nextDouble noise)) 1.0))]
     (+ bass stab hat)))
 
-(defn- open-source
-  "A paced mono signed-16 source. A block is delivered only after its last
-  sample's time has passed, as a real input line would."
-  [runtime-ref]
+(defn- write-frames! [^bytes out offset start frames started-at-ms transport noise]
+  (dotimes [i frames]
+    (let [seconds (/ (+ start i) sample-rate)
+          at-ms (+ started-at-ms (* 1000.0 seconds))
+          value (voice (beat-at transport at-ms) seconds noise)
+          pcm (long (* 32767.0 (max -1.0 (min 1.0 value))))
+          at (+ offset (* 2 i))]
+      (aset-byte out at (unchecked-byte (bit-and pcm 255)))
+      (aset-byte out (inc at) (unchecked-byte (bit-shift-right pcm 8)))))
+  (* 2 frames))
+
+(defn paced-source
+  "Open a mono signed-16 timeline input. Capture and synthesis share the show
+  time of sample zero. Each read takes a fresh transport snapshot for tempo
+  and playback changes. Delivery latency never shifts the sample clock."
+  [now-ms transport-fn]
   (fn [_config]
-    (let [origin (System/nanoTime)
+    (let [started-at-ms (double (now-ms))
+          origin (System/nanoTime)
           frames (atom 0)
           noise (Random. 646)
           closed? (atom false)]
       {:description {:name "Synthetic timeline input" :format :signed-16-pcm}
+       :started-at-ms started-at-ms
        :read! (fn [^bytes out offset length]
                 (let [count (quot length 2)
                       start @frames
@@ -81,20 +95,9 @@
                         (recur))))
                   (if @closed?
                     -1
-                    (let [runtime @runtime-ref
-                          transport (get-in @(:state runtime) [:model :transport])
-                          now (show-time runtime)
-                          block-ms (* 1000.0 (/ count sample-rate))]
-                      (dotimes [i count]
-                        (let [frame (+ start i)
-                              at-ms (+ (- now block-ms) (* 1000.0 (/ i sample-rate)))
-                              value (voice (beat-at transport at-ms) (/ frame sample-rate) noise)
-                              pcm (long (* 32767.0 (max -1.0 (min 1.0 value))))
-                              at (+ offset (* 2 i))]
-                          (aset-byte out at (unchecked-byte (bit-and pcm 255)))
-                          (aset-byte out (inc at) (unchecked-byte (bit-shift-right pcm 8)))))
+                    (let [written (write-frames! out offset start count started-at-ms (transport-fn) noise)]
                       (swap! frames + count)
-                      (* 2 count)))))
+                      written))))
        :close! #(reset! closed? true)})))
 
 ;; Synthetic matched recording ----------------------------------------------------------
@@ -273,10 +276,12 @@
         profile (track-profile (.exists (File. directory "waveform-study")))
         runtime-ref (atom nil)
         running? (atom true)
+        open-source (paced-source #(show-time @runtime-ref)
+                                  #(get-in @(:state @runtime-ref) [:model :transport]))
         runtime (app/start! {:init {:components [:show] :modules [:web-server]}
                              :show {:model (cond-> (demo/model) matched-budget? fixed-room-model)
                                     :workspace-options nil :recovery false
-                                    :audio-options {:open-source! (open-source runtime-ref)}
+                                    :audio-options {:open-source! open-source}
                                     :section-patterns {:enabled? true :patterns [:qa/a :qa/b] :on :bar}
                                     :section-reference {:profile profile
                                                         :provenance {:source-id :qa/deck :session-id "qa-1"

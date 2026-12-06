@@ -26,10 +26,10 @@ test('multisample count requires common FP16/depth support and bounded intermedi
 });
 
 test('hardware Auto keeps the Mobile raster when reducing the fog and shadow tier', () => {
-  const engine = {qualityChoice: 'auto', quality: 'mobile', options: TIERS.mobile, targetHz: 60, draws: 10,
+  const engine = Object.assign(Object.create(SceneRenderer.prototype), {qualityChoice: 'auto', quality: 'mobile', options: TIERS.mobile, displayHz: 60, draws: 10,
     visible: true, renderScale: .5, scaleChangedAt: 0,
-    applyTier(next) {this.quality = next; this.options = TIERS[next];}};
-  for (let i = 0; i < 8; i++) SceneRenderer.prototype.measureLoad.call(engine, 28, 2000 + i);
+    applyTier(next) {this.quality = next; this.options = TIERS[next];}});
+  for (let i = 0; i < 8; i++) engine.measureLoad(28, 2000 + i);
   assert.equal(engine.quality, 'low');
   assert.equal(engine.renderScale, .5);
   const budget = rasterBudget(engine.quality, engine.qualityChoice, false);
@@ -49,9 +49,9 @@ test('HDR requires observed float storage and extended compositor mode', () => {
 });
 
 test('completed warm frames control auto quality with headroom and hysteresis', () => {
-  const engine = {qualityChoice: 'auto', quality: 'desktop', options: TIERS.desktop, targetHz: 120, draws: 2, visible: true,
-    renderScale: 1, scaleChangedAt: 0, applyTier(next) {this.quality = next; this.options = TIERS[next];}};
-  const sample = (ms, count) => {for (let i = 0; i < count; i++) SceneRenderer.prototype.measureLoad.call(engine, ms, 3000 + i);};
+  const engine = Object.assign(Object.create(SceneRenderer.prototype), {qualityChoice: 'auto', quality: 'desktop', options: TIERS.desktop, displayHz: 120, draws: 2, visible: true,
+    renderScale: 1, scaleChangedAt: 0, applyTier(next) {this.quality = next; this.options = TIERS[next];}});
+  const sample = (ms, count) => {for (let i = 0; i < count; i++) engine.measureLoad(ms, 3000 + i);};
   sample(3, 59);
   assert.equal(engine.quality, 'desktop');
   sample(3, 1);
@@ -77,6 +77,29 @@ test('a 15 ms warm workload keeps its spatial budget on a 60 Hz panel and adapts
   }
   assert.equal(standard.renderScale, 1);
   assert.ok(fast.renderScale < 1);
+});
+
+test('Auto waits for warm frames and records a reduced light budget after the previous tier drains', () => {
+  const engine = Object.create(SceneRenderer.prototype);
+  Object.assign(engine, {displayHz: 60, quality: 'desktop', qualityChoice: 'auto', options: TIERS.desktop,
+    lightBudgetOverride: 16, budgetStepDown: null, draws: 1, visible: true, renderScale: .5, scaleChangedAt: 0,
+    applyTier(next) {this.quality = next; this.options = TIERS[next];}});
+
+  for (let frame = 0; frame < 8; frame++) engine.measureLoad(26, 1700 + frame * 25, false);
+  assert.equal(engine.pendingAutoTier, undefined);
+  engine.draws = 2;
+  for (let frame = 0; frame < 8; frame++) engine.measureLoad(26, 2000 + frame * 25, false);
+  assert.equal(engine.pendingAutoTier?.tier, 'mobile');
+  assert.equal(engine.quality, 'desktop');
+  assert.equal(engine.lightBudget, 16);
+  assert.equal(engine.budgetStepDown, null);
+
+  engine.measureLoad(16, 2225, false);
+  engine.applyPendingAutoTier(2250);
+  assert.equal(engine.quality, 'mobile');
+  assert.equal(engine.lightBudget, 8);
+  assert.equal(engine.budgetStepDown, 2250);
+  assert.equal(engine.pendingAutoTier, null);
 });
 
 test('an Auto step down that cut a chosen light budget needs clearly faster frames for longer to step back up', () => {

@@ -83,16 +83,29 @@
     (swap! external-surfaces dissoc surface))
   (update-interest!))
 
+(def room-queries #{[:spatial/scene] [:room/pixels]})
+
 (defn present-preview!
   ([enabled?] (present-preview! :pip enabled?))
   ([surface enabled?]
-   (present-queries! surface (when enabled? #{[:spatial/scene]}))))
+   (present-queries! surface (when enabled? room-queries))))
 
 (defn- release! [query]
   (swap! demand (fn [refs]
                   (let [n (get refs query 0)]
                     (if (<= n 1) (dissoc refs query) (assoc refs query (dec n))))))
   (update-interest!))
+
+(defn retain-query!
+  "Lease a query for a consumer outside Reagent's render cycle."
+  [query]
+  (swap! demand update query (fnil inc 0))
+  (update-interest!)
+  (let [active? (volatile! true)]
+    (fn []
+      (when @active?
+        (vreset! active? false)
+        (release! query)))))
 
 (defn remote-results
   "Query -> {:value v} of the installed :remote lane frame, for coeffects."
@@ -122,24 +135,22 @@
   ;; Results arrive on the :remote frame lane, outside app-db, so a changing
   ;; result re-renders only its own readers.
   (fn [_ [_ query mode]]
-    (let [active? (volatile! false)
+    (let [release (volatile! nil)
           cached-entry (volatile! nil)
           lane (frame-stream/published-ref :remote)]
       (ratom/make-reaction
         (fn []
           (let [result (get-in @lane [:value :results query])]
-            (when-not @active?
-              (vreset! active? true)
+            (when-not @release
               ;; A new lease receives a full response even if the show is
               ;; paused. Ignore the old entry, allowing an equal new entry.
               (when (and (= :fresh mode) (not (contains? @demand query)))
                 (vreset! cached-entry result))
-              (swap! demand update query (fnil inc 0))
-              (update-interest!))
+              (vreset! release (retain-query! query)))
             (when-not (identical? @cached-entry result)
               (when (and @cached-entry result) (vreset! cached-entry nil))
               result)))
-        :on-dispose (fn [_] (when @active? (release! query)))))))
+        :on-dispose (fn [_] (when-let [dispose! @release] (dispose!)))))))
 
 (rf/reg-sub :studio/remote
   (fn [[_ query] _] (rf/subscribe [:studio/remote-result query]))

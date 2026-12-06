@@ -6,7 +6,8 @@ import {cameraControls, cameraPreset} from './camera.js';
 import {PreviewActivity} from './preview-activity.js';
 import {CameraNavigator} from './camera-navigation.js';
 import {LatestStateChannel} from './mailbox.js';
-import {presentFrame, showIdentity} from './presentation.js';
+import {CommittedFrames, presentFrame, showIdentity} from './presentation.js';
+import {diffusedPixel, pixelFrame} from './pixel-frame.js';
 import {clamp, roomDimensions} from './math.js';
 import {MAX_FULL_LIGHTS} from './render-quality.js';
 
@@ -17,6 +18,22 @@ export function workerSupported() {
     && typeof OffscreenCanvas.prototype.transferToImageBitmap === 'function';
 }
 
+// The worker can present completed frames itself when the visible canvas can be
+// handed over and an offscreen canvas accepts bitmaps. A page thread busy with
+// Studio state then no longer limits how often the room reaches the display.
+export function surfaceSupported(canvas) {
+  if (typeof canvas?.transferControlToOffscreen !== 'function' || typeof OffscreenCanvas === 'undefined') return false;
+  try {return Boolean(new OffscreenCanvas(1, 1).getContext('bitmaprenderer'));}
+  catch {return false;}
+}
+
+// Worker-owned presentation has been measured and reviewed only in Blink
+// (#632). Safari and WKWebView expose the same APIs, but whether they show
+// worker frames without a page task is unverified, so outside Blink the page
+// keeps presenting acknowledged bitmaps unless {surface: true} is passed.
+export const blinkEngine = (userAgent = globalThis.navigator?.userAgent ?? '') =>
+  /Chrom(?:e|ium)\//.test(userAgent);
+
 /** DOM/input owner only. Scene, fog and WebGL objects live in the worker. */
 export class WorkerRoomPreview {
   constructor(canvas, status, options = {}) {
@@ -25,6 +42,9 @@ export class WorkerRoomPreview {
     this.identity = showIdentity(null); this.visible = false; this.generation = 0; this.paused = false;
     this.filmSettings = {}; this.lightingMode = 'hold'; this.fogOverride = null; this.workLight = .12; this.qualityChoice = 'auto'; this.lightBudgetChoice = null; this.actions = []; this.actionId = 0;
     this.lastFrame = 0; this.discardedFrames = 0; this.telemetry = {}; this.rendering = false;
+    this.surfaceAllowed = options.surface ?? blinkEngine(); this.surface = false;
+    this.observationId = 0; this.videoId = 0;
+    this.readers = new CommittedFrames(frames => this.readCommitted(frames));
     this.navigationListeners = new Set();
     this.abort = new AbortController(); this.whenReady = new Promise(resolve => {this.resolveReady = resolve;});
     this.camera = new THREE.PerspectiveCamera(49, 1, .08, 100);
@@ -32,6 +52,9 @@ export class WorkerRoomPreview {
     this.controls.addEventListener('change', () => this.sendState());
     this.reducedMotion = matchMedia('(prefers-reduced-motion: reduce)'); this.coarsePointer = matchMedia('(pointer: coarse)');
     const signal = this.abort.signal;
+    canvas.ownerDocument?.addEventListener('visibilitychange', () => {
+      if (canvas.ownerDocument.hidden) this.cancelObservation();
+    }, {signal});
     this.reducedMotion.addEventListener('change', () => {this.navigation?.notify(); this.sendState();}, {signal});
     this.coarsePointer.addEventListener('change', () => this.sendState(), {signal});
     this.navigation = new CameraNavigator({camera: this.camera, controls: this.controls, canvas,
@@ -59,7 +82,17 @@ export class WorkerRoomPreview {
           if (snapshot[key] === previous?.[key]) delete projection[key];
           else outputOnly = false;
         }
-        this.worker.postMessage({...message, outputOnly, state: {...message.state, snapshot: projection}});
+        const transfers = [];
+        if (pixelFrame(projection?.output?.pixels, this.diffuserIds?.size)) {
+          // Retain the original for resume and direct-renderer fallback.
+          const {rgba, shutters} = projection.output.pixels;
+          const pixels = {rgba: rgba.slice(), shutters: shutters.slice()};
+          const values = Object.fromEntries(Object.entries(projection.output.values || {})
+            .filter(([id]) => !this.diffuserIds.has(id)));
+          projection.output = {...projection.output, pixels, values};
+          transfers.push(pixels.rgba.buffer, pixels.shutters.buffer);
+        }
+        this.worker.postMessage({...message, outputOnly, state: {...message.state, snapshot: projection}}, transfers);
         this.lastSentControls = controlsKey;
         this.lastSentSnapshot = snapshot;
       });
@@ -79,6 +112,8 @@ export class WorkerRoomPreview {
   changeActivity(active) {
     this.refresh.setActive(active && !this.paused);
     if (this.disposed || this.fallback) return;
+    this.cancelObservation();
+    this.video = null;
     this.visible = active; ++this.generation;
     this.navigation.refreshActivity(); clearTimeout(this.startupTimer);
     // Out-of-band cancellation also invalidates work already waiting on a GPU fence.
@@ -110,7 +145,8 @@ export class WorkerRoomPreview {
       actions: this.actions.slice()});
   }
   receive(message) {
-    if (this.disposed || this.fallback) {message.bitmap?.close(); return;}
+    if (message.type === 'observation-frame') {this.completeObservation(message); return;}
+    if (this.disposed || this.fallback) {message.bitmap?.close(); message.video?.bitmap?.close(); return;}
     if (message.type === 'ready') this.channel.open();
     else if (message.type === 'state-ack') {
       this.actions = this.actions.filter(action => action.id > message.actionThrough); this.channel.acknowledge(message.id);
@@ -120,9 +156,35 @@ export class WorkerRoomPreview {
     else if (message.type === 'error') this.fail(message.message);
     else if (message.type === 'frame') {
       this.rendering = !!message.rendering;
+      if (!message.bitmap) {this.presentedByWorker(message); return;}
+      let handed = false;
       try {
         if (!this.visible || message.generation !== this.generation) {
           message.bitmap.close(); this.discardedFrames++; return;
+        }
+        // The worker has produced an actual frame. From here the canvas can
+        // belong to it; an earlier startup failure still finds it untouched.
+        let canvas = null;
+        if (!this.presenter && this.surfaceAllowed && surfaceSupported(this.canvas)) {
+          // A canvas that already owns a context stays with the page.
+          try {canvas = this.canvas.transferControlToOffscreen();} catch {this.surfaceAllowed = false;}
+        }
+        if (canvas) {
+          const current = message.frameId > this.lastFrame && this.frameIdentity(message) === this.identity;
+          this.surface = handed = true;
+          this.lastFrame = Math.max(this.lastFrame, message.frameId);
+          const bitmap = current ? message.bitmap : null;
+          try {
+            if (!current) {message.bitmap.close(); this.discardedFrames++; this.retryDraw();}
+            this.requestVideo();
+            // The worker shows this first image itself and reports it like every later one.
+            this.worker.postMessage({type: 'surface', canvas, identity: this.identity, frameId: message.frameId, bitmap},
+              bitmap ? [canvas, bitmap] : [canvas]);
+          } catch (error) {
+            bitmap?.close();
+            throw error;
+          }
+          return;
         }
         const accepted = presentFrame(message, this.identity, this.lastFrame, bitmap => {
           // Do not claim the DOM canvas context before an actual worker frame.
@@ -143,22 +205,126 @@ export class WorkerRoomPreview {
           this.observedFrame?.(this.canvas, message.showId, message.epoch, message.showFrame);
         });
         this.lastFrame = Math.max(this.lastFrame, message.frameId);
-        if (accepted) {
-          this.telemetry = message.telemetry; this._ready = true; clearTimeout(this.startupTimer); this.resolveReady(true);
-          this.reportLightBudget(message.telemetry);
-          if (this.drawRequest && message.actionThrough >= this.drawRequest.id) {this.drawRequest.resolve(true); this.drawRequest = null;}
-        } else {
-          this.discardedFrames++;
-          // An explicit paused draw remains pending until the current show's
-          // image arrives, even if its first attempt belonged to an old epoch.
-          if (this.drawRequest) {
-            this.drawRequest.id = ++this.actionId;
-            this.actions.push({id: this.actionId, type: 'draw'}); this.sendState();
-          }
-        }
+        if (accepted) this.accepted(message);
+        else {this.discardedFrames++; this.retryDraw();}
       } catch (error) {this.fail(error);}
-      finally {if (this.worker) this.worker.postMessage({type: 'frame-ack', frameId: message.frameId});}
+      finally {if (this.worker && !handed) this.worker.postMessage({type: 'frame-ack', frameId: message.frameId});}
     }
+  }
+  frameIdentity(message) {
+    return showIdentity({'runtime-id': message.runtimeId, 'show-id': message.showId, epoch: message.epoch});
+  }
+  accepted(message) {
+    this.telemetry = message.telemetry; this._ready = true; clearTimeout(this.startupTimer); this.resolveReady(true);
+    this.reportLightBudget(message.telemetry);
+    if (this.drawRequest && message.actionThrough >= this.drawRequest.id) {this.drawRequest.resolve(true); this.drawRequest = null;}
+  }
+  // An explicit paused draw remains pending until the current show's
+  // image arrives, even if its first attempt belonged to an old epoch.
+  retryDraw() {
+    if (!this.drawRequest) return;
+    this.drawRequest.id = ++this.actionId;
+    this.requestVideo();
+    this.actions.push({id: this.actionId, type: 'draw'}); this.sendState();
+  }
+  // The worker already placed this frame on the canvas, or closed it. Record
+  // the outcome here; nothing in this path can delay the next presentation.
+  presentedByWorker(message) {
+    const {video} = message;
+    this.lastFrame = Math.max(this.lastFrame, message.frameId);
+    try {
+      if (!this.visible || message.generation !== this.generation) {this.discardedFrames++; return;}
+      if (!message.presented || this.frameIdentity(message) !== this.identity) {
+        this.discardedFrames++; this.retryDraw(); return;
+      }
+      this.presented = true; this.accepted(message);
+      if (video && this.video?.requestId === video.requestId) {
+        const {reader} = this.video;
+        this.video = null;
+        if (video.bitmap && reader === this.canvas.tolglowCaptureVideo) reader(video.bitmap);
+      }
+      this.requestVideo();
+      if (this.observedFrame) {
+        const {generation, runtimeId, showId, epoch, showFrame} = message;
+        this.readers.add({generation, runtimeId, showId, epoch, showFrame});
+      }
+    } catch (error) {this.fail(error);}
+    finally {video?.bitmap?.close();}
+  }
+  readCommitted(frames) {
+    if (this.disposed || this.error || !this.visible) return;
+    try {
+      for (const frame of frames) {
+        const identity = this.frameIdentity(frame);
+        if (frame.generation === this.generation && identity === this.identity) {
+          const capture = center => frame.generation === this.generation && identity === this.identity
+            ? this.requestObservation(center) : Promise.resolve(null);
+          this.observedFrame?.(null, frame.showId, frame.epoch, frame.showFrame, capture);
+        }
+      }
+    } catch (error) {this.fail(error);}
+  }
+  // Keep one sample in flight for the reader. A draw upgrades the demand so
+  // a frame already on the GPU cannot supply its first sample.
+  requestVideo() {
+    const reader = this.canvas.tolglowCaptureVideo;
+    // An external video lease can keep presentation active in a hidden tab.
+    if (!reader || !this.surface || !this.worker || !this.visible || this.disposed) {
+      this.cancelVideo();
+      return;
+    }
+    const actionThrough = this.drawRequest?.id ?? 0;
+    if (this.video?.reader === reader && this.video.actionThrough >= actionThrough) return;
+    const requestId = ++this.videoId;
+    this.video = {requestId, actionThrough, reader};
+    this.worker.postMessage({type: 'video-request', requestId, actionThrough, generation: this.generation, identity: this.identity});
+  }
+  cancelVideo() {
+    if (!this.video) return;
+    const {requestId} = this.video;
+    this.video = null;
+    this.worker?.postMessage({type: 'video-cancel', requestId});
+  }
+  canObserve() {
+    return this.surface && this.worker && this.visible && !this.paused && !this.disposed &&
+      !this.error && !this.canvas.ownerDocument?.hidden;
+  }
+  requestObservation(center) {
+    if (!this.canObserve()) return Promise.resolve(null);
+    if (this.observation) return this.observation.center && !center ? Promise.resolve(null) : this.observation.promise;
+    const requestId = ++this.observationId;
+    let resolve;
+    const promise = new Promise(done => {resolve = done;});
+    this.observation = {requestId, resolve, promise, center};
+    try {this.worker.postMessage({type: 'observation-request', requestId, center, generation: this.generation, identity: this.identity});}
+    catch {this.cancelObservation();}
+    return promise;
+  }
+  cancelObservation() {
+    if (!this.observation) return;
+    const {requestId, resolve} = this.observation;
+    this.observation = null;
+    try {this.worker?.postMessage({type: 'observation-cancel', requestId});}
+    catch {/* A retired worker cannot deliver a sample. */}
+    resolve(null);
+  }
+  completeObservation(message) {
+    const {bitmap, requestId, showId, epoch, showFrame} = message;
+    try {
+      if (this.observation?.requestId !== requestId) return;
+      const {resolve} = this.observation;
+      this.observation = null;
+      if (!bitmap || !this.canObserve() || message.generation !== this.generation ||
+          this.frameIdentity(message) !== this.identity) {resolve(null); return;}
+      try {
+        const canvas = this.canvas.ownerDocument.createElement('canvas');
+        canvas.width = bitmap.width; canvas.height = bitmap.height;
+        const presenter = canvas.getContext('bitmaprenderer');
+        if (presenter) presenter.transferFromImageBitmap(bitmap);
+        else canvas.getContext('2d', {alpha: false}).drawImage(bitmap, 0, 0);
+        resolve({canvas, showId, epoch, showFrame});
+      } catch {resolve(null);}
+    } finally {bitmap?.close();}
   }
   update(snapshot) {
     if (this.fallback) return this.fallback.update(snapshot);
@@ -166,19 +332,29 @@ export class WorkerRoomPreview {
     this.editorInput ||= new RigEditorInput(this); this.editorInput.update(snapshot);
     const nextIdentity = showIdentity(snapshot);
     if (this.identity !== nextIdentity) {
+      this.cancelObservation();
+      this.video = null;
       this.identity = nextIdentity; this._ready = false;
-      if (this.bitmapPresenter) this.presenter.transferFromImageBitmap(null);
+      if (this.surface) {
+        this.worker?.postMessage({type: 'identity', identity: nextIdentity});
+        // A paused draw may produce just one frame for the new identity.
+        // Re-arm its video request before the worker receives that state.
+        this.requestVideo();
+      } else if (this.bitmapPresenter) this.presenter.transferFromImageBitmap(null);
       else this.presenter?.clearRect(0, 0, this.canvas.width, this.canvas.height);
     }
     // Explicit graphics projection: no chat, credentials or definitions cross
     // the render boundary, and only emitted output drives the scene.
+    if (snapshot.rig !== this.snapshot?.rig)
+      this.diffuserIds = new Set((snapshot.rig?.fixtures || []).filter(diffusedPixel).map(fixture => String(fixture.id)));
     this.receivedAt = performance.timeOrigin + performance.now();
     this.snapshot = {'runtime-id': snapshot['runtime-id'], 'time-ms': snapshot['time-ms'],
       'blackout?': snapshot['blackout?'], master: snapshot.master, 'cut?': snapshot['cut?'], editor: snapshot.editor ?? null, 'show-id': snapshot['show-id'], epoch: snapshot.epoch, revision: snapshot.revision,
       'frame-number': snapshot['frame-number'], rig: snapshot.rig, 'spatial-volumes': snapshot['spatial-volumes'],
       'glass-meshes': snapshot['glass-meshes'] ?? null, 'glass-volumes': snapshot['glass-volumes'] ?? null,
       'sculpt-guide': snapshot['sculpt-guide'] ?? null, 'volume-guides': snapshot['volume-guides'] ?? null,
-      'video-surfaces': snapshot['video-surfaces'] ?? null, output: {values: snapshot.output?.values, atmosphere: snapshot.output?.atmosphere}};
+      'video-surfaces': snapshot['video-surfaces'] ?? null, output: {values: snapshot.output?.values,
+        atmosphere: snapshot.output?.atmosphere, pixels: snapshot.output?.pixels}};
     this.room = roomDimensions(snapshot.rig?.room);
     this.camera.far = Math.max(100, 3 * Math.hypot(...this.room)); this.camera.updateProjectionMatrix();
     this.sendState();
@@ -246,15 +422,20 @@ export class WorkerRoomPreview {
     this.controls.target.fromArray(fixture.position); this.camera.position.fromArray(fixture.position).add(new THREE.Vector3(1.3, .5, 2));
     this.controls.update(); this.cameraName = 'fixture'; this.sendState(); return true;
   }
-  pause() {this.paused = true; this.refresh.setActive(false); if (this.fallback) return this.fallback.pause(); this.navigation.refreshActivity(); this.sendState();}
+  pause() {
+    this.paused = true; this.cancelObservation(); this.refresh.setActive(false);
+    if (this.fallback) return this.fallback.pause();
+    this.navigation.refreshActivity(); this.sendState();
+  }
   resume() {this.paused = false; if (!this.fallback) this.refresh.setActive(this.visible); if (this.fallback) return this.fallback.resume(); this.navigation.refreshActivity(); this.sendState();}
   draw() {
     if (this.disposed || this.error) return Promise.resolve(false);
     if (this.fallback) return Promise.resolve(this.fallback.draw() !== false);
     if (!this.visible) return Promise.resolve(false);
-    if (this.drawRequest) return this.drawRequest.promise;
+    if (this.drawRequest) {this.requestVideo(); return this.drawRequest.promise;}
     const id = ++this.actionId; let resolve; const promise = new Promise(done => {resolve = done;});
-    this.drawRequest = {id, promise, resolve}; this.actions.push({id, type: 'draw'}); this.sendState(); return promise;
+    this.drawRequest = {id, promise, resolve}; this.requestVideo();
+    this.actions.push({id, type: 'draw'}); this.sendState(); return promise;
   }
   getTelemetry() {
     if (this.fallback) return {...this.fallback.getTelemetry(), thread: 'main', fallbackReason: this.fallbackReason};
@@ -263,12 +444,20 @@ export class WorkerRoomPreview {
       discardedFrames: this.discardedFrames, visible: this.visible, hidden: document.hidden, paused: this.paused,
       navigation: this.getNavigationState(), camera: this.camera.position.toArray(), target: this.controls.target.toArray()};
   }
-  stopProxy() {
+  stopProxy(clear = false) {
+    this.cancelObservation();
+    this.video = null;
     this.refresh?.setActive(false);
     this.editorInput?.dispose(); this.editorInput = null;
     clearTimeout(this.startupTimer); this.navigation?.dispose(); this.abort.abort();
     this.resizeObserver?.disconnect(); this.activity?.dispose(); this.controls.dispose(); this.channel?.close();
-    this.worker?.terminate(); this.worker = null;
+    this.readers.clear();
+    const worker = this.worker; this.worker = null;
+    if (!worker) return;
+    // Only the worker can blank a canvas it presents. Let it retire its own
+    // resources first, then end it regardless.
+    if (clear && this.surface) {worker.postMessage({type: 'dispose'}); setTimeout(() => worker.terminate(), 250);}
+    else worker.terminate();
   }
   fail(error) {
     if (this.disposed || this.fallback) return;
@@ -297,7 +486,7 @@ export class WorkerRoomPreview {
     this.drawRequest?.resolve(false); this.drawRequest = null;
   }
   dispose() {
-    if (this.disposed) return; this.disposed = true; this._ready = false; this.stopProxy(); this.fallback?.dispose();
+    if (this.disposed) return; this.disposed = true; this._ready = false; this.stopProxy(true); this.fallback?.dispose();
     this.navigationListeners.clear();
     if (this.bitmapPresenter) this.presenter.transferFromImageBitmap(null);
     else this.presenter?.clearRect(0, 0, this.canvas.width, this.canvas.height);
