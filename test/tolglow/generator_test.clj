@@ -16,19 +16,28 @@
 
 (def ^:dynamic *sandbox* nil)
 
+(def ^:dynamic *loose*
+  "A sandbox opened with raised step, allocation and deadline ceilings, for
+  the cases that must outlast the defaults. Requests can only lower limits."
+  nil)
+
+(def ^:private loose-limits {:steps 1000000000000 :allocated-bytes 100000000000 :deadline-ms 4000})
+
 (use-fixtures :once
   (fn [run]
-    (let [sandbox (generator/open {})]
-      (try (binding [*sandbox* sandbox] (run))
-           (finally (generator/close! sandbox))))))
+    (let [sandbox (generator/open {})
+          loose (generator/open {:limits loose-limits})]
+      (try (binding [*sandbox* sandbox *loose* loose] (run))
+           (finally (generator/close! sandbox)
+                    (generator/close! loose))))))
 
 (def ^:private session {:scopes #{:control :author-data :author-code} :origin :local-session})
 
 (defn- generate
   ([source] (generate source {}))
   ([source request]
-   (generator/generate! *sandbox* (:session request session)
-                        (merge {:language :clojure :seed 11 :source source} (dissoc request :session)))))
+   (generator/generate! (:sandbox request *sandbox*) (:session request session)
+                        (merge {:language :clojure :seed 11 :source source} (dissoc request :session :sandbox)))))
 
 (defn- message [result] (str/join " | " (map :message (:errors result))))
 
@@ -96,7 +105,14 @@
     (refused-with (generate "{}" {:seed nil}) :request #"explicit integer seed")
     (refused-with (generate (apply str "{:a \"" (repeat 20000 "x"))) :request #"limited to 16384")
     (refused-with (generate "{}" {:limits {:deadline :soon}}) :request #"Unknown limits")
+    (refused-with (generate "(loop [] (recur))" {:limits {:deadline-ms 600000 :steps 1000000000000}})
+                  :request #"only lower the sandbox's limits; raised \(:deadline-ms :steps\)")
     (is (= before (generator/requests *sandbox*)) "No refused request reached the worker")))
+
+(deftest the-worker-process-does-not-inherit-the-application-environment
+  (let [environment (.environment ^ProcessBuilder (#'generator/process-builder {}))]
+    (is (every? #{"PATH" "HOME" "TMPDIR" "LANG" "LC_ALL" "LC_CTYPE"} (keys environment))
+        (pr-str (sort (keys environment))))))
 
 (deftest escape-attempts-are-refused-with-a-clear-error
   (doseq [[label source pattern]
@@ -164,18 +180,18 @@
           (is (= limit (:limit result)) (pr-str result))
           (is (<= (:elapsed-ms result) deadline) (pr-str result))))))
   (testing "the wall-clock bound stops a generator that does not run out of steps"
-    (let [result (generate "(loop [] (recur))" {:limits {:steps 1000000000000 :allocated-bytes 100000000000}})]
+    (let [result (generate "(loop [] (recur))" {:sandbox *loose* :limits {:deadline-ms (:deadline-ms limits/defaults)}})]
       (refused-with result :sandbox #"deadline")
       (is (= :deadline (:limit result)))
       (is (<= (:elapsed-ms result) (:deadline-ms limits/defaults)))))
   (testing "compiled code that never re-enters the interpreter is killed with its process"
-    (let [pid (generator/worker-pid *sandbox*)
+    (let [pid (generator/worker-pid *loose*)
           result (generate "(let [v (vec (range 3000000))] (sort-by - (shuffle v)) {})"
-                           {:limits {:steps 1000000000000 :allocated-bytes 100000000000 :deadline-ms 1500}})]
+                           {:sandbox *loose* :limits {:deadline-ms 1500}})]
       (refused-with result :sandbox #"worker process was stopped")
       (is (= :deadline (:limit result)))
       (is (<= (:elapsed-ms result) 1600) (pr-str result))
-      (is (not= pid (generator/worker-pid *sandbox*)) "A fresh worker replaced the killed one")))
+      (is (not= pid (generator/worker-pid *loose*)) "A fresh worker replaced the killed one")))
   (testing "an allocation that outruns the checks exhausts only the worker's heap"
     (let [pid (generator/worker-pid *sandbox*)
           result (generate "(let [s (atom \"x\")] (dotimes [_ 40] (swap! s #(str % %))) {:n (count @s)})")]
@@ -239,13 +255,13 @@
                                             (fx/intensity (fx/multiply (fx/param :level) (fx/saw {:period {:beats 1}}))))"))
         frames 40
         baseline (drive generated frames)
-        before (generator/requests *sandbox*)
-        runaway (future (generate "(loop [] (recur))" {:limits {:steps 1000000000000 :allocated-bytes 100000000000 :deadline-ms 4000}}))
+        before (generator/requests *loose*)
+        runaway (future (generate "(loop [] (recur))" {:sandbox *loose*}))
         started (+ (System/nanoTime) 10000000000)]
     (is (map? generated))
     (is (some #(pos? (get-in % [:bytes 1 0] 0)) baseline) "The generated effect lights the fixture")
     (is (< 1 (count (distinct (map :bytes baseline)))) "Its output changes over the bar")
-    (loop [] (when (and (<= (generator/requests *sandbox*) before) (< (System/nanoTime) started)) (Thread/sleep 5) (recur)))
+    (loop [] (when (and (<= (generator/requests *loose*) before) (< (System/nanoTime) started)) (Thread/sleep 5) (recur)))
     (let [during (drive generated frames)]
       (is (not (realized? runaway)) "The runaway generator was still running while the show rendered")
       (is (= baseline during) "Frame IDs, sample and send times and bytes are unchanged")
