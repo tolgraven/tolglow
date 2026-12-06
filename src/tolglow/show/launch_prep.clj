@@ -89,10 +89,13 @@
 
 (defn- basis [model]
   [(:epoch model) (get-in model [:rig :fixtures]) (:registry model)
-   (get-in model [:extensions :tolglow.lighting-scenes/control :groups] {})])
+   (get-in model [:extensions :tolglow.lighting-scenes/control :groups] {})
+   ;; Declared fixture roles resolve as groups (#858) and can change without the fixtures.
+   (get-in model [:rig :roles])])
 
-(defn- same-basis? [[epoch rig registry groups] [old-epoch old-rig old-registry old-groups]]
+(defn- same-basis? [[epoch rig registry groups roles] [old-epoch old-rig old-registry old-groups old-roles]]
   (and (= epoch old-epoch) (identical? rig old-rig) (identical? registry old-registry)
+       (= roles old-roles)
        ;; Scene feedback may rewrite the group map on each frame. Membership is what is read.
        (or (identical? groups old-groups)
            (= (update-vals groups :fixture-ids) (update-vals old-groups :fixture-ids)))))

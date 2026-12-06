@@ -15,6 +15,7 @@
             [tolglow.cue-timing :as cue-timing]
             [tolglow.effects.post :as post]
             [tolglow.show :as show]
+            [tolglow.rig.roles :as roles]
             [tolglow.show.launch-prep :as launch-prep]
             [tolglow.spatial :as spatial]))
 
@@ -270,6 +271,31 @@
       (is (empty? (:instances (peek (:frames prepared)))))
       (is (= {:prepared 11} (:counts prepared)))
       (is (= {:requests {} :prepared {}} (:prep-state prepared))))))
+
+(deftest a-role-assignment-edit-moves-a-prepared-role-launch
+  ;; A fixture role resolves as a group from [:rig :roles] (#858). Changing
+  ;; only the assignment between preparation and the beat must not install
+  ;; the targets prepared from the old assignment.
+  (let [role-cue {:id :role-front :version 1 :effect-id :dim :selector {:group-id :front.wash}}
+        model (assoc (control/new-show {:registry {:effects effects :cues (assoc cues :role-front role-cue)}})
+                     :rig (roles/assign {:fixtures fixtures} {:front.wash [(rgb 0) (rgb 1)]}))
+        launch {:op :cue/launch :cue-id :role-front :command-id "role-front" :grid {:beats 1}
+                :source {:adapter :repl :session-id "prep"}}
+        [inline prepared]
+        (twins (fn [rt step! prepare!]
+                 (step! 0)
+                 (show/submit! rt launch)
+                 (step! 25)
+                 (prepare!)
+                 (ticks step! 50 475)
+                 (show/submit! rt :rig (roles/assign (get-in @(:state rt) [:model :rig])
+                                                     {:front.wash [(rgb 2) (rgb 3)]}))
+                 (ticks step! 500 900))
+               model)]
+    (is (same-frames? inline prepared) (pr-str (first-diff inline prepared)))
+    (is (= [[(rgb 2) (rgb 3)]] (landed prepared :role-front)))
+    (is (= 1 (get-in prepared [:counts :prepared])))
+    (is (not (contains? (:counts prepared) :installed)) (pr-str (:counts prepared)))))
 
 (deftest stale-work-is-prepared-again-before-its-beat
   ;; A launch on the next bar (beat 4, t = 2000) made stale at beat 1 by a rig

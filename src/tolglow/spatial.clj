@@ -115,13 +115,15 @@
 
 (defn- launch-basis
   "What target resolution reads besides the command: the show epoch, the
-  rig and the cue, compared by identity, and scene group membership for
-  group selectors, compared by value (scene feedback rewrites the maps)."
+  rig and the cue, compared by identity, and for group selectors the scene
+  group membership and the rig's declared fixture roles (#858), compared by
+  value (scene feedback rewrites the maps; a role edit can keep the fixtures)."
   [model command]
   (let [selector (launch-selector model command)]
     [(:epoch model) (get-in model [:rig :fixtures]) (get-in model [:registry :cues (:cue-id command)])
      (when (and (map? selector) (contains? selector :group-id))
-       (update-vals (get-in model [:extensions :tolglow.lighting-scenes/control :groups] {}) :fixture-ids))]))
+       [(update-vals (get-in model [:extensions :tolglow.lighting-scenes/control :groups] {}) :fixture-ids)
+        (get-in model [:rig :roles])])]))
 
 (defn- launch-key
   "What resolution and the capability verdict read from the command itself.
