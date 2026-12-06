@@ -196,6 +196,7 @@
 (rf/reg-event-fx :connections/close
   (fn [{:keys [db]} _]
     {:db (update db :connections #(-> (merge defaults %) (assoc :visible? false :pending #{} :sync nil :audio nil :section-reference nil)
+                                      (dissoc :last-capture :capture-attempt :profile-choice)
                                       (update :generation inc)))
      :studio/connections-interest false}))
 (rf/reg-event-db :connections/runtime-change
@@ -215,7 +216,9 @@
 (rf/reg-event-fx :connections/pushed
   (fn [{:keys [db]} _]
     (let [s (state db)
-          {:keys [sync audio section-reference]} (get-in db [:show :connection-status])
+          {:keys [sync audio section-reference last-capture]} (get-in db [:show :connection-status])
+          selection-changed? (not= (:selected-profile-id section-reference)
+                                   (get-in s [:section-reference :selected-profile-id]))
           config (:config sync)
           initialize-sync? (and config (not (:sync-dirty? s))
                                 (or (not (:sync-form-loaded? s)) (not= config (get-in s [:sync :config]))))
@@ -224,7 +227,9 @@
           enumerate? (and sync (not (:devices-requested? s)))]
       (when (:visible? s)
         (cond-> {:db (update db :connections
-                       #(cond-> (assoc % :sync sync :audio audio :section-reference section-reference)
+                       #(cond-> (assoc % :sync sync :audio audio :section-reference section-reference :last-capture last-capture)
+                          (not= last-capture (:last-capture s)) (dissoc :capture-attempt)
+                          selection-changed? (dissoc :profile-choice)
                           initialize-sync?
                           (merge {:sync-form-loaded? true
                                   :sync-form (reduce (fn [out k] (update out k (partial merge (get sync-defaults k))))
@@ -274,6 +279,10 @@
                         :arrange ["/api/sync/arrange" {:request-id (str (random-uuid)) :song-beat (js/Number value)}]
                         :source ["/api/sync/source" {:source-id value}]
                         :handoff ["/api/sync/handoff" {:mode value}]
+                        :reference-select-profile ["/api/section-reference/select-profile"
+                                                   {:runtime-id (get-in db [:show :runtime-id])
+                                                    :expected-epoch (get-in db [:show :epoch])
+                                                    :profile-id (not-empty value)}]
                         :reference-reconnect ["/api/section-reference/reconnect"
                                               {:runtime-id (get-in db [:show :runtime-id])
                                                :expected-epoch (get-in db [:show :epoch])}]
@@ -285,13 +294,15 @@
 (rf/reg-event-fx :connections/capture
   (fn [{:keys [db]} _]
     {:db (-> db (update-in [:connections :pending] (fnil conj #{}) :capture)
+             (update :connections dissoc :capture-attempt)
              (update-in [:connections :errors] dissoc :capture))
      :fx [(req db :capture "/api/capture/capture" {} :connections/captured)]}))
 (rf/reg-event-fx :connections/captured
   (fn [{:keys [db]} [_ request-token _ result]]
     (when (current? db request-token)
-      {:db (-> db (update-in [:connections :pending] disj :capture)
-               (assoc-in [:connections :capture] result))})))
+      {:db (cond-> (update-in db [:connections :pending] disj :capture)
+             (not= "captured" (some-> (:status result) name))
+             (assoc-in [:connections :capture-attempt] result))})))
 (defn capture-text
   "One line describing the server's capture summary (the same operation as
   show/capture-phrase! at the REPL)."
@@ -479,6 +490,8 @@
     (when (current? db request-token)
       {:db (-> db (update-in [:connections :pending] disj operation)
                  (cond-> (= operation :audio-start) (update :connections merge {:audio-dirty? false :audio-form-loaded? true})
+                   (and (= operation :reference-select-profile) (= "accepted" (:status result)))
+                   (update :connections dissoc :profile-choice)
                    (false? (:accepted? result)) (assoc-in [:connections :errors operation] "The connection could not accept that action. Check its current status.")))})))
 (rf/reg-event-fx :connections/audio-start
   (fn [{:keys [db]} _]
@@ -722,28 +735,48 @@
 (defn- status-chip [active? title] [:span.connection-chip {:class (when active? "active")} [:i] title])
 
 (defn- section-reference-panel [s]
-  (let [{:keys [status reason configured? override?]} (:section-reference s)
+  (let [{:keys [status reason configured? override? profiles selected-profile-id]} (:section-reference s)
         pending? (contains? (:pending s) :reference-reconnect)
+        selecting? (contains? (:pending s) :reference-select-profile)
+        selected (or selected-profile-id "")
+        choice (get s :profile-choice selected)
+        reapply? (and selected-profile-id (= "show-changed" reason))
         title (get {"unavailable" "Unavailable" "acquiring" "Acquiring"
                     "aligned" "Aligned" "ambiguous" "Ambiguous" "stale" "Stale"}
                    status "Loading")
         message (case reason
                   "not-configured" "No local mpv reference is configured."
                   "not-attached" "Connect to the configured local mpv player."
-                  "show-changed" "Reconnect for this show session."
+                  "show-changed" (if (seq profiles) "Apply the saved profile for the current show session."
+                                     "Reconnect for this show session.")
                   "session-replaced" "The reference session changed."
                   "expired" "The last matching observation expired."
+                  "no-profile-selected" "Select a saved profile to use as the track reference."
+                  "waiting" "Waiting for a trusted position observation."
+                  "confirming" "Confirming position observations."
+                  "different-recording" "The position source reports a different recording or profile version."
                   "error" "The configured mpv connection is unavailable."
                   (some-> reason name (str/replace "-" " ")))]
-    [:section.panel {:aria-label "Track reference"}
+    [:section.panel.track-reference-panel {:aria-label "Track reference"}
      [:div.panel-top [:span.section-label "TRACK REFERENCE"] [status-chip (= "aligned" status) title]]
      [:div.form-body
-      (when message [:p.small.muted message])
+      (when message [:p.small.muted {:role "status"} message])
       (when override? [:p.small.muted "Patterns suspended"])
-      [:div.button-row
-       [:button#reference-reconnect.button {:type "button" :disabled (or (not configured?) pending?)
-                                            :on-click #(rf/dispatch [:connections/action :reference-reconnect])}
-        (if pending? "Reconnecting…" "Reconnect mpv")]]]]))
+      (if (seq profiles)
+        [:<>
+         [:label "Saved track profile"
+          [:select#reference-profile {:value choice :disabled selecting?
+                                      :on-change #(edit! [:profile-choice] (text %))}
+           [:option {:value ""} "No saved profile"]
+           (for [{:keys [id label]} profiles] ^{:key id} [:option {:value id} label])]]
+         [:div.button-row
+          [:button.button {:type "button" :disabled (or selecting? (and (= choice selected) (not reapply?)))
+                           :on-click #(rf/dispatch [:connections/action :reference-select-profile choice])}
+           (if selecting? "Applying…" "Apply profile")]]]
+        [:div.button-row
+         [:button#reference-reconnect.button {:type "button" :disabled (or (not configured?) pending?)
+                                              :on-click #(rf/dispatch [:connections/action :reference-reconnect])}
+          (if pending? "Reconnecting…" "Reconnect mpv")]])]]))
 
 (defn- clock-panel [s]
   (let [transport @(rf/subscribe [:studio/transport])
@@ -1026,7 +1059,7 @@
       [:p.small.muted "Capture continues when you change views."]]]))
 
 (defn- capture-panel [s]
-  (let [result (:capture s) captured? (= "captured" (some-> (:status result) name))]
+  (let [last-capture (:last-capture s) attempt (:capture-attempt s)]
     [:section.panel {:aria-label "Capture"}
      [:div.panel-top [:span.section-label "CAPTURE"]]
      [:div.form-body
@@ -1034,9 +1067,11 @@
       [:div.button-row
        [:button#capture-phrase.button.primary {:type "button" :disabled (contains? (:pending s) :capture)
                                                :on-click #(rf/dispatch [:connections/capture])} "Capture last bars"]
-       (when captured?
-         [:a#capture-download.button {:href "/api/capture/last.mid" :download true} "Download MIDI clip"])]
-      (when result [:p.small {:role "status"} (capture-text result)])]]))
+       (when-let [id (:download-id last-capture)]
+         [:a#capture-download.button {:href (str "/api/capture/last.mid?take=" (js/encodeURIComponent id))
+                                      :download true} "Download MIDI clip"])]
+      (when last-capture [:p.small {:role "status"} (capture-text (assoc last-capture :status :captured))])
+      (when attempt [:p.small {:role "status"} (capture-text attempt)])]]))
 
 (defn- launcher-panel [s]
   (let [{:keys [pads setup clip] :as launcher} (:launcher s)]

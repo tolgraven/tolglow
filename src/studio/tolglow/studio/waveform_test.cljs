@@ -4,7 +4,8 @@
             [re-frame.interceptor :as interceptor]
             [re-frame.registrar :as registrar]
             [tolglow.studio.events :as events]
-            [tolglow.studio.waveform :as waveform]))
+            [tolglow.studio.waveform :as waveform]
+            [tolglow.transit :as transit]))
 
 (def base (assoc (events/initial-db "test") :show {:runtime-id "runtime-a" :epoch 4}))
 
@@ -49,11 +50,12 @@
 (deftest preview-preserves-identity-and-only-sends-resolvable-numeric-bindings
   (let [payload (waveform/preview-payload
                  (assoc-in selection [:choices 1 :params] {:user/duty {:op :const :value 0.25}})
-                 {:samples 129 :params {:user/level 0.5}} {:cycles "2" :window "0.001"})]
-    (is (= {:id "user/pulse" :version 2 :params {"user/duty" 0.25}} (get-in payload [:selection :choices 1])))
+                 {:samples 129 :params {"user/level" 0.5}} {:cycles "2" :window "0.001"})
+        payload (transit/decode (transit/encode payload))]
+    (is (= {:id "user/pulse" :version 2 :params {:user/duty 0.25}} (get-in payload [:selection :choices 1])))
     (is (= 2 (get-in payload [:options :cycles])))
     (is (= 129 (get-in payload [:options :samples])))
-    (is (= {"user/level" 0.5} (get-in payload [:options :params]))))
+    (is (= {:user/level 0.5} (get-in payload [:options :params]))))
   (is (= "user/sine" (:id (waveform/preview-payload :user/sine {} {}))))
   (doseq [settings [{:samples "2049"} {:samples "2.5"} {:cycles "0"} {:cycles "Infinity"}
                     {:window "0"} {:window "0.5"} {:angle-span-deg "0"} {:window ""}]]

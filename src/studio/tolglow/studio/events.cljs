@@ -2,6 +2,8 @@
   "The studio application is data + re-frame transitions. I/O lives in effects."
   (:require [clojure.string :as str]
             [re-frame.core :as rf]
+            [tolglow.studio.agent-launch-budget :as agent-launch-budget]
+            [tolglow.studio.agent-retarget-settings :as agent-retarget-settings]
             [tolglow.studio.checkpoints :as checkpoints]
             [tolglow.studio.fog-fields :as fog]
             [tolglow.studio.frame-stream :as frame-stream]
@@ -145,7 +147,7 @@
     "/api/response/release" "/api/response/delete" "/api/page/generate" "/api/settings"
     "/api/fixtures/publish" "/api/fixtures/patch"
     "/api/sync/configure" "/api/sync/start" "/api/sync/stop" "/api/sync/source" "/api/sync/handoff" "/api/sync/arrange" "/api/sync/learn-parameter" "/api/sync/forget-parameter"
-    "/api/audio/start" "/api/audio/stop"
+    "/api/audio/start" "/api/audio/stop" "/api/capture/capture"
     "/api/sensors/stage/start" "/api/sensors/stage/stop"
     "/api/sensors/audience-zone" "/api/sensors/pair" "/api/sensors/configure" "/api/sensors/arm" "/api/sensors/calibrate" "/api/sensors/osc/start" "/api/sensors/osc/stop"
     "/api/repl/eval" "/api/repl/interrupt" "/api/repl/scratch" "/api/repl/session"
@@ -507,6 +509,8 @@
                     audio-lfo-drafts/settle
                     spatial-drafts/settle
                     settle-agent-goal-draft
+                    agent-retarget-settings/settle
+                    agent-launch-budget/settle
                     (assoc-in [:ui :page-id] (if (some #(= page-id (:id %)) (:pages show)) page-id (:id (first (:pages show))))))
         updated (settle-connection-drafts updated (:server-presentation db) (get-in db [:server-projection :view]))
         updated (cond-> updated

@@ -15,13 +15,15 @@ of actual instances; releasing instances remain visually distinct until the
 engine retires them.
 
 * **Toggle** launches a persistent instance or releases active instances for that
-  cue. **One-shot** uses the cue's declared duration. **Hold** launches on pointer
-  down and releases its exact instance on pointer up/cancel.
+  cue. **One-shot** uses the cue's declared duration. **Hold** sends a launch on
+  pointer down and releases it on pointer up or cancellation.
 * Touch pointers have independent ownership. Cancellation, lost capture, window
-  blur, hidden visibility and page exit release held instances. If release
-  precedes acknowledgement, the arriving instance ID is immediately ended with
-  the original epoch. The session heartbeat supports the shell's final lease
-  timeout if a browser disappears completely.
+  blur, hidden visibility and page exit release holds. With **Launch grid** off,
+  Studio releases the instance by ID. If release precedes acknowledgement, Studio
+  ends the instance when its ID arrives, using the original show epoch. With a
+  grid selected, Studio releases by the original press command ID. The owner
+  cancels the queued launch or ends that press's running instance. The session
+  heartbeat supports the final lease timeout if a browser disappears completely.
 * A 500 ms long press opens cue actions in toggle/one-shot mode; Edit grid also
   makes ordinary taps open actions. Users can copy a cue,
   paste a new cue into an empty cell, assign an existing library cue, clear a
@@ -1039,6 +1041,15 @@ After an optimized build, run `lein run -m tolglow.qa.performance-layout target/
 ### Live parameter sources
 
 In **Perform → Live**, each running parameter has a **Source** action. Choose a registered waveform, enter its period in beats, bars or phrases (fractions such as `3/2` work), and set its phase and output range. Color, vector, integer and choice parameters keep their own value types. Grouped XYZ controls share one source editor with an axis selector. Changes apply to the selected running instance.
+
+Open **Beats × Cycles** in the source editor to choose how many cycles fit
+across a span of beats. Select the cell at **4** beats and **3** cycles for a
+period of **4/3 beats per cycle**. On a narrow screen, swipe across the grid
+for more beat columns. With a keyboard, tab into the grid, move with the arrow
+keys and press Enter or Space to select. **Attach LFO** or **Update LFO**
+commits the draft. **Cancel** discards it. You can still type a period and
+select beats, bars or phrases. Fractions such as `1/3` remain exact when you
+reopen the editor. For a Pulse, **Duty** sets the fraction of each cycle spent high.
 
 The knob still edits the base value. Editing the base or choosing **Use base value** temporarily gives it control, **Resume LFO** resumes the generator, and **Detach LFO** removes that binding. Source details also identify random controllers, live patches, Live automation, spatial inputs, response envelopes and fixture blocks when the server reports them.
 

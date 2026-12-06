@@ -52,7 +52,7 @@
              (let [value (if (and (map? value) (= "const" (wire (:op value)))) (:value value) value)]
                (when-not (widgets/finite? value)
                  (throw (js/Error. (str "Preview input " (wire key) " needs a numeric value. An effect expression needs explicit preview bindings."))))
-               [(wire key) value]))))
+               [(keyword (wire key)) value]))))
 
 (defn- portable-input [value]
   (cond (map? value) (into {} (map (fn [[k v]] [(wire k) (portable-input v)]) value))
@@ -310,7 +310,7 @@
   (let [e @(rf/subscribe [:waveform/entry key]) token @(rf/subscribe [:waveform/session])]
     [preview-component key selection (or options {}) (:settings e) token]))
 
-(defn- compact-preview-view [key _selection _options _settings _token]
+(defn- compact-preview-view [key _selection _options _settings _token & [{:keys [label status]}]]
   (let [e @(rf/subscribe [:waveform/entry key]) data (:data e)
         live @(rf/subscribe [:waveform/live-inputs (first key)])
         timed (when (and (:instance-id (:desired e)) (not (or (:input-error e) (:error e))))
@@ -318,7 +318,8 @@
                     (timeline-chart (:previous-timeline e) (:transport live))))
         shape (or timed (chart-data (:samples data) :value))
         current? (= (:desired e) (:result-payload e))]
-    [:div.waveform-compact {:aria-label "Live waveform shape" :aria-busy (boolean (or (:scheduled? e) (:in-flight? e)))}
+    [:div.waveform-compact {:role (when label "group") :aria-label (or label "Live waveform shape")
+                            :aria-busy (boolean (or (:scheduled? e) (:in-flight? e)))}
      (if shape
        [:svg {:view-box "0 0 512 184" :preserve-aspect-ratio "none" :role "img"
                :aria-label (str "Resulting waveform, minimum " (widgets/number-label (:minimum shape))
@@ -333,7 +334,7 @@
        [:span (or (:input-error e) (:error e) "Sampling waveform…")])
      (when timed [:span.waveform-now-label "Now"])
      [:span.waveform-compact-status (cond (:input-error e) (:input-error e) (:error e) (:error e) timed "Live waveform"
-                                         (not current?) "Updating shape…" :else "Live shape")]]))
+                                         (not current?) "Updating shape…" :else (or status "Live shape"))]]))
 
 (def compact-preview-component
   (r/create-class
