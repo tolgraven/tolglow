@@ -1,7 +1,8 @@
 (ns tolglow.show.preview
   "Bounded Studio projection of a committed Afterglow frame."
   (:require [afterglow.render.frame :as render]
-            [afterglow.render.photometry :as photometry])
+            [afterglow.render.photometry :as photometry]
+            [tolglow.rig.pixel-layout :as pixel-layout])
   (:import [java.util PriorityQueue]))
 
 (def ^:private active-limit 128)
@@ -96,3 +97,81 @@
                            pose (when fixture (render/fixture-pose fixture row))]
                        [id (cond-> row pose (assoc :pose pose))])))
                  indices rows))))))
+
+(defn- diffuser-plan [fixtures]
+  (let [pixels (keep-indexed (fn [index {:keys [pixel-layout-id diffuser-radius-m] :as fixture}]
+                              (when (and pixel-layout-id (not= "" pixel-layout-id)
+                                         diffuser-radius-m (not= 0 diffuser-radius-m))
+                                [index fixture]))
+                            fixtures)
+        layout-id (fn [[_ {:keys [pixel-layout-id]}]]
+                    ;; Studio presents a keyword's full spelling, so the two
+                    ;; portable representations name the same browser sleeve.
+                    (if (keyword? pixel-layout-id) (subs (str pixel-layout-id) 1) pixel-layout-id))]
+    (when (and (<= (bounded-count (inc pixel-layout/max-pixels) pixels) pixel-layout/max-pixels)
+               (every? (fn [[_ {:keys [pixel-index diffuser-radius-m]} :as pixel]]
+                         (and (string? (layout-id pixel))
+                              (integer? pixel-index) (<= 0 pixel-index 9007199254740991)
+                              (number? diffuser-radius-m) (pos? diffuser-radius-m)))
+                       pixels))
+      (let [groups (group-by layout-id pixels)]
+        {:order (mapv :id fixtures)
+         :indices (into [] (comp (mapcat #(sort-by (comp :pixel-index second) (get groups %))) (map first))
+                        (distinct (map layout-id pixels)))}))))
+
+(defn- scalar-at [{:keys [values valid]} index]
+  (if (and valid (aget ^booleans valid index))
+    (aget ^doubles values index)
+    Double/NaN))
+
+(defn- packed-diffusers [{:keys [order indices]} {:keys [target-order compact] rich :values}]
+  (when (and (seq indices) (or rich compact) (= target-order order))
+    (let [count (count indices)
+          rgba (float-array (* 4 count))
+          shutters (double-array (* 2 count))
+          fields (:fields compact)
+          {:keys [values valid]} (:emitted-color fields)
+          ^doubles values values
+          ^booleans valid valid
+          compact-shutter (:shutter fields)
+          compact-strobe (:strobe fields)]
+      (dotimes [pixel count]
+        (let [index (int (nth indices pixel))
+              at (* 4 pixel)
+              row (when rich (get rich (nth order index)))
+              rgb (:emitted-color row)
+              color? (if rich (some? rgb) (and valid (aget valid index)))
+              strobe? (if rich
+                        (or (pos? (double (get row :strobe 0)))
+                            (pos? (double (get-in row [:channels :strobe] 0))))
+                        (pos? (scalar-at compact-strobe index)))
+              shutter (if rich (get row :shutter Double/NaN) (scalar-at compact-shutter index))
+              channel (if rich (get-in row [:channels :shutter] Double/NaN) Double/NaN)]
+          (when color?
+            (dotimes [axis 3]
+              (let [value (if rich (nth rgb axis) (aget values (+ (* 3 index) axis)))]
+                (aset-float rgba (+ at axis) (float value)))))
+          (aset-float rgba (+ at 3) (float (+ (if (:cut? row) 1 0) (if strobe? 2 0) (if color? 0 4))))
+          ;; The browser compares the same IEEE-754 values as the ordinary
+          ;; projection. A byte-sized shutter key can merge distinct steps.
+          (aset-double shutters (* 2 pixel) (double shutter))
+          (aset-double shutters (inc (* 2 pixel)) (double channel))))
+      {:rgba rgba :shutters shutters})))
+
+(defn diffuser-sampler
+  "Lease a Room-only stream of owned colour, flags and exact shutter arrays.
+  Run on the Studio sampler from the same commit as the ordinary projection."
+  [query]
+  (when (= [:room/pixels] query)
+    (let [installed (volatile! nil)]
+      {:sample! (fn [{:keys [model output]}]
+                  (let [fixtures (get-in model [:rig :fixtures])
+                        current @installed
+                        plan (if (identical? fixtures (:fixtures current))
+                               (:plan current)
+                               (let [plan (diffuser-plan fixtures)]
+                                 (vreset! installed {:fixtures fixtures :plan plan})
+                                 plan))]
+                    (when-let [pixels (packed-diffusers plan output)]
+                      (assoc pixels :show-id (:show-id model) :epoch (:epoch model)
+                              :revision (:revision model) :frame-number (get model :frame-number 0)))))})))
