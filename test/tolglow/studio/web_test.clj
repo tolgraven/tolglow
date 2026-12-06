@@ -143,6 +143,7 @@
                 {:adapter "native-ios" :session-id "phone"}]
         bodies {"/api/command" {:op "cue/launch" :cue-id "ember"}
                 "/api/auto" {:enabled? true :at "next-bar"}
+                "/api/auto/plan" {:plan {:max-lit 4}}
                 "/api/settings" {:scope "lighting-budget" :values {:global {:limit 1.0}}}
                 "/api/lighting-scene" {:op "apply" :group-id "front" :fixture-ids ["head-1"]}}
         transit-post (fn [uri data]
@@ -183,6 +184,16 @@
       (is (= [[:definition "{:id :wash :version 1 :params {} :outputs {}}"] [:patch-save "{:stems []}"]]
              (map (fn [[type payload]] [type (:source payload)]) @received))))
     (is (some #{"run-7"} @beats) "The tab's session still renews its lease")))
+
+(deftest rehearsal-arm-keeps-checkpoint-selection-and-waiting-on-the-host
+  (let [received (atom nil)
+        app (web/app {:rehearsal! (fn [op payload]
+                                   (reset! received [op payload])
+                                   {:status :arming})})
+        arm {:mode :club :seed 670 :runtime-id "room" :expected-epoch 4 :replace-show? true}
+        caller-options {:checkpoint-path "another-show.edn" :wait-ms 20000}]
+    (is (= 200 (:status (app (request :post "/api/rehearsal/arm" (merge arm caller-options))))))
+    (is (= [:arm arm] @received))))
 
 (deftest json-and-form-labelled-bodies-use-the-route-size-limit
   (let [app (web/app {:heartbeat! identity :submit! (fn [& _] (throw (AssertionError. "unexpected dispatch")))})

@@ -259,7 +259,7 @@
    "/api/lighting-scene" :lighting-scene "/api/personality" :personality
    "/api/audio/returns/configure" :audio-return-configure
    "/api/composition" :composition "/api/composition/append" :composition-append "/api/composition/cards" :composition-cards "/api/composition/run" :composition-run
-   "/api/composition/stop" :composition-stop "/api/import" :import "/api/auto" :auto
+   "/api/composition/stop" :composition-stop "/api/import" :import "/api/auto" :auto "/api/auto/plan" :auto-plan
    "/api/response" :response "/api/response/release" :response-release
    "/api/response/delete" :response-delete "/api/page/generate" :page-generate "/api/settings" :settings
    "/api/variable-block" :variable-block "/api/agent-goal" :agent-goal
@@ -300,13 +300,14 @@
   launch or a connected surface. Elsewhere :source is request data, such as
   definition text or a video source. Goals (#857) join them, so a client
   cannot claim the REPL, an agent or automation as a goal's author."
-  #{:command :auto :settings :lighting-scene :agent-goal})
+  #{:command :auto :auto-plan :settings :lighting-scene :agent-goal})
 
 (def ^:private agent-claim-operations
-  "Issuer operations on which a client may choose agent limits (#903). A goal
-  keeps the listener's own author: Studio speaks as the web operator whatever
-  it claims (#857)."
-  #{:command :auto :settings :lighting-scene})
+  "Issuer operations on which a client may choose agent limits (#903),
+  including an auto plan edit (#217), which then counts as an agent's and is
+  withdrawn by Stop auto. A goal keeps the listener's own author: Studio
+  speaks as the web operator whatever it claims (#857)."
+  #{:command :auto :auto-plan :settings :lighting-scene})
 
 (defn listener-source
   "The source this listener assigns to a request: every HTTP client speaks as
@@ -444,7 +445,7 @@
 (defn- get-routes
   [{:keys [snapshot! materials! definition! export! heartbeat! provider-get! chat-history! patch! checkpoint!
            app-agent! fixture! rdm! audio! video! sync! section-reference! waveform! workspace! terminal! sensor! repl! calibration! photometry! fog-calibration! event-subscribers! show-identity!
-           capture! live-runs! live-launcher! run-signals! parameter-frames! agent-observation!]}]
+           capture! live-runs! live-launcher! run-signals! parameter-frames! agent-observation! rehearsal!]}]
   (merge
    {;; The runtime, show and epoch a window binds to before it loads Studio (#669).
     "/api/identity" (available show-identity! "Show identity unavailable" (fn [_] (ok (show-identity!))))
@@ -532,6 +533,7 @@
                                             :headers {"Content-Type" "audio/midi" "Cache-Control" "no-store"
                                                       "Content-Disposition" (str "attachment; filename=\"" filename "\"")}})))
     "/api/section-reference" (read-action section-reference! :status "Section reference unavailable")
+    "/api/rehearsal" (read-action rehearsal! :status "Rehearsal unavailable")
     "/api/sync/ports" (read-action sync! :ports "Synchronization unavailable")
     "/api/waveforms" (read-action waveform! :registry "Waveform registry unavailable")
     "/api/sensors/stage/qr" (available sensor! "Stage invitation unavailable"
@@ -611,7 +613,7 @@
                              submit-agent-launch-budget!
                              app-agent! checkpoint! cue-variation-preview! block-assignment-query! agent-look-preview!
                              sensor! terminal! workspace! repl! repl-eval! waveform! expressive! fixture! rdm! audio! sync! section-reference!
-                             capture! video! live-launcher! live-runs! run-signals! parameter-frames!]
+                             capture! video! live-launcher! live-runs! run-signals! parameter-frames! rehearsal!]
                      :or {material-preview! materials/preview}}]
   (merge
    (into {} (for [[path op] operations]
@@ -658,6 +660,11 @@
                                       "learn-parameter" :learn-parameter "forget-parameter" :forget-parameter})
    (post-actions "/api/section-reference/" section-reference! acknowledgement
                  {"reconnect" :reconnect "select-profile" :select-profile})
+   ;; Studio uses the host's checkpoint store and returns without waiting for arming.
+   (post-actions "/api/rehearsal/"
+                 (when rehearsal! (fn [op request] (rehearsal! op (dissoc request :checkpoint-path :wait-ms))))
+                 acknowledgement
+                 {"arm" :arm "start" :start "stop" :stop "review" :review "restore" :restore} "Rehearsal unavailable")
    ;; The browser receives the capture summary; the phrase itself stays on the host.
    {"/api/capture/capture"
     (available capture! "Phrase capture unavailable"
