@@ -13,10 +13,11 @@ owns controls; committed JVM emitted output is authoritative.
   can update inputs to the next draw while that fence is pending. Drain before
   scene, control or viewport changes. Close rejected bitmaps, fence show/epoch
   changes and stop all worker resources on disposal.
-- The first worker frame decides who presents. Where the browser supports it,
-  the proxy then hands the visible canvas to the worker, which shows each
+- The first worker frame decides who presents. In Blink, where the browser
+  supports it, the proxy then hands the visible canvas to the worker, which shows each
   completed bitmap itself and only reports it. No page task sits between a
   finished frame and the display, so a busy Studio thread cannot pace the room.
+  WebKit keeps proxy presentation until it has its own qualification run.
   Otherwise the proxy presents one transferred bitmap at a time and acknowledges
   it. Never hand the canvas over before that first frame: startup failure must
   leave it usable by the shared main-thread capability fallback. A page video

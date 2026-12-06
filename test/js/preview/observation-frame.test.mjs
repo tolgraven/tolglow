@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {WorkerRoomPreview} from '../../../js/preview/worker-proxy.js';
+import {WorkerRoomPreview, blinkEngine} from '../../../js/preview/worker-proxy.js';
 import {CommittedFrames, showIdentity} from '../../../js/preview/presentation.js';
 
 const identity = {'runtime-id': 'runtime-1', 'show-id': 'show-1', epoch: 7};
@@ -28,7 +28,7 @@ function previewProbe() {
   return {preview, canvas, bitmap, observation, messages, closed};
 }
 
-function surfacePreview(t, send = () => {}) {
+function surfacePreview(t, send = () => {}, options = {surface: true}) {
   const document = Object.assign(new EventTarget(), {hidden: false, hasFocus: () => true});
   const window = Object.assign(new EventTarget(), {IntersectionObserver: class {observe() {} disconnect() {}}});
   const surface = {};
@@ -52,7 +52,7 @@ function surfacePreview(t, send = () => {}) {
       else delete globalThis[key];
     }
   });
-  preview = new WorkerRoomPreview(canvas, null, {workerFactory: () => ({
+  preview = new WorkerRoomPreview(canvas, null, {...options, workerFactory: () => ({
     postMessage(message, transfers) {messages.push(message); send(message, transfers);}, terminate() {}
   })});
   preview.identity = showIdentity(identity);
@@ -206,4 +206,17 @@ test('cancelling an observation releases the request and closes stale samples', 
   assert.equal(await preview.requestObservation(true), null);
   assert.deepEqual(messages.map(message => message.type), ['observation-request', 'observation-cancel',
     'observation-request', 'observation-request', 'observation-cancel']);
+});
+
+test('only Blink hands the visible canvas to the worker by default', t => {
+  const chrome = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36';
+  const headless = chrome.replace('Chrome/', 'HeadlessChrome/');
+  const safari = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/19.1 Safari/605.1.15';
+  const wkwebview = 'Mozilla/5.0 (iPad; CPU OS 19_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148';
+  const iosChrome = 'Mozilla/5.0 (iPad; CPU OS 19_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/158.0.0.0 Mobile/15E148 Safari/604.1';
+  assert.deepEqual([chrome, headless, safari, wkwebview, iosChrome].map(ua => blinkEngine(ua)),
+    [true, true, false, false, false]);
+  // Node's own user agent is not Blink: without an explicit option the page presents.
+  assert.equal(blinkEngine(globalThis.navigator?.userAgent ?? ''), false);
+  assert.equal(surfacePreview(t, () => {}, {}).preview.surfaceAllowed, false);
 });

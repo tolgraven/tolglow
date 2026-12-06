@@ -27,8 +27,10 @@ replaces intermediate snapshots. Only emitted output, rig and show/frame identit
 cross that boundary. A WebGL completion fence resolves before a bitmap is
 published; the worker polls it asynchronously while holding, without applying,
 the one upstream state message. After the first worker frame the proxy hands
-the visible canvas to the worker when the browser supports a transferable canvas
-with a bitmap context. The worker then shows each completed bitmap itself and
+the visible canvas to the worker when the browser is Blink and supports a
+transferable canvas with a bitmap context. Safari and WKWebView keep proxy
+presentation until a WebKit run shows that worker frames reach the display
+without a page task; `{surface: true}` opts in for that run. The worker then shows each completed bitmap itself and
 posts a report without the image; `telemetry.presentation` reads `worker`. A
 blocked page thread no longer bounds presented frames. Without that support one
 bitmap can be outstanding and the worker waits for its presentation

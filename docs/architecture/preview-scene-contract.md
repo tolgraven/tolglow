@@ -30,8 +30,8 @@ in a worker. The main thread owns OrbitControls and visibility. Only one state
 message may await acknowledgement. Intermediate snapshots coalesce to the latest
 projection. The hardware worker can retain two frames total, with a fence per
 submitted draw. It publishes in order after GPU completion. After the first
-worker frame the proxy hands the visible canvas to the worker where the browser
-allows it. The worker then presents each completed frame itself and reports it,
+worker frame the proxy hands the visible canvas to the worker where a Blink
+browser allows it; WebKit keeps the acknowledged path until it is qualified. The worker then presents each completed frame itself and reports it,
 so page-thread work cannot delay the room. It refuses frames from a show the
 page has left and clears the canvas when told the identity changed. Browsers
 without a transferable canvas keep the acknowledged bitmap path, with one

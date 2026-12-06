@@ -26,6 +26,13 @@ export function surfaceSupported(canvas) {
   catch {return false;}
 }
 
+// Worker-owned presentation has been measured and reviewed only in Blink
+// (#632). Safari and WKWebView expose the same APIs, but whether they show
+// worker frames without a page task is unverified, so outside Blink the page
+// keeps presenting acknowledged bitmaps unless {surface: true} is passed.
+export const blinkEngine = (userAgent = globalThis.navigator?.userAgent ?? '') =>
+  /Chrom(?:e|ium)\//.test(userAgent);
+
 /** DOM/input owner only. Scene, fog and WebGL objects live in the worker. */
 export class WorkerRoomPreview {
   constructor(canvas, status, options = {}) {
@@ -34,7 +41,7 @@ export class WorkerRoomPreview {
     this.identity = showIdentity(null); this.visible = false; this.generation = 0; this.paused = false;
     this.filmSettings = {}; this.lightingMode = 'hold'; this.fogOverride = null; this.workLight = .12; this.qualityChoice = 'auto'; this.lightBudgetChoice = null; this.actions = []; this.actionId = 0;
     this.lastFrame = 0; this.discardedFrames = 0; this.telemetry = {}; this.rendering = false;
-    this.surfaceAllowed = options.surface !== false; this.surface = false;
+    this.surfaceAllowed = options.surface ?? blinkEngine(); this.surface = false;
     this.observationId = 0; this.videoId = 0;
     this.readers = new CommittedFrames(frames => this.readCommitted(frames));
     this.navigationListeners = new Set();
