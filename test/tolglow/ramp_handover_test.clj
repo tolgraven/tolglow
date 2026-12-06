@@ -38,10 +38,15 @@
   [packet]
   (* 255.0 (/ (+ (* 256 (bit-and 255 (nth packet 18))) (bit-and 255 (nth packet 19))) 65535.0)))
 
-(defn- harness []
-  (let [packets (atom [])
-        sink {:send! (fn [universes _] (swap! packets conj (vec (artnet/artdmx-packet 1 1 (get universes 1)))))}]
-    {:rt (show/create-runtime {:model (live-model) :sink sink :workspace-options nil}) :packets packets}))
+(defn- harness
+  "Set the operator's retarget allowance for scenarios that need three moves in one bar."
+  ([] (harness nil))
+  ([retargets-per-bar]
+   (let [packets (atom [])
+         sink {:send! (fn [universes _] (swap! packets conj (vec (artnet/artdmx-packet 1 1 (get universes 1)))))}
+         model (cond-> (live-model)
+                 retargets-per-bar (assoc-in [:settings :agent-rate-limits :retargets-per-bar] retargets-per-bar))]
+     {:rt (show/create-runtime {:model model :sink sink :workspace-options nil}) :packets packets})))
 
 (defn- at!
   ([rt time payload] (at! rt time payload nil))
@@ -260,7 +265,7 @@
       (finally (show/stop! rt)))))
 
 (deftest a-gradient-takes-over-from-its-position-and-stays-valid
-  (let [{:keys [rt]} (harness)
+  (let [{:keys [rt]} (harness 3)
         schema (get-in effect [:params :g])
         white [{:position 0.0 :color [1.0 1.0 1.0]} {:position 1.0 :color [1.0 1.0 1.0]}]
         black [{:position 0.0 :color [0.0 0.0 0.0]} {:position 1.0 :color [0.0 0.0 0.0]}]
@@ -284,7 +289,7 @@
       (finally (show/stop! rt)))))
 
 (deftest a-third-ramp-inherits-velocity-in-sorted-range-order
-  (let [{:keys [rt]} (harness)]
+  (let [{:keys [rt]} (harness 3)]
     (try
       (let [id (:instance-id (at! rt 0 {:op :cue/launch :cue-id :wash :launch {:mode :persistent}}))
             ramp! (fn [t event-id to beats]
@@ -303,7 +308,7 @@
       (finally (show/stop! rt)))))
 
 (deftest rgb-overshoot-respects-intrinsic-bounds-and-inherits-no-velocity-at-clamp-exit
-  (let [{:keys [rt]} (harness)
+  (let [{:keys [rt]} (harness 3)
         schema (get-in effect [:params :tint])]
     (try
       (let [id (:instance-id (at! rt 0 {:op :cue/launch :cue-id :wash :launch {:mode :persistent}}))
@@ -328,7 +333,7 @@
 
 (deftest same-frame-supersedes-pass-through-only-motion-already-in-progress
   (doseq [moving? [false true]]
-    (let [{:keys [rt]} (harness)]
+    (let [{:keys [rt]} (harness (when moving? 3))]
       (try
         (let [id (:instance-id (at! rt 0 {:op :cue/launch :cue-id :wash :launch {:mode :persistent}}))
               event (fn [event-id to] {:id event-id :op :param/ramp :instance-id id :param :level
@@ -425,7 +430,7 @@
   ;; 1.0, which the [0 1] bounds hold, and c takes over there: the held level
   ;; is not moving, so c starts at rest. b's timeline shape is clipped as the
   ;; output is.
-  (let [{:keys [rt packets]} (harness)]
+  (let [{:keys [rt packets]} (harness 3)]
     (try
       (let [id (:instance-id (at! rt 0 {:op :cue/launch :cue-id :wash :launch {:mode :persistent}}))
             ramp! (fn [t event-id to beats]

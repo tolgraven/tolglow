@@ -13,6 +13,7 @@
             [tolglow.oscillator :as oscillator]
             [tolglow.registry :as registry]
             [tolglow.signals :as signals]
+            [tolglow.signals.markers :as markers]
             [tolglow.visualization.musical-grid :as musical-grid]
             [tolglow.visualization.waveform-shapes :as waveform-shapes])
   (:import [java.util Objects]))
@@ -299,14 +300,13 @@
 (defn- jump-phases [waveforms {:keys [selector choices]} environment]
   (let [index (long (min (dec (count choices)) (max 0 (Math/floor (+ selector 0.5)))))
         {:keys [id version params]} (nth choices index)
-        {:keys [discontinuities] :as definition} (get-in waveforms [:versions [id version]])]
-    (keep (fn [{:keys [channel phase phase-param]}]
-            (when (= :value channel)
-              (let [value (if phase-param
-                            ((ir/compile-expression
-                              (fx/expression (get params phase-param (get-in definition [:params phase-param :default]))))
-                             environment)
-                            phase)]
+        {:keys [discontinuities] :as definition} (get-in waveforms [:versions [id version]])
+        value-of (fn [parameter]
+                   (when-some [value (get params parameter (get-in definition [:params parameter :default]))]
+                     ((ir/compile-expression (fx/expression value)) environment)))]
+    (keep (fn [{:keys [channel phase phase-param] :as marker}]
+            (when (and (= :value channel) (markers/enabled? marker value-of))
+              (let [value (if phase-param (value-of phase-param) phase)]
                 (when (and (time/finite-number? value) (<= 0 value 1)) (mod (double value) 1.0)))))
           (take 16 discontinuities))))
 

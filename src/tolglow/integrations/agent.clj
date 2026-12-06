@@ -163,9 +163,12 @@
                               :at {:description "Zero-based position object {bar, beat, phrase} or one of next-bar, next-phrase, next-section."}}
                  :required ["configuration"] :additionalProperties false}}
    {:name "schedule_events"
-    :description (str "Post up to 64 show events ahead of time on the beat clock in one atomic batch; one invalid event rejects all. "
+    :description (str "Post up to 64 show events ahead of time on the beat clock. One invalid event rejects the whole batch. "
+                      "The shared per-beat agent budget can drop cue or effect launches. The event-ids field lists the scheduled events. "
+                      "The refusals field lists drops with event-id, due-beat and reason over-budget. Leave those launches out of the plan for that beat. "
                       "Each event is an action {op, ...} with optional id, label and one timing key: at {bar|beat|phrase} (zero-based transport position), "
-                      "in {beats|bars|phrases} from now, or grid {bars:1} for the next boundary. Ops: cue/launch {cue-id, launch}, instance/end {instance-id}, "
+                      "in {beats|bars|phrases} from now, or grid {bars:1} for the next boundary. "
+                      "Ops: cue/launch {cue-id, launch}, effect/launch {effect-id, launch}, instance/end {instance-id}, "
                       "param/set {instance-id|cue-id, param, value}, param/ramp {instance-id|cue-id, param, to, over {beats:8}, curve} "
                       "(target opacity|variable instead of param; a cue-id addresses every running instance of that cue), variable/set {variable, value}, macro/run {macro-id}. "
                       "Master and blackout stay with the human operator and cannot be scheduled. A position already passed is rejected. "

@@ -38,7 +38,8 @@
   ([output show-model] (runtime output show-model {}))
   ([output show-model {:keys [workers failing-compile audition] :or {workers 2}}]
    (cond-> (show/create-runtime {:model show-model :workspace-options nil :effect-log! (fn [_]) :workers workers
-                                 :audition audition
+                                 ;; These offline comparisons need completed logical frames on loaded test hosts.
+                                 :worker-timeout-ms 10000 :audition audition
                                  :sink {:send! (fn [universes _]
                                                 (swap! output conj (mapv #(bit-and 255 %) (get universes 1))))}})
      ;; The compiler stage is driven at its owned boundary, as the renderer

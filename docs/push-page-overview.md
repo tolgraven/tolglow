@@ -57,7 +57,9 @@ A cue pad held before entering the overlay keeps its release binding. This
 route was exercised with injected MIDI and USB transfers.
 
 With those options, touch an encoder bound to the selected cue's beat-ratio
-parameter while the cue grid is open. The chooser names the cue captured at
+parameter while the cue grid is open. If the parameter has an attached LFO
+and Period is available, hold the encoder and press Period to edit the LFO.
+For a regular beat ratio, the chooser names the cue captured at
 touch and shows exact ratios in the top two captured pad rows. Preferred keeps
 the common grid positions. Free fills available pads with additional exact
 ratios and includes the current exact ratio when there is room. Both modes
@@ -109,3 +111,41 @@ The REPL, Studio and Push use the same cue projection and commands. A projection
 becomes stale when its instance, authored parameters or saved bank changes.
 Refresh the preview before applying a stale selection. This workflow was
 developed against the Push 2 source-derived protocol.
+
+## Edit a running LFO period
+
+Hold the encoder for a numeric parameter with an attached LFO. Press its
+session’s **Period** button to show the beats × cycles matrix. The top row
+divides by 1/4 and the bottom row divides by 8. Tap a lit pad to stage a
+value. After the display shows the staged value, press **Period** again to
+apply. Lift the encoder before Apply to discard the draft. For example,
+the 1 beat column and 3 cycles row give an exact 1/3 beat. The effect keeps the
+waveform and its other settings.
+
+On both profiles, a pulse with editable shape offers **Width** or **Slope**
+alongside **Cycles**. The display names the next axis. With no staged pad,
+press **Period** to switch to that axis. In **Width** or **Slope**, a pad
+pairs the column’s period in beats with the row’s percentage. Tap another
+lit pad after the staged value appears to replace the draft. Press
+**Period** to apply the pair together, or lift the encoder to cancel. The
+**Cycles** axis continues to change just the period.
+
+Push 2 uses **Fixed Length** (CC 90) when free, with `:native-display? true`
+or an explicit display transport. Push 3 uses a free captured `:right`
+button in a Poly or Mono Aftertouch layout with a display that reports
+presentation. Bind the track encoder and its touch address to the parameter.
+The matrix preserves the original positions of pads on a partial capture.
+
+Set `:period-button` to another free button CC on Push 2 or captured
+button ID on Push 3. Set it to `false` to disable Period. An occupied
+default stays with its current control. An explicit conflicting assignment
+is refused before opening the port.
+
+Use the connected device to read the latest Apply receipt from the REPL.
+`period-receipt` returns immediately, including when the show owner is
+still processing the edit.
+
+```clojure
+(require '[tolglow.surface.push :as push])
+(push/period-receipt device)
+```

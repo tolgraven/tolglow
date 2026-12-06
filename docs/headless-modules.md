@@ -112,7 +112,13 @@ The original show authoring namespaces remain available, including `tolglow.conf
 
 Use a positive single-unit grid such as `{:beats 1/4}`, `{:beats 1}`, `{:bars 1}` or `{:phrases 1}`. A grid request at the boundary can fire in that owner cycle after pending release and cancellation requests have been processed. Tempo changes leave the due beat intact. Pausing holds the queue. A restart or discontinuous source change marks queued requests missed, and loading a show starts with an empty queue. Omit the grid or pass `:off` to launch immediately. Blackout and the ordinary end commands remain immediate.
 
-The intake promise reports `:pending` for a grid, while `quantized-cue-status` reads its latest receipt. The receipt distinguishes raw observation, request, due beat and actual admission. Supply `:raw {:time-ms ... :beat ...}` for known coordinates in the show clock domain, or supply just the one coordinate observed at the input. When `:raw` is omitted, the owner observation is used. Cancelling with `{:op :cue/cancel-launch :launch-command-id id :reason :operator-cancel …}` requires the same originating source. A held release uses `:held-release` and targets the resulting instance if the cue has already fired.
+The intake promise reports `:pending` for a grid, while `quantized-cue-status` reads its latest receipt. The receipt distinguishes raw observation, request, due beat and actual admission. Supply `:raw {:time-ms ... :beat ...}` for known coordinates in the show clock domain, or supply just the one coordinate observed at the input. When `:raw` is omitted, the owner observation is used. Cancelling with `{:op :cue/cancel-launch :launch-command-id id :reason :operator-cancel …}` requires the same originating source.
+
+Studio, Push 2, Push 3 and the Live bridge can release a grid hold with
+`:cue/cancel-launch`, `:reason :held-release` and the original `:launch-command-id`.
+The owner cancels the queued launch or ends that source's exact running instance
+if it already fired. From a plain REPL source, read `:instance-id` from the fired
+receipt and submit `{:op :instance/end :instance-id instance-id}`.
 
 Studio has a Launch grid selector and a cancellable list of queued cues. For a Push 2 or Push 3 session, add `:launch-grid {:beats 1/4}` to the existing device connection options. The Live bridge accepts the same setting for playback with per-note overrides. By default these launch immediately. LFO phase is a separate setting on a parameter source or effect block. See [modulation](modulation.md) and [Live synchronization](sync-progress.md).
 
