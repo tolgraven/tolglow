@@ -186,7 +186,9 @@
         (testing "a rerun over HTTP writes nothing"
           (is (empty? (:applied (runs/sync! conn record {:arrangement-offset-beats 0})))))
         (testing "the companion accepts the run-track watch"
-          (let [r (live/request! conn :watch-run-tracks {:track-ids (vec (vals (:tracks result)))})]
+          (let [payload (assoc (select-keys (:set result) [:parameter-layout-id :run-watch-revision])
+                               :track-ids (vec (vals (:tracks result))))
+                r (live/request! conn :watch-run-tracks payload)]
             (is (= :executed (:status r)) (pr-str r))
             (is (= {:watching 2 :watching-slots 0} (:result r)))))))
     "http://127.0.0.1:9/api/live" "groups"))

@@ -15,13 +15,15 @@ of actual instances; releasing instances remain visually distinct until the
 engine retires them.
 
 * **Toggle** launches a persistent instance or releases active instances for that
-  cue. **One-shot** uses the cue's declared duration. **Hold** launches on pointer
-  down and releases its exact instance on pointer up/cancel.
+  cue. **One-shot** uses the cue's declared duration. **Hold** sends a launch on
+  pointer down and releases it on pointer up or cancellation.
 * Touch pointers have independent ownership. Cancellation, lost capture, window
-  blur, hidden visibility and page exit release held instances. If release
-  precedes acknowledgement, the arriving instance ID is immediately ended with
-  the original epoch. The session heartbeat supports the shell's final lease
-  timeout if a browser disappears completely.
+  blur, hidden visibility and page exit release holds. With **Launch grid** off,
+  Studio releases the instance by ID. If release precedes acknowledgement, Studio
+  ends the instance when its ID arrives, using the original show epoch. With a
+  grid selected, Studio releases by the original press command ID. The owner
+  cancels the queued launch or ends that press's running instance. The session
+  heartbeat supports the final lease timeout if a browser disappears completely.
 * A 500 ms long press opens cue actions in toggle/one-shot mode; Edit grid also
   makes ordinary taps open actions. Users can copy a cue,
   paste a new cue into an empty cell, assign an existing library cue, clear a
@@ -233,32 +235,23 @@ moving-axis calibration. Unmapped channels or invalid physical mappings block
 patching. Existing unsaved rig edits must be saved before adding an instance.
 The UI supports these three import families, not every fixture format.
 
-The preview consumes `output.values[fixture-id].emitted-color`, positions and
-pan/tilt values. It never invents light from an active cue indicator; blackout and
-master therefore affect the preview through resolved output. A single WebGL2
-fragment shader ray marches a finite room with floor/wall/ceiling surfaces,
-fixture bodies, cone illumination, attenuation and volumetric scattering. Colors
-are tone mapped for display, not photometrically calibrated fixture predictions.
+Room displays committed fixture output. Emitted colour, position and pan/tilt
+drive the scene, so dimming or blacking out the show also changes its preview.
+The renderer draws the venue and fixture meshes, updates shadows as needed,
+and combines their colour and depth with beams and fog. Glass and display
+effects such as bloom and tone mapping follow. The image is a visual aid for
+operating the rig. [Render path and measurements](research/webgl-vs-unity-wasm.md)
 
-A persistent CPU 32×16×32 density field starts with uneven low haze and accepts
-shaped plumes. Bounded drift, diffusion and decay evolve it independently of
-effect frames; a 3D texture supplies the ray marcher. Reducing atmosphere to zero
-removes visible volume while surfaces still receive light. The “Atmosphere” and
-“+ Plume” controls affect local preview fog only; they never trigger a physical fog
-machine. This is a coarse visual approximation, not fluid simulation.
+Quality settings budget the scene raster, fog and shadows separately. The light
+budget gives prominent fixtures full lighting and represents other emitting
+fixtures with cheaper beams and footprints. When the show supplies no atmosphere, the manual controls
+let you adjust haze and inject a plume. The Room follows its display clock and suspends normal
+drawing when hidden or out of view. [Device measurements](performance/browser-room-device.md)
 
-The first sixteen fixtures and eight trusses are rendered, with a visible notice
-above those limits. Trusses are yaw-oriented metal box beams with analytic ray
-intersections. They stop fog integration at the nearest beam and obscure fixture
-bodies behind them; they are not detailed lattice meshes or a general shadow map.
-There are 40 ray steps on phone widths and 64 otherwise, bounded device-pixel
-ratios, one RAF loop capped at 30 fps, and a 10 Hz fog update. Hidden tabs/views pause graphics
-work. Drag or arrow keys orbit, wheel/pinch/+/- zoom, and Home or reset restores
-the camera. Graphics context loss has a visible recovery state. The preview
-currently lacks comprehensive light/shadow occlusion between scene objects,
-realistic gobos, fixture-specific optics, reflections, detailed truss meshes, architectural imports,
-Gaussian splats and accurate fog fluid dynamics. Those remain renderer work,
-not hidden simulated functionality.
+In the focused Room, WASD, HJKL and the arrow keys move the camera. Two-finger
+swipes also move it. Drag to look around in Explore or rotate around the target in
+Orbit. Escape returns to Orbit and Home restores the camera. Context loss and
+recovery are reported in the view. [Room navigation](preview-navigation.md)
 
 ### Room in its own window
 
@@ -274,18 +267,19 @@ The window is an empty same-origin `window.open` page. Studio portals its own
 Room panel into it, so the panel reads the same app-db, the same state socket
 and the same commands; a cue changed in Studio reaches the Room on the next
 render. The window loads its own copy of the preview module
-(`engine-loader.js`), so the single preview engine, its worker, observers,
+(`engine-loader.js`), so the single preview engine, its worker when supported, observers,
 display clock and pixel ratio belong to the window that shows the canvas. The
 docked engine is disposed in the React commit that mounts the popped-out one,
-and the reverse on redock: there is one engine, one worker and one WebGL
-context throughout, and the show itself is never touched. Each document makes
+and the reverse happens on redock. The visible Room owns one preview and WebGL
+context. Show output continues independently. Each document makes
 a fresh canvas; no canvas moves between documents. The engine restarts on each
 move, so the Room shows "Preparing preview" for its first frame again.
 
-While popped out the Room renders whenever its window is visible, although
-Studio has keyboard focus (the canvas announces an external `room-window`
-owner, as PiP and sharing do). If the Studio window itself is hidden, the Room
-window flushes pending Reagent renders from its own animation frames.
+While popped out, the Room renders whenever the canvas intersects its visible
+window, even while Studio has keyboard focus. PiP and AirPlay can keep rendering
+with the source canvas hidden or offscreen. If the Studio window itself is
+hidden, the Room window flushes pending Reagent renders from its own animation
+frames.
 
 Why not the alternatives: Document Picture-in-Picture is Chromium-only, stays
 small and always on top, and cannot be placed on or fill another display. A
@@ -508,10 +502,11 @@ and every command goes over this page's one socket. A view exists in exactly
 one document: while it is detached the main page renders a placeholder where it
 was (**Show window** and **Redock**) and its tab is marked ↗. The window first
 loads the engine loader, so a Room or Rig preview inside the view binds its
-engine to that window, as the Room's own window does; the socket keeps the
-scene query while only that window is visible. Slot grids and the macro board
-re-pack when the window resizes, because they observe the window that holds
-them, and the Perform layout follows that window's own media queries. Redock,
+engine to that window, as the Room's own window does. Scrolling the canvas
+out of the detached viewport pauses rendering and releases the canvas's scene
+query. Slot grids and the macro board re-pack when the window resizes, because
+they observe the window that holds them, and the Perform layout follows that
+window's own media queries. Redock,
 closing the window or leaving the page closes it and docks the view; a late
 event from a closed window changes nothing. Views are detached per page, not
 per tab, and are not reopened on reload. Keyboard shortcuts (Space, the view
@@ -1098,6 +1093,15 @@ After an optimized build, run `lein run -m tolglow.qa.performance-layout target/
 ### Live parameter sources
 
 In **Perform → Live**, each running parameter has a **Source** action. Choose a registered waveform, enter its period in beats, bars or phrases (fractions such as `3/2` work), and set its phase and output range. Color, vector, integer and choice parameters keep their own value types. Grouped XYZ controls share one source editor with an axis selector. Changes apply to the selected running instance.
+
+Open **Beats × Cycles** in the source editor to choose how many cycles fit
+across a span of beats. Select the cell at **4** beats and **3** cycles for a
+period of **4/3 beats per cycle**. On a narrow screen, swipe across the grid
+for more beat columns. With a keyboard, tab into the grid, move with the arrow
+keys and press Enter or Space to select. **Attach LFO** or **Update LFO**
+commits the draft. **Cancel** discards it. You can still type a period and
+select beats, bars or phrases. Fractions such as `1/3` remain exact when you
+reopen the editor. For a Pulse, **Duty** sets the fraction of each cycle spent high.
 
 The knob still edits the base value. Editing the base or choosing **Use base value** temporarily gives it control, **Resume LFO** resumes the generator, and **Detach LFO** removes that binding. Source details also identify random controllers, live patches, Live automation, spatial inputs, response envelopes and fixture blocks when the server reports them.
 

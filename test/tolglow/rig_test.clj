@@ -62,3 +62,27 @@
                          (catch clojure.lang.ExceptionInfo error (ex-data error)))]
         (is (= :invalid-show (:persistence/error problem)))
         (is (some #(= (into [:rig] path) (:path %)) (:errors problem)))))))
+
+
+(deftest measured-motor-rates-are-optional-and-kept-exactly
+  (let [mover {:id :mover :universe 2 :address 1 :channels {:pan 1 :tilt 2}}
+        legacy (assoc mover :calibration {:pan {:min-deg -270 :max-deg 270}
+                                          :tilt {:min-deg -90 :max-deg 90}
+                                          :source :fixture-manual})]
+    (doseq [fixture (into [mover legacy] (map #(assoc-in legacy [:calibration :motor-rate-deg-per-sec] %))
+                          [{} {:pan 90} {:tilt 45.5M} {:pan 90 :tilt 45.5}])]
+      (let [rig {:fixtures [fixture]}]
+        (is (identical? rig (rig/validate-rig rig)))))))
+
+(deftest invalid-motor-rates-identify-the-fixture-and-axis
+  (let [fixture {:id :mover :universe 2 :address 1 :channels {:pan 1 :tilt 2}}
+        path [:fixtures 0 :calibration :motor-rate-deg-per-sec]]
+    (doseq [[rates axes] [[nil [nil]] [[90 45] [nil]] [90 [nil]]
+                         [{:pan 0 :tilt -5} [:pan :tilt]] [{:pan nil} [:pan]]
+                         [{:tilt "fast"} [:tilt]] [{:pan ##NaN :tilt ##Inf} [:pan :tilt]]
+                         [{:pan 1E-1000M} [:pan]]
+                         [{:roll 90} [:roll]] [{"pan" 90} ["pan"]]]]
+      (let [problems (filter #(= :invalid-motor-rate (:code %))
+                             (rig/errors (assoc-in {:fixtures [fixture]} path rates)))]
+        (is (= (set (map #(cond-> path % (conj %)) axes)) (set (map :path problems))) (pr-str rates))
+        (is (every? #(= :mover (:fixture-id %)) problems))))))

@@ -73,8 +73,7 @@
 (defn extractor-spec [config] (select-keys (merge default-config config) spec-keys))
 
 (defn spec-digest
-  "Identity of an extractor spec. Extractions carry it, so a shape measured
-  under an older band or window never lands after a reconfiguration."
+  "Fingerprint of an extractor spec's settings."
   [config]
   (hash (extractor-spec config)))
 
@@ -191,22 +190,38 @@
           (update :commits (fnil inc 0)))
       lfo)))
 
-(defn- newer? [lfo extraction]
-  (let [{:keys [run-id seq]} (:source-seq lfo)]
-    (or (not= run-id (:run-id extraction)) (nil? seq) (> (:seq extraction) seq))))
+(defn- newer? [{:keys [run-id seq]} extraction]
+  (or (not= run-id (:run-id extraction)) (nil? seq) (> (:seq extraction) seq)))
+
+(defn- current-extraction? [lfo extraction]
+  (and lfo (map? extraction) (integer? (:seq extraction))
+       (= (:extractor-generation extraction) (:extractor-generation lfo 0))
+       (= (:spec-digest extraction) (spec-digest (:config lfo)))))
+
+(defn collect-extractions
+  "Coalesce worker results before admission. An obsolete result must never
+  displace a pending window from the current extractor."
+  [model pending shapes]
+  (reduce-kv (fn [pending id extraction]
+               (let [lfo (get-in model [:audio-lfos :lfos id])
+                     queued (get pending id)]
+                 (if (and (current-extraction? lfo extraction)
+                          (newer? (:source-seq lfo) extraction)
+                          (or (not (current-extraction? lfo queued)) (newer? queued extraction)))
+                   (assoc pending id extraction)
+                   pending)))
+             (or pending {}) (or shapes {})))
 
 (defn admit
   "Commit the latest extraction per LFO from the capture worker. Extractions
-  for removed LFOs, an older extractor spec or an already committed sequence
-  are ignored. Republishes a waveform whose target changed."
+  for removed LFOs, an older extractor generation or an already committed
+  sequence are ignored. Republishes a waveform whose target changed."
   [model shapes]
   (let [beat (get-in model [:transport :beat])
         model-meter (meter model)]
     (reduce-kv (fn [model id extraction]
                  (let [lfo (get-in model [:audio-lfos :lfos id])]
-                   (if (and lfo (map? extraction) (integer? (:seq extraction))
-                            (= (:spec-digest extraction) (spec-digest (:config lfo)))
-                            (newer? lfo extraction))
+                   (if (and (current-extraction? lfo extraction) (newer? (:source-seq lfo) extraction))
                      (let [updated (commit lfo extraction beat model-meter)
                            model (assoc-in model [:audio-lfos :lfos id] updated)]
                        (if (= (:to updated) (:to lfo)) model (publish-waveform model updated)))
@@ -214,23 +229,46 @@
                model (or shapes {}))))
 
 (defn extractor-specs
-  "{lfo-id spec} for the capture worker, each with its :digest."
+  "{lfo-id spec} for the capture worker, each with its digest and generation."
   [model]
-  (into {} (map (fn [[id lfo]] [id (assoc (extractor-spec (:config lfo)) :digest (spec-digest (:config lfo)))]))
+  (into {} (map (fn [[id {:keys [config] :as lfo}]]
+                  [id (assoc (extractor-spec config)
+                             :digest (spec-digest config) :extractor-generation (:extractor-generation lfo 0))]))
         (get-in model [:audio-lfos :lfos])))
 
 ;; Commands ----------------------------------------------------------------------
 
-(defn new-state [] {:schema-version schema-version :lfos {}})
+(defn new-state [] {:schema-version schema-version :extractor-generation 0 :lfos {}})
 
 (defn- new-lfo [id config]
   (let [shape (rest-shape (:rest-shape config) (:points config))]
     {:id id :waveform-id (waveform-id id) :config config :from shape :to shape
      :morph-start-beat nil :morph-beats nil :status :waiting :history [] :commits 0}))
 
+(defn- raw-progress [{:keys [morph-start-beat morph-beats]} beat]
+  (when (and (time/finite-number? morph-start-beat) (time/finite-number? beat)
+             (time/finite-number? morph-beats) (pos? morph-beats) (<= morph-start-beat beat))
+    (/ (- beat morph-start-beat) morph-beats)))
+
+(defn- retime
+  "A new morph time applies to a morph already under way: the remaining part
+  runs at the new length from the progress reached at the model's transport
+  beat, so the shape showing does not jump. A settled LFO uses it from the
+  next shape."
+  [lfo model]
+  (let [beat (get-in model [:transport :beat])
+        p (raw-progress lfo beat)]
+    (if (and p (< p 1.0))
+      (let [beats (double (time/duration->beats (get-in lfo [:config :morph]) (meter model)))]
+        (if (== beats (:morph-beats lfo))
+          lfo
+          (assoc lfo :morph-beats beats :morph-start-beat (- (double beat) (* p beats)))))
+      lfo)))
+
 (defn configure
   "Create an LFO or change its configuration. Changing points resamples the
-  current shapes; changing the extractor spec waits for the next window."
+  current shapes; changing the extractor spec waits for the next window;
+  changing the morph time retimes a morph under way without a jump."
   [model {:keys [lfo-id config name]}]
   (check (keyword? lfo-id) "An audio LFO needs a keyword ID")
   (check (or (nil? config) (map? config)) "Configuration must be a map")
@@ -245,14 +283,21 @@
                       config)
         errors (config-errors config)
         _ (check (empty? errors) (str "Invalid audio LFO: " (:message (first errors))) {:errors errors})
+        ;; Allocate at the show level so removing and recreating an ID also
+        ;; invalidates any work still queued for the original LFO.
+        reconfigured? (or (nil? existing) (not= (extractor-spec config) (extractor-spec (:config existing))))
+        state (cond-> state reconfigured? (update :extractor-generation (fnil inc' 0)))
         lfo (if existing
               (cond-> (assoc existing :config config)
                 (not= (:points config) (count (:to existing)))
                 (-> (update :from resample (:points config)) (update :to resample (:points config))
                     (update :history #(mapv (fn [t] (resample t (:points config))) %)))
-                (not= (spec-digest config) (spec-digest (:config existing)))
-                (assoc :status :waiting :source-seq nil))
+                (not= (:morph config) (get-in existing [:config :morph]))
+                (retime model))
               (new-lfo lfo-id config))
+        lfo (cond-> lfo
+              reconfigured? (assoc :extractor-generation (:extractor-generation state)
+                                   :status :waiting :source-seq nil))
         taken (get-in model [:waveforms :waveforms (:waveform-id lfo)])]
     (check (or (nil? taken) (= {:type :audio-lfo :lfo-id lfo-id} (select-keys (:source taken) [:type :lfo-id])))
            "Another waveform already uses this audio LFO's waveform ID" {:waveform-id (:waveform-id lfo)})
@@ -276,6 +321,76 @@
         {:model (update-in model [:audio-lfos :lfos] dissoc lfo-id)
          :events [{:type :audio-lfo/removed :lfo-id lfo-id}]})))
 
+;; Linked knob destinations -------------------------------------------------------
+
+(def knob-fields
+  "Configuration fields a linked knob can drive, as {:kind :audio-lfo :lfo-id id
+  :field f} destinations of `tolglow.knobs`."
+  #{:band :morph})
+
+(def band-steps
+  "Named bands from low to high, then the unfiltered range: the steps of a knob
+  link on :band."
+  [:sub :bass :low-mid :mid :high :full])
+
+(def morph-schema
+  "Morph time in beats, quantizable to musical ratios like a waveform period."
+  {:type :number :bounds [1/16 64] :default 4 :unit :beats :semantic/type :beat-ratio :name "Audio LFO morph time"})
+
+(def band-schema
+  {:type :enum :values band-steps :default :bass :name "Audio LFO band"})
+
+(defn knob-destination-errors
+  "Structural errors for an audio LFO knob destination."
+  [{:keys [lfo-id field]}]
+  (cond
+    (not (keyword? lfo-id)) ["Name the audio LFO by its keyword :lfo-id"]
+    (not (knob-fields field)) ["An audio LFO :field is :band or :morph"]
+    :else nil))
+
+(defn knob-schema
+  "Typed schema for a knob destination on a configured LFO, or a reason."
+  [model {:keys [lfo-id field]}]
+  (if (get-in model [:audio-lfos :lfos lfo-id])
+    (case field :band band-schema :morph morph-schema)
+    {:reason :lfo-missing :message (str "No audio LFO " lfo-id)}))
+
+(defn knob-value
+  "The destination's current value: the band, or the morph time in beats."
+  [model {:keys [lfo-id field]}]
+  (when-let [config (get-in model [:audio-lfos :lfos lfo-id :config])]
+    (case field
+      :band (:band config)
+      :morph (let [morph (:morph config)]
+               (if (contains? morph :beats) (:beats morph) (time/duration->beats morph (meter model)))))))
+
+(defn knob-setting?
+  "Whether the LFO already stores this knob value in its authored unit."
+  [model {:keys [lfo-id field]} value]
+  (let [config (get-in model [:audio-lfos :lfos lfo-id :config])]
+    (case field
+      :band (= value (:band config))
+      :morph (= {:beats value} (:morph config)))))
+
+(defn knob-write
+  "Apply a knob's resolved value through `configure`, so it is validated and
+  retimed exactly like an :audio-lfo/configure command."
+  [model {:keys [lfo-id field]} value]
+  (configure model {:lfo-id lfo-id :config (case field :band {:band value} :morph {:morph {:beats value}})}))
+
+(defn- driven-by
+  "Knob links that drive one LFO's configuration, read from the saved knobs."
+  [model lfo-id]
+  (->> (vals (get-in model [:knobs :knobs]))
+       (sort-by :order)
+       (mapcat (fn [knob]
+                 (for [link (:links knob)
+                       :let [{:keys [kind field] :as destination} (:destination link)]
+                       :when (and (= :audio-lfo kind) (= lfo-id (:lfo-id destination)))]
+                   {:knob-id (:id knob) :knob-name (:name knob) :value (:value knob)
+                    :link-id (:id link) :field field :range (:range link)})))
+       vec))
+
 ;; Clock, persistence and projection ---------------------------------------------
 
 (defn rebase-clock
@@ -290,14 +405,18 @@
 (defn validate-state
   "Validate saved audio LFO data without consulting the show."
   [state]
-  (when-not (and (map? state) (= schema-version (:schema-version state)) (map? (:lfos state)) (registry/data? state))
-    (throw (ex-info "Invalid saved audio LFO state" {:path [:audio-lfos]})))
-  (doseq [[id {:keys [config from to history] :as lfo}] (:lfos state)]
-    (let [errors (config-errors config)
-          points (:points config)]
-      (when-not (and (keyword? id) (= id (:id lfo)) (empty? errors) (= (waveform-id id) (:waveform-id lfo))
-                     (table? from points) (table? to points) (vector? history) (every? #(table? % points) history))
-        (throw (ex-info "Invalid saved audio LFO" {:path [:audio-lfos :lfos id] :errors errors})))))
+  (let [last-generation (:extractor-generation state 0)]
+    (when-not (and (map? state) (= schema-version (:schema-version state)) (map? (:lfos state)) (registry/data? state)
+                   (integer? last-generation) (<= 0 last-generation))
+      (throw (ex-info "Invalid saved audio LFO state" {:path [:audio-lfos]})))
+    (doseq [[id {:keys [config from to history] :as lfo}] (:lfos state)]
+      (let [errors (config-errors config)
+            points (:points config)
+            generation (:extractor-generation lfo 0)]
+        (when-not (and (keyword? id) (= id (:id lfo)) (empty? errors) (= (waveform-id id) (:waveform-id lfo))
+                       (integer? generation) (<= 0 generation last-generation)
+                       (table? from points) (table? to points) (vector? history) (every? #(table? % points) history))
+          (throw (ex-info "Invalid saved audio LFO" {:path [:audio-lfos :lfos id] :errors errors}))))))
   state)
 
 (defn restore
@@ -318,6 +437,7 @@
                  (assoc (select-keys lfo [:id :waveform-id :config :status :last :input :from :to :history
                                           :morph-start-beat :morph-beats :commits])
                         :band-label (shape/band-label (:band config))
+                        :knobs (driven-by model (:id lfo))
                         :current (shape-at lfo beat)
                         :progress (progress lfo beat)))))))
 

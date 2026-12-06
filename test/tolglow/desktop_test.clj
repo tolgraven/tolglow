@@ -11,6 +11,7 @@
             [tolglow.application :as app]
             [tolglow.demo]
             [tolglow.modules :as modules]
+            [tolglow.persistence :as persistence]
             [tolglow.show :as show]
             [tolglow.show.recovery :as recovery]
             [tolglow.studio :as studio])
@@ -235,9 +236,10 @@
 (defn- frozen-file [base name & [show-id]]
   (io/file (recovery/show-directory (io/file base recovery/before-folders-name) (or show-id :main)) name))
 
-(defn- folder-show [base folder-id & [interval-ms]]
+(defn- folder-show [base folder-id & [{:keys [interval-ms defer-recovery?] :or {interval-ms 600000}}]]
   (show/start! {:recovery {:directory (str (io/file base "folders" folder-id)) :legacy-directory (str base)
-                           :interval-ms (or interval-ms 600000)}
+                           :interval-ms interval-ms}
+                :defer-recovery? defer-recovery?
                 :show-folder {:id folder-id :file launch/folder-id-name :path (str "/shows/" folder-id) :new? true}}))
 
 (defn- eventually [f]
@@ -303,10 +305,10 @@
         _ (write-legacy! base source)
         _ (recovery/freeze-shared! base)
         legacy-file (frozen-file base "recovery.transit")
-        a (folder-show base "folder-a")
-        b (folder-show base "folder-b" 100)]
+        a (folder-show base "folder-a" {:defer-recovery? true})
+        b (folder-show base "folder-b" {:interval-ms 100 :defer-recovery? true})]
     (try
-      (testing "every folder lists it beside its own checkpoints and applies nothing"
+      (testing "both folders offer the frozen checkpoint before autosave starts"
         (doseq [runtime [a b]]
           (let [status (show/recovery-status runtime)]
             (is (= #{:legacy} (:available status)))
@@ -315,6 +317,14 @@
             (is (= {:legacy {:modified-at-ms (.lastModified legacy-file)}}
                    (get-in (show/snapshot runtime) [:show-folder :legacy-checkpoints]))))))
       (is (= "folder-a" (get-in (show/recovery-status a) [:folder :id])))
+      (testing "the first local autosave appears alongside the frozen checkpoint"
+        (show/activate-recovery! b)
+        (is (eventually #(:last-saved (show/recovery-status b))))
+        (let [status (show/recovery-status b)
+              checkpoint (some-> (get-in status [:last-saved :path]) slurp persistence/read-string)]
+          (is (= #{:legacy :recovery} (:available status)))
+          (is (= (.lastModified legacy-file) (get-in status [:checkpoints :legacy :modified-at-ms])))
+          (is (false? (get-in checkpoint [:model :blackout?])) "the autosave captures the folder's own state")))
       (testing "applying it in one folder restores it there and stops every folder offering it"
         (let [ack @(show/load-latest-show! a :legacy)]
           (is (= :accepted (:status ack)))
@@ -331,7 +341,7 @@
         (is (nil? (get-in (show/snapshot a) [:show-folder :legacy-checkpoints])))
         (is (eventually #(nil? (get-in (show/snapshot b) [:show-folder :legacy-checkpoints])))
             "another open folder stops offering it by its next autosave")
-        (is (not (contains? (:available (show/recovery-status b)) :legacy)) "a later read in another folder sees it taken")
+        (is (= #{:recovery} (:available (show/recovery-status b))) "the other folder only offers its own autosave")
         (is (thrown-with-msg? Exception #"already restored into show folder folder-a" (show/load-latest-show! b :legacy)))
         (is (false? (show/dismiss-legacy-recovery! b))))
       (finally (show/stop! a) (show/stop! b)))))
@@ -346,8 +356,8 @@
         b (folder-show base "folder-b")]
     (try
       (is (= #{:legacy :legacy-prior} (:available (show/recovery-status b))) "the prior slot is offered too")
-      (let [reply (locking (:lock a)
-                    ;; A's show owner cannot commit while this thread holds its lock.
+      (let [reply (locking (get-in a [:observer-worker :tick-lock])
+                    ;; Pause A's scheduled ticks while the caller prepares and enqueues the restore.
                     (let [reply (show/load-latest-show! a :legacy)]
                       (testing "while A's restore is in flight, B can neither restore nor dismiss"
                         (is (= :legacy-busy (:code (ex-data (is (thrown? clojure.lang.ExceptionInfo
@@ -467,7 +477,7 @@
     (write-shared! base "recovery.transit" other-source :other)
     (recovery/freeze-shared! base)
     (spit saved other-source)
-    (let [runtime (folder-show base "folder-i" 100)]
+    (let [runtime (folder-show base "folder-i" {:interval-ms 100})]
       (try
         (is (nil? (get-in (show/snapshot runtime) [:show-folder :legacy-checkpoints])) ":main has none")
         (is (= :accepted (:status @(show/load-show! runtime (str saved)))))

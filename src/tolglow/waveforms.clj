@@ -13,6 +13,7 @@
             [tolglow.oscillator :as oscillator]
             [tolglow.registry :as registry]
             [tolglow.signals :as signals]
+            [tolglow.signals.markers :as markers]
             [tolglow.visualization.musical-grid :as musical-grid]
             [tolglow.visualization.waveform-shapes :as waveform-shapes])
   (:import [java.util Objects]))
@@ -299,14 +300,13 @@
 (defn- jump-phases [waveforms {:keys [selector choices]} environment]
   (let [index (long (min (dec (count choices)) (max 0 (Math/floor (+ selector 0.5)))))
         {:keys [id version params]} (nth choices index)
-        {:keys [discontinuities] :as definition} (get-in waveforms [:versions [id version]])]
-    (keep (fn [{:keys [channel phase phase-param]}]
-            (when (= :value channel)
-              (let [value (if phase-param
-                            ((ir/compile-expression
-                              (fx/expression (get params phase-param (get-in definition [:params phase-param :default]))))
-                             environment)
-                            phase)]
+        {:keys [discontinuities] :as definition} (get-in waveforms [:versions [id version]])
+        value-of (fn [parameter]
+                   (when-some [value (get params parameter (get-in definition [:params parameter :default]))]
+                     ((ir/compile-expression (fx/expression value)) environment)))]
+    (keep (fn [{:keys [channel phase phase-param] :as marker}]
+            (when (and (= :value channel) (markers/enabled? marker value-of))
+              (let [value (if phase-param (value-of phase-param) phase)]
                 (when (and (time/finite-number? value) (<= 0 value 1)) (mod (double value) 1.0)))))
           (take 16 discontinuities))))
 
@@ -474,14 +474,80 @@
                                                        (map #(select-keys % [:id :name :glyph])))
                                                catalog)))))
 
+(defn- current-display-instance [model view]
+  (let [instance (get-in model [:instances (:instance-id view)])]
+    (when (and instance (= (:epoch view) (:epoch model))
+               (= (:definition-version view) (:effect-version instance)))
+      instance)))
+
+(defn- display-parameter-value [parameter id instance displayed stale?]
+  (cond-> parameter
+    stale? (dissoc :value :base-value :effective-value :source-state :source-types :source-error :sample-fixture :source-period-beats)
+    instance (assoc :value (get-in instance [:params id])
+                    :base-value (get-in instance [:params id])
+                    :effective-value (get displayed id))))
+
+(defn- room-parameter [instance displayed overrides samples parameter]
+  (when parameter
+    (let [id (:param parameter (:id parameter))
+          value (get displayed id)
+          active? (contains? overrides id)
+          period (get-in samples [id :period-beats])]
+      (cond-> (-> (select-keys parameter [:id :param :name :schema :component :component-label :vector-component?])
+                  (update :schema select-keys
+                          [:name :type :semantic/type :bounds :unit :units :dmx-bits :size
+                           :component-labels :component-schemas :ui/widget :visualization :choices :values :options])
+                  (display-parameter-value id instance displayed false))
+        (and (= :beat-ratio (get-in parameter [:schema :semantic/type])) (ratio? value)) (assoc :ratio-label (str value))
+        active? (assoc :source-state :active)
+        (and active? period) (assoc :source-period-beats period)))))
+
+(defn project-room-display
+  "Read the visible controller bank from the Room capture's committed snapshot.
+  Reuse committed parameter overrides and authored glyphs at display cadence."
+  [snapshot view]
+  (let [model (:model snapshot)]
+    (when-let [instance (current-display-instance model view)]
+      (let [overrides (get (snapshot-overrides snapshot) (:id instance))
+            displayed (merge (:params instance) overrides)
+            samples (get-in snapshot [:parameter-samples :sources (:id instance)])
+            rows (mapv (partial room-parameter instance displayed overrides samples) (take 8 (:parameters view)))
+            projected (assoc (select-keys view [:epoch :instance-id :definition-version :parameter-bank :parameter-view
+                                                :history-beats :touched-parameter :swatch :fine?])
+                             :runtime-id (:runtime-id snapshot)
+                             :parameters rows
+                             :touched-parameters (vec (take 8 (:touched-parameters view)))
+                             :visualization-clock {:time-ms (:time-ms model) :beat (get-in model [:transport :beat])}
+                             :musical-timing (transport-timing (:transport model)))]
+        (cond-> projected
+          (some (fn [{:keys [schema]}] (or (seq (:choices schema)) (seq (:values schema)) (seq (:options schema))))
+                rows)
+          (attach-waveform-glyphs (parameter-sources/waveform-options model)))))))
+
+(defn- enrich-display-parameter
+  [{:keys [cache snapshot instance displayed stale? reading]} parameter]
+  (let [id (:param parameter (:id parameter))
+        parameter (cond-> (display-parameter-value parameter id instance displayed stale?)
+                    reading (merge (reading id)))]
+    (cond
+      (not= :waveform-selector (get-in parameter [:schema :semantic/type])) parameter
+      (nil? instance) (assoc parameter :preview-samples [] :preview-status :stale)
+      :else
+      (try
+        (let [result (cached-preview cache snapshot {:instance-id (:id instance) :parameter id
+                                                     :options {:samples 65}})]
+          (merge parameter (select-keys result [:preview-samples :preview-status :identity :signal-timing])))
+        (catch Exception error
+          (assoc parameter :preview-samples [] :preview-status :unavailable
+                           :preview-message (.getMessage error)))))))
+
 (defn project-display
   "Enrich a queued device view on its capture worker. A stale selection cannot
   display newer-instance data under an old label. Audio data is already bounded."
   [cache snapshot view audio-waveform]
-  (let [instance (get-in snapshot [:model :instances (:instance-id view)])
-        current? (and instance (= (:epoch view) (get-in snapshot [:model :epoch]))
-                      (= (:definition-version view) (:effect-version instance)))
-        model (:model snapshot)
+  (let [model (:model snapshot)
+        instance (current-display-instance model view)
+        current? (some? instance)
         config (get-in model [:settings :controllers :push-display])
         stale? (and (:instance-id view) (not current?))
         clock (when-not stale?
@@ -492,35 +558,17 @@
                      :history-beats (:history-beats config 4)} view)
         visible? (and current? (= :parameters (:display-mode view)) (not (get-in view [:target-picker :open?])))
         inputs (delay ((resolved-inputs snapshot response/monitor-middleware) instance))
-        overrides (or (:resolved-param-overrides snapshot) (get-in snapshot [:modulation-view :overrides]))
+        overrides (snapshot-overrides snapshot)
         displayed (if (and current? (= :audio (:display-mode view)) (seq (:responses model)))
                     (get-in @inputs [:instance :params])
                     (merge (:params instance) (get overrides (:id instance))))
         reading (when (and visible? (seq (:parameters view)))
-                  (parameter-display/readings cache snapshot instance view (fn [_] @inputs)))]
-    (cond-> (update (assoc view :visualization-clock clock :musical-timing (transport-timing (:transport model))
-                           :runtime-id (or (:runtime-id view) (:runtime-id snapshot) (:show-id model))) :parameters
-                    (fn [parameters]
-                      (mapv (fn [parameter]
-                              (let [id (:param parameter (:id parameter))
-                                    parameter (cond-> parameter
-                                                stale? (dissoc :value :base-value :effective-value :source-state :source-types :source-error :sample-fixture :source-period-beats)
-                                                current?
-                                                (assoc :value (get-in instance [:params id])
-                                                       :base-value (get-in instance [:params id])
-                                                       :effective-value (get displayed id))
-                                                reading (merge (reading id)))]
-                                (if (= :waveform-selector (get-in parameter [:schema :semantic/type]))
-                                  (if current?
-                                    (try (let [result (cached-preview cache snapshot
-                                                                    {:instance-id (:id instance) :parameter id
-                                                                     :options {:samples 65}})]
-                                           (merge parameter (select-keys result [:preview-samples :preview-status :identity
-                                                                                 :signal-timing])))
-                                         (catch Exception error
-                                           (assoc parameter :preview-samples [] :preview-status :unavailable
-                                                  :preview-message (.getMessage error))))
-                                    (assoc parameter :preview-samples [] :preview-status :stale)) parameter))) parameters)))
+                  (parameter-display/readings cache snapshot instance view (fn [_] @inputs)))
+        context {:cache cache :snapshot snapshot :instance instance :displayed displayed :stale? stale? :reading reading}
+        rows (mapv #(when % (enrich-display-parameter context %)) (:parameters view))]
+    (cond-> (assoc view :visualization-clock clock :musical-timing (transport-timing (:transport model))
+                        :runtime-id (or (:runtime-id view) (:runtime-id snapshot) (:show-id model))
+                        :parameters rows)
       audio-waveform (assoc :audio-waveform (display-audio audio-waveform))
       true (attach-waveform-glyphs (parameter-sources/waveform-options model)))))
 
@@ -573,8 +621,10 @@
             (fail! "Invalid captured waveform format or timestamp" {}))
         format [source-id sample-rate channels input-channel]
         end (+ started-at-ms (* 1000.0 (/ n sample-rate)))
+        ;; A gap under half a sample is not a discontinuity, as in the analyzer:
+        ;; the ordinary drift slew is at most 0.4 sample per block (#912).
         changed? (or discontinuity? (not= format (:format state))
-                     (and (:end-time-ms state) (> (Math/abs (double (- started-at-ms (:end-time-ms state)))) 1.0e-5)))
+                     (and (:end-time-ms state) (> (Math/abs (double (- started-at-ms (:end-time-ms state)))) (/ 500.0 sample-rate))))
         state (if changed? (assoc state :bins [] :markers [] :filters [0.0 0.0] :partial nil
                                   :generation (inc (:generation state)) :sample-end 0) state)
         size (max 1 (long (Math/round (* sample-rate (/ (:bin-ms state) 1000.0)))))

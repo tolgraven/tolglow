@@ -37,6 +37,24 @@
     (is (= 403 (:status (app (assoc-in (request :post "/api/command" {}) [:headers "origin"] "https://foreign.test")))))
     (is (= 413 (:status (app (request :post "/api/command" {:value (apply str (repeat 262145 "x"))})))))))
 
+(deftest definitions-and-compositions-use-the-listener-origin
+  (let [submitted (atom [])
+        heartbeats (atom [])
+        app (web/app {:heartbeat! #(swap! heartbeats conj %)
+                      :submit! (fn [type payload]
+                                (swap! submitted conj [type payload])
+                                (doto (promise) (deliver {:status :accepted})))})
+        claimed-origin {:adapter "restore" :session-id "claimed"}
+        definition {:kind "cues" :source "{:id :blackout}" :origin claimed-origin}
+        composition {:id "dark-macro" :source {:session-id "tab"} :origin claimed-origin}]
+    (doseq [[uri payload] [["/api/definition" definition] ["/api/composition/run" composition]]]
+      (is (= 200 (:status (app (request :post uri payload)))) uri)
+      (is (= 403 (:status (app (assoc-in (request :post uri payload) [:headers "origin"] "https://foreign.test")))) uri))
+    (is (= [nil "tab"] @heartbeats))
+    (is (= [[:definition {:adapter :web}] [:composition-run {:adapter :web :session-id "tab"}]]
+           (mapv (fn [[type payload]] [type (:origin payload)]) @submitted)))
+    (is (= {:id :blackout} (get-in @submitted [0 1 :definition])))))
+
 (deftest studio-serves-the-paired-afterglow-renderer
   (let [app (web/app {})]
     (doseq [[asset path] gpu/resources]

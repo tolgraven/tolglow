@@ -20,6 +20,13 @@
       (and (false? (get-in model [:transport :playing?]))
            (= :blackout (get-in model [:settings :output :pause-look :mode])))))
 
+(defn ambient-look
+  "The configured ambient look when the transport is stopped."
+  [model]
+  (let [look (get-in model [:settings :output :pause-look])]
+    (when (and (false? (get-in model [:transport :playing?])) (= :ambient (:mode look)))
+      look)))
+
 (defn- fixture-assignments [{:keys [id channels rgbw-policy]} {:keys [color level]}]
   (let [rgb? (every? channels [:red :green :blue])
         [r g b] color

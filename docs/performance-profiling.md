@@ -183,13 +183,24 @@ durable handoff for subsequent sessions.
 
 Manual workflow dispatch accepts `tolglow_ref`, `afterglow_ref` and optional
 `compare_afterglow_ref` / `compare_tolglow_ref`. Use branch/tag names or full
-40-character commit SHAs. Resolve candidate and baseline once, then run the same
-complete matrices in candidate → baseline → candidate-repeat order on one runner.
-Each pass has fresh JVMs, identical 40-frame warmup and 120-frame samples, heap,
-workloads and correctness checks. Baseline and repeat data live in separate
-artifact directories. Immutable commits are recorded before execution. Normal
-master, pull-request and weekly calls keep their previous workload and checkout
-selection; the optional comparison has its own concurrency group.
+40-character commit SHAs. Supplying a baseline selects the matched suite before
+any profile starts. The three passes run in candidate → baseline →
+candidate-repeat order on one runner. Each uses fresh JVMs and the same
+arguments, heap and correctness checks. The mixed show, subscriber and mover
+matrices are required. Multirate quality, transient scheduling, compound layers
+and pixel modifiers run when their workload exists at both Tolglow revisions.
+The comparison report records exclusions.
+
+The comparison has a 40-minute job limit and a 37-minute deadline that includes
+provisioning and dependency resolution. The remaining time is reserved for
+upload. Ordinary single-revision runs keep the full suite, checkout rules and
+25-minute job limit. Comparison runs have their own concurrency group.
+
+The archive keeps the first candidate at its root, with `baseline/` and
+`candidate-repeat/` for the additional arms. `comparison-report.md` lists the
+immutable revisions, workload commands, provisioning and dependency timings,
+and each arm's workload wall time. See `workload-wall-clock.tsv` for timestamps
+and exit status, and the raw EDN for render and output timing measurements.
 
 Either repository can supply a baseline independently. If only one comparison
 ref is provided, the other repository stays at its candidate revision in every

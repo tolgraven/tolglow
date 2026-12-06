@@ -8,6 +8,7 @@
             [reagent.core :as r]
             [reagent.ratom :as ratom]
             ["react-dom/server" :refer [renderToStaticMarkup]]
+            [tolglow.studio.connections :as connections]
             [tolglow.studio.db-slice :as db-slice]
             [tolglow.studio.events-test :as events-test]
             [tolglow.studio.frame-stream :as frame-stream]
@@ -140,6 +141,12 @@
       (same-render db @#'views/knob-candidates-paths knob-candidates/panel)
       (same-render db @#'views/board-paths performance/board @#'views/parameter-control)
       (same-render db @#'knobs/card-paths @#'knobs/knob-card (first (get-in db [:show :knobs :knobs])) true))
+    (testing "Connections shows the saved output and Push display preferences"
+      (let [db (-> db
+                   (assoc-in [:show :settings :controllers :push-display]
+                             {:mode "simulator" :room-parameter-overlay? false :history-beats 8})
+                   (assoc-in [:show :settings :output :presentation] {:mode "hold-fade" :fade-ms 125}))]
+        (same-render db @#'views/connections-paths @#'connections/output-panel {})))
     (testing "Room, definitions, composition and rig"
       (same-render db @#'views/room-paths room-window/room @#'views/preview-panel)
       (same-render db @#'views/definition-paths @#'views/definition-view)

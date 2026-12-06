@@ -80,6 +80,40 @@
           (is (= 0 @wire-ids))
           (finally (show/stop! rt)))))))
 
+(deftest owner-generates-an-id-only-when-the-command-omits-it
+  (let [rt (runtime (atom []))
+        allocated (atom 0)
+        default-id #uuid "a77b764e-6ee6-455b-8377-6bf7e9224c18"
+        submit-at! (fn [command time]
+                     (let [reply (show/submit! rt command)]
+                       (show/tick! rt time)
+                       (deref reply 1000 :timeout)))]
+    (try
+      (show/tick! rt 0)
+      (with-redefs [clojure.core/random-uuid (fn [] (swap! allocated inc) default-id)]
+        (let [commands (launches "fixed" {:grid {:beats 1}})
+              expected-ids (mapv :command-id commands)
+              replies (mapv #(show/submit! rt %) commands)]
+          (show/tick! rt 25)
+          (is (= expected-ids (mapv #(:command-id (deref % 1000 :timeout)) replies)))
+          (show/tick! rt 500)
+          (is (= 8 (count (fan-instances rt))))
+          (is (= expected-ids
+                 (filterv (set expected-ids) (get-in @(:state rt) [:model :control :history-order]))))
+          (is (zero? @allocated)))
+        (let [command {:op :master/set :value 0.75 :command-id "performer-master"}
+              first-ack (submit-at! command 525)]
+          (is (= [:accepted "performer-master"] ((juxt :status :command-id) first-ack)))
+          (is (= first-ack (submit-at! command 550))))
+        (let [ack (submit-at! {:op :master/set :value 0.5 :command-id nil} 575)]
+          (is (= [:rejected :invalid-command] ((juxt :status :code) ack)))
+          (is (nil? (:command-id ack)))
+          (is (zero? @allocated)))
+        (let [ack (submit-at! {:op :master/set :value 0.5} 600)]
+          (is (= [:accepted (str default-id)] ((juxt :status :command-id) ack)))
+          (is (= 1 @allocated))))
+      (finally (show/stop! rt)))))
+
 (defn- reference-skipped
   "Heads in rig order that the definition addresses, written attributes they
   cannot implement, as the capability report states it."

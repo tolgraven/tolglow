@@ -16,7 +16,13 @@
   {:prior "/api/show/checkpoints/discard-prior" :legacy "/api/show/checkpoints/dismiss-legacy"
    :legacy-prior "/api/show/checkpoints/dismiss-legacy"})
 
-(defn- checkpoint-name [kind] (get checkpoints kind))
+(defn- checkpoint-name [kind]
+  (if (string? kind) "timeline checkpoint" (get checkpoints kind)))
+
+(defn- checkpoint-entry [catalog kind]
+  (if (string? kind)
+    (some #(when (= kind (:id %)) %) (get-in catalog [:timeline :entries]))
+    (get-in catalog [:checkpoints kind])))
 
 (defn- identity-of [db] (projection/identity-of (get-in db [:server-projection :view])))
 
@@ -48,15 +54,38 @@
     (and (original-rig-draft? before) (get-in updated [:ui :rig-dirty?]))
     (assoc-in [:show-checkpoints :operation :draft-before-restore] (rig-draft updated))))
 
+(defn- signal-recovery-feedback [{:keys [status recordings problems]}]
+  (case status
+    (:recovered "recovered")
+    (let [n (count recordings)]
+      {:message (str " Recovered " n " archived signal " (if (= n 1) "recording." "recordings."))})
+
+    (:not-recovered "not-recovered")
+    (let [reasons (into #{} (map (comp keyword :reason)) problems)
+          ids (keep :id problems)]
+      {:message (cond
+                  (some reasons [:file-limit :signal-budget :backup-limit :recording-limit :track-limit])
+                  " Archived signal recordings exceed the recovery limits. Their references were kept."
+
+                  (seq ids)
+                  (str " Archived signal recordings still need recovery (" (str/join ", " (take 4 ids))
+                       (when (> (count ids) 4) (str " and " (- (count ids) 4) " more")) ").")
+
+                  :else " Archived signal recordings still need recovery. Their references were kept.")
+       :error? true})
+
+    nil))
+
 (defn- restored [db kind]
-  (let [error (get-in db [:show-checkpoints :operation :resolution-error])
+  (let [{:keys [resolution-error signal-track-recovery]} (get-in db [:show-checkpoints :operation])
+        feedback (signal-recovery-feedback signal-track-recovery)
         db (cond-> db
              (original-rig-draft? db)
              (update :ui assoc :rig-dirty? false :rig-draft (get-in db [:show :rig])))]
-    (if error
+    (if resolution-error
       (finish db (str "Restored " (checkpoint-name kind) ", but Tolglow could not record it, so other show "
-                      "folders may still offer it: " error) true)
-      (finish db (str "Restored " (checkpoint-name kind) ".") false))))
+                      "folders may still offer it: " resolution-error (:message feedback)) true)
+      (finish db (str "Restored " (checkpoint-name kind) "." (:message feedback)) (boolean (:error? feedback))))))
 
 (defn- same-show? [a b]
   (= (dissoc a :epoch) (dissoc b :epoch)))
@@ -122,7 +151,7 @@
        (nil? (get-in db [:show-checkpoints :operation]))
        (or (and (= :restore action) (checkpoint-name kind))
            (and (= :discard action) (contains? dismissible kind)))
-       (get-in (catalog db) [:checkpoints kind])))
+       (checkpoint-entry (catalog db) kind)))
 
 (rf/reg-event-db :checkpoints/confirm
   (fn [db [_ action kind]]
@@ -145,7 +174,9 @@
          :dispatch-later [{:ms 60000 :dispatch [:checkpoints/expire unique]}]
          :studio/http {:path (if (= :restore action) "/api/show/checkpoints/restore" (dismissible kind))
                        :typed? true :raw-response? true :timeout-ms 12000
-                       :body (cond-> identity (= :restore action) (assoc :kind kind))
+                       :body (cond-> identity
+                               (= :restore action) (assoc :kind (if (string? kind) :timeline kind))
+                               (string? kind) (assoc :checkpoint-id kind))
                        :on-success [:checkpoints/result unique]
                        :on-failure [:checkpoints/failed unique]}}))))
 
@@ -154,10 +185,11 @@
     (assoc effect :dispatch [:checkpoints/refresh])
     effect))
 
-(defn- restore-result [db {:keys [status epoch message reason legacy-resolution-error]}]
+(defn- restore-result [db {:keys [status epoch message reason legacy-resolution-error signal-track-recovery]}]
   (let [db (cond-> db
              (and legacy-resolution-error (get-in db [:show-checkpoints :operation]))
-             (assoc-in [:show-checkpoints :operation :resolution-error] legacy-resolution-error))
+             (assoc-in [:show-checkpoints :operation :resolution-error] legacy-resolution-error)
+             signal-track-recovery (assoc-in [:show-checkpoints :operation :signal-track-recovery] signal-track-recovery))
         {:keys [kind identity]} (get-in db [:show-checkpoints :operation])
         current (identity-of db)]
     (if (and (#{:accepted "accepted"} status) (integer? epoch) (< (:epoch identity) epoch))
@@ -240,7 +272,7 @@
   (str "Tolglow saved these before each show folder had its own recovery. Restoring one applies it to this "
        "folder only, and then no folder offers either. Their files stay in the shared recovery folder."))
 
-(defn- confirmation-text [action kind]
+(defn- confirmation-text [action kind entry]
   (case [action kind]
     [:discard :prior] "Discard the previous session checkpoint? This cannot be undone."
     ([:discard :legacy] [:discard :legacy-prior])
@@ -249,7 +281,11 @@
     ([:restore :legacy] [:restore :legacy-prior])
     (str "Restore the " (str/lower-case (checkpoint-name kind)) " into this show folder? This replaces the "
          "active show, including unsaved changes, and no other show folder will offer it.")
-    (str "Restore " (checkpoint-name kind) "? This replaces the active show, including unsaved changes.")))
+    (if (string? kind)
+      [:<> "Restore the timeline checkpoint from " (timestamp (:captured-at-ms entry))
+       "? This replaces the active show and its edit history, including unsaved changes. "
+       "Connected lighting output follows the restored show on its next rendered frame."]
+      (str "Restore " (checkpoint-name kind) "? This replaces the active show, including unsaved changes."))))
 
 (defn folder-explanation
   "What `.tolglow-folder-id` is, for the first-open notice and Show checkpoints."
@@ -330,6 +366,29 @@
              [:button.button {:type "button" :on-click #(rf/dispatch [:show-folder/close-notice (notice-key folder :legacy)])}
               "Later"]]])]))))
 
+(defn- timeline-view [{:keys [enabled? entries retain interval-ms capture-error?]} busy?]
+  [:section.show-folder-info {:aria-labelledby "checkpoint-timeline-title"}
+   [:h3#checkpoint-timeline-title "Checkpoint timeline"]
+   (if enabled?
+     [:p.small.muted (str "Capture interval " (/ interval-ms 1000) " s · " (count entries) " of " retain " retained")]
+     [:p.small.muted (str "Capture off · " (count entries) " retained")])
+   (when (seq entries)
+     (let [kib (/ (reduce + (map :bytes entries)) 1024)]
+       [:p.small.muted (if (< kib 1024)
+                         (str (js/Math.ceil kib) " KiB on disk")
+                         (str (.toFixed (/ kib 1024) 1) " MiB on disk"))]))
+   (when capture-error?
+     [:p.small.checkpoint-error {:role "status"} "The latest checkpoint could not be saved."])
+   (when (seq entries)
+     [:ol.checkpoint-list
+      (for [{:keys [id captured-at-ms]} entries]
+        ^{:key id}
+        [:li.checkpoint-row
+         [:div (timestamp captured-at-ms)]
+         [:button.button {:type "button" :aria-label (str "Restore checkpoint from " (.toLocaleString (js/Date. captured-at-ms)))
+                          :disabled (boolean busy?)
+                          :on-click #(rf/dispatch [:checkpoints/confirm :restore id])} "Restore"]])])])
+
 (defn view-props [db]
   {:panel (:show-checkpoints db) :identity (identity-of db) :connected? (connected? db)})
 
@@ -357,14 +416,14 @@
             catalog-request "Loading checkpoints…"
             catalog-error catalog-error
             feedback (:message feedback)
-            (and current (false? enabled?)) "Automatic recovery is off.")]
+            (and current (false? enabled?)) "Working autosave is off.")]
          (if confirmation
            [:div.checkpoint-confirm {:aria-live "polite"}
-            [:p (confirmation-text action kind)]
+            [:p (confirmation-text action kind (checkpoint-entry current kind))]
             [:div.button-row
              [:button.button {:type "button" :auto-focus true :on-click #(rf/dispatch [:checkpoints/cancel])} "Cancel"]
              [:button.button {:type "button" :class (if discard? "danger" "primary")
-                              :disabled (or (boolean busy?) (not connected?) (not (get-in current [:checkpoints kind])))
+                              :disabled (or (boolean busy?) (not connected?) (not (checkpoint-entry current kind)))
                               :on-click #(rf/dispatch [:checkpoints/submit])}
               (cond (not discard?) "Restore checkpoint" (legacy-kinds kind) "Dismiss checkpoints" :else "Discard checkpoint")]]]
            [:<>
@@ -389,6 +448,8 @@
                                                :on-click #(rf/dispatch [:checkpoints/confirm :discard kind])} verb]))]])])
             (when (some #(get-in current [:checkpoints %]) legacy-kinds)
               [:p.small.muted.checkpoint-note legacy-note])
+            (when-let [timeline (:timeline current)]
+              [timeline-view timeline (or busy? (not connected?))])
             (when-let [folder (:folder current)]
               [:section.show-folder-info {:aria-labelledby "show-folder-title"}
                [:h3#show-folder-title "Show folder"]

@@ -1,5 +1,6 @@
 (ns tolglow.studio.lighting-scenes-test
   (:require [cljs.test :refer-macros [deftest is testing]]
+            [tolglow.studio.events-test :as events-test]
             [tolglow.studio.lighting-scenes :as scene]))
 
 (def fixtures [{:id :front/wash :groups [:rig/washes]} {:id :rear/wash :groups [:rig/washes]}
@@ -19,7 +20,7 @@
 
 (deftest groups-use-authoritative-emitter-membership-and-full-typed-ids
   (let [eligible (scene/eligible-fixtures fixtures ids)
-        chosen (scene/selection (:lighting-scene-ui db) (scene/choices eligible []) [])]
+        chosen (scene/selection (:lighting-scene-ui db) (scene/choices eligible [] nil) [])]
     (is (= ids (mapv :id eligible)))
     (is (= [:rig/washes ids] ((juxt :id :ids) chosen)))
     (is (= {:op :apply :group-id :rig/washes :fixture-ids ids :target 0.5 :expected-epoch 3 :runtime-id "test-runtime"}
@@ -60,3 +61,61 @@
                            [{:group-id :rig/washes :fixture-ids ids :target 0.5 :brightness-reference :global}])]
       (is (= :release (:op (body active :release))))
       (is (not (contains? (body active :release) :brightness-reference))))))
+
+(deftest applying-or-varying-an-active-role-uses-the-current-declaration
+  (let [live (-> db
+                 (assoc-in [:lighting-scene-ui :selected] "group:front.wash")
+                 (update-in [:server-projection :view :lighting-scenes] merge
+                            {:groups [{:group-id :front.wash :fixture-ids [:front/wash] :target 0.25}]
+                             :role-fixture-ids {:front.wash [:rear/wash]}}))
+        payload {:group-id :front.wash :expected-epoch 3 :runtime-id "test-runtime"}]
+    (is (= (assoc payload :op :apply :target 0.25) (body live :apply)))
+    (is (= (assoc payload :op :vary) (body live :vary)))
+    (testing "a conflicting captured scene prevents retargeting onto its fixtures"
+      (let [occupied (update-in live [:server-projection :view :lighting-scenes :groups] conj
+                                {:group-id :fixed :fixture-ids [:rear/wash] :target 0.5})]
+        (is (nil? (scene/request occupied :apply)))
+        (is (nil? (scene/request occupied :vary)))
+        (is (= (assoc payload :op :release) (body occupied :release)))))))
+
+(deftest losing-a-selected-role-does-not-choose-all-lights
+  (let [selected (-> db
+                     (assoc-in [:lighting-scene-ui :selected] "group:front.wash")
+                     (assoc-in [:server-projection :view :lighting-scenes :role-fixture-ids]
+                               {:front.wash [:front/wash]}))
+        removed (update-in selected [:server-projection :view :lighting-scenes :role-fixture-ids]
+                           dissoc :front.wash)]
+    (is (= :front.wash (:group-id (body selected :apply))))
+    (is (nil? (scene/request removed :apply)))
+    (is (= :studio/all-lights
+           (:group-id (body (assoc-in removed [:lighting-scene-ui :selected] "group:studio/all-lights") :apply))))))
+
+(deftest removing-an-active-role-leaves-only-release-until-a-new-group-is-chosen
+  (let [active (-> db
+                   (assoc-in [:lighting-scene-ui :selected] "group:front.wash")
+                   (assoc-in [:server-projection :view :lighting-scenes :groups]
+                             [{:group-id :front.wash :fixture-ids [:front/wash] :target 0.25 :role? true}]))
+        explicit (assoc-in active [:server-projection :view :lighting-scenes :groups 0 :role?] nil)]
+    (is (nil? (scene/request active :apply)))
+    (is (nil? (scene/request active :vary)))
+    (is (= {:group-id :front.wash :op :release :expected-epoch 3 :runtime-id "test-runtime"}
+           (body active :release)))
+    (is (= [:front/wash] (:fixture-ids (body explicit :apply)))
+        "a role-shaped name can still belong to an ordinary saved scene")))
+
+(deftest queued-scene-actions-still-belong-to-the-rendered-group
+  (let [roles {:front.wash [:front/wash] :back.wash [:rear/wash]}
+        selected (-> db
+                     (assoc-in [:lighting-scene-ui :selected] "group:front.wash")
+                     (assoc-in [:server-projection :view :lighting-scenes :role-fixture-ids] roles))
+        chosen (scene/selection (:lighting-scene-ui selected)
+                                (scene/choices (scene/eligible-fixtures fixtures ids) [] roles) [])
+        event [::scene/send :apply (@#'scene/action-selection identity-key chosen)]
+        submit #(get-in (events-test/transition % event) [:studio/http :body :group-id])]
+    (is (= :front.wash (submit selected)))
+    (is (nil? (submit (assoc-in selected [:lighting-scene-ui :selected] "group:back.wash"))))
+    (is (nil? (submit (update-in selected [:server-projection :view :lighting-scenes :role-fixture-ids]
+                                 dissoc :front.wash))))
+    (is (nil? (submit (assoc-in selected [:server-projection :view :lighting-scenes :role-fixture-ids :front.wash]
+                               [:rear/wash]))))
+    (is (nil? (submit (assoc-in selected [:server-projection :view :epoch] 4))))))

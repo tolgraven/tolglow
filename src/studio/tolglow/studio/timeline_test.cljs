@@ -2,11 +2,15 @@
   (:require [cljs.test :refer-macros [deftest is testing]]
             [clojure.string :as str]
             [re-frame.core :as rf]
+            [re-frame.db :as rf-db]
             [reagent.core :as r]
             ["react-dom/server" :refer [renderToStaticMarkup]]
-            [tolglow.studio.events-test :refer [base first-command transition]]
+            [tolglow.studio.events-test :refer [base first-command full-frame stream-event transition]]
+            [tolglow.studio.frame-stream :as frame-stream]
+            [tolglow.studio.projection :as projection]
             [tolglow.studio.timeline :as timeline]
-            [tolglow.studio.timeline-model :as model]))
+            [tolglow.studio.timeline-model :as model]
+            [tolglow.studio.timeline-pinch :as pinch]))
 
 (def view
   "A projection as (show/timeline runtime {:bars 2}) returns it."
@@ -62,12 +66,78 @@
 
 (deftest settings-default-to-eight-bars-with-every-lane-open
   (is (= {:open? true :bars 8 :collapsed #{}} (timeline/settings {})))
-  (is (= 4 (:bars (timeline/settings {:ui {:timeline {:bars 4}}}))))
+  (is (= {:bars 8} (timeline/window-request (timeline/settings {}))))
+  (let [settings (timeline/settings {:ui {:timeline {:bars 4}}})]
+    (is (= {:bars 4} (timeline/window-request settings)))
+    (is (= {:phrases 256} (timeline/window-request (assoc settings :zoom-window {:phrases 256}))))
+    (is (= {:bars 32} (timeline/window-request (assoc settings :zoom-window {:bars 32})))))
+  (is (= "1 bar" (model/window-label {:bars 1})))
+  (is (= "256 phrases" (model/window-label {:phrases 256})))
   (testing "selecting the selected item again closes its details"
     (let [chosen (timeline/toggle-selection {} "drop")]
       (is (= "drop" (get-in chosen [:ui :timeline :selected])))
       (is (nil? (get-in (timeline/toggle-selection chosen "drop") [:ui :timeline :selected])))
       (is (= "swell" (get-in (timeline/toggle-selection chosen "swell") [:ui :timeline :selected]))))))
+
+(deftest a-disconnected-timeline-labels-its-last-sample
+  (let [store (store-with view) cached {:value view}]
+    (is (= :ready (timeline/projection-status true cached)))
+    (reset! (:status store) (timeline/projection-status false cached))
+    (is (str/includes? (html [timeline/status-line store]) "Showing the previous sample."))
+    (is (= :loading (timeline/projection-status true nil)))
+    (is (= :ready (timeline/projection-status true {:value (assoc view :beat 21.0)})))))
+
+(deftest a-timeline-sample-is-unavailable-during-stream-reopen-and-resync
+  (let [original @rf-db/app-db
+        status (fn [db]
+                 (reset! rf-db/app-db db)
+                 (timeline/projection-status @(rf/subscribe [::timeline/stream-ready?]) {:value view}))
+        show (assoc (:show base) :runtime-id "host" :show-id "venue")
+        identity (projection/identity-of show)]
+    (try
+      (frame-stream/reset-all!)
+      (let [active (:db (full-frame base show))
+            reopening (:db (transition active [:studio/stream-opening (:session active) "connected"]))
+            desynced (:db (stream-event active {:protocol projection/protocol :kind :patch :base-token "missing"
+                                               :token "bad" :identity identity :changes []}))
+            fresh (:db (stream-event desynced {:protocol projection/protocol :kind :full :token "fresh"
+                                               :identity identity :view show}))]
+        (is (= :ready (status active)))
+        (doseq [waiting [reopening desynced]]
+          (is (true? (get-in waiting [:connection :connected?])))
+          (is (true? (:awaiting-full? waiting)))
+          (is (= :loading (status waiting))))
+        (is (= :ready (status fresh)))
+        (testing "Resync and recovery in one batch still release the current gesture"
+          (reset! rf-db/app-db active)
+          (let [store (store-with view)
+                _ (reset! (:status store) :ready)
+                available? (timeline/zoom-availability store)
+                node (js/EventTarget.)
+                steps (atom [])
+                ref! (pinch/listener-ref available? #(swap! steps conj %))
+                gesture! (fn [event-name scale]
+                           (let [event (js/Event. event-name #js {:cancelable true})]
+                             (js/Object.defineProperty event "scale" #js {:value scale})
+                             (.dispatchEvent node event)
+                             (.-defaultPrevented event)))]
+            (try
+              (ref! node)
+              (is (true? (gesture! "gesturestart" 1)))
+              (reset! rf-db/app-db desynced)
+              (reset! rf-db/app-db fresh)
+              (is (false? (gesture! "gesturechange" 2)))
+              (is (empty? @steps))
+              (is (false? (gesture! "gestureend" 2)))
+              (is (true? (gesture! "gesturestart" 1)))
+              (is (true? (gesture! "gesturechange" 2)))
+              (is (= [1] @steps))
+              (finally
+                (ref! nil)
+                (r/dispose! available?))))))
+      (finally
+        (frame-stream/reset-all!)
+        (reset! rf-db/app-db original)))))
 
 (deftest installing-a-frame-only-touches-the-lanes-that-changed
   (let [store (store-with view)
@@ -84,6 +154,32 @@
       (is (= 20.05 (model/position @(:playhead store) 1055))))
     (timeline/install! store nil 1100)
     (is (identical? events (cell :events)) "a window still loading keeps the previous lanes")))
+
+(deftest a-stale-timeline-sample-cannot-extend-the-match-lease
+  (let [store (timeline/new-store)
+        sample (assoc-in view [:audio :reference]
+                         {:available? true :confidence 0.91 :lock-key [:deck 3] :valid-for-ms 150})]
+    (reset! (:status store) :ready)
+    (timeline/install! store sample 1000)
+    (is (= 1150 (:deadline @(:match-clock store))))
+    (timeline/install! store sample 1100)
+    (is (= 1150 (:deadline @(:match-clock store))))
+    (reset! (:status store) :stale)
+    (timeline/install! store sample 1200)
+    (is (nil? @(:match-clock store)))))
+
+(deftest phrase-zoom-uses-the-committed-span-and-keeps-now-centred
+  (let [store (store-with view)
+        window {:bars 2048 :phrases 256 :past-beats 7168 :future-beats 7168 :from-beat -7154 :to-beat 7192.5}
+        zoomed (assoc view :window window :meter {:beats-per-bar 3.5 :bars-per-phrase 8}
+                           :position {:bar 5 :beat 2.5 :phrase 0})]
+    (timeline/install! store zoomed 1030)
+    (let [scale (model/scale @(:width store) @(get-in store [:parts :window]))
+          origin @(:origin store)
+          beat (model/position @(:playhead store) 1030)]
+      (is (= window @(get-in store [:parts :window])))
+      (is (= (/ 800 14336) (:ppb scale)))
+      (is (= 400 (+ (model/x scale origin beat) (model/offset scale origin beat)))))))
 
 (deftest events-are-icons-by-category-and-ramps-are-bars-with-their-curve
   (let [store (store-with view)
@@ -117,6 +213,84 @@
       (is (every? #(<= 44 (js/parseFloat %)) (map second (re-seq #"<button[^>]*width:([0-9.]+)px" markup)))))
     (is (str/includes? (html [timeline/events-lane (store-with (assoc view :events [] :ramps [])) nil identity])
                        "Nothing scheduled in this window"))))
+
+(deftest cancelled-ramp-outline-and-fill-retain-their-beats-through-zoom
+  (let [ramp (assoc (first (:ramps view)) :state :cancelled :cancellable? false
+                    :start-beat 11.875 :end-beat 19.875 :stopped-beat 12.125 :stopped-level 0.01)
+        projection (assoc view :events [] :ramps [ramp])
+        store (store-with projection)
+        zoomed (update projection :window assoc :bars 4 :past-beats 16 :future-beats 16 :from-beat 0)
+        lane #(html [timeline/events-lane store nil identity])]
+    (doseq [[frame time left width] [[projection 1000 "193.75" "12.50"] [zoomed 1100 "96.88" "6.25"]]]
+      (timeline/install! store frame time)
+      (let [markup (lane)
+            tag (partial element markup)]
+        (is (str/includes? (tag "class=\"timeline-ramp\"") (str "left:" left "px;top:0.00px;width:44.00px")))
+        (is (str/includes? (tag "class=\"timeline-ramp-span\"") (str "width:" width "px")))
+        (is (str/includes? (tag "class=\"timeline-ramp-fill\"") (str "left:" left "px;top:0.00px;width:" width "px")))
+        (is (= 2 (count (re-seq #"viewBox=\"0 -0.15 0.125 1.3\"" markup))))
+        (is (str/includes? markup "points=\"0,1.0000 0.125,0.9900\""))
+        (is (str/includes? markup "points=\"0,1.15 0,1.0000 0.125,0.9900 0.125,1.15\""))))))
+
+(deftest overview-overflow-replaces-overprint-and-can-select-and-cancel-an-event
+  (let [pending (second (:events view))
+        events (mapv (fn [index]
+                       (assoc pending :event-id (str "drop-" index) :key (str "pending/drop-" index "/0")
+                                      :title (str "Drop " index)))
+                     (range 7))
+        narrow (assoc view :events events)
+        wide (assoc narrow :window {:bars 1024 :phrases 256 :past-beats 4096 :future-beats 4096
+                                    :from-beat -4080 :to-beat 4124})
+        store (store-with wide)
+        chosen (atom nil)
+        select! #(reset! chosen %)
+        markup (html [timeline/events-lane store nil select!])
+        find-node (fn [hiccup tag]
+                    (some #(when (and (vector? %) (= tag (first %))) %)
+                          (tree-seq sequential? seq hiccup)))
+        picker-node (find-node (timeline/events-lane store nil select!) timeline/overflow-picker)
+        picker (apply (first picker-node) (rest picker-node))]
+    (is (= 5 (count (re-seq #"<button[^>]*data-event-id" markup))))
+    (is (str/includes? markup "aria-label=\"Choose from 3 overlapping timeline items\""))
+    (is (str/includes? (element markup "data-overflow=\"3\"") "width:44.00px"))
+    (is (str/includes? markup ">+3</option>"))
+    (is (not (str/includes? markup "class=\"timeline-ramp-fill\"")))
+    (is (not (str/includes? (html [timeline/events-lane (store-with narrow) nil select!]) "data-overflow")))
+    ((:on-change (second picker)) #js {:target #js {:value "pending/drop-6/0"}})
+    (is (= "drop-6" (:event-id @chosen)))
+    (let [sent (atom nil)
+          cancel (find-node (timeline/detail-panel @chosen true) :button.button.timeline-cancel)]
+      (with-redefs [rf/dispatch #(reset! sent %)] ((:on-click (second cancel))))
+      (is (= [:studio/command "schedule/cancel" {:event-ids ["drop-6"]}] @sent)))
+    ((:on-change (second picker)) #js {:target #js {:value "swell/dest/16.0"}})
+    (is (= "Stop ramp" (model/action-label @chosen)))))
+
+(deftest pending-point-selection-follows-a-single-fired-outcome
+  (let [pending {:event-id "drop" :key "pending/drop/0" :origin :scheduled :state :pending}
+        fired {:event-id "drop" :key "fired/drop/1000" :state :fired}]
+    (is (= fired (model/selected-item [fired] (model/selection-id pending))))))
+
+(deftest selecting-a-ramp-keeps-its-exact-occurrence
+  (let [running (model/ramp-box (model/scale 800 (:window view)) 0.0 (first (:ramps view)))
+        cancelled (assoc running :key "swell/dest/earlier" :state :cancelled :cancellable? false)
+        ramps [cancelled running]
+        selected (model/selection-id running)
+        pending (model/selection-id {:event-id "swell" :key "pending/swell" :origin :scheduled
+                                     :state :pending :select {:group :front}})]
+    (is (= running (model/selected-item ramps selected)))
+    (is (= "Stop ramp" (model/action-label (model/selected-item ramps selected))))
+    (is (= cancelled (model/selected-item ramps (model/selection-id cancelled))))
+    (is (nil? (model/selected-item ramps pending)))
+    (is (= running (model/selected-item [running] pending)))
+    (is (nil? (model/selected-item [running] (model/selection-id cancelled))))
+    (let [store (store-with (assoc view :ramps [running]))
+          choice (atom :untouched)
+          lane (timeline/events-lane store pending #(reset! choice %))
+          ramp (some #(when (and (vector? %) (= (:key running) (:key (meta %)))
+                                 (fn? (last %))) %)
+                     (tree-seq sequential? seq lane))]
+      ((last ramp) running)
+      (is (nil? @choice) "tapping the selected ramp after a pending transition closes it"))))
 
 (deftest selected-events-show-details-and-cancel-through-the-shared-command
   (let [store (store-with view)
@@ -226,3 +400,13 @@
         (is (str/includes? filled "aria-label=\"Track feel: Squircle\""))
         (is (str/includes? filled "src=\"data:image/svg+xml;charset=utf-8,%3Csvg"))
         (is (= 2 (count (re-seq #"<i style=\"background:" filled))) "only colour strings become swatches")))))
+
+(deftest a-stale-sample-says-the-timeline-is-behind
+  ;; The server marks a query :stale while its sampler is behind (#906).
+  (let [store (timeline/new-store)
+        markup #(renderToStaticMarkup (r/as-element [timeline/status-line store]))]
+    (reset! (:status store) :stale)
+    (reset! (:stale store) "The timeline is still being sampled; showing an earlier sample.")
+    (is (str/includes? (markup) "The timeline is still being sampled; showing an earlier sample."))
+    (reset! (:status store) :ready)
+    (is (= "" (markup)))))

@@ -26,12 +26,16 @@
     PLAY/STOP   local transport only; ignored while an external source
                 (Link with start/stop sync) owns play and stop
   Faders need a finger: a touch captures the strip's target until release,
-  across bank and mode changes. Untouched fader messages (motor echoes) are
+  across bank and mode changes. A cue fader holds its scalar numeric parameter
+  against agents while touched. Untouched fader messages (motor echoes) are
   ignored, and a touched fader gets no motor feedback."
   (:require [afterglow.control.bindings :as bindings]
             [afterglow.control.codecs.x-touch :as codec]
+            [afterglow.control.devices.encoder-gesture :as gesture]
             [afterglow.control.devices.session :as session]
             [afterglow.control.devices.transports :as transports]
+            [afterglow.control.model :as control]
+            [tolglow.effects.group-channels :as groups]
             [tolglow.surface.descriptor :as descriptor]
             [tolglow.surface.mixer :as mixer]))
 
@@ -100,6 +104,140 @@
 
 (defn- with-envelope [envelope {:keys [state commands]}]
   {:state state :commands (mapv #(fenced envelope %) commands)})
+
+(defn- fader-control-id [strip] (keyword "x-touch" (str "fader-" strip)))
+
+(defn- active-fader-path [state control-id]
+  (let [path [:encoder-gestures control-id]]
+    (cond-> path (:released? (get-in state path)) (conj :retouch))))
+
+(defn- fader-motor-suppressed? [state strip]
+  (let [gesture (get-in state [:encoder-gestures (fader-control-id strip)])]
+    (or (contains? (:touches state) strip) (:pending-end gesture) (:end-retry gesture))))
+
+(defn- live-scalar-param? [model {:keys [kind instance-id schema component]}]
+  (and (= :param kind) (nil? component) (#{:number :integer} (:type schema))
+       (= :running (get-in model [:instances instance-id :phase]))))
+
+(defn- gesture-target [model {:keys [kind channel-id] :as target}]
+  (case kind
+    :group-level {:edit-target (groups/level-edit-target channel-id)}
+    :master {:edit-target control/master-edit-target}
+    :param (when (live-scalar-param? model target) (select-keys target [:instance-id :param]))
+    nil))
+
+(defn- target-generation [model {:keys [edit-target instance-id param]}]
+  (get-in model [:control :edit-history :generations (or edit-target [:instance-param instance-id param])] 0))
+
+(defn- fence-fader-begins [{:keys [state commands] :as result}]
+  (cond-> result
+    (seq commands)
+    (update :commands
+            (fn [commands]
+              (mapv (fn [{:keys [op control-id] :as command}]
+                      (if (= :gesture/begin op)
+                        (merge command (select-keys (get-in state [:encoder-gestures control-id])
+                                                    [::target-generation ::group-opening]))
+                        command))
+                    commands)))))
+
+(defn- touch-fader [options state model envelope strip]
+  (if (contains? (:touches state) strip)
+    (changed state)
+    (let [target (if (= strip master-strip)
+                   (mixer/master-target model)
+                   (let [row (get (:strips (view options model)) strip)]
+                     ;; A strip that changed since the last refresh is not captured.
+                     (when (and row (= (:key row) (get (:shown state) strip))) (:fader row))))
+          state (assoc-in state [:touches strip] target)]
+      (if-let [selection (when (:operator-gestures? options) (gesture-target model target))]
+        (let [selection (cond-> (assoc selection :encoder strip ::target-generation (target-generation model selection))
+                          (= :group-level (:kind target))
+                          (assoc ::group-opening (groups/level-opening model (:channel-id target))))]
+          (fence-fader-begins (gesture/start state (fader-control-id strip) selection envelope false)))
+        (changed state)))))
+
+(defn- release-fader [state envelope strip]
+  (let [control-id (fader-control-id strip)
+        path (active-fader-path state control-id)
+        active (get-in state path)]
+    (if (::buffered-write active)
+      ;; Keep the captured target until the deferred position and its lift
+      ;; can follow the previous edit. Incoming motor echoes are ignored.
+      (changed (assoc-in state (conj path ::buffered-lift) (:time-ms envelope)))
+      (gesture/release (-> state (update :touches dissoc strip) (update :sent dissoc [:fader strip]))
+                       control-id (:time-ms envelope) (contains? (:touches state) strip)))))
+
+(defn- sample-fader-position [state {:keys [control-id] :as active} write]
+  ;; Absolute positions do not depend on the result of the preceding sample.
+  ;; Keep the issued sequence even if the latest receipt is rejected.
+  (let [position-edit (if (= :accepted (:status active))
+                        (-> active
+                            (dissoc :pending)
+                            (update :last-sequence max (::issued-sequence active 0)))
+                        active)
+        {:keys [commands] :as result} (gesture/edit state position-edit write)
+        sample (first commands)
+        sequence (:sequence sample)]
+    (cond-> result
+      sequence (assoc-in [:state :encoder-gestures control-id ::issued-sequence] sequence)
+      (and sequence (:edit-target active))
+      (assoc-in [:state :encoder-gestures control-id :final-sample] (select-keys sample [:sequence :value])))))
+
+(defn- drain-fader-positions [{:keys [state] :as result}]
+  (reduce (fn [{:keys [state] :as result} control-id]
+            (let [path (active-fader-path state control-id)
+                  {:keys [status encoder] ::keys [buffered-write buffered-lift] :as active} (get-in state path)]
+              (if (and buffered-write (#{:accepted :pass-through :rejected} status))
+                (let [state (update-in state path dissoc ::buffered-write ::buffered-lift)
+                      sample (sample-fader-position state active #(changed state buffered-write))
+                      lift (when buffered-lift
+                             (release-fader (:state sample) {:time-ms buffered-lift} encoder))]
+                  (-> result
+                      (assoc :state (or (:state lift) (:state sample)))
+                      (update :commands (fnil into []) (into (vec (:commands sample)) (:commands lift)))))
+                result)))
+          result (sort (keys (:encoder-gestures state)))))
+
+(defn- move-fader [state model envelope strip value]
+  (let [target (some->> (get-in state [:touches strip]) (mixer/hydrate model))
+        control-id (fader-control-id strip)
+        active (when (gesture-target model target) (gesture/active state control-id))
+        position (when (and target (not (::buffered-lift active))) (mixer/value-at target value))]
+    (if (some? position)
+      (let [write #(with-envelope envelope (changed state (mixer/write target position)))]
+        (cond
+          (nil? active) (write)
+          (contains? #{nil :waiting :pending :retrying} (:status active))
+          (changed (assoc-in state (conj (active-fader-path state control-id) ::buffered-write)
+                             (first (:commands (write)))))
+          :else (sample-fader-position state active write)))
+      (changed state))))
+
+(defn- acknowledge-fader [state {:keys [op control-id gesture-id] :as command} {:keys [status code] :as ack}]
+  (let [path [:encoder-gestures control-id]
+        active (get-in state path)
+        result (gesture/acknowledge state command ack)]
+    (cond
+      (and (= :gesture/begin op) (= :rejected status) (= :queue-full code)
+           (= gesture-id (:gesture-id active)) (not (:released? active)))
+      ;; The owner never queued this Begin. Keep the captured position and
+      ;; any physical lift until a refresh can retry the same gesture.
+      (update-in result (into [:state] path) assoc :status :retrying
+                 ::begin-retry (assoc command ::retried-begin? true))
+
+      (= :gesture/begin op) (drain-fader-positions result)
+      :else result)))
+
+(defn- retry-fader-begins [{:keys [state] :as result}]
+  (reduce (fn [result control-id]
+            (let [path [:state :encoder-gestures control-id]]
+              (if-let [command (get-in result (conj path ::begin-retry))]
+                (-> result
+                    (update-in path dissoc ::begin-retry)
+                    (update :commands conj command))
+                result)))
+          result (sort (keys (:encoder-gestures state)))))
 
 ;; ---------------------------------------------------------------------------
 ;; Input
@@ -185,32 +323,18 @@
       (case group
         :faders
         (case type
-          :touch (if (contains? (:touches state) x)
-                   (changed state)
-                   (let [v (view options model) s (get (:strips v) x)]
-                     ;; A strip that changed since the last refresh is not captured.
-                     (changed (assoc-in state [:touches x]
-                                        (when (and s (= (:key s) (get (:shown state) x))) (:fader s))))))
-          :release-touch (changed (-> state (update :touches dissoc x) (update :sent dissoc [:fader x])))
-          :move (if-let [captured (get-in state [:touches x])]
-                  (if-some [target (mixer/hydrate model captured)]
-                    (if-some [position (mixer/value-at target value)]
-                      (with-envelope envelope (changed state (mixer/write target position)))
-                      (changed state))
-                    (changed state))
-                  (changed state))
+          :touch (touch-fader options state model envelope x)
+          :release-touch (release-fader state envelope x)
+          :move (move-fader state model envelope x value)
           (changed state))
 
         :master-fader
         (if extender?
           (changed state)
           (case type
-            :touch (changed (assoc-in state [:touches master-strip] (mixer/master-target model)))
-            :release-touch (changed (-> state (update :touches dissoc master-strip) (update :sent dissoc [:fader master-strip])))
-            :move (if (contains? (:touches state) master-strip)
-                    (let [target (mixer/master-target model)]
-                      (with-envelope envelope (changed state (mixer/write target (mixer/value-at target value)))))
-                    (changed state))
+            :touch (touch-fader options state model envelope master-strip)
+            :release-touch (release-fader state envelope master-strip)
+            :move (move-fader state model envelope master-strip value)
             (changed state)))
 
         :encoders
@@ -289,7 +413,7 @@
                        :colors (codec/colors extender? (mapv :color projected))}
                       (mapcat (fn [[x {:keys [fader ring rec solo mute select]}]]
                                 (concat
-                                 (when (and (some? fader) (not (contains? (:touches state) x)))
+                                 (when (and (some? fader) (not (fader-motor-suppressed? state x)))
                                    [[[:fader x] (codec/fader x fader)]])
                                  [[[:ring x] (ring-bytes x ring)]
                                   [[:led x] (codec/button-led x rec)]
@@ -301,7 +425,7 @@
                   desired
                   (cond-> (into desired (map (fn [[k v]] (let [note (led-notes k)] [[:led note] (codec/button-led note (led v))])))
                                 (main-leds options state model layout ctx))
-                    (not (contains? (:touches state) master-strip))
+                    (not (fader-motor-suppressed? state master-strip))
                     (assoc [:fader master-strip] (codec/fader master-strip (min 1.0 (max 0.0 (double (:master model 1.0))))))))
         messages (mapv val (filter (fn [[k message]] (not= message (get-in state [:sent k])))
                                    (sort-by (comp pr-str key) desired)))
@@ -320,13 +444,14 @@
      :midi (into messages (map (fn [[x level]] (meter-bytes x level))) meters)}))
 
 (defn stop
-  "Release held cues and, unless the cable is gone, blank the unit: LCD,
+  "Release held cues and faders and, unless the cable is gone, blank the unit: LCD,
   colours, rings, meters and every LED the layout lit. Faders stay put."
   [options state _model _envelope disconnected?]
   (let [extender? (:extender? options)
         lit (keep (fn [[k message]] (when (and (vector? k) (= :led (first k)) (not= 0 (peek message))) (second k)))
                   (sort-by (comp pr-str key) (:sent state)))]
     {:state (initial)
+     :gesture-ends (gesture/detached-terminals (:state (gesture/reconcile state)))
      :commands (mapv #(hash-map :op :instance/end :instance-id %)
                      (keep :instance-id (vals (get-in state [:holds :gestures]))))
      :midi (if disconnected?
@@ -389,6 +514,7 @@
     :placement             model -> tolglow.surface.link/strip-placement
     :external-transport?   model -> true while an external source owns play
                            and stop (default never)
+    :operator-gestures?    host authorizes fader gestures (default false)
     :color-match           :hue (default), :rgb or :off; :color-cutoff 0.19
     :meter-refresh-ms      200"
   [options]
@@ -404,16 +530,34 @@
      :capabilities {:protocol :mcu :layout :tolglow/mixer :extender? (:extender? options)}
      :unique-command-prefix? true
      :fence-captured-commands? true
+     :operator-gestures? (:operator-gestures? options)
+     :gesture-end-limit (if (:extender? options) strip-count (inc strip-count))
      :initial-state (initial)
      :decode #(if (map? %) % (codec/decode %))
      :start (partial feedback options)
      :input (partial input options)
      :feedback (partial feedback options)
+     :advance (fn [state _model envelope]
+                (retry-fader-begins (gesture/retry-due {:state state :commands []} (:time-ms envelope))))
+     :reconcile (fn [state _model]
+                  (let [result (gesture/reconcile state)]
+                    (if (identical? state (:state result))
+                      result
+                      (assoc (fence-fader-begins (drain-fader-positions result)) :refresh-model? true))))
+     :resume-gesture-begins (fn [state model ending-controls {:keys [type strip pressed?]}]
+                              (let [lifting (when (and (= :touch type) (not pressed?)) (fader-control-id strip))
+                                    lifting (when-not (::buffered-write (gesture/active state lifting)) lifting)]
+                                (fence-fader-begins (gesture/resume-begins state model ending-controls lifting))))
      :ack (fn [state command ack]
-            (if (:gesture-id command)
+            (cond
+              (#{:gesture/begin :gesture/sample :gesture/end :gesture/cancel} (:op command))
+              (fence-fader-begins (acknowledge-fader state command ack))
+
+              (:gesture-id command)
               (let [result (bindings/acknowledge-hold (:holds state) (:gesture-id command) ack)]
                 {:state (assoc state :holds (:state result)) :commands (:commands result)})
-              {:state state :commands []}))
+
+              :else {:state state :commands []}))
      :stop (partial stop options)}))
 
 (defn connect!

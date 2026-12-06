@@ -1,5 +1,6 @@
 (ns tolglow.cue-timing-host-test
-  (:require [afterglow.sync :as sync]
+  (:require [afterglow.control.quantization :as quantization]
+            [afterglow.sync :as sync]
             [afterglow.sync.session :as session]
             [clojure.data.json :as json]
             [clojure.test :refer [deftest is]]
@@ -166,6 +167,93 @@
       (is (empty? (:instances (model runtime))))
       (finally (show/stop! runtime)))))
 
+(deftest owner-tick-skips-the-lease-projection-for-non-held-grid-launches
+  (let [runtime (show/create-runtime {:workspace-options nil})
+        projections (volatile! 0)
+        project-pending quantization/pending
+        ids ["persistent" "timed" "one-shot"]]
+    (try
+      (let [requests [(launch "persistent" :ember {:bars 1})
+                      (assoc-in (launch "timed" :ember {:bars 1}) [:command :launch]
+                                {:mode :timed :duration {:beats 1}})
+                      (assoc-in (launch "one-shot" :ember {:bars 1}) [:command :launch]
+                                {:mode :one-shot :duration {:beats 1}})]
+            replies (mapv #(show/submit! runtime :cue-schedule %) requests)]
+        (show/tick! runtime 100)
+        (is (= [:pending :pending :pending] (mapv #(:status (deref % 1000 {})) replies)))
+        (with-redefs [quantization/pending (fn [state]
+                                            (vswap! projections inc)
+                                            (project-pending state))]
+          (show/tick! runtime 200))
+        (is (zero? @projections))
+        (is (= ids (mapv :command-id (:pending-cue-launches (show/snapshot runtime)))))
+        (show/tick! runtime 2000)
+        (is (= [:fired :fired :fired] (mapv #(:status (show/quantized-cue-status runtime %)) ids))))
+      (finally (show/stop! runtime)))))
+
+(deftest mixed-grid-launches-expire-web-holds-in-order
+  (let [runtime (show/create-runtime {:workspace-options nil})
+        events (atom [])
+        expired {:adapter :web :session-id "expired"}
+        renewed {:adapter "web" :session-id "renewed"}
+        push {:adapter :push-2 :session-id "push"}
+        short {:duration {:beats 1}}
+        requests [["persistent" expired nil]
+                  ["stale-first" expired {:mode :held}]
+                  ["timed" expired (assoc short :mode :timed)]
+                  ["renewed" renewed {:mode :held}]
+                  ["one-shot" expired (assoc short :mode :one-shot)]
+                  ["stale-second" (assoc expired :adapter "web") {:mode :held}]
+                  ["push" push {:mode :held}]
+                  ["persistent-2" expired {:mode :persistent}]
+                  ["timed-2" expired (assoc short :mode :timed)]]
+        pending-ids (fn [] (mapv :command-id (:pending-cue-launches (show/snapshot runtime))))
+        receipt #(show/quantized-cue-status runtime %)]
+    (try
+      (show/attach-observer! runtime ::grid-events
+                             (fn [] {:events! (fn [_ batch _ _] (swap! events into batch))
+                                     :frame! (constantly nil) :tracing? (constantly false) :close! (constantly nil)}))
+      (let [replies (mapv (fn [[id source launch-options]]
+                            (show/submit! runtime :cue-schedule
+                                          (update (launch id :ember {:bars 8}) :command
+                                                  #(cond-> (assoc % :source source)
+                                                     launch-options (assoc :launch launch-options)))))
+                          requests)
+            expected (into [] (comp (map first) (remove #{"stale-first" "stale-second"})) requests)]
+        (show/tick! runtime 100)
+        (is (= (repeat (count requests) :pending) (map #(:status (deref % 1000 {})) replies)))
+        (show/tick! runtime 10100)
+        (is (= (mapv first requests) (pending-ids)))
+        (swap! (:leases runtime) assoc "renewed" 10100)
+        (show/tick! runtime 10101)
+        (is (= ["stale-first" "stale-second"]
+               (into [] (comp (filter #(= :cue/launch-cancelled (:type %)))
+                              (map #(get-in % [:data :command-id]))) @events)))
+        (doseq [id ["stale-first" "stale-second"]]
+          (is (= {:status :cancelled :reason :lease-expired}
+                 (select-keys (receipt id) [:status :reason]))))
+        (is (= expected (pending-ids)))
+        (is (empty? (:instances (model runtime))))
+        (show/tick! runtime 16000)
+        (is (empty? (pending-ids)))
+        (is (= (repeat (count expected) :fired) (map (comp :status receipt) expected)))
+        (is (= (mapv (comp :instance-id receipt) expected)
+               (mapv :id (sort-by :order (vals (:instances (model runtime)))))))
+        (let [instance #(get-in (model runtime) [:instances (:instance-id (receipt %))])
+              release {:op :cue/cancel-launch :command-id "release-push" :launch-command-id "push"
+                       :reason :held-release :source push}]
+          (is (every? #(= [:held :running] ((juxt :launch-mode :phase) (instance %))) ["push" "renewed"]))
+          (is (= :accepted (:status (apply-at! runtime :command release 16001))))
+          (is (not= :running (:phase (instance "push"))))
+          (show/tick! runtime 20100)
+          (is (= :running (:phase (instance "renewed"))))
+          (show/tick! runtime 20101)
+          (is (not= :running (:phase (instance "renewed"))))
+          (show/tick! runtime 23000)
+          (is (every? (comp nil? instance) ["push" "renewed"]))
+          (is (= :running (:phase (instance "persistent"))))))
+      (finally (show/stop! runtime)))))
+
 (deftest held-release-is-admitted-even-when-regular-owner-commands-fill-the-queue
   (let [runtime (show/create-runtime {:workspace-options nil})
         source {:adapter :push-2 :session-id "test"}
@@ -235,6 +323,49 @@
                :source {:adapter :web :session-id "touch"}}]
              (:cue-launch-outcomes (show/snapshot runtime))))
       (is (empty? (:instances (model runtime))))
+      (finally (show/stop! runtime)))))
+
+(deftest a-phase-nudge-keeps-a-pending-grid-launch-and-a-backward-seek-misses-it
+  ;; #936: a backward correction of at most 1/4 beat from the same source still
+  ;; rebases and fences presentation, but grid launches keep their boundary.
+  (let [runtime (show/create-runtime {:workspace-options nil})
+        manager (connections/sync (:connections runtime))
+        clock! (fn [position at & [epoch?]]
+                 (session/apply-clock! manager nil {:type :clock :source-id :midi-clock :time-ms at
+                                                    :beat position :bpm 120 :playing? true :confidence 1
+                                                    :discontinuity? (boolean epoch?)})
+                 (show/tick! runtime at))
+        launches (fn [] (count (filter #(= :ember (:cue-id %)) (vals (:instances (model runtime))))))]
+    (try
+      (sync/select-source! manager :midi-clock)
+      (clock! 4.03 100)
+      (is (= :pending (:status (apply-at! runtime :cue-schedule (launch "next-bar" :ember {:bars 1}) 100))))
+      (is (= 8 (:due-beat (show/quantized-cue-status runtime "next-bar"))))
+      (let [generation @(:presentation-clock runtime)]
+        (clock! 3.78 130)
+        (is (= 3.78 (get-in (model runtime) [:transport :beat])))
+        (is (= (inc generation) @(:presentation-clock runtime)) "output presentation is still fenced"))
+      (is (= :pending (:status (show/quantized-cue-status runtime "next-bar")))
+          "a nudge back across bar 1 keeps the launch on bar 2")
+      (clock! 4.1 160)
+      (clock! 7.9 200)
+      (is (zero? (launches)))
+      (clock! 8.02 230)
+      (is (= [:fired 1] [(:status (show/quantized-cue-status runtime "next-bar")) (launches)]))
+      (clock! 7.96 260)
+      (clock! 8.1 290)
+      (is (= 1 (launches)) "re-crossing the boundary after a nudge does not launch twice")
+      (is (= :pending (:status (apply-at! runtime :cue-schedule (launch "seek" :ember {:bars 1}) 290))))
+      (clock! 7.8 320)
+      (is (= :missed (:status (show/quantized-cue-status runtime "seek")))
+          "a backward seek beyond 1/4 beat misses the boundary, as before")
+      (is (= :clock-changed (:reason (show/quantized-cue-status runtime "seek"))))
+      (clock! 12.1 400)
+      (is (= 1 (launches)))
+      (is (= :pending (:status (apply-at! runtime :cue-schedule (launch "epoch-seek" :ember {:bars 1}) 400))))
+      (clock! 12.0 430 true)
+      (is (= [:missed :clock-changed]
+             ((juxt :status :reason) (show/quantized-cue-status runtime "epoch-seek"))))
       (finally (show/stop! runtime)))))
 
 (deftest one-clock-fence-projects-every-pending-miss-in-order

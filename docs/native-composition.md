@@ -72,6 +72,8 @@ Studio, Push and the shared category selectors that pause or fade effects.
 | `{:op :divide :args [a b]}` | Componentwise division, preserving fractions for integer operands |
 | `{:op :rotate-y :args [xyz radians]}` | Vector rotated about the positive Y axis |
 | `{:op :rotate-hue :args [color turns]}` | Hue rotated by a fraction of a full turn |
+| `{:op :color-guard :args [color [min-saturation restriction center]]}` | Color kept in a palette: hue clamped to an arc, low saturation lifted ([post-effects](post-effects.md)) |
+| `{:op :color-grade :args [color [dim desaturate hue]]}` | Color hue-turned, desaturated toward its luminance and dimmed ([post-effects](post-effects.md)) |
 
 Use `:default` on any field reference when a previous value may be absent.
 Colors accept normalized RGB triples or portable thi.ng colors. Aim points use
@@ -88,6 +90,9 @@ and restore the identity and order of active members and release tails.
 
 The [64-head compound benchmark](performance/compound-layers.md) compares
 individual launches, an opaque macro and a translucent transformed macro.
+The [pixel modifier benchmark](performance/pixel-modifiers.md) measures colour
+modifiers over 2,048 RGB pixels and checks the typed and general paths against
+the same captured ArtDMX output, including a white-only fixture.
 
 ## Edit sequence steps from code
 

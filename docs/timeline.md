@@ -14,7 +14,10 @@ and the REPL reads the same data. Issue
 ```clojure
 (require '[tolglow.show :as show])
 
-(def view (show/timeline runtime {:bars 4}))   ; four bars either side; default 8, at most 32
+(def view (show/timeline runtime {:bars 4}))   ; four bars on each side of the playhead
+
+(show/timeline runtime {:bars 400})            ; a long window in absolute bars
+(show/timeline runtime {:phrases 256})         ; follows the current transport meter
 
 (:position view)                               ; => {:bar 32 :beat 2.25 :phrase 8}
 (map (juxt :event-id :state :beat) (:events view))
@@ -23,10 +26,28 @@ and the REPL reads the same data. Issue
 (:meters view)
 ```
 
-Studio leases the same map over the state stream as the query
-`[:timeline/view {:bars n}]`. It is projected on the stream worker from each
-committed frame, never on the lighting deadline, and only while a timeline is
-mounted. Nothing in the projection evaluates an effect, a waveform or a clock.
+Studio leases `[:timeline/view {:follow? true}]` over the state stream. The
+following view carries the selected `:request` in bars or phrases and the
+resolved `:window`. The no-options REPL read follows the same selection.
+Explicit `[:timeline/view {:bars n}]` and `[:timeline/view {:phrases n}]`
+queries use their requested window and accept any positive 32-bit count.
+
+```clojure
+(show/submit! runtime {:op :timeline/zoom :steps 1
+                       :source {:adapter :repl :session-id "repl"}})
+(show/timeline runtime)
+```
+
+A positive step zooms in, and a negative step zooms out. Larger counts move by
+multiple stops and stop at either end of the meter-aware scale. The show owner
+commits the window for every following viewer. A runtime starts at eight bars
+per side unless its `:timeline-window` option supplies another starting window.
+The selection survives show restarts and restores in that runtime. It is an
+operator preference, so show exports omit it.
+
+The stream worker projects each committed sample while the timeline is
+mounted. This work stays off the lighting deadline and does not evaluate an
+effect, waveform or clock.
 
 Positions are **zero-based** transport coordinates, as in the scheduler's `:at`:
 `{:bar 64 :beat 2}` is beat 258 in 4/4. Each event, ramp and section carries
@@ -75,7 +96,9 @@ columns change every frame.
 
 **Grid.** Beat, bar and phrase lines counted from beat zero in the transport
 meter, the origin the scheduler uses. A 7/8 bar is 3.5 quarter-note beats. Above
-16 bars a side the projection lists bars and phrases only.
+16 bars a side the projection lists bars and phrases only. At longer scales
+it generates progressively fewer aligned marks, retaining their original bar
+and phrase numbers. Events keep their scheduled beats at every zoom level.
 
 **Events.** Each entry of the [schedule projection](scheduler.md#projection)
 appears once. A pending event sits at its due beat. An outcome (`:fired`,
@@ -90,10 +113,27 @@ Pending subscriber steps are listed with `:origin :subscriber` and
 beats the owner started it at and will end it at. A finished ramp stays as
 `:completed` or `:cancelled`, with `:stopped-beat` where it was stopped.
 `:shape` is 17 samples of the owner's easing function at even progress, so a
-display draws the same curve without its own easing code. Progress needs no
-field: now lies inside the span at the owner's progress. An `:ms` ramp runs on
-the owner's millisecond clock. Its beats are placed at the current tempo and
-re-projected every frame, and a running one also carries `:remaining-ms`.
+display draws the same curve without its own easing code. A cancelled ramp
+uses the elapsed part of those samples. `:stopped-value` records the value the
+owner held on Stop or passed to a superseding ramp, with `:stopped-level`
+expressing it along `:from` → `:to` when those values have a direction. When
+there is no recorded value, the projection samples the curve at the exact
+stop on its own clock. Older history can lack the inputs for that sample.
+Studio then interpolates between the available samples. A ramp that took over
+a running ramp's velocity (`:handover`, see [scheduler](scheduler.md)) is
+sampled through the owner instead: each sample is its value, constrained by
+the destination's bounds as the output is, placed along `:from` → `:to` (its
+projection on that direction for a colour or vector). It can leave `[0, 1]`
+where the carried velocity swings past `:from`. Such a ramp to its own
+position (`:from` equal to `:to`) has no direction to place samples on and no
+:shape`. Recent outcomes retain the destination type and bounds so the timeline
+can still sample their constrained shapes after the destination disappears or
+the show is restored. The current beat gives progress inside
+the span. An `:ms` ramp runs on the owner's millisecond clock. Studio estimates
+the running span in beats at the current tempo, and the ramp carries
+`:remaining-ms`. For a cancellation the estimate is anchored to the recorded
+stop beat and uses the tempo at that stop when available. That estimate may
+differ from the beat where the ramp started if tempo changed during it.
 
 **Sections.** Confirmed changes from the causal section analyzer are kept as a
 bounded history in `[:variables :audio :sections]`. Each runs to the next
@@ -107,15 +147,30 @@ different share of each half-beat slot at each tempo: after a 120 → 96 BPM
 step a boundary could be confirmed one window late, and at 180 BPM none was
 confirmed ([#805](https://github.com/tolgraven/tolglow/issues/805)). When a section reference is attached and
 its lock holds, the matched recording's sections are placed through the lock's
-position and rate and the transport tempo: `:matched` behind now and
-`:predicted` ahead. `:match` reports the lock status. When the lock breaks, the
-reference sections are gone on the next frame.
+position and rate and the transport tempo. Sections are `:matched` behind now
+and `:predicted` ahead. A known loop or cut clips the sections to its playback
+endpoint. `:match` reports the lock status. When the lock breaks, the reference
+sections are gone on the next frame.
 
 **Audio.** Captured columns from the capture worker's 30-second history, each
 placed by the beats the transport reported while that audio arrived. Columns are
 keyed by a stable number, so a state-stream delta carries only new audio. A
 stopped transport gives new audio no beat, and it is not placed. Capture with
 invalid timing is reported and not placed.
+
+A local recording scanned with `track-profile/analyze-file` also supplies an
+optional band-coloured waveform. Studio draws it at lower opacity ahead of
+now and displays the matcher's latest score. The REPL reads the same forecast
+at `[:audio :reference]`, including `:confidence` and `:columns` keyed by recording bin.
+Each row contains minimum, maximum, RMS and low/mid/high RMS. Its start beat
+is `:origin-beat + index × :beats-per-bin` from `:placement`, clipped to
+`[:from-beat, :to-beat]`. Small match corrections move that grid without
+resending the audio samples. Each zoom uses up to 256 columns and preserves brief
+peaks. A known playback boundary or the end of the file clips the preview.
+A seek, loop, ambiguous match or expired observation clears it. Studio also
+expires the drawing if the stream falls silent. The visual forecast beyond
+the matcher's short action lookahead never authorizes scheduling. Section-only
+profiles continue to work and gain a waveform when the local file is rescanned.
 
 **Meters.** `:rms` and `:energy-now` come from the audio analyzer's latest
 features, `:audio/energy` is the public energy signal, and `:brightness` and
@@ -142,16 +197,26 @@ Open **Perform**. The **Timeline** panel sits above the cue grid and the Room.
 
 - **Lanes**, top to bottom: **Events**, **Audio**, **Sections** and **Grid**.
   Select a lane's name to collapse it.
-- **Zoom** with **+** and **−** in the panel header, from ±1 to ±32 bars. The
-  default is ±8.
+- **Zoom** by spreading two fingers over the lanes to move closer, or pinching them
+  together for a wider view. On a trackpad, position the pointer over the lanes
+  before pinching. While the timeline reconnects, a fresh pinch can magnify the
+  page. If your fingers were already on the touchscreen when the connection
+  dropped, lift both fingers and start a new gesture. The header **+** and **−**
+  use the same levels from ±1 bar to ±256 phrases around the playhead. The
+  default is ±8 bars. A phrase window follows the show meter when the number of
+  bars per phrase changes. Turn the mapped Push encoder clockwise to zoom in or
+  counterclockwise to zoom out.
+  [Push 2 and Push 3 encoder mappings](repl-studio-parity.md#zoom-the-timeline-from-push)
 - **Events** are icons coloured by action category. Overlapping events take
   separate lines, up to six. When those are full (a dense stretch, a narrow
   screen), an event drops its caption and may cover a neighbour's caption,
-  which is shortened; touch targets and ramp bars do not overlap. Only what
-  still does not fit shares the last line. Fired events are dimmed, a rejected
+  which is shortened. In a wide overview, a count on the last line opens a
+  picker for overlapping events and ramps. Choose an item for its details
+  and the usual cancel or stop action. Fired events are dimmed, a rejected
   event is red and a cancelled or missed one is dashed.
 - **Ramps** are bars from start to end with the easing curve inside. The part
-  left of now is filled: that is the ramp's progress.
+  left of now is filled to show progress. A cancelled bar and its curve end
+  at the stop beat. Short bars still have 44 pixels of touch width.
 - Select an event or ramp to see what it does, where it sits, who posted it and
   its outcome. **Cancel event** and **Stop ramp** submit
   `{:op :schedule/cancel :event-ids [id]}`, the command behind
@@ -192,12 +257,6 @@ evidence for a foreground display or for iPad Safari.
 
 ## Remaining gaps
 
-- **Matched-recording waveform.** The track profile has sections and beats but
-  no waveform summary, so there is nothing to draw ahead of now.
-  `[:audio :reference]` reports `:no-reference-waveform`, and
-  `timeline/view` takes a `:reference-waveform` input that nothing supplies yet.
-- **Match confidence.** The reference lock keeps a status and a confirmation
-  count, and drops the match score. The lane shows the status.
 - **After a loop or backward seek**, audio is placed from the new position
   only. Recent outcomes move with the transport and stay behind now
   ([scheduler](scheduler.md#projection)).

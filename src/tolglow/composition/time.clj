@@ -1,6 +1,7 @@
 (ns tolglow.composition.time
   "Authoring facade over the shared explicit musical clock."
-  (:require [afterglow.time :as time]))
+  (:require [afterglow.control.quantization :as quantization]
+            [afterglow.time :as time]))
 
 (def default-meter time/default-meter)
 
@@ -21,3 +22,10 @@
 (def sample time/sample)
 
 (def estimate-ms time/estimate-ms)
+
+(defn interval-position
+  "The exact beat at a number of musical intervals from beat zero."
+  [beats-per-interval intervals]
+  (*' (rationalize beats-per-interval) (rationalize intervals)))
+
+(def beat-double quantization/beat-double)

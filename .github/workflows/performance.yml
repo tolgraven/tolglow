@@ -35,10 +35,14 @@ on:
       - 'dev/tolglow/perf/beam_*.clj'
       - 'dev/tolglow/perf/venue_fog.clj'
       - 'dev/tolglow/perf/compound_layers.clj'
+      - 'dev/tolglow/perf/pixel_modifiers.clj'
       - 'dev/tolglow/perf/independent_effects.clj'
+      - 'src/tolglow/video/sampler.clj'
+      - 'src/tolglow/compiler/video.clj'
       - 'src/tolglow/effects/cadence.clj'
       - 'src/tolglow/effects/sampling_quality.clj'
       - 'bin/profile-*'
+      - '.github/scripts/profile-comparison.py'
       - '.github/workflows/performance.yml'
   push:
     branches: [master]
@@ -63,6 +67,7 @@ on:
       - 'dev/tolglow/perf/beam_*.clj'
       - 'dev/tolglow/perf/venue_fog.clj'
       - 'dev/tolglow/perf/compound_layers.clj'
+      - 'dev/tolglow/perf/pixel_modifiers.clj'
       - 'dev/tolglow/perf/independent_effects.clj'
       - 'bin/profile-master'
       - 'bin/profile-subscribers'
@@ -70,6 +75,7 @@ on:
       - 'src/shared/tolglow/**'
       - 'project.clj'
       - '.github/workflows/tests.yml'
+      - '.github/scripts/profile-comparison.py'
       - '.github/workflows/performance.yml'
 permissions:
   contents: read
@@ -84,8 +90,81 @@ jobs:
       matrix:
         companion: ${{ fromJSON(github.event_name == 'schedule' && '["paired", "upstream"]' || '["paired"]') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: ${{ (inputs.compare_afterglow_ref || inputs.compare_tolglow_ref) && 40 || 25 }}
+    env:
+      PROFILE_MODE: ${{ (inputs.compare_afterglow_ref || inputs.compare_tolglow_ref) && 'comparison' || 'full' }}
     steps:
+      - name: Reserve time to upload profiling evidence
+        shell: bash
+        run: |
+          # Keep three minutes after the workload deadline for evidence upload.
+          started_at=$(date +%s)
+          budget_minutes=22
+          if [[ "$PROFILE_MODE" == comparison ]]; then
+            budget_minutes=37
+          fi
+          echo "PROFILE_STARTED_AT=$started_at" >> "$GITHUB_ENV"
+          echo "PROFILE_DEADLINE=$(( started_at + budget_minutes * 60 ))" >> "$GITHUB_ENV"
+          # Use the workflow's wrapper even when measuring an older source ref.
+          cat > "$GITHUB_WORKSPACE/profile-workload" <<'PY'
+          import os
+          import signal
+          import subprocess
+          import sys
+          import time
+          from contextlib import suppress
+          from datetime import datetime, timezone
+          from pathlib import Path
+          from select import select
+
+          workload, *command = sys.argv[1:]
+          deadline = int(os.environ["PROFILE_DEADLINE"])
+          timings = Path(os.environ["GITHUB_WORKSPACE"]) / "performance-artifact/workload-wall-clock.tsv"
+
+          def record(event, elapsed="", code=""):
+              utc = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+              with timings.open("a", encoding="utf-8") as journal:
+                  print(workload, event, utc, elapsed, code, sep="\t", file=journal)
+
+          def interrupted(signum, _frame):
+              raise SystemExit(128 + signum)
+
+          signal.signal(signal.SIGINT, interrupted)
+          signal.signal(signal.SIGTERM, interrupted)
+
+          status, code, elapsed = "budget_exhausted", 124, 0
+          if time.time() < deadline:
+              started = time.monotonic()
+              record("started")
+              try:
+                  process = subprocess.Popen(command, start_new_session=True)
+              except OSError as error:
+                  print(error, file=sys.stderr)
+                  status, code = "failed", 127 if isinstance(error, FileNotFoundError) else 126
+              else:
+                  try:
+                      # Observe exit on Linux without releasing the process group ID.
+                      leader_fd = os.pidfd_open(process.pid)
+                      try:
+                          exited = bool(select([leader_fd], [], [], max(0, deadline - time.time()))[0])
+                      finally:
+                          os.close(leader_fd)
+                  finally:
+                      # A child can keep a log pipe open after the leader exits.
+                      with suppress(ProcessLookupError):
+                          os.killpg(process.pid, signal.SIGKILL)
+                      code = process.wait()
+                  if exited:
+                      code = code if code >= 0 else 128 - code
+                      status = "completed" if code == 0 else "failed"
+                  else:
+                      status, code = "timed_out", 124
+              elapsed = f"{time.monotonic() - started:.3f}"
+          record(status, elapsed, code)
+          if status in ("timed_out", "budget_exhausted"):
+              print(f"::error::Profiling budget exhausted at {workload}", file=sys.stderr)
+          sys.exit(code)
+          PY
       - uses: actions/checkout@v7.0.1
         with:
           # Reusable calls originate on the default branch (currently effects).
@@ -96,7 +175,7 @@ jobs:
         uses: actions/checkout@v7.0.1
         with:
           repository: tolgraven/afterglow
-          ref: ${{ inputs.afterglow_ref || matrix.companion == 'upstream' && 'master' || 'c1e1e216f964eb74882ae6bc77d393f8455c13a9' }}
+          ref: ${{ inputs.afterglow_ref || matrix.companion == 'upstream' && 'master' || '66dde0b4e195f4138329d03d5c455d1dffe2c59f' }}
           path: afterglow
       - name: Resolve optional Afterglow baseline once
         if: inputs.compare_afterglow_ref != ''
@@ -123,6 +202,11 @@ jobs:
             git -C tolglow-baseline rev-parse HEAD > performance-artifact/baseline-tolglow-commit.txt
           fi
           date -u +%FT%TZ > performance-artifact/resolved-at.txt
+          printf 'workload\tevent\tutc\telapsed_seconds\texit_code\n' > performance-artifact/workload-wall-clock.tsv
+          date -u -d "@$PROFILE_DEADLINE" +%FT%TZ > performance-artifact/workload-deadline.txt
+          printf 'runner=%s\nos=%s\narch=%s\nimage=%s\nimage_version=%s\n' \
+            "$RUNNER_ENVIRONMENT" "$RUNNER_OS" "$RUNNER_ARCH" "${ImageOS:-}" "${ImageVersion:-}" \
+            > performance-artifact/runner-environment.txt
       - uses: actions/setup-java@v6.3.0
         with:
           distribution: temurin
@@ -139,7 +223,9 @@ jobs:
           key: performance-maven-${{ runner.os }}-${{ hashFiles('tolglow/project.clj', 'afterglow/project.clj') }}
           restore-keys: performance-maven-${{ runner.os }}-
       - name: Profile complete mixed shows with scalar oracle
+        if: env.PROFILE_MODE == 'full'
         working-directory: tolglow
+        shell: python3 ../profile-workload report bash -eo pipefail {0}
         env:
           AFTERGLOW_ROOT: ../afterglow
         run: |
@@ -148,80 +234,103 @@ jobs:
             --warmup 40 --samples 120 --output ../performance-artifact/report.edn \
             2>&1 | tee ../performance-artifact/run.log
       - name: Profile dense 3D rigs with independent ArtDMX capture
-        if: hashFiles('tolglow/dev/tolglow/perf/venue_rig.clj') != ''
+        if: env.PROFILE_MODE == 'full' && hashFiles('tolglow/dev/tolglow/perf/venue_rig.clj') != ''
         working-directory: tolglow
+        shell: python3 ../profile-workload dense-venue bash -eo pipefail {0}
         env:
           AFTERGLOW_ROOT: ../afterglow
         run: |
           ./bin/profile-master --layout sculpture --heads 10000,20000 --movers 64 --workers 2 \
             --warmup 12 --samples 32 --output ../performance-artifact/dense-venue.edn
       - name: Profile registered weighted cue volumes with real output publication
-        if: hashFiles('tolglow/dev/tolglow/perf/weighted_venue.clj') != '' && hashFiles('tolglow/src/tolglow/spatial/cues.clj') != '' && hashFiles('afterglow/src/afterglow/spatial/field.clj') != ''
+        if: env.PROFILE_MODE == 'full' && hashFiles('tolglow/dev/tolglow/perf/weighted_venue.clj') != '' && hashFiles('tolglow/src/tolglow/spatial/cues.clj') != '' && hashFiles('afterglow/src/afterglow/spatial/field.clj') != ''
         working-directory: tolglow
         env:
           AFTERGLOW_ROOT: ../afterglow
         run: |
           for pixels in 10000 20000; do
-            lein with-profile +benchmark run -m tolglow.perf.weighted-venue "$pixels" 3 5 all \
+            python3 ../profile-workload "weighted-venue-$pixels" \
+              lein with-profile +benchmark run -m tolglow.perf.weighted-venue "$pixels" 3 5 all \
               "../performance-artifact/weighted-venue-$pixels.edn"
           done
       - name: Record physical release, fresh input and actual send times
-        if: hashFiles('tolglow/dev/tolglow/perf/output_deadlines.clj') != '' && hashFiles('afterglow/src/afterglow/output/timeline.clj') != ''
+        if: env.PROFILE_MODE == 'full' && hashFiles('tolglow/dev/tolglow/perf/output_deadlines.clj') != '' && hashFiles('afterglow/src/afterglow/output/timeline.clj') != ''
         working-directory: tolglow
+        shell: python3 ../profile-workload physical-output-deadlines bash -eo pipefail {0}
         env:
           AFTERGLOW_ROOT: ../afterglow
         run: |
           lein with-profile +benchmark run -m tolglow.perf.output-deadlines \
             ../performance-artifact/physical-output-deadlines.edn 120 240
       - name: Capture live mixed venue publication at 40 Hz
-        if: matrix.companion == 'paired' && hashFiles('tolglow/dev/tolglow/perf/weighted_live.clj') != '' && hashFiles('afterglow/src/afterglow/output/timeline.clj') != ''
+        if: env.PROFILE_MODE == 'full' && matrix.companion == 'paired' && hashFiles('tolglow/dev/tolglow/perf/weighted_live.clj') != '' && hashFiles('afterglow/src/afterglow/output/timeline.clj') != ''
         working-directory: tolglow
+        shell: python3 ../profile-workload live-weighted-venue bash -eo pipefail {0}
         env:
           AFTERGLOW_ROOT: ../afterglow
         run: |
           lein with-profile +benchmark run -m tolglow.perf.weighted-live \
             ../performance-artifact/live-weighted-venue.edn 20000 160 240
       - name: Measure adaptive sampling against per-frame effect evaluation
-        if: hashFiles('tolglow/dev/tolglow/perf/adaptive_keyframes.clj') != '' && hashFiles('afterglow/src/afterglow/runtime/cadence.clj') != ''
+        if: env.PROFILE_MODE == 'full' && hashFiles('tolglow/dev/tolglow/perf/adaptive_keyframes.clj') != '' && hashFiles('afterglow/src/afterglow/runtime/cadence.clj') != ''
         working-directory: tolglow
+        shell: python3 ../profile-workload adaptive-keyframes bash -eo pipefail {0}
         env:
           AFTERGLOW_ROOT: ../afterglow
         run: |
           lein with-profile +benchmark run -m tolglow.perf.adaptive-keyframes 4000 24 80 \
             ../performance-artifact/adaptive-keyframes.edn
       - name: Verify full-rate color, aim and discrete output across sampling policies
-        if: hashFiles('tolglow/dev/tolglow/perf/multirate_quality.clj') != ''
+        if: env.PROFILE_MODE == 'full' && hashFiles('tolglow/dev/tolglow/perf/multirate_quality.clj') != ''
         working-directory: tolglow
+        shell: python3 ../profile-workload multirate-quality bash -eo pipefail {0}
         env:
           AFTERGLOW_ROOT: ../afterglow
         run: lein run -m tolglow.perf.multirate-quality ../performance-artifact/multirate-quality.edn 1024 64 80 160 cpu
       - name: Verify flash fidelity and smooth-effect recovery under injected pressure
-        if: hashFiles('tolglow/dev/tolglow/perf/transient_scheduling.clj') != ''
+        if: env.PROFILE_MODE == 'full' && hashFiles('tolglow/dev/tolglow/perf/transient_scheduling.clj') != ''
         working-directory: tolglow
+        shell: python3 ../profile-workload transient-scheduling bash -eo pipefail {0}
         env:
           AFTERGLOW_ROOT: ../afterglow
         run: lein run -m tolglow.perf.transient-scheduling ../performance-artifact/transient-scheduling.edn
       - name: Compare worker CPU on direct, endpoint and interpolated frames
-        if: hashFiles('tolglow/dev/tolglow/perf/sampling_cost.clj') != ''
+        if: env.PROFILE_MODE == 'full' && hashFiles('tolglow/dev/tolglow/perf/sampling_cost.clj') != ''
         working-directory: tolglow
+        shell: python3 ../profile-workload sampling-cost bash -eo pipefail {0}
         env:
           AFTERGLOW_ROOT: ../afterglow
         run: lein run -m tolglow.perf.sampling-cost ../performance-artifact/sampling-cost.edn
-      - name: Compare decoded pan and tilt against the projected spot footprint
-        if: hashFiles('tolglow/dev/tolglow/perf/beam_fidelity.clj') != ''
+      - name: Bound video strip sampling for 2,000 pixels
+        if: env.PROFILE_MODE == 'full' && hashFiles('tolglow/dev/tolglow/bench_video_strips.clj') != ''
         working-directory: tolglow
+        shell: python3 ../profile-workload video-strips bash -eo pipefail {0}
+        env:
+          AFTERGLOW_ROOT: ../afterglow
+        # The ceilings gate pull requests; master pushes record the medians without failing.
+        # tee keeps the medians in the job log as well as the artifact.
+        run: |
+          set -o pipefail
+          lein run -m tolglow.bench-video-strips ${{ github.event_name == 'pull_request' && '--check' || '' }} | tee ../performance-artifact/video-strips.edn
+      - name: Compare decoded pan and tilt against the projected spot footprint
+        if: env.PROFILE_MODE == 'full' && hashFiles('tolglow/dev/tolglow/perf/beam_fidelity.clj') != ''
+        working-directory: tolglow
+        shell: python3 ../profile-workload beam-fidelity bash -eo pipefail {0}
         env:
           AFTERGLOW_ROOT: ../afterglow
         run: lein run -m tolglow.perf.beam-fidelity ../performance-artifact/beam-fidelity.edn 0.25
       - name: Compare independent worker batches with serial lighting output
-        if: hashFiles('tolglow/dev/tolglow/perf/independent_effects.clj') != ''
+        if: env.PROFILE_MODE == 'full' && hashFiles('tolglow/dev/tolglow/perf/independent_effects.clj') != ''
         working-directory: tolglow
+        shell: python3 ../profile-workload independent-effects bash -eo pipefail {0}
         env:
           AFTERGLOW_ROOT: ../afterglow
         run: |
           lein run -m tolglow.perf.independent-effects ../performance-artifact/independent-effects.edn 32 80
       - name: Profile actual acknowledged Studio subscribers
+        if: env.PROFILE_MODE == 'full'
         working-directory: tolglow
+        shell: python3 ../profile-workload subscribers bash -eo pipefail {0}
         env:
           AFTERGLOW_ROOT: ../afterglow
         run: |
@@ -230,13 +339,23 @@ jobs:
             --warmup 40 --samples 120 --period-ms 25 --output ../performance-artifact/subscribers.edn \
             2>&1 | tee ../performance-artifact/subscribers.log
       - name: Measure ordered compound cues on 64 moving heads
-        if: hashFiles('tolglow/dev/tolglow/perf/compound_layers.clj') != ''
+        if: env.PROFILE_MODE == 'full' && hashFiles('tolglow/dev/tolglow/perf/compound_layers.clj') != ''
         working-directory: tolglow
+        shell: python3 ../profile-workload compound-layers bash -eo pipefail {0}
         env:
           AFTERGLOW_ROOT: ../afterglow
         run: lein with-profile +benchmark run -m tolglow.perf.compound-layers > ../performance-artifact/compound-layers.edn
-      - name: Profile rotated moving heads and competing opacity layers
+      - name: Measure colour modifiers over 2,048 pixels
+        if: env.PROFILE_MODE == 'full' && hashFiles('tolglow/dev/tolglow/perf/pixel_modifiers.clj') != ''
         working-directory: tolglow
+        shell: python3 ../profile-workload pixel-modifiers bash -eo pipefail {0}
+        env:
+          AFTERGLOW_ROOT: ../afterglow
+        run: lein with-profile +benchmark run -m tolglow.perf.pixel-modifiers 40 120 > ../performance-artifact/pixel-modifiers.edn
+      - name: Profile rotated moving heads and competing opacity layers
+        if: env.PROFILE_MODE == 'full'
+        working-directory: tolglow
+        shell: python3 ../profile-workload movers bash -eo pipefail {0}
         env:
           AFTERGLOW_ROOT: ../afterglow
         run: |
@@ -244,73 +363,48 @@ jobs:
           ./bin/profile-movers --heads 64,128 --workers 1,2 --warmup 40 --samples 120 \
             --output ../performance-artifact/movers.edn 2>&1 | tee ../performance-artifact/movers.log
       - name: Measure fogger tracking across 2,048 RGBW pixels
-        if: hashFiles('tolglow/dev/tolglow/perf/venue_fog.clj') != ''
+        if: env.PROFILE_MODE == 'full' && hashFiles('tolglow/dev/tolglow/perf/venue_fog.clj') != ''
         working-directory: tolglow
+        shell: python3 ../profile-workload venue-fog bash -eo pipefail {0}
         env:
           AFTERGLOW_ROOT: ../afterglow
         run: lein with-profile +benchmark run -m tolglow.perf.venue-fog 2048 125 300 > ../performance-artifact/venue-fog.edn
       - name: Measure concurrent limits, response and activity across an animated rig
-        if: hashFiles('tolglow/dev/tolglow/bench_performance_controls.clj') != ''
+        if: env.PROFILE_MODE == 'full' && hashFiles('tolglow/dev/tolglow/bench_performance_controls.clj') != ''
         working-directory: tolglow
+        shell: python3 ../profile-workload performance-controls bash -eo pipefail {0}
         env:
           AFTERGLOW_ROOT: ../afterglow
         run: lein with-profile +benchmark run -m tolglow.bench-performance-controls > ../performance-artifact/performance-controls.edn
       - name: Measure continuous alpha sweeps across layered pixel effects
-        if: hashFiles('tolglow/dev/tolglow/bench_activity_opacity.clj') != ''
+        if: env.PROFILE_MODE == 'full' && hashFiles('tolglow/dev/tolglow/bench_activity_opacity.clj') != ''
         working-directory: tolglow
+        shell: python3 ../profile-workload activity-opacity bash -eo pipefail {0}
         env:
           AFTERGLOW_ROOT: ../afterglow
         run: lein with-profile +benchmark run -m tolglow.bench-activity-opacity > ../performance-artifact/activity-opacity.edn
       - name: Measure musical decisions, between-beat frames and HDR against the base show
-        if: hashFiles('tolglow/dev/tolglow/bench_autopilot.clj') != ''
+        if: env.PROFILE_MODE == 'full' && hashFiles('tolglow/dev/tolglow/bench_autopilot.clj') != ''
         working-directory: tolglow
+        shell: python3 ../profile-workload autopilot bash -eo pipefail {0}
         env:
           AFTERGLOW_ROOT: ../afterglow
         run: lein with-profile +benchmark run -m tolglow.bench-autopilot > ../performance-artifact/autopilot.edn
-      - name: Compare baseline and repeat candidate on the same runner
-        if: inputs.compare_afterglow_ref != '' || inputs.compare_tolglow_ref != ''
-        working-directory: tolglow
-        run: |
-          set -euo pipefail
-          comparison_root="$(cd .. && pwd)"
-          for pass in baseline candidate-repeat; do
-            if [[ "$pass" == baseline && -d "$comparison_root/afterglow-baseline" ]]; then
-              export AFTERGLOW_ROOT="$comparison_root/afterglow-baseline"
-            else
-              export AFTERGLOW_ROOT="$comparison_root/afterglow"
-            fi
-            if [[ "$pass" == baseline && -d "$comparison_root/tolglow-baseline" ]]; then
-              source_root="$comparison_root/tolglow-baseline"
-            else
-              source_root="$comparison_root/tolglow"
-            fi
-            artifact_root="$comparison_root/performance-artifact/$pass"
-            mkdir -p "$artifact_root"
-            (
-              cd "$source_root"
-              ./bin/profile-master --heads 100,1000,10000 --movers 0,8 --workers 1,2 \
-                --warmup 40 --samples 120 --output "$artifact_root/report.edn" \
-                2>&1 | tee "$artifact_root/run.log"
-              ./bin/profile-subscribers --heads 1000,10000 --clients 0,1,4 --movers 8 --workers 2 \
-                --warmup 40 --samples 120 --period-ms 25 --output "$artifact_root/subscribers.edn" \
-                2>&1 | tee "$artifact_root/subscribers.log"
-              if [[ -f dev/tolglow/perf/multirate_quality.clj ]]; then
-                lein run -m tolglow.perf.multirate-quality "$artifact_root/multirate-quality.edn" 1024 64 80 160 cpu
-              fi
-              if [[ -f dev/tolglow/perf/transient_scheduling.clj ]]; then
-                lein run -m tolglow.perf.transient-scheduling "$artifact_root/transient-scheduling.edn"
-              fi
-              if [[ -f dev/tolglow/perf/compound_layers.clj ]]; then
-                lein with-profile +benchmark run -m tolglow.perf.compound-layers > "$artifact_root/compound-layers.edn"
-              fi
-              ./bin/profile-movers --heads 64,128 --workers 1,2 --warmup 40 --samples 120 \
-                --output "$artifact_root/movers.edn" 2>&1 | tee "$artifact_root/movers.log"
-            )
-          done
+      - name: Check out the comparison driver at the workflow revision
+        if: env.PROFILE_MODE == 'comparison'
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: profile-workflow
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - name: Compare candidate, baseline and repeat on the same runner
+        if: env.PROFILE_MODE == 'comparison'
+        run: python3 profile-workflow/.github/scripts/profile-comparison.py
       - name: Retain evidence including failures
         if: always()
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: master-show-performance-${{ github.run_id }}${{ matrix.companion == 'upstream' && '-upstream' || '' }}
+          name: master-show-performance-${{ github.run_id }}${{ matrix.companion == 'upstream' && '-upstream' || '' }}${{ github.run_attempt != '1' && format('-attempt-{0}', github.run_attempt) || '' }}
           path: performance-artifact/
           retention-days: 90

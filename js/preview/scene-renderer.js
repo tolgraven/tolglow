@@ -397,7 +397,7 @@ export class SceneRenderer {
       entry.beam = null;
       if (!(brightness > 0 && Math.max(...rgb) > 0)) continue;
       const angle = beamAngle(entry.fixture, resolved);
-      const optics = opticalFrustum(entry.fixture.position, direction, angle, entry.lensRadius);
+      const optics = opticalFrustum(entry.fixture.position || entry.root.position, direction, angle, entry.lensRadius);
       entry.beam = {rgb, brightness, angle, optics, direction, resolved, level: Math.max(...rgb) * brightness,
         penumbra: clamp(.72 - (Number(resolved.focus) || 0) * .52, .2, .8),
         length: roomExit(optics.optical.toArray(), optics.axis.toArray(), this.room)};
