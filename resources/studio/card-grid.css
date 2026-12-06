@@ -13,16 +13,17 @@
 :root { --slot-detail-col: 172px; --slot-detail-row: 180px; --slot-detail-gap: 8px; }
 @media (max-width: 600px) { :root { --slot-detail-col: 156px; --slot-detail-row: 176px; } }
 #view-perform .live-effect-parameters[data-slot-grid] {
-  --slot-col: 92px; --slot-row: 144px; --slot-gap: 6px;
+  --slot-preferred-col: 92px; --slot-col: var(--slot-preferred-col); --slot-row: 144px; --slot-gap: 6px;
   display: grid; min-width: 0; overflow: visible;
   grid-template-columns: repeat(var(--slot-columns, 1), var(--slot-col));
   grid-auto-rows: var(--slot-row); grid-auto-flow: row;
   gap: var(--slot-gap); justify-content: center; align-items: stretch;
 }
 /* The video editors (video-strips.css) place their cards on the same Detail slots. */
-#view-perform .live-effect-parameters[data-slot-grid=detail], .video-slot-grid[data-slot-grid=detail] { --slot-col: var(--slot-detail-col); --slot-row: var(--slot-detail-row); --slot-gap: var(--slot-detail-gap); }
+#view-perform .live-effect-parameters[data-slot-grid=detail] { --slot-preferred-col: var(--slot-detail-col); --slot-row: var(--slot-detail-row); --slot-gap: var(--slot-detail-gap); }
+.video-slot-grid[data-slot-grid=detail] { --slot-col: var(--slot-detail-col); --slot-row: var(--slot-detail-row); --slot-gap: var(--slot-detail-gap); }
 @media (max-width: 600px) {
-  #view-perform .live-effect-parameters[data-slot-grid=strip] { --slot-col: 82px; --slot-row: 140px; }
+  #view-perform .live-effect-parameters[data-slot-grid=strip] { --slot-preferred-col: 82px; --slot-row: 140px; }
 }
 
 #view-perform [data-slot-grid]>.param-row {
@@ -134,8 +135,8 @@
 #view-perform [data-slot-grid] .rings-component>.parameter-rotary-control { width: min(100cqw, (100cqh - 16px) * 100 / 94); height: auto; aspect-ratio: 100 / 94; }
 #view-perform [data-slot-grid] .rings-components>.text-button { min-height: 32px; }
 
-/* A driven parameter's plot sits below the Detail grid. */
-#view-perform .detail-plots { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 8px; margin: 8px 0 0; }
+/* Driven plots sit below the Detail grid and share its width. */
+#view-perform .detail-plots { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 8px; margin: 8px 0 0; }
 #view-perform .detail-plot { margin: 0; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; min-width: 0; }
 #view-perform .detail-plot>figcaption { font-size: 12px; font-weight: 550; margin: 0 0 4px; }
 #view-perform .detail-plot .parameter-visualizer { display: block; }

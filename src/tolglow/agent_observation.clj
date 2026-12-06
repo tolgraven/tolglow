@@ -27,22 +27,29 @@
   Schema: resources/agent/observation.schema.json (the one copy; the
   research links to it).
   Guide: docs/agent-observation.md."
-  (:require [afterglow.render.frame :as render]
-            [clojure.string :as str]
+  (:require [clojure.string :as str]
+            [tolglow.show.look :as look]
             [tolglow.agent-goals :as goals]
+            [tolglow.agent-launch-budget :as launch-budget]
             [tolglow.event-subscribers :as subscribers]
-            [tolglow.registry :as registry])
+            [tolglow.human-holds :as holds]
+            [tolglow.registry :as registry]
+            [tolglow.rig.geometry :as geometry]
+            [tolglow.rig.reference :as reference]
+            [tolglow.rig.roles :as roles])
   (:import [java.math BigDecimal RoundingMode]
            [java.nio.charset StandardCharsets]
            [java.security MessageDigest]
            [java.text Normalizer Normalizer$Form]
-           [java.util HashMap UUID]))
+           [java.util UUID]))
 
 (def schema "tolglow-agent-obs/1")
 
-(def look-version 1)
+(def look-version look/version)
 
 (def rig-signature-version 1)
+
+(def ^:private canonical-rig-signature-version 2)
 
 (def profiles #{:tick :compact :full})
 
@@ -56,14 +63,14 @@
 (def caps
   "Token caps per profile, enforced on every envelope: a `tick` observation,
   a `compact` or `full` snapshot, and any delta. Tokens are estimated as UTF-8
-  bytes / 3 (number-heavy JSON)."
+  bytes / 3 (number-heavy JSON). Tick snapshot paging also weights digits."
   {:tick 800 :compact 4000 :full 12000})
 
 (def ^:private compact-budgets
-  "Per-section token budgets of the compact profile: 3,440 in all, leaving
+  "Per-section token budgets of the compact profile: 3,490 in all, leaving
   room for the envelope under the 4,000 cap. `full` triples them."
   {"rig" 800 "catalog" 1000 "goals" 200 "clock" 90 "run" 300 "sched" 250 "audio" 120
-   "signals" 40 "look" 400 "budgets" 100 "humans" 60 "agents" 40 "feedback" 40})
+   "signals" 40 "look" 400 "budgets" 150 "humans" 60 "agents" 40 "feedback" 40})
 
 (defn section-budget
   ([profile section] (section-budget profile section 1.0))
@@ -253,11 +260,14 @@
     (.append sb \})
     (.toString sb)))
 
+(defn- text-digest [^String text]
+  (str "sha256:" (subs (sha256-hex text) 0 16)))
+
 (defn digest
   "Content digest of a JSON value: `sha256:` and the first 16 hex digits of
   the SHA-256 of its canonical JSON."
   [value]
-  (str "sha256:" (subs (sha256-hex (canonical-json value)) 0 16)))
+  (text-digest (canonical-json value)))
 
 (defn utf8-size [^String text] (alength (.getBytes text StandardCharsets/UTF_8)))
 
@@ -266,6 +276,22 @@
   number-heavy JSON. Not a tokenizer measurement."
   [text]
   (long (Math/ceil (/ (utf8-size (if (string? text) text (canonical-json text))) 3.0))))
+
+(defn- tick-snapshot-size
+  "UTF-8 bytes with each ASCII digit charged three bytes (one estimated
+  token). In the runtime ID and observation token, reserve a digit for
+  each hexadecimal character so random IDs cannot change the page sizes."
+  [envelope]
+  (let [reserve-digits #(str/replace % #"[0-9A-Fa-f]" "0")
+        ^String text (encode (-> envelope
+                                 (update-in ["id" "runtime"] reserve-digits)
+                                 (update "token" reserve-digits)))]
+    (loop [i 0 size (utf8-size text)]
+      (if (= i (.length text))
+        size
+        (let [character (int (.charAt text i))]
+          (recur (inc i)
+                 (if (and (<= (int \0) character) (<= character (int \9))) (+ size 2) size)))))))
 
 (defn- normalized-byte-bound
   "Upper bound on the byte symbols available to the pinned Qwen tokenizers.
@@ -352,158 +378,27 @@
 
 (defn- type-id [fixture] (wire-id (or (:fixture-type-id fixture) (fixture-kind fixture))))
 
-(defn- position [fixture]
-  (let [p (:position fixture)]
-    (if (and (sequential? p) (= 3 (count p)) (every? finite? p)) (mapv double p) [0.0 0.0 0.0])))
+(defn- rig-group-ids [rig role-groups]
+  (concat (mapcat :groups (:fixtures rig)) (keys role-groups)))
 
 (defn rig-names
-  "Disambiguated wire IDs of the rig's fixtures and groups (`wire-names`),
-  from the rig alone."
-  [rig]
-  (let [fixtures (:fixtures rig)]
-    {:fixture (wire-names (map :id fixtures))
-     :group (wire-names (mapcat :groups fixtures))}))
+  "Disambiguated wire IDs of the rig's fixtures, patch groups and declared roles."
+  ([rig] (rig-names rig (roles/groups rig)))
+  ([rig role-groups]
+   {:fixture (wire-names (map :id (:fixtures rig)))
+    :group (wire-names (rig-group-ids rig role-groups))}))
 
 (defn- group-ids [names fixture]
   (mapv #(wid names :group %) (:groups fixture)))
 
-(defn- bounds [positions]
-  (if (seq positions)
-    [(apply mapv min positions) (apply mapv max positions)]
-    [[0.0 0.0 0.0] [0.0 0.0 0.0]]))
-
-(defn- normaliser [[lo hi]]
-  (fn [p] (mapv (fn [x a b] (if (> (- b a) 1e-9) (qm (- (* 2.0 (/ (- x a) (- b a))) 1.0)) 0.0)) p lo hi)))
-
-(defn- median [xs]
-  (when (seq xs)
-    (let [v (vec (sort xs)) n (count v)]
-      (if (odd? n) (v (quot n 2)) (/ (+ (v (dec (quot n 2))) (v (quot n 2))) 2.0)))))
-
-(defn- cell-key ^long [^long cx ^long cy ^long cz]
-  (+ (* (+ cx 1048576) 4398046511104) (* (+ cy 1048576) 2097152) (+ cz 1048576)))
-
-(defn- grid
-  "Uniform grid hash of points (flat x y z doubles) with cells of `size`
-  metres: cell key -> int array of point indices."
-  [^doubles xyz ^double size]
-  (let [cells (HashMap.)
-        n (quot (alength xyz) 3)]
-    (dotimes [i n]
-      (let [k (cell-key (long (Math/floor (/ (aget xyz (* 3 i)) size)))
-                        (long (Math/floor (/ (aget xyz (+ 1 (* 3 i))) size)))
-                        (long (Math/floor (/ (aget xyz (+ 2 (* 3 i))) size))))]
-        (.put cells k (conj (or (.get cells k) []) i))))
-    (doseq [k (vec (.keySet cells))] (.put cells k (int-array (.get cells k))))
-    cells))
-
-(def ^:private max-neighbour-ring 4)
-
-(def ^:private ring-offsets
-  "Cell offsets at Chebyshev distance r, as flat [dx dy dz ...] longs."
-  (memoize (fn [r]
-             (long-array (for [dx (range (- r) (inc r)) dy (range (- r) (inc r)) dz (range (- r) (inc r))
-                               :when (= r (max (abs dx) (abs dy) (abs dz)))
-                               v [dx dy dz]]
-                           v)))))
-
-(defn- dist2 [^doubles xyz i x y z]
-  (let [i (int i) x (double x) y (double y) z (double z)
-        dx (- (aget xyz (* 3 i)) x) dy (- (aget xyz (+ 1 (* 3 i))) y) dz (- (aget xyz (+ 2 (* 3 i))) z)]
-    (+ (* dx dx) (* dy dy) (* dz dz))))
-
-(defn- flat-positions ^doubles [positions]
-  (let [xyz (double-array (* 3 (count positions)))]
-    (dorun (map-indexed (fn [i [x y z]] (aset xyz (* 3 i) (double x)) (aset xyz (+ 1 (* 3 i)) (double y))
-                          (aset xyz (+ 2 (* 3 i)) (double z)))
-                        positions))
-    xyz))
-
-(defn- ring-min
-  "The smallest squared distance from point i to another point in the cells
-  of ring r around cell (cx cy cz), or `best` if none is closer."
-  [^HashMap cells ^doubles xyz i r best cx cy cz]
-  (let [i (long i) best (double best)
-        ^longs offsets (ring-offsets r)
-        x (aget xyz (* 3 i)) y (aget xyz (+ 1 (* 3 i))) z (aget xyz (+ 2 (* 3 i)))
-        cx (long cx) cy (long cy) cz (long cz)]
-    (loop [o 0 best (double best)]
-      (if (>= o (alength offsets)) best
-        (let [^ints members (.get cells (cell-key (+ cx (aget offsets o)) (+ cy (aget offsets (+ o 1)))
-                                                  (+ cz (aget offsets (+ o 2)))))]
-          (recur (+ o 3)
-                 (if (nil? members) best
-                   (loop [m 0 best (double best)]
-                     (if (>= m (alength members)) best
-                       (let [j (aget members m)
-                             dx (- (aget xyz (* 3 j)) x) dy (- (aget xyz (+ 1 (* 3 j))) y) dz (- (aget xyz (+ 2 (* 3 j))) z)]
-                         (recur (inc m) (if (== j i) best (Math/min best (+ (* dx dx) (* dy dy) (* dz dz)))))))))))))))
-
-(defn- scan-neighbours
-  "Exact nearest distance in a sparse rig, without visiting empty cells."
-  [^doubles xyz i best]
-  (let [n (quot (alength xyz) 3)
-        x (aget xyz (* 3 i)) y (aget xyz (+ 1 (* 3 i))) z (aget xyz (+ 2 (* 3 i)))]
-    (loop [j 0 best (double best)]
-      (if (= j n)
-        best
-        (recur (inc j) (if (= j i) best (Math/min best (double (dist2 xyz j x y z)))))))))
-
-(defn- nearest-neighbour-median
-  "Median distance to the nearest other fixture, searched ring by ring in a
-  uniform grid hash, then by fixture position when the grid is sparse."
-  [positions]
-  (let [n (count positions)]
-    (when (> n 1)
-      (let [xyz (flat-positions positions)
-            [lo hi] (bounds positions)
-            volume (reduce * (map #(max 0.5 (- %2 %1)) lo hi))
-            ;; About three points per cell: few lookups, few candidates.
-            size (double (max 0.05 (* 1.5 (Math/cbrt (/ volume n)))))
-            cells (grid xyz size)]
-        (median
-         (for [i (range n)]
-           (let [cx (long (Math/floor (/ (aget xyz (* 3 i)) size)))
-                 cy (long (Math/floor (/ (aget xyz (+ 1 (* 3 i))) size)))
-                 cz (long (Math/floor (/ (aget xyz (+ 2 (* 3 i))) size)))]
-             (loop [r 0 best Double/MAX_VALUE]
-               ;; After rings 0..r-1, every unseen point is at least (r-1) cells away.
-               (cond
-                 (and (> r 1) (<= best (let [d (* (dec r) size)] (* d d)))) (Math/sqrt best)
-                 (> r max-neighbour-ring) (Math/sqrt (scan-neighbours xyz i best))
-                 :else (recur (inc r) (ring-min cells xyz i r best cx cy cz)))))))))))
-
 (defn- height-layers [positions]
   (count (distinct (map #(Math/round (/ (double (second %)) 0.5)) positions))))
-
-(defn- symmetry
-  "Share of fixtures with a partner of the same type mirrored across the
-  rig's centre plane in X, within 0.25 m, looked up in a 0.25 m grid."
-  [fixtures positions]
-  (if (empty? fixtures) 0.0
-    (let [xyz (flat-positions positions)
-          types (mapv type-id fixtures)
-          [[lo] [hi]] (bounds positions)
-          centre (/ (+ lo hi) 2.0)
-          size 0.25
-          ^HashMap cells (grid xyz size)]
-      (/ (count (filter (fn [i]
-                          (let [mx (- (* 2.0 centre) (aget xyz (* 3 i))) y (aget xyz (+ 1 (* 3 i))) z (aget xyz (+ 2 (* 3 i)))
-                                cx (long (Math/floor (/ mx size))) cy (long (Math/floor (/ y size))) cz (long (Math/floor (/ z size)))]
-                            (some (fn [[dx dy dz]]
-                                    (some #(and (= (types %) (types i)) (< (dist2 xyz % mx y z) (* size size)))
-                                          (.get cells (cell-key (+ cx dx) (+ cy dy) (+ cz dz)))))
-                                  (for [dx [-1 0 1] dy [-1 0 1] dz [-1 0 1]] [dx dy dz]))))
-                        (range (count fixtures))))
-         (double (count fixtures))))))
 
 (defn- clamp01 [x] (max 0.0 (min 1.0 (double x))))
 
 (defn rig-signature
-  "A fixed-length rig descriptor for clustering similar rigs, version 1:
-  kind shares (mover wash pixel dimmer fog), log fixture count, X/Y/Z extent
-  over 20/10/20 m, fixtures per m² over 2, height layers over 8, mirror
-  symmetry, capability shares (rgb dim strobe zoom). Every entry is 0..1."
+  "Build the original observation v1 descriptor from projected metrics.
+  Retained for callers that compare or produce historical observations."
   [{:keys [counts extent density symmetry caps]}]
   (let [n (max 1 (get counts "fixtures" 0))
         share #(/ (get counts % 0) (double n))
@@ -516,28 +411,34 @@
                 (/ (get caps "rgb" 0) (double n)) (/ (get caps "dim" 0) (double n))
                 (/ (get caps "strobe" 0) (double n)) (/ (get caps "zoom" 0) (double n))])}))
 
+(defn- canonical-rig-signature [rig]
+  (let [sig (reference/signature rig)]
+    {"v" canonical-rig-signature-version
+     "x" (mapv qn (:x sig))
+     "class" (name (:class (reference/classify-signature sig)))}))
+
 (defn- fixture-groups
-  "Patched groups. A rig without any groups is grouped by fixture kind, so
-  every rig has groups to summarise."
-  [names fixtures]
-  (let [declared? (some #(seq (:groups %)) fixtures)]
+  "Patched groups, with a fixture kind or ungrouped fallback."
+  [patch-ids fixtures]
+  (let [patched? (some seq (vals patch-ids))]
     (reduce (fn [m f]
-              (let [ids (cond (seq (:groups f)) (group-ids names f)
-                              declared? ["ungrouped"]
-                              :else [(fixture-kind f)])]
+              (let [ids (or (seq (patch-ids (:id f)))
+                            [(if patched? "ungrouped" (fixture-kind f))])]
                 (reduce #(update %1 %2 (fnil conj []) f) m ids)))
             (sorted-map) fixtures)))
 
 (defn rig-section
   "Geometry in raw metres (the scene contract's right-handed, Y-up rig space)
   and normalised to the rig's bounding box (-1..1 per axis), fixture types,
-  groups, counts, density and the rig descriptor. Unpaged."
+  patch groups and declared roles, counts, density and the canonical descriptor. Unpaged."
   [rig fixture-types]
   (let [fixtures (vec (:fixtures rig))
-        names (rig-names rig)
-        positions (mapv position fixtures)
-        [lo hi :as box] (bounds positions)
-        npos (normaliser box)
+        role-groups (roles/groups rig)
+        names (rig-names rig role-groups)
+        positions (keep geometry/fixture-position fixtures)
+        [lo hi] (geometry/bounds positions)
+        box {:min lo :max hi}
+        origin [0.0 0.0 0.0]
         extent (mapv - hi lo)
         room (:room rig)
         floor (if (and (finite? (:width room)) (finite? (:depth room)))
@@ -546,12 +447,22 @@
         kinds (frequencies (map fixture-kind fixtures))
         universes (count (distinct (keep :universe fixtures)))
         counts (into (sorted-map "fixtures" (count fixtures) "universes" universes) kinds)
-        nn (nearest-neighbour-median positions)
+        nn (geometry/nearest-neighbour-median positions)
         density (cond-> {"per_m2" (qm (/ (count fixtures) (max 1.0 floor)))
                          "height_layers" (height-layers positions)}
                   nn (assoc "nn_median_m" (qm nn)))
-        caps (frequencies (mapcat capabilities fixtures))
-        groups (fixture-groups names fixtures)
+        by-id (into {} (map (juxt :id identity)) fixtures)
+        patch-ids (into {} (map (fn [{:keys [id groups]}]
+                                 ;; The selector gives an exact role key priority
+                                 ;; when reading an older patch with a collision.
+                                 [id (into [] (comp (remove role-groups) (map #(wid names :group %)) (distinct)) groups)]))
+                        fixtures)
+        members-by-role (into (sorted-map) (map (fn [[role heads]] [(wid names :group role) (mapv by-id heads)])) role-groups)
+        roles-by-fixture (reduce-kv (fn [m wire members]
+                                     (reduce #(update %1 (:id %2) (fnil conj []) wire) m members))
+                                   {} members-by-role)
+        groups (into (fixture-groups patch-ids fixtures) members-by-role)
+        npos (fn [p] (if p (roles/npos box p) origin))
         type-row (fn [f]
                    (let [t (get fixture-types (:fixture-type-id f))
                          beam (or (:beam-angle f) (:beam-angle t))
@@ -564,20 +475,23 @@
      "bounds" {"min" (mapv qm lo) "max" (mapv qm hi)}
      "counts" counts
      "density" density
-     "sig" (rig-signature {:counts counts :extent extent :density density
-                           :symmetry (symmetry fixtures positions) :caps caps})
+     "sig" (canonical-rig-signature rig)
      "types" (into (sorted-map) (map (fn [f] [(type-id f) (type-row f)])) fixtures)
      "fixtures" {"legend" ["type" "groups" "pos" "npos"]
-                 "rows" (keyed (map (fn [f p] [(wid names :fixture (:id f)) [(type-id f) (group-ids names f) (mapv qm p) (npos p)]])
-                                    fixtures positions))}
-     "groups" {"legend" ["n" "ncentroid" "nextent"]
+                 "rows" (keyed (for [{:keys [id] :as f} fixtures
+                                     :let [p (geometry/fixture-position f)]]
+                                 [(wid names :fixture id)
+                                  [(type-id f) (into (patch-ids id) (get roles-by-fixture id))
+                                   (mapv qm (or p origin)) (mapv qm (npos p))]]))}
+     "groups" {"legend" (cond-> ["n" "ncentroid" "nextent"] (seq role-groups) (conj "role"))
                "rows" (into (sorted-map)
                             (map (fn [[id members]]
-                                   (let [ps (mapv (comp npos position) members)
-                                         [glo ghi] (bounds ps)]
-                                     [id [(count members)
-                                          (mapv qm (apply mapv (fn [& xs] (/ (reduce + xs) (count xs))) ps))
-                                          (mapv qm (mapv - ghi glo))]])))
+                                   (let [ps (mapv (comp npos geometry/fixture-position) members)
+                                         [glo ghi] (geometry/bounds ps)]
+                                     [id (cond-> [(count members)
+                                                   (mapv qm (apply mapv (fn [& xs] (/ (reduce + xs) (count xs))) ps))
+                                                   (mapv qm (mapv - ghi glo))]
+                                           (seq role-groups) (conj (contains? members-by-role id)))])))
                             groups)}}
       (map? room) (assoc "room" {"size" [(qm (:width room)) (qm (:height room)) (qm (:depth room))]}))))
 
@@ -829,123 +743,40 @@
 
 ;; Look ------------------------------------------------------------------------------------
 
-(defn- frame-access
-  "Readers over the committed output frame: compact columns when the frame is
-  packed, otherwise the rich value rows. Reads; never projects again."
-  [output]
-  (let [compact (:compact output)
-        rich (:values output)
-        field (fn [k] (get-in compact [:fields k]))
-        color (field :emitted-color)
-        ^doubles rgb (:values color) ^booleans rgb-valid (:valid color)
-        scalar (fn [k]
-                 (let [{:keys [^doubles values ^booleans valid components]} (field k)]
-                   (if (and values (= 1 components))
-                     (fn [i _] (when (aget valid (int i)) (aget values (int i))))
-                     (fn [_ id] (let [v (get-in rich [id k])] (when (number? v) v))))))]
-    {:order (or (:target-order compact) (:target-order output) [])
-     :rgb (if rgb
-            (fn [i _] (when (aget rgb-valid (int i))
-                        (let [b (* 3 (int i))] [(aget rgb b) (aget rgb (inc b)) (aget rgb (+ b 2))])))
-            (fn [_ id] (let [c (get-in rich [id :emitted-color])] (when (and (sequential? c) (= 3 (count c))) c))))
-     :strobe (scalar :strobe)
-     :zoom (scalar :zoom)
-     :row (fn [i id] (if compact (first (render/project-compact compact [i])) (get rich id)))}))
-
-(def ^:private lit-threshold (/ 1.0 255.0))
-
-(defn- level [rgb] (if rgb (double (reduce max 0.0 rgb)) 0.0))
-
-(defn- mean [xs] (when (seq xs) (/ (reduce + xs) (double (count xs)))))
-
 (defn rig-index
-  "Per-fixture facts the look reads every frame (group IDs, whether it is a
-  mover), computed once per rig revision."
+  "The read-side meter and fixture membership, shared by committed-look readers."
   [rig]
-  (let [fixtures (vec (:fixtures rig))
-        names (rig-names rig)
-        declared? (some #(seq (:groups %)) fixtures)
-        info (into {} (map (fn [f]
-                             [(:id f) {:fixture f :wire (wid names :fixture (:id f))
-                                       :groups (cond (seq (:groups f)) (group-ids names f)
-                                                     declared? ["ungrouped"]
-                                                     :else [(fixture-kind f)])
-                                       :mover? (= "mover" (fixture-kind f))}]))
-                   fixtures)]
-    {:fixtures fixtures :info info}))
-
-(defn- head-samples
-  "One sample per target in patch order: level, emitted colour, strobe, zoom
-  and, for heads with pan and tilt, the committed beam direction."
-  [index output]
-  (let [{:keys [fixtures info]} index
-        {:keys [order rgb strobe zoom row]} (frame-access output)]
-    (into []
-          (map-indexed
-           (fn [i id]
-             (let [same (nth fixtures i nil)
-                   {:keys [fixture mover? groups]} (if (= id (:id same)) (get info (:id same)) (get info id))
-                   c (rgb i id)
-                   pose (when mover? (render/fixture-pose fixture (row i id)))]
-               {:id id :wire (or (:wire (get info id)) (wire-id id)) :groups (or groups ["unpatched"]) :rgb c :level (level c)
-                :strobe (strobe i id) :zoom (zoom i id) :direction (:direction pose)})))
-          order)))
-
-(defn- group-row [samples]
-  (let [n (count samples)
-        lit (filter #(> (:level %) lit-threshold) samples)
-        dirs (keep :direction lit)
-        mean-dir (when (seq dirs) (apply mapv (fn [& xs] (/ (reduce + xs) (count xs))) dirs))
-        resultant (when mean-dir (Math/sqrt (reduce + (map * mean-dir mean-dir))))
-        colours (keep :rgb lit)]
-    [n
-     (qn (/ (count lit) (double (max 1 n))))
-     (qn (or (mean (map :level samples)) 0.0))
-     (if (seq colours) (mapv qm (apply mapv (fn [& xs] (/ (reduce + xs) (count xs))) colours)) [0.0 0.0 0.0])
-     (when mean-dir (mapv qm mean-dir))
-     (when resultant (qn (- 1.0 resultant)))
-     (some-> (seq (keep :zoom samples)) mean qn)
-     (or (some-> (seq (keep :strobe samples)) mean qn) 0.0)]))
+  (delay
+    (let [fixtures (:fixtures rig)
+          names (rig-names rig)
+          memberships (when (some #(seq (:groups %)) fixtures)
+                        (into {}
+                              (map (fn [{:keys [id groups]}]
+                                     [id (if (seq groups)
+                                           (mapv #(vector (wid names :group %) %) (distinct groups))
+                                           [["ungrouped" nil]])]))
+                              fixtures))]
+      (look/prepare fixtures memberships #(wid names :fixture %)))))
 
 (defn look-section
-  "Look layers L0 and L1 from the committed frame. L0 meters: lit share and
-  mean level of the emitted colour, plus the activity meter's components when
-  that meter runs. L1: one row per group. `full` adds L5 rows per lit head."
+  "The versioned measured look. A full observation includes fixture rows."
   ([model output profile] (look-section model output profile (rig-index (:rig model))))
   ([model output profile index]
-   (let [samples (head-samples index output)
-         n (count samples)
-         activity (or (:lighting-activity output) (get-in model [:variables :lighting/activity]))
-         scene (:scene activity)
-         meters (cond-> {"lit" (qn (/ (count (filter #(> (:level %) lit-threshold) samples)) (double (max 1 n))))
-                         "level" (qn (or (mean (map :level samples)) 0.0))}
-                  scene (into (keep (fn [[k wire]] (when (finite? (get scene k)) [wire (qn (get scene k))])))
-                              [[:brightness "brightness"] [:coverage "coverage"] [:flashing "flashing"]
-                               [:movement "movement"] [:strobe "strobe"] [:score "activity"]]))
-         by-group (reduce (fn [m s] (reduce #(update %1 %2 (fnil conj []) s) m (:groups s)))
-                          (sorted-map) samples)]
-     (cond-> {"v" look-version
-              "frame" (get model :frame-number 0)
-              "meters" meters
-              "groups" {"legend" ["n" "lit" "level" "rgb" "aim" "spread" "zoom" "strobe"]
-                        "rows" (into (sorted-map) (map (fn [[id ss]] [id (group-row ss)])) by-group)}}
-       (= :full profile)
-       (assoc "fixtures" {"legend" ["level" "rgb" "strobe"]
-                          "rows" (keyed (keep (fn [{:keys [wire level rgb strobe]}]
-                                                (when (> level lit-threshold)
-                                                  [wire [(qn level) (mapv qm rgb) (some-> strobe qn)]]))
-                                              samples))})))))
+   (look-section model output profile index nil))
+  ([model output profile index movement]
+   (look/project (get model :frame-number 0) output index (= :full profile) movement)))
 
 ;; Budgets and humans -------------------------------------------------------------------------
 
 (defn budgets-section
-  "A fixed set of fields: never paged."
+  "The frame, schedule and lighting budget summary."
   [model output frame-rate]
   (let [schedule (get model :event-subscribers)
         budget (get-in output [:lighting-budget :global])]
     (cond-> {"frame" {"deadline_ms" (qm (/ 1000.0 (double (or frame-rate 40))))
                       "instances" (count (:instances model))}
-             "sched" {"events" [(count (:runs schedule)) 256] "ramps" [(count (:ramps schedule)) 256] "batch" 64}}
+             "sched" {"events" [(count (:runs schedule)) 256] "ramps" [(count (:ramps schedule)) 256] "batch" 64
+                      "agent_launches_per_beat" (launch-budget/configured-limit model)}}
       (map? budget)
       (assoc "light" (cond-> {}
                        (finite? (:limit-watts budget)) (assoc "limit_w" (qm (:limit-watts budget)))
@@ -953,9 +784,32 @@
                        (integer? (:max-lit budget)) (assoc "max_lit" (:max-lit budget))
                        (integer? (:lit budget)) (assoc "lit" (:lit budget)))))))
 
-(defn humans-section [model]
+(defn- human-levels [model]
   {"master" (qn (clamp01 (or (:master model) 1.0)))
    "blackout" (boolean (:blackout? model))})
+
+(defn humans-section
+  "Master, blackout, and the unpaged current performer holds. `dest` shares
+  the schedule's wire spelling; `target` distinguishes system opacity from
+  a parameter named opacity. A slash in an instance ID needs the explicit
+  instance component to mark where its parameter ID starts."
+  [model]
+  (let [current (holds/projection model)
+        names (when (seq current) (instance-names model))]
+    (assoc (human-levels model) "holds"
+           (->> current
+                (map (fn [{:keys [source touched-beat released-beat until-beat] d :destination}]
+                       (let [target (:target d)
+                             instance (when (= :param target) (wid names :instance (:instance-id d)))]
+                         (cond-> {"dest" (destination model names d)
+                                  "target" (wire-name target)
+                                  "by" (owner (select-keys source [:adapter]) nil)
+                                  "since_beat" touched-beat}
+                           (and instance (str/includes? instance "/")) (assoc "instance" instance)
+                           (some? released-beat) (assoc "released_beat" released-beat)
+                           (some? until-beat) (assoc "until_beat" until-beat)))))
+                (sort-by (juxt #(get % "dest") #(get % "target") #(get % "instance")))
+                vec))))
 
 ;; Paging -----------------------------------------------------------------------------------------
 
@@ -970,6 +824,7 @@
     "run" [[]]
     "sched" [["upcoming"] ["ramps"]]
     "look" [["fixtures"] ["groups"]]
+    "humans" [["holds"]]
     []))
 
 (defn- raw-rows [target path]
@@ -1023,15 +878,16 @@
   pass. A table of k rows encodes to its value without rows (marked `more`
   when paged) plus the first k rows' bytes and k-1 commas, exactly, because
   canonical JSON is context free and a page keeps its rows' order."
-  [value path limit text-size]
-  (let [items (item-sizes (raw-rows (get-in value path) path) text-size)
-        commas (max 0 (dec (count items)))
-        whole (+ (text-size (canonical-json (page-at value path 0 false))) (reduce + 0 items) commas)
-        empty-bytes (text-size (canonical-json (page-at value path 0)))]
-    (when (> whole limit)
-      (loop [k 0 bytes empty-bytes [b & more] items]
-        (let [next-bytes (when b (+ bytes (long b) (if (pos? k) 1 0)))]
-          (if (and next-bytes (<= next-bytes limit)) (recur (inc k) next-bytes more) k))))))
+  ([value path limit text-size]
+   (largest-page value path limit text-size (item-sizes (raw-rows (get-in value path) path) text-size)))
+  ([value path limit text-size items]
+   (let [commas (max 0 (dec (count items)))
+         whole (+ (text-size (canonical-json (page-at value path 0 false))) (reduce + 0 items) commas)
+         empty-bytes (text-size (canonical-json (page-at value path 0)))]
+     (when (> whole limit)
+       (loop [k 0 bytes empty-bytes [b & more] items]
+         (let [next-bytes (when b (+ bytes (long b) (if (pos? k) 1 0)))]
+           (if (and next-bytes (<= next-bytes limit)) (recur (inc k) next-bytes more) k)))))))
 
 (defn- fit-tables [value paths limit]
   (reduce (fn [v path]
@@ -1050,6 +906,26 @@
   set of fields and is returned as it is."
   [profile section scale value]
   (fit-tables value (table-paths section) (* 3 (section-budget profile section scale))))
+
+(defn- prepare-humans [value]
+  (let [rows (get value "holds")]
+    {:value value
+     :size (delay (utf8-size (canonical-json value)))
+     :paged (delay (let [items (mapv canonical-json rows)
+                         source (text-digest (str "[" (str/join "," items) "]"))]
+                     [(assoc value "holds_source" source) (mapv utf8-size items)]))}))
+
+(defn- fit-humans [profile scale {:keys [value size paged]}]
+  (let [rows (get value "holds")
+        limit (* 3 (section-budget profile "humans" scale))
+        max-inline 64]
+    (if (or (empty? rows)
+            (and (<= (count rows) max-inline) (<= @size limit)))
+      value
+      (let [[value sizes] @paged
+            path ["holds"]
+            n (or (largest-page value path limit utf8-size sizes) (count rows))]
+        (page-at value path (min max-inline n))))))
 
 (defn- fit-slow-section [profile section scale unpaged source-digest]
   (let [limit (* 3 (section-budget profile section scale))]
@@ -1090,6 +966,34 @@
         (swap! cache assoc slot {:inputs inputs :value value})
         value))))
 
+(defn- wire-forecast-cost [value]
+  ;; The canonical number format has six decimal places and a magnitude cap.
+  ;; A positive value outside that range has no numeric wire estimate.
+  (when (finite? value)
+    (let [encoded (format-number value)]
+      (when-not (or (= "null" encoded) (and (= "0" encoded) (pos? value)))
+        value))))
+
+(defn- launch-forecast-section [cache model unit-cost]
+  (let [runs (get-in model [:event-subscribers :runs])
+        empty-forecast {"legend" ["due_beat" "launch_count" "unestimated_event_count" "estimated_cost"]
+                        "scope" "scheduled_agent_launches" "calibration" nil "beats" []}]
+    (if (or (seq runs) unit-cost)
+      ;; The scheduler can commit a new vector with the same pending runs.
+      (let [cached-runs (get-in @cache [:launch-forecast :inputs 0])
+            runs-key (if (= runs cached-runs) cached-runs runs)]
+        (memo cache :launch-forecast [runs-key (:registry model) (:pages model) (get-in model [:rig :fixtures]) unit-cost]
+              #(let [{:keys [beats unit-cost]} (subscribers/launch-forecast model unit-cost)
+                     cost (wire-forecast-cost (:value unit-cost))
+                     beats (mapv (fn [{:keys [due-beat launch-count unestimated-event-count estimated-cost]}]
+                                   [(if (< (abs due-beat) 1e21) due-beat (str due-beat))
+                                    launch-count unestimated-event-count (when cost (wire-forecast-cost estimated-cost))])
+                                 beats)]
+                 (cond-> (assoc empty-forecast "beats" beats)
+                   cost (assoc "calibration" {"value" cost "unit" (wire-name (:unit unit-cost))})
+                   (seq beats) (assoc "beats_source" (digest beats))))))
+      empty-forecast)))
+
 (defn- unpaged-slow
   "A slow section before paging, computed once per input identity for every
   profile and for `inspect`."
@@ -1124,6 +1028,64 @@
              {:value value :digest (if (or (nil? value) (identical? value unpaged)) source-digest (digest value))
               :source-digest source-digest}))))
 
+(defn- look-plan [cache rig]
+  (memo cache [:look-rig-plan look-version] [rig] #(rig-index rig)))
+
+(defn- state-look [cache {:keys [model output status lighting-history]} profile]
+  ;; A failed owner cycle can accept a rig edit while retaining its last
+  ;; packet. The old addresses and poses cannot be read through the new rig.
+  (if (:error status)
+    (look/unavailable (get model :frame-number 0) (= :full profile))
+    (look-section model output profile (look-plan cache (:rig model))
+                  (get-in lighting-history [:activity :samples :movement]))))
+
+(defn committed-look
+  "Project unpaged L0 and L1 from the same read path as a Studio observation."
+  [store state]
+  (state-look (:cache store) state :compact))
+
+(defn- document-source
+  "Scale-independent projections for one read of one committed state."
+  [cache {:keys [state frame-rate launch-unit-cost] :as input} profile {:keys [session salt]}]
+  (when-not (profiles profile) (throw (ex-info "Unknown observation profile" {:profile profile})))
+  (let [model (:model state)
+        ;; Without the store's salt, aliases are salted once per cache.
+        salt (or salt (::salt (swap! cache update ::salt #(or % (str (UUID/randomUUID))))))
+        reader {:session session :salt salt}
+        budgets (budgets-section model (:output state) frame-rate)]
+    {:id (identity-of input)
+     :model model
+     :holds (prepare-humans (humans-section model))
+     :sections {"clock" (clock-section model)
+                "run" (run-section model reader)
+                "sched" (sched-section model reader)
+                "audio" (audio-section model)
+                "signals" {}
+                "look" (state-look cache state profile)
+                "budgets" (cond-> budgets
+                            (not= :tick profile) (assoc "forecast" (launch-forecast-section cache model launch-unit-cost)))
+                "agents" {}
+                "feedback" []}}))
+
+(defn- fit-document [cache {:keys [id model sections holds]} profile scale]
+  (let [slow (into {} (map (fn [s] [s (slow-block cache s model profile scale)])) slow-sections)
+        fit (fn [value section] (fit-section profile section scale value))
+        dynamic (-> sections
+                    (update "run" fit "run")
+                    (update "sched" fit "sched")
+                    (update "look" fit "look")
+                    (update "budgets" fit-tables [["forecast" "beats"]]
+                            (* 3 (section-budget profile "budgets" scale)))
+                    (assoc "humans" (fit-humans profile scale holds)))
+        blocks (into (sorted-map) (map (fn [[s b]] [s (:digest b)])) slow)
+        content (digest {"blocks" blocks "sections" dynamic})]
+    {:profile profile :id id :blocks blocks
+     :slow (into {} (map (fn [[s b]] [s (:value b)])) slow)
+     :page-sources (into {} (map (fn [[s b]] [s (:source-digest b)])) slow)
+     :sections dynamic
+     :digest content
+     :token (str "o-" (subs (digest {"id" id "content" content "profile" (name profile)}) 7))}))
+
 (defn document
   "Project one committed state into the logical observation: identity, block
   digests and every section for `profile`. `input` is {:runtime-id
@@ -1134,35 +1096,8 @@
   absent) and :scale (section budgets are
   multiplied by it; default 1)."
   ([cache input profile] (document cache input profile {}))
-  ([cache input profile {:keys [session salt scale] :or {scale 1.0}}]
-   (when-not (profiles profile) (throw (ex-info "Unknown observation profile" {:profile profile})))
-   (let [{:keys [state frame-rate]} input
-         ;; Without the store's salt, aliases are salted once per cache.
-         salt (or salt (::salt (swap! cache update ::salt #(or % (str (UUID/randomUUID))))))
-         model (:model state)
-         output (:output state)
-         slow (into {} (map (fn [s] [s (slow-block cache s model profile scale)])) slow-sections)
-         index (memo cache [:rig-index] [(:rig model)] #(rig-index (:rig model)))
-         fit (fn [section value] (fit-section profile section scale value))
-         dynamic {"clock" (clock-section model)
-                  "run" (fit "run" (run-section model {:session session :salt salt}))
-                  "sched" (fit "sched" (sched-section model {:session session :salt salt}))
-                  "audio" (audio-section model)
-                  "signals" {}
-                  "look" (fit "look" (look-section model output profile index))
-                  "budgets" (budgets-section model output frame-rate)
-                  "humans" (humans-section model)
-                  "agents" {}
-                  "feedback" []}
-         blocks (into (sorted-map) (map (fn [[s b]] [s (:digest b)])) slow)
-         id (identity-of input)
-         content (digest {"blocks" blocks "sections" dynamic})]
-     {:profile profile :id id :blocks blocks
-      :slow (into {} (map (fn [[s b]] [s (:value b)])) slow)
-      :page-sources (into {} (map (fn [[s b]] [s (:source-digest b)])) slow)
-      :sections dynamic
-      :digest content
-      :token (str "o-" (subs (digest {"id" id "content" content "profile" (name profile)}) 7))})))
+  ([cache input profile {:keys [scale] :or {scale 1.0} :as options}]
+   (fit-document cache (document-source cache input profile options) profile scale)))
 
 (defn- bar-of [doc] (get-in doc [:sections "clock" "pos" "bar"]))
 
@@ -1172,7 +1107,40 @@
   "Every wake reason the projection emits. Snapshots: start, resync, epoch,
   overflow. Deltas: the rest."
   ["start" "resync" "epoch" "overflow"
-   "grid:phrase" "grid:bar" "block:rig" "block:catalog" "block:goals" "run" "sched" "human"])
+   "grid:phrase" "grid:bar" "block:rig" "block:catalog" "block:goals" "run" "sched" "human"
+   "event:audio/section-change" "event:lighting/flash-guard" "event:transport/set"])
+
+(defn stream-marker
+  "Cheap source values for musical cadence and structural wakes. Schedule
+  structure can wake immediately, while ramp progress rides the musical grid.
+  Retain the hold inputs by value without projecting the hold list."
+  [{:keys [model transport-generation]}]
+  (let [clock (clock-section model)
+        transport (:transport model)
+        held (not-empty (get-in model [:event-subscribers :holds]))]
+    {:frame (:frame-number model 0)
+     :values {"grid:bar" (get-in clock ["pos" "bar"])
+              "grid:phrase" (get-in clock ["pos" "phrase"])
+              "block:rig" [(:rig model) (get-in model [:registry :fixtures])]
+              "block:catalog" (:registry model)
+              "block:goals" (goals/stored model)
+              "run" (count (:instances model))
+              "sched" (assoc (select-keys (:event-subscribers model) [:runs :ramps :recent])
+                             :agent-launches-per-beat (launch-budget/configured-limit model))
+              "human" [(human-levels model) held (when held [(holds/grace-bars model) (:meter transport)])]
+              "event:transport/set" [transport-generation (select-keys transport [:playing? :source :meter])]}}))
+
+(defn stream-wakes
+  "Return wake reasons between two stream markers and the event frames after
+  the first marker."
+  [previous current event-frames]
+  (if-not previous
+    #{}
+    (let [before (:values previous)
+          structural (keep (fn [[reason value]] (when (not= (get before reason) value) reason))
+                           (:values current))]
+      (into (set structural) (keep (fn [[reason frame]] (when (< (:frame previous) frame) reason)))
+            event-frames))))
 
 (defn- delta-wake [base doc]
   (cond-> []
@@ -1182,7 +1150,9 @@
     (not= (get-in base [:blocks "catalog"]) (get-in doc [:blocks "catalog"])) (conj "block:catalog")
     (not= (get-in base [:blocks "goals"]) (get-in doc [:blocks "goals"])) (conj "block:goals")
     (not= (set (keys (get-in base [:sections "run" "rows"]))) (set (keys (get-in doc [:sections "run" "rows"])))) (conj "run")
-    (not= (get-in base [:sections "sched"]) (get-in doc [:sections "sched"])) (conj "sched")
+    (or (not= (get-in base [:sections "sched"]) (get-in doc [:sections "sched"]))
+        (not= (get-in base [:sections "budgets" "sched" "agent_launches_per_beat"])
+              (get-in doc [:sections "budgets" "sched" "agent_launches_per_beat"]))) (conj "sched")
     (not= (get-in base [:sections "humans"]) (get-in doc [:sections "humans"])) (conj "human")))
 
 (defn- same-show? [a b]
@@ -1230,6 +1200,27 @@
       @ops
       (catch clojure.lang.ExceptionInfo e
         (if (::overflow (ex-data e)) nil (throw e))))))
+
+(def ^:private max-look-preview-bytes (* 128 1024))
+
+(defn look-preview
+  "Compare the captured and candidate packets through one versioned look plan."
+  [store {:keys [state] :as input} {:keys [forecast reason]}]
+  (let [receipt {"schema" "tolglow-look-preview/1" "id" (identity-of input) "v" look-version}
+        unavailable #(assoc receipt "status" "unavailable" "reason" (wire-name %))]
+    (if reason
+      (unavailable reason)
+      (let [{:keys [model output]} state
+            plan (look-plan (:cache store) (:rig model))
+            measure #(look-section model (select-keys % [:universes]) :compact plan)
+            baseline (measure output)
+            candidate (measure forecast)
+            ops (changes {:sections {"look" baseline}} {:sections {"look" candidate}})
+            preview (assoc receipt "status" "ok" "baseline" baseline "candidate" candidate
+                           "changes" (or ops [["set" ["look"] candidate]]))]
+        (if (<= (utf8-size (canonical-json preview)) max-look-preview-bytes)
+          preview
+          (unavailable :look-preview-too-large))))))
 
 (defn snapshot-envelope
   "A complete observation. Slow sections whose digest the consumer already
@@ -1358,67 +1349,94 @@
     (remember state session profile doc token per-session max-sessions)
     state))
 
-(defn- fit-observation [store input {:keys [profile session base prior have]}]
-  (let [cap (caps profile)
-        fits? #(<= (estimate-tokens (encode %)) cap)]
-    (loop [scale 1.0]
-      (let [doc (document (:cache store) input profile {:session session :salt (:salt store) :scale scale})
-            operations (when (and prior (same-show? prior doc)) (changes prior doc))
-            delta (when operations (delta-envelope prior doc operations))
-            envelope (if (and delta (fits? delta)) delta
-                       (snapshot-envelope doc [(cond (nil? base) "start"
-                                                     (nil? prior) "resync"
-                                                     (not (same-show? prior doc)) "epoch"
-                                                     :else "overflow")]
-                                          have))]
+(defn- smaller-observation-scale [scale]
+  ;; Below a fifth of the budgets, every pageable table is cut to nothing.
+  (if (< scale 0.2) 0.0 (* scale 0.7)))
+
+(defn- delivery-envelope
+  "Choose a byte-bounded delta or snapshot for one layout. Return nil to
+  retry with smaller section budgets if the layout is above the floor."
+  [doc tick-snapshot {:keys [base prior have wake]} cap floor?]
+  (let [same-basis? (and prior (same-show? prior doc))
+        operations (when same-basis? (changes prior doc))
+        delta (when operations
+                (cond-> (delta-envelope prior doc operations)
+                  (seq wake) (update "wake" #(vec (distinct (concat % wake))))))]
+    (if (and delta (<= (estimate-tokens (encode delta)) cap))
+      delta
+      (let [reason (cond (nil? base) "start"
+                         (nil? prior) "resync"
+                         (not same-basis?) "epoch"
+                         :else "overflow")
+            envelope (if tick-snapshot (assoc tick-snapshot "wake" [reason]) (snapshot-envelope doc [reason] have))
+            tokens (estimate-tokens (encode envelope))]
         (cond
-          (or (identical? envelope delta) (fits? envelope)) [doc envelope]
-          ;; Below a fifth of the budgets, every pageable table is cut to nothing.
-          (pos? scale) (recur (if (< scale 0.2) 0.0 (* scale 0.7)))
-          :else
-          ;; Unpageable parts of the slow blocks (rig types, catalogue
-          ;; parameter maps) can still exceed the cap on a large show.
-          (let [lean (snapshot-envelope doc (vec (distinct (conj (get envelope "wake" []) "overflow"))) (vals (:blocks doc)))]
-            (when-not (fits? lean)
+          (<= tokens cap) envelope
+          floor?
+          ;; At the floor, send slow blocks by digest. The tick snapshot
+          ;; already carries only the digests of slow blocks.
+          (let [lean (if tick-snapshot envelope
+                       (snapshot-envelope doc (vec (distinct [reason "overflow"])) (vals (:blocks doc))))
+                tokens (if tick-snapshot tokens (estimate-tokens (encode lean)))]
+            (when (> tokens cap)
               (throw (ex-info "Observation exceeds its profile cap with every table paged and every block by digest"
-                              {:profile profile :cap cap :tokens (estimate-tokens (encode lean))})))
-            [doc lean]))))))
+                              {:profile (:profile doc) :cap cap :tokens tokens})))
+            lean))))))
+
+(defn- fit-observation [{:keys [cache salt]} input {:keys [profile session] :as options}]
+  (let [cap (caps profile)
+        tick? (= :tick profile)
+        source (document-source cache input profile {:session session :salt salt})]
+    (loop [scale 1.0]
+      (let [doc (fit-document cache source profile scale)
+            ;; Reserve the longest snapshot wake for a shared page layout,
+            ;; independent of the basis or why this observation was requested.
+            tick-snapshot (when tick? (snapshot-envelope doc ["overflow"] nil))
+            floor? (zero? scale)
+            layout-fits? (or floor? (not tick?) (<= (tick-snapshot-size tick-snapshot) (* 3 cap)))]
+        (if-let [envelope (when layout-fits? (delivery-envelope doc tick-snapshot options cap floor?))]
+          [doc envelope]
+          (recur (smaller-observation-scale scale)))))))
 
 (defn observe
   "Project `input` (see `document`) and return the envelope for a consumer
   session whose acknowledged base is `base`: a delta when that session still
   holds the base for the same profile, show and epoch, otherwise a snapshot.
-  Every envelope is held under its profile's token cap: a delta over the cap
-  is replaced by a snapshot (wake `overflow`), and a snapshot over the cap is
-  paged harder, down to every pageable table cut to nothing. A snapshot still
-  over its cap then sends the slow blocks by digest alone, as for `have`
-  (wake gains `overflow`), so a fresh consumer can always observe and reads
-  their tables with `inspect`; only if even that is over the cap is the
-  observation refused. Options: :session
+  Every snapshot and delta is held under its profile's byte estimate cap.
+  An oversized delta can yield a snapshot (wake `overflow`). Snapshots over
+  their sizing target page harder, down to every pageable table cut to
+  nothing. Tick uses a digit-weighted snapshot estimate to select a common
+  layout for snapshots and deltas, and the regular byte cap at the floor.
+  Compact and full snapshots can also
+  send their slow blocks by digest, as for `have` (wake gains `overflow`).
+  Consumers read paged tables with `inspect`. Options: :session
   (a short identifier; without one the reader gets snapshots, nothing is
   kept for it and a :base is refused), :profile (:tick, :compact or :full;
   default :compact), :base (token), :have (block digests the consumer
-  holds)."
-  [store input {:keys [profile base have session]}]
+  holds), :wake (additional committed wake reasons for a live delta)."
+  [store input {:keys [profile base have session wake]}]
   (let [profile (parse-profile profile)
         session (parse-session session)
         prior (find-basis store session profile base)
         have (when (sequential? have) have)
         [doc envelope] (fit-observation store input
-                                        {:profile profile :session session :base base :prior prior :have have})]
+                                        {:profile profile :session session :base base :prior prior :have have
+                                         :wake (filterv (set wake) wake-reasons)})]
     (when session
       (swap! (:sessions store) remember session profile doc (when prior base)
              (:per-session store) (:max-sessions store)))
     envelope))
 
-(defn- page-basis-current? [cache input doc section]
-  (let [id (identity-of input)
-        expected (get-in doc [:page-sources section])]
+(defn- page-basis-current? [cache input doc section value]
+  (let [id (identity-of input)]
     (or (= (:id doc) id)
-        (and expected
-             (same-show? doc {:id id})
-             (let [unpaged (unpaged-slow cache section (get-in input [:state :model]))]
-               (= expected (page-source-digest cache section unpaged)))))))
+        (and (same-show? doc {:id id})
+             (if (= "humans" section)
+               (let [rows (get @value "holds")
+                     prior (get-in doc [:sections "humans"])]
+                 (= (or (get prior "holds_source") (digest (get prior "holds"))) (digest rows)))
+               (when-let [expected (get-in doc [:page-sources section])]
+                 (= expected (page-source-digest cache section @value))))))))
 
 (defn inspect
   "Rows `offset`..`offset+limit` of one table or ordered array, read from the
@@ -1426,8 +1444,8 @@
   `more`. `path` is a section name and table keys, e.g. [\"rig\" \"fixtures\"].
   The page identifies the fitted snapshot of that state. Pass its `:base`
   token with the same session and profile to continue a particular
-  observation. A slow block may be continued while its unpaged content is
-  unchanged. Other sections require the original committed frame."
+  observation. A slow block or the holds list may be continued while its
+  unpaged content is unchanged. Other sections require the original frame."
   [store input path {:keys [offset limit profile session base] :or {offset 0 limit 64}}]
   (let [path (when (sequential? path) (vec path))
         [section & table-path] path
@@ -1438,24 +1456,24 @@
         session (parse-session session)
         prior (find-basis store session profile base)
         model (get-in input [:state :model])
-        output (get-in input [:state :output])
         cache (:cache store)
-        _ (when (and (some? base) (not (page-basis-current? cache input prior section)))
+        unpaged (delay (case section
+                         ("rig" "catalog" "goals") (unpaged-slow cache section model)
+                         "run" (run-section model {:session session :salt (:salt store)})
+                         "sched" (sched-section model {:session session :salt (:salt store)})
+                         "look" (state-look cache (:state input) :full)
+                         "humans" (humans-section model)))
+        _ (when (and (some? base) (not (page-basis-current? cache input prior section unpaged)))
             (throw (ex-info "Observation page base is no longer available"
                             {:code :observation-page-stale :http/status 409})))
-        value (case section
-                ("rig" "catalog" "goals") (unpaged-slow cache section model)
-                "run" (run-section model {:session session :salt (:salt store)})
-                "sched" (sched-section model {:session session :salt (:salt store)})
-                "look" (look-section model output :full (memo cache [:rig-index] [(:rig model)] #(rig-index (:rig model))))
-                (throw (ex-info "Section has no pageable table" {:section section})))
+        value @unpaged
         values (case path
                  ["rig"] (into (sorted-map) (dissoc value "fixtures" "groups" "types"))
                  ["rig" "types"] (get value "types")
                  nil)
         table (get-in value table-path)
         rows (or values (if (vector? table) table (get table "rows")))]
-    (when-not (or (map? rows) (and (vector? table) (#{"sched" "goals"} section)))
+    (when-not (or (map? rows) (and (vector? table) (#{"sched" "goals" "humans"} section)))
       (throw (ex-info "No such table" {:path path})))
     (when-not (and (nat-int? offset) (pos-int? limit) (<= limit 256))
       (throw (ex-info "Inspect needs a nonnegative offset and a limit of 1 to 256" {:offset offset :limit limit})))
@@ -1464,7 +1482,7 @@
           page {"schema" schema "kind" "page" "path" path "id" (:id doc)
                 "token" (:token doc) "digest" (:digest doc) "blocks" (:blocks doc)
                 "legend" (cond values ["value"]
-                               (= "goals" section) []
+                               (#{"goals" "humans"} section) []
                                (vector? table) (get-in value ["legend" (last path)])
                                :else (get table "legend"))
                 "offset" offset "total" (count rows)
@@ -1503,13 +1521,9 @@
                     (map (fn [i] [(get-in i [:definition :params]) (:params i)]) (vals (:instances model)))))))
 
 (defn- wire-forms
-  "[real wire] for every ID of `kind` in `model`. A :selector (an event's
-  `select.ids`) may name a running instance, a cue or an effect, in that
-  order of preference."
+  "[real wire] for every ID of `kind` in `model`."
   [model kind context]
-  (case kind
-    :selector (mapcat #(wire-forms model % context) [:instance :cue :effect])
-    :param
+  (if (= :param kind)
     (distinct (mapcat (fn [[schemas params]]
                         (let [names {:param (param-names schemas params)}]
                           (map (fn [k] [k (wid names :param k)]) (distinct (concat (keys schemas) (keys params))))))
@@ -1520,7 +1534,7 @@
                 :effect (keys (get-in model [:registry :effects]))
                 :instance (keys (:instances model))
                 :fixture (map :id fixtures)
-                :group (mapcat :groups fixtures)
+                :group (rig-group-ids (:rig model) (roles/groups (:rig model)))
                 :event (schedule-event-ids model (subscribers/schedule-view model)))
           names {kind (wire-names ids)}]
       (map (fn [k] [k (wid names kind k)]) (sort-by type-rank (distinct (remove nil? ids)))))))
@@ -1536,6 +1550,26 @@
 (def ^:private instance-ops #{"instance/end" "instance/kill" "instance/opacity" "param/set" "param/ramp"})
 
 (defn- op-name [op] (when (or (string? op) (keyword? op)) (str/lower-case (wire-name op))))
+
+(defn- resolve-id-from [forms-for kind value context]
+  (let [text (when (nameable? value) (wire-name value))
+        forms (when text
+                (if (= :selector kind)
+                  (mapcat #(forms-for % context) [:instance :cue :effect])
+                  (forms-for kind context)))
+        by-wire (distinct (keep (fn [[real wire]] (when (or (= wire text) (and (observed-id? text) (= text (tagged-id real)))) real))
+                                forms))
+        by-name (distinct (keep (fn [[real]] (when (= text (sort-name real)) real)) forms))]
+    (cond
+      (nil? text) {:id value}
+      (= 1 (count by-wire)) {:id (first by-wire)}
+      (seq by-wire) {:reason :ambiguous-id}
+      ;; The show's own name for an ID (also a real ID that looks like a digest).
+      (= 1 (count by-name)) {:id (first by-name)}
+      (seq by-name) {:reason :ambiguous-id}
+      (observed-id? value) {:reason :unknown-id}
+      (and (= :selector kind) (instance-ops (op-name (:op context)))) {:reason :unknown-id}
+      :else {:id value})))
 
 (defn resolve-id
   "The real ID that the wire ID `value` names among the IDs of `kind` (:cue,
@@ -1557,21 +1591,21 @@
   the command's own validation."
   ([model kind value] (resolve-id model kind value {}))
   ([model kind value context]
-   (let [text (when (or (string? value) (keyword? value) (integer? value)) (wire-name value))
-         forms (when text (wire-forms model kind context))
-         by-wire (distinct (keep (fn [[real wire]] (when (or (= wire text) (and (observed-id? text) (= text (tagged-id real)))) real))
-                                 forms))
-         by-name (distinct (keep (fn [[real]] (when (= text (sort-name real)) real)) forms))]
-     (cond
-       (nil? text) {:id value}
-       (= 1 (count by-wire)) {:id (first by-wire)}
-       (seq by-wire) {:reason :ambiguous-id}
-       ;; The show's own name for an ID (also a real ID that looks like a digest).
-       (= 1 (count by-name)) {:id (first by-name)}
-       (seq by-name) {:reason :ambiguous-id}
-       (observed-id? value) {:reason :unknown-id}
-       (and (= :selector kind) (instance-ops (op-name (:op context)))) {:reason :unknown-id}
-       :else {:id value}))))
+   (resolve-id-from (partial wire-forms model) kind value context)))
+
+(defn- reference-resolver
+  "Reuse each kind's candidate pairs in one reference walk over `model`.
+  Parameter candidates still come from the context of the current item."
+  [model]
+  (let [by-kind (volatile! {})]
+    (partial resolve-id-from
+             (fn [kind context]
+               (if (= :param kind)
+                 (wire-forms model kind context)
+                 (or (get @by-kind kind)
+                     (let [forms (vec (wire-forms model kind context))]
+                       (vswap! by-kind assoc kind forms)
+                       forms)))))))
 
 ;; Declared reference paths ---------------------------------------------------------------------------
 ;;
@@ -1591,6 +1625,7 @@
 (def tool-references
   "Where each studio tool carries references to show IDs."
   {"launch_cue" [[[] [[[:cue-id] :cue] [[:launch :params :keys] :param]]]]
+   "preview_look" [[[] [[[:cue-id] :cue] [[:params :keys] :param]]]]
    "stop_instance" [[[] [[[:instance-id] :instance]]]]
    "set_parameter" [[[] [[[:instance-id] :instance] [[:param] :param]]]]
    "schedule_events" [[[:events :*] event-fields]]
@@ -1676,22 +1711,22 @@
 
 (defn- resolve-dest
   "An `<instance>/<param>` destination string with each part resolved."
-  [model text]
+  [resolve-reference text]
   (if-let [[_ inst param] (and (string? text) (re-matches #"(.+)/([^/]+)" text))]
     (if (= "var" inst) {:id text}
-      (let [i (resolve-id model :instance inst)]
+      (let [i (resolve-reference :instance inst {})]
         (if (:reason i) i
-          (let [p (if (= "opacity" param) {:id param} (resolve-id model :param param {:instance-id (:id i)}))]
+          (let [p (if (= "opacity" param) {:id param} (resolve-reference :param param {:instance-id (:id i)}))]
             (if (:reason p) p {:id (str (:id i) "/" (sort-name (:id p)))})))))
     {:id text}))
 
 (defn- resolve-field
   "Resolve `field` [path kind] inside `item`. Returns [item errors]."
-  [model basis item item-path [path kind]]
+  [model resolve-reference basis item item-path [path kind]]
   (let [kind (if (fn? kind) (kind item) kind)
         one (fn [x p context]
               (let [text (when (or (string? x) (keyword? x) (integer? x)) (wire-name x))
-                    result (if (= :dest kind) (resolve-dest model x) (resolve-id model kind x context))
+                    result (if (= :dest kind) (resolve-dest resolve-reference x) (resolve-reference kind x context))
                     result (if (and basis text) (check-basis basis text result) result)]
                 (if (:reason result) [x [(id-error p kind text (:reason result))]] [(:id result) []])))
         walk (fn walk [node [step & more] p]
@@ -1713,11 +1748,12 @@
 
 (defn- resolve-items
   "Resolve `fields` in every item `item-path` leads to from `data`."
-  [model basis data item-path fields]
+  [model resolve-reference basis data item-path fields]
   (letfn [(walk [node [step & more] p]
             (cond
               (nil? step) (reduce (fn [[item errors] field]
-                                    (let [[item' errs] (resolve-field model basis item p field)] [item' (into errors errs)]))
+                                    (let [[item' errs] (resolve-field model resolve-reference basis item p field)]
+                                      [item' (into errors errs)]))
                                   [node []] fields)
               (= :* step) (if (vector? node)
                             (let [rs (map-indexed (fn [i x] (walk x more (conj p i))) node)]
@@ -1746,9 +1782,10 @@
     (if stale
       {:value data :errors [{:path basis-path :kind :observation :reason :stale-basis :id basis
                              :message (str "The observation basis " basis " " stale)}]}
-      (let [basis (when (and doc (seq spec)) {:seen (observed-digests doc)})]
+      (let [basis (when (and doc (seq spec)) {:seen (observed-digests doc)})
+            resolve-reference (reference-resolver model)]
         (reduce (fn [{:keys [value errors]} [item-path fields]]
-                  (let [[v errs] (resolve-items model basis value item-path fields)]
+                  (let [[v errs] (resolve-items model resolve-reference basis value item-path fields)]
                     {:value v :errors (into errors errs)}))
                 {:value data :errors []} spec)))))
 

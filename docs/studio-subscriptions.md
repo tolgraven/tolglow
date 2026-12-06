@@ -26,7 +26,9 @@ Use `tolglow.studio.reactions/reg-sub!` to combine a Reagent cursor, a plain wat
     (if (:muted? @db) 0 (* gain-for (:sensor sources)))))
 ```
 
-The optional `:period` takes one positive value in `:beats`, `:bars`, `:phrases`, `:frames`, `:fps` or `:ms`; for example, `{:beats 0.25}` refreshes sampled coeffects at sixteenth-note boundaries. Musical periods follow the show's reported transport beat on the `:clock` frame lane and the meter in app-db. Frame periods follow committed show frames on the same lane. An optional `:sample (fn [query abort-signal] ...)` supplies a Promise or value as `:sampled`. Slow reads have at most one request in flight. The initial `:sampled` is nil. A sampler must pass the signal to its I/O API to cancel work immediately on disposal.
+The optional `:period` takes one positive value in `:beats`, `:bars`, `:phrases`, `:frames`, `:fps` or `:ms`; for example, `{:beats 0.25}` refreshes sampled coeffects at sixteenth-note boundaries. Musical periods follow the show's reported transport beat on the `:clock` frame lane and the meter in app-db. A 7/8 meter arrives as an exact Transit `BeatFraction` of `7/2` quarter-note beats per bar. Cadence uses a numeric projection of the beat and beats per bar to determine the current interval. Frame periods follow committed show frames on the same lane.
+
+An optional `:sample (fn [query abort-signal] ...)` supplies a Promise or value as `:sampled`. Slow reads have at most one request in flight. The initial `:sampled` is nil. A sampler must pass the signal to its I/O API to cancel work immediately on disposal.
 
 An invalid value or exception leaves the last valid value visible. Supply `:invalid :fallback` to return the configured fallback on each failure. `:validate` accepts a predicate or registered ClojureScript spec. Applications may install an event-commit schema with `validate-app-db!`. When a handler fails, other event dispatches can proceed. Browser diagnostics go to the console, the bounded `[:ui :reactive-faults]` feed and the connected server's effect logger. Inspect the latest received reports with `(tolglow.studio/client-faults runtime)` at the REPL.
 

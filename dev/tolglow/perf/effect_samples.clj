@@ -1,5 +1,6 @@
 (ns tolglow.perf.effect-samples
-  "Read completed governor and keyframe observations for a physical replay.")
+  "Read completed governor and keyframe observations for a physical replay."
+  (:require [afterglow.runtime.keyframes :as keyframes]))
 
 (defn- effect-row [generation windows id entry]
   (let [sampled? (= generation (:sampled-at entry))
@@ -7,6 +8,9 @@
         outcome (cond
                   (:forecast-failed? window) :forecast-fallback
                   (and window sampled?) :endpoint
+                  ;; Afterglow marks the live constant window. Endpoint identity
+                  ;; alone cannot establish that the sampler was certified.
+                  (true? (::keyframes/constant-window (meta window))) :constant-reused
                   window :interpolated
                   sampled? :direct
                   :else :no-evaluation)]

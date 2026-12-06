@@ -14,11 +14,14 @@
             [afterglow.render.easing :as easing]
             [afterglow.time :as time]
             [clojure.string :as str]
+            [tolglow.agent-retargets :as retargets]
+            [tolglow.audio-lfo :as audio-lfo]
             [tolglow.authoring.cue-variations :as ratios]
             [tolglow.composition.follower :as follower]
             [tolglow.composition.step-schedule :as step-schedule]
             [tolglow.effects.parameter-sources :as parameter-sources]
             [tolglow.event-subscribers :as subscribers]
+            [tolglow.human-holds :as holds]
             [tolglow.registry :as registry]))
 
 (def schema-version
@@ -92,7 +95,9 @@
 (def ^:private destination-keys
   {:param #{:kind :cue-id :instance-id :param}
    :lfo #{:kind :cue-id :instance-id :param :field :input}
-   :variable #{:kind :variable}})
+   :variable #{:kind :variable}
+   ;; An audio-shaped LFO's own configuration (#676).
+   :audio-lfo #{:kind :lfo-id :field}})
 
 (defn- target-selector? [{:keys [cue-id instance-id] :as destination}]
   (and (= 1 (count (filter #(contains? destination %) [:cue-id :instance-id])))
@@ -104,10 +109,11 @@
   [{:keys [kind param field input variable] :as destination}]
   (cond
     (not (map? destination)) ["A destination must be a map"]
-    (not (destination-keys kind)) ["Destination kind must be :param, :lfo or :variable"]
+    (not (destination-keys kind)) ["Destination kind must be :param, :lfo, :variable or :audio-lfo"]
     (not (every? (destination-keys kind) (keys destination))) ["Unknown destination field"]
     (= :variable kind) (when-not (and (keyword? variable) (not (subscribers/reserved-variable? variable)))
                          ["Choose your own show variable; runtime variables are reserved"])
+    (= :audio-lfo kind) (audio-lfo/knob-destination-errors destination)
     (not (target-selector? destination)) ["Name exactly one :cue-id or :instance-id"]
     (not (keyword? param)) ["Name the destination parameter"]
     (and (= :lfo kind) (not= 1 (count (filter #(contains? destination %) [:field :input]))))
@@ -187,16 +193,17 @@
            (when-not (or (nil? dangling) (and (map? dangling) (keyword? (:reason dangling))))
              ["A dangling marker needs a keyword :reason"]))))))
 
-(def ^:private source-keys #{:adapter :session-id :device-id :scheduled-event-id})
+(def ^:private source-keys #{:adapter :session-id :device-id :scheduled-event-id :type :origin :patch-id})
 
 (defn- motion-entry?
   "A well-formed in-flight move: a 0–1 :from level, finite :start beat and
   :beats, counters that are whole and non-negative, sorted finite crossing
   beats and a source limited to its identifying keys."
-  [{:keys [from start beats turn commits segment crossings next source velocity accel] :as entry}]
+  [{:keys [from start beats turn commits segment crossings next source velocity accel admitted-targets] :as entry}]
   (and (map? entry)
        (every? #{:from :start :beats :turn :commits :segment :crossings :next :written :source :own :mark
-                 :velocity :accel :brake} (keys entry))
+                 :velocity :accel :brake :admitted-targets} (keys entry))
+       (or (not (contains? entry :admitted-targets)) (and (vector? admitted-targets) (every? id? admitted-targets)))
        ;; A follower move (#914): its starting velocity and acceleration limit, with a speed limit.
        (or (nil? velocity) (time/finite-number? velocity))
        (or (nil? accel) (and (time/finite-number? accel) (pos? accel) (time/finite-number? beats) (pos? beats)))
@@ -256,13 +263,15 @@
 
 (defn- running-targets
   "Instances a destination addresses. A cue ID addresses every running launch
-  of that cue in launch order, as scheduler and agent actions do."
-  [model {:keys [cue-id instance-id]}]
-  (if instance-id
-    (when-let [instance (get-in model [:instances instance-id])] [instance])
-    (->> (vals (:instances model))
-         (filter #(and (= cue-id (:cue-id %)) (= :running (:phase %))))
-         (sort-by :order) vec)))
+  of that cue in launch order. A pinned move already has its IDs in that order."
+  ([model destination] (running-targets model destination nil))
+  ([{:keys [instances]} {:keys [cue-id instance-id]} admitted-targets]
+   (let [running-cue? #(and (= cue-id (:cue-id %)) (= :running (:phase %)))]
+     (cond
+       instance-id (when (or (nil? admitted-targets) (some #{instance-id} admitted-targets))
+                     (when-let [instance (get instances instance-id)] [instance]))
+       (some? admitted-targets) (into [] (comp (keep instances) (filter running-cue?)) admitted-targets)
+       :else (->> (vals instances) (filter running-cue?) (sort-by :order) vec)))))
 
 (defn- waveform-schema [model binding input]
   (some #(when (= (:waveform binding) (:id %)) (get-in % [:params input]))
@@ -450,39 +459,45 @@
   "Resolve a link's destination against the show: {:status :ok :schema s
   :targets [...]} for an addressable destination, {:status :inactive} for a cue
   without a running launch, or {:status :dangling :reason r :message m} when the
-  target is gone or no longer compatible with the link."
-  [model {:keys [destination dangling] :as link}]
-  (let [{:keys [kind cue-id]} destination
-        dangle (fn [reason message] {:status :dangling :reason reason :message message})]
-    (cond
-      dangling (dangle (:reason dangling) (or (:message dangling) "The destination did not survive the restore"))
-      (= :variable kind) (if-let [error (compatibility-error link variable-schema)]
-                           (dangle :incompatible error)
-                           {:status :ok :schema variable-schema :targets []})
-      :else
-      (let [targets (running-targets model destination)
-            cue-level (when cue-id (cue-schema model destination))]
-        (cond
-          (= :cue-missing (:reason cue-level)) (dangle :cue-missing (:message cue-level))
-          (and (:instance-id destination) (empty? targets))
-          (dangle :instance-missing "That launch is no longer running")
-          ;; Without a running launch, check the effect version the cue would launch.
-          (empty? targets)
-          (cond
-            (:reason cue-level) (dangle (:reason cue-level) (:message cue-level))
-            (and (map? cue-level) (compatibility-error link cue-level))
-            (dangle :incompatible (compatibility-error link cue-level))
-            :else (cond-> {:status :inactive :reason :not-running :message "No launch of that cue is running"}
-                    (map? cue-level) (assoc :schema cue-level)))
-          :else
-          (let [schemas (map #(target-schema model destination %) targets)
-                problem (some #(when (:reason %) %) schemas)
-                schema (first schemas)
-                error (when-not problem (some #(compatibility-error link %) schemas))]
-            (cond
-              problem (dangle (:reason problem) (:message problem))
-              error (dangle :incompatible error)
-              :else {:status :ok :schema schema :targets (mapv :id targets)})))))))
+  target is gone or no longer compatible with the link. An admitted envelope
+  can restrict cue selection to the instance IDs it was allowed to move."
+  ([model link] (destination-view model link nil))
+  ([model {:keys [destination dangling] :as link} admitted-targets]
+   (let [{:keys [kind cue-id]} destination
+         dangle (fn [reason message] {:status :dangling :reason reason :message message})]
+     (cond
+       dangling (dangle (:reason dangling) (or (:message dangling) "The destination did not survive the restore"))
+       (= :variable kind) (if-let [error (compatibility-error link variable-schema)]
+                            (dangle :incompatible error)
+                            {:status :ok :schema variable-schema :targets []})
+       (= :audio-lfo kind) (let [schema (audio-lfo/knob-schema model destination)]
+                             (cond (:reason schema) (dangle (:reason schema) (:message schema))
+                                   (compatibility-error link schema) (dangle :incompatible (compatibility-error link schema))
+                                   :else {:status :ok :schema schema :targets []}))
+       :else
+       (let [targets (running-targets model destination admitted-targets)
+             cue-level (when cue-id (cue-schema model destination))]
+         (cond
+           (= :cue-missing (:reason cue-level)) (dangle :cue-missing (:message cue-level))
+           (and (:instance-id destination) (empty? targets))
+           (dangle :instance-missing "That launch is no longer running")
+           ;; Without a running launch, check the effect version the cue would launch.
+           (empty? targets)
+           (cond
+             (:reason cue-level) (dangle (:reason cue-level) (:message cue-level))
+             (and (map? cue-level) (compatibility-error link cue-level))
+             (dangle :incompatible (compatibility-error link cue-level))
+             :else (cond-> {:status :inactive :reason :not-running :message "No launch of that cue is running"}
+                     (map? cue-level) (assoc :schema cue-level)))
+           :else
+           (let [schemas (map #(target-schema model destination %) targets)
+                 problem (some #(when (:reason %) %) schemas)
+                 schema (first schemas)
+                 error (when-not problem (some #(compatibility-error link %) schemas))]
+             (cond
+               problem (dangle (:reason problem) (:message problem))
+               error (dangle :incompatible error)
+               :else {:status :ok :schema schema :targets (mapv :id targets)}))))))))
 
 ;; ---------------------------------------------------------------------------
 ;; Resolution: knob value -> destination value
@@ -726,9 +741,10 @@
 ;; ---------------------------------------------------------------------------
 ;; Reading and writing destinations
 
-(defn- current-value [model {:keys [kind param field input variable]} instance-id]
+(defn- current-value [model {:keys [kind param field input variable] :as destination} instance-id]
   (case kind
     :variable (get-in model [:variables variable])
+    :audio-lfo (audio-lfo/knob-value model destination)
     :param (get-in model [:instances instance-id :params param])
     :lfo (let [binding (get-in model [:instances instance-id :parameter-bindings param :binding])]
            (case field
@@ -767,7 +783,12 @@
 (defn destination-key
   "Comparable identity of a destination, used to find links that share it."
   [{:keys [destination]}]
-  (select-keys destination [:kind :cue-id :instance-id :param :field :input :variable]))
+  (select-keys destination [:kind :cue-id :instance-id :param :field :input :variable :lfo-id]))
+
+(defn- targetless?
+  "Destinations held in show state rather than on running launches."
+  [link]
+  (#{:variable :audio-lfo} (get-in link [:destination :kind])))
 
 ;; ---------------------------------------------------------------------------
 ;; Owner operations
@@ -789,14 +810,15 @@
     (nil? (:unit link)) (dissoc :unit)))
 
 (defn- declared-schema
-  "The schema a parameter or waveform destination declares, before any
-  compatibility check, or nil."
+  "The schema a destination declares before compatibility checks, or nil."
   [model {:keys [destination]}]
-  (when (#{:param :lfo} (:kind destination))
-    (let [schema (if-let [instance (first (running-targets model destination))]
-                   (target-schema model destination instance)
-                   (when (:cue-id destination) (cue-schema model destination)))]
-      (when (and (map? schema) (not (:reason schema))) schema))))
+  (let [schema (case (:kind destination)
+                 :audio-lfo (audio-lfo/knob-schema model destination)
+                 (:param :lfo) (if-let [instance (first (running-targets model destination))]
+                                 (target-schema model destination instance)
+                                 (when (:cue-id destination) (cue-schema model destination)))
+                 nil)]
+    (when (and (map? schema) (not (:reason schema))) schema)))
 
 (defn- declared-endpoints
   "A JSON or form surface names enum values as text. Each text endpoint that
@@ -888,7 +910,7 @@
     0.0))
 
 (defn- move-source [source]
-  (when (map? source) (not-empty (select-keys source [:adapter :session-id :device-id :scheduled-event-id]))))
+  (when (map? source) (not-empty (select-keys source source-keys))))
 
 (defn- outgoing-brake
   "Keep the inherited brake until its planned braking segment has finished,
@@ -981,6 +1003,14 @@
               {:id id :revision (:revision ack)})))
         (take 64 (rseq (vec (get-in model [:control :history-order] []))))))
 
+(defn- destination-values
+  "The committed values of a link's destination, one per target. Show-level
+  destinations have one value even though they have no launch targets."
+  [model {:keys [destination] :as link} view]
+  (if (targetless? link)
+    [(current-value model destination nil)]
+    (mapv #(current-value model destination %) (:targets view))))
+
 (defn- overridden?
   "Whether another writer committed to the link's destination since the move
   last did: a parameter or variable by the receipt history, so an equal-value
@@ -993,16 +1023,24 @@
                          (when-let [{:keys [id revision]} (last-writer model destination target)]
                            (and (not (own id)) (integer? revision) (> revision mark))))
                        (if (= :variable kind) [nil] (:targets view)))))
-      (boolean (some #(not (same-value? written %))
-                     (if (= :variable kind) [(current-value model destination nil)]
-                         (mapv #(current-value model destination %) (:targets view))))))))
+      (boolean (some #(not (same-value? written %)) (destination-values model link view))))))
 
-(defn- destination-values
-  "The committed values of a link's destination, one per target."
-  [model {:keys [destination]} view]
-  (if (= :variable (:kind destination))
-    [(current-value model destination nil)]
-    (mapv #(current-value model destination %) (:targets view))))
+(defn parameter-motion-override?
+  "Whether a committed parameter receipt interrupts a live linked move."
+  [before after {:keys [instance-id param]}]
+  (when (not (identical? (get-in before [:control :history-order])
+                        (get-in after [:control :history-order])))
+    (some (fn [{:keys [links motion]}]
+            (when (seq motion)
+              (some (fn [{:keys [id destination] :as link}]
+                      (when (and (= :param (:kind destination)) (= param (:param destination)))
+                        (when-let [entry (get motion id)]
+                          (let [view (destination-view before link (:admitted-targets entry))]
+                            (and (some #{instance-id} (:targets view))
+                                 (not (overridden? before link view entry))
+                                 (overridden? after link view entry))))))
+                    links)))
+          (vals (get-in before [:knobs :knobs])))))
 
 (defn- retarget
   "The knob's moves after its value changes to value. Each enveloped link
@@ -1011,14 +1049,24 @@
   start; it keeps the step it last committed, so no step fires twice. A link
   already at value settles."
   [model knob value source turn]
-  (reduce (fn [motion {:keys [id] :as link}]
-            (let [level (output-level model knob link)
-                  ;; A follower also takes over the velocity, so it may pass the value and return.
-                  velocity (if (following? link) (output-velocity model knob link) 0.0)]
-              (if (or (not (enveloped? link)) (and (== level (double value)) (zero? velocity)))
-                (dissoc motion id)
-                (assoc motion id (start-move model link level value source (get motion id) (:value knob) turn velocity)))))
-          (or (:motion knob) {}) (:links knob)))
+  (let [repeat? (and (holds/agent-source? source) (== (:value knob) value))]
+    (reduce (fn [motion {:keys [id] :as link}]
+              (if (and repeat? (= :param (get-in link [:destination :kind])) (contains? motion id))
+                motion
+                (let [level (output-level model knob link)
+                      ;; A follower also takes over the velocity, so it may pass the value and return.
+                      velocity (if (following? link) (output-velocity model knob link) 0.0)]
+                  (if (or (not (enveloped? link)) (and (== level (double value)) (zero? velocity)))
+                    (dissoc motion id)
+                    (assoc motion id (start-move model link level value source (get motion id) (:value knob) turn velocity))))))
+            (or (:motion knob) {}) (:links knob))))
+
+(defn- write-waveform-link [model {:keys [kind] :as destination} view value]
+  (case kind
+    :lfo (reduce #(write-lfo %1 destination %2 value) model (:targets view))
+    :audio-lfo (if (audio-lfo/knob-setting? model destination value)
+                 model
+                 (audio-lfo/knob-write model destination value))))
 
 (defn- link-writes
   "[model outcome writes] for writing value to one link now."
@@ -1034,11 +1082,11 @@
                   (seq open) (assoc :held-by-gesture (vec open))
                   (empty? free) (assoc :reason :gesture-open))
                 (mapv (fn [id] {:link-id (:id link) :op :param/set :instance-id id :param param :value value}) free)])
-      :lfo (try
-             [(reduce #(write-lfo %1 (:destination link) %2 value) model (:targets view))
-              (assoc base :status :applied :value value) []]
-             (catch clojure.lang.ExceptionInfo error
-               [model (assoc base :status :rejected :message (.getMessage error)) []])))))
+      (:lfo :audio-lfo) (try
+                         [(write-waveform-link model (:destination link) view value)
+                          (assoc base :status :applied :value value) []]
+                         (catch clojure.lang.ExceptionInfo error
+                           [model (assoc base :status :rejected :message (.getMessage error)) []])))))
 
 (defn- pending-steps
   "Values of the crossings an earlier move of the same link reached by now
@@ -1067,6 +1115,10 @@
        (cond
          (not= :ok (:status view))
          [model (conj outcomes (assoc base :status :skipped :reason (or (:reason view) (:status view)))) writes knob]
+
+         (and entry (identical? entry (get previous (:id link))))
+         [model (conj outcomes (assoc base :status :moving :target (resolve-value link (:schema view) (:value knob))))
+          writes knob]
 
          entry
          (let [schema (:schema view)
@@ -1195,7 +1247,8 @@
                                        (change-link-envelope saved command)
                                        (:link command)))
             _ (when index (agent-owns! knob command "replace a link"))
-            previous (get-in knob [:motion (:id link)])
+            previous (when-not (and (= saved link) (holds/agent-source? (:source command)))
+                       (get-in knob [:motion (:id link)]))
             level (when previous (output-level model knob saved))
             velocity (if (and previous (following? link)) (output-velocity model knob saved) 0.0)
             knob (cond-> (assoc knob :links (if index (assoc links index link) (conj links link)))
@@ -1242,13 +1295,86 @@
          :events [{:type :knob/changed :knob-id knob-id :value value}]
          :result {:knob-id knob-id :value value :links outcomes :writes writes}}))))
 
+(defn- parameter-moves
+  "The parameter envelopes added, replaced or stopped by a validated turn."
+  [before after events]
+  (vec (for [knob-id (distinct (keep :knob-id events))
+             :let [old (get-in before [:knobs :knobs knob-id])
+                   current (get-in after [:knobs :knobs knob-id])]
+             {:keys [id destination] :as link} (:links current)
+             :let [previous (get-in old [:motion id])
+                   move (get-in current [:motion id])]
+             :when (and (= :param (:kind destination)) (not (identical? previous move)))
+             :let [{:keys [targets schema]} (destination-view after link)]]
+         {:knob-id knob-id :link-id id :move? (some? move)
+          :destinations (mapv #(hash-map :target :param :instance-id % :param (:param destination)) targets)
+          :value (when (seq targets) (resolve-value link schema (:value current)))})))
+
+(defn- check-envelope-targets
+  "Try the terminal values through the existing hold, ownership and budget
+  checks. The trial writes neither enter history nor touch the retarget count."
+  [model moves command source time-ms base]
+  (let [trial-id (first (remove #(contains? (get-in model [:control :history]) %)
+                                (iterate #(str % "/") (str base "/envelope-check"))))]
+    (some (fn [{:keys [destinations value]}]
+            (some (fn [{:keys [instance-id param] :as destination}]
+                    (let [{:keys [ack]} (command model {:op :param/set :instance-id instance-id :param param
+                                                        :value value :command-id trial-id :source source}
+                                                 time-ms nil false)]
+                      (cond
+                        (= :rejected (:status ack)) ack
+                        (open-gesture? model instance-id param)
+                        {:code :human-held :message "A performer holds a knob envelope destination"
+                         :details {:destination destination}})))
+                  destinations))
+          moves)))
+
+(defn- pin-envelope-targets [model moves by-link]
+  (reduce (fn [model {:keys [knob-id link-id move? destinations]}]
+            (cond
+              (not move?) model
+              (empty? destinations) (dissoc-motion model knob-id link-id)
+              :else (let [catch-up (or (get by-link [knob-id link-id]) (get by-link link-id))]
+                      (update-in model [:knobs :knobs knob-id :motion link-id]
+                                 #(cond-> (assoc % :admitted-targets (mapv :instance-id destinations))
+                                    (seq catch-up) (assoc :own (mapv (comp :command-id second) catch-up)))))))
+          model moves))
+
+(defn- apply-writes [admitted base source time-ms authority command atomic?]
+  (reduce (fn [{:keys [model] :as result} [index {:keys [link-id op instance-id param] :as write}]]
+            (let [payload (-> (dissoc write :link-id)
+                              (assoc :command-id (str base "/" index) :source source))
+                  sub (if atomic? (command model payload time-ms authority false)
+                          (command model payload time-ms authority))
+                  ack (:ack sub)
+                  destination {:target :param :instance-id instance-id :param param}]
+              (if (and atomic? (= :rejected (:status ack)))
+                (reduced {:refusal ack})
+                (cond-> (-> result (assoc :model (:model sub))
+                            (update :acks conj [link-id ack]) (update :events into (:events sub)))
+                  (and atomic? (= :param/set op)
+                       (subscribers/parameter-retarget? model (:model sub) destination parameter-motion-override?))
+                  (update :destinations conj destination)))))
+          {:model (:model admitted) :acks [] :events (vec (:events admitted)) :destinations []}
+          (map-indexed vector (get-in admitted [:ack :writes]))))
+
+(defn- charge-envelope-turn [model destinations]
+  (reduce (fn [{:keys [model]} destination]
+            (let [{:keys [refusal] :as admission} (retargets/admit model model destination)]
+              (if refusal
+                (reduced {:refusal {:code :rate-limited :message "Agent parameter retarget limit reached for this bar"
+                                    :details refusal}})
+                admission)))
+          {:model model} (distinct destinations)))
+
 (defn set-value
   "Owner dispatch for :knob/set, :knob/nudge and :knob/link. command is the show's shared
   reducer [model payload time-ms authority] -> {:model :ack :events}. The knob
   value and waveform-field links commit first; each parameter or variable write
   then goes through the reducer with a derived command ID and the knob
   command's source, in link order. A rejected write leaves the others applied
-  and is reported on its link. Replaying the command ID replays the writes."
+  and is reported on its link. Agent turns which change a parameter envelope
+  instead admit every destination atomically. Replaying the command ID replays the writes."
   [model payload time-ms authority command]
   (let [admitted (command model payload time-ms authority)
         ack (:ack admitted)]
@@ -1256,30 +1382,42 @@
       admitted
       (let [base (:command-id ack)
             source (get-in admitted [:model :control :history base :command :source] (:source payload))
-            [model acks events]
-            (reduce (fn [[model acks events] [index {:keys [link-id] :as write}]]
-                      (let [sub (command model (-> (dissoc write :link-id)
-                                                   (assoc :command-id (str base "/" index) :source source))
-                                         time-ms authority)]
-                        [(:model sub) (conj acks [link-id (:ack sub)]) (into events (:events sub))]))
-                    [(:model admitted) [] (vec (:events admitted))]
-                    (map-indexed vector (:writes ack)))
+            moves (when (and (holds/agent-source? source) (nil? authority) (not (:replayed? admitted)))
+                    (parameter-moves model (:model admitted) (:events admitted)))
+            atomic? (boolean (seq moves))
+            {:keys [acks events destinations refusal] after :model}
+            (if-let [refusal (when atomic? (check-envelope-targets model moves command source time-ms base))]
+              {:refusal refusal}
+              (apply-writes admitted base source time-ms authority command atomic?))
             by-link (group-by first acks)
-            outcomes (mapv (fn [{:keys [link-id status] :as outcome}]
-                             (if-let [results (seq (map second (get by-link link-id)))]
-                               (let [rejected (first (remove #(= :accepted (:status %)) results))]
-                                 (cond-> (assoc outcome :status (if rejected :rejected :applied))
-                                   rejected (assoc :message (:message rejected) :code (:code rejected))))
-                               outcome))
-                           (:links ack))]
-        (cond-> {:model model :events events
-                 ;; A replay reports the revision the original fan-out reached.
-                 :ack (-> ack (dissoc :writes)
-                          (assoc :links outcomes
-                                 :revision (if (:replayed? admitted)
-                                             (reduce max (:revision ack) (keep (comp :revision second) acks))
-                                             (:revision model))))}
-          (:replayed? admitted) (assoc :replayed? true))))))
+            {updated :model rejected :refusal}
+            (cond
+              refusal {:refusal refusal}
+              atomic? (charge-envelope-turn (pin-envelope-targets after moves by-link)
+                                            (into (vec (mapcat :destinations moves)) destinations))
+              :else {:model after})]
+        (if rejected
+          {:model (cond-> model
+                    (= :rate-limited (:code rejected)) (retargets/record-refusal source base))
+           :events []
+           :ack (merge (select-keys model [:show-id :epoch :revision])
+                       (select-keys rejected [:code :message :details])
+                       {:command-id base :status :rejected})}
+          (let [outcomes (mapv (fn [{:keys [link-id] :as outcome}]
+                                 (if-let [results (seq (map second (get by-link link-id)))]
+                                   (let [failure (first (remove #(= :accepted (:status %)) results))]
+                                     (cond-> (assoc outcome :status (if failure :rejected :applied))
+                                       failure (assoc :message (:message failure) :code (:code failure))))
+                                   outcome))
+                               (:links ack))]
+            (cond-> {:model updated :events events
+                     ;; A replay reports the revision the original fan-out reached.
+                     :ack (-> ack (dissoc :writes)
+                              (assoc :links outcomes
+                                     :revision (if (:replayed? admitted)
+                                                 (reduce max (:revision ack) (keep (comp :revision second) acks))
+                                                 (:revision updated))))}
+              (:replayed? admitted) (assoc :replayed? true))))))))
 
 ;; ---------------------------------------------------------------------------
 ;; Envelope moves on the owner's beat clock (#667)
@@ -1301,8 +1439,8 @@
                        (if (open-gesture? model id param) model
                            (submit model n {:op :param/set :instance-id id :param param :value value})))
                      model (map-indexed vector (:targets view)))
-      :lfo (try (reduce #(write-lfo %1 (:destination link) %2 value) model (:targets view))
-                (catch clojure.lang.ExceptionInfo _ model)))))
+      (:lfo :audio-lfo) (try (write-waveform-link model (:destination link) view value)
+                            (catch clojure.lang.ExceptionInfo _ model)))))
 
 (defn- own-ids
   "Receipt IDs `commit-link` gives a commit with id-base, one per target."
@@ -1318,16 +1456,28 @@
   [model knob-id link-id]
   (dissoc-motion model knob-id link-id))
 
+(defn- audio-lfo-needs-write? [model {:keys [destination]} value]
+  (and (= :audio-lfo (:kind destination)) (not (audio-lfo/knob-setting? model destination value))))
+
 (defn- advance-link
   [model command time-ms knob-id {:keys [id] :as link} entry]
-  (let [now (beat model)]
+  (let [now (beat model)
+        ;; Older live and saved agent moves did not carry an admission roster.
+        ;; Continue those against the instances which already exist on first advance.
+        legacy? (and (= :param (get-in link [:destination :kind])) (holds/agent-source? (:source entry))
+                     (not (contains? entry :admitted-targets)))
+        entry (cond-> entry legacy? (assoc :admitted-targets (:targets (destination-view model link) [])))
+        model (cond-> model legacy? (assoc-in [:knobs :knobs knob-id :motion id] entry))]
     (if (and (:crossings entry) (< now (double (:next entry))))
       ;; Scheduled: nothing to do until the transport reaches the next crossing.
       model
       (let [knob (get-in model [:knobs :knobs knob-id])
-            view (destination-view model link)]
+            admitted-targets (:admitted-targets entry)
+            view (destination-view model link admitted-targets)]
         (cond
           (not (enveloped? link)) (dissoc-motion model knob-id id)
+          (and (some? admitted-targets) (not-any? (:instances model) admitted-targets))
+          (dissoc-motion model knob-id id)
           ;; A cue that is not running holds nothing; the move goes on in time.
           (not= :ok (:status view)) model
           :else
@@ -1355,7 +1505,8 @@
                                                          v (own-ids link view (id-base k))])))
                                                 [model written (:own entry)] (range (inc (:segment entry 0)) (inc reached)))
                     final (when settled? (resolve-value link schema target))
-                    model (if (and final (not (same-value? final written)))
+                    model (if (and final (or (not (same-value? final written))
+                                             (audio-lfo-needs-write? model link final)))
                             (commit-link model command time-ms knob link view final (id-base "end") (:source entry))
                             model)]
                 (if settled?
@@ -1374,9 +1525,10 @@
                     n (long (:commits entry 0))
                     ;; A follower approaches its value within rounding, so the settling frame
                     ;; writes the exact plain value (#914).
-                    changed? (if (and settled? (:accel entry))
-                               (not (every? #(exactly-same? value %) current))
-                               (not (same-value? value written)))
+                    changed? (or (and settled? (audio-lfo-needs-write? model link value))
+                                 (if (and settled? (:accel entry))
+                                   (not (every? #(exactly-same? value %) current))
+                                   (not (same-value? value written))))
                     model (if changed? (commit-link model command time-ms knob link view value (id-base n) (:source entry)) model)]
                 (if settled?
                   (dissoc-motion model knob-id id)
@@ -1430,34 +1582,35 @@
 ;; ---------------------------------------------------------------------------
 ;; Projection shared by every surface
 
-(defn- target-label [model {:keys [kind cue-id instance-id param field input variable]}]
+(defn- target-label [model {:keys [kind cue-id instance-id param field input variable lfo-id]}]
   (let [cue (or cue-id (get-in model [:instances instance-id :cue-id]))
         owner (str (if cue (name cue) instance-id))]
     (case kind
       :variable (str "variable " (name variable))
+      :audio-lfo (str "audio LFO " (name lfo-id) " · " (name field))
       :param (str owner " · " (name param))
       :lfo (str owner " · " (name param) " LFO " (name (or field input))))))
 
 (defn link-view
   "Projection of one link at a knob value: resolved value and units, the
   destination's committed value, and status (:ok, :inactive or :dangling).
-  A link whose envelope is moving resolves at the level it outputs now and
-  carries :moving {:level :target}, the target resolved at the knob value."
+  A moving link exposes its current level and resolved destination value.
+  A fenced agent move also exposes its surviving instance IDs under :moving."
   [model knob link shared]
   (let [view (destination-view model link)
         schema (:schema view)
         unit (or (:unit link) (:unit schema))
         entry (get-in knob [:motion (:id link)])
+        motion-view (when-let [admitted-targets (:admitted-targets entry)]
+                      (destination-view model link admitted-targets))
+        motion-schema (if motion-view (:schema motion-view) schema)
         level (if entry (output-level model knob link) (:value knob))
         resolved (when schema (try (resolve-value link schema level) (catch Exception _ nil)))
         targets (:targets view)
-        current (cond
-                  (= :variable (get-in link [:destination :kind])) (current-value model (:destination link) nil)
-                  (seq targets) (current-value model (:destination link) (first targets)))
+        values (destination-values model link view)
+        current (first values)
         diverged? (boolean (and (= :ok (:status view)) (some? resolved)
-                                (if (= :variable (get-in link [:destination :kind]))
-                                  (not (same-value? current resolved))
-                                  (some #(not (same-value? (current-value model (:destination link) %) resolved)) targets))))
+                                (some #(not (same-value? % resolved)) values)))
         steps (when schema (discrete-steps link schema))]
     (cond-> (merge (select-keys link [:id :destination :range :direction :curve :input :quantize :envelope])
                    {:label (target-label model (:destination link)) :status (:status view)
@@ -1469,8 +1622,10 @@
       (some? current) (assoc :current (display current schema unit))
       (seq targets) (assoc :targets targets)
       diverged? (assoc :diverged? true)
-      (and entry schema) (assoc :moving {:level level
-                                         :target (display (resolve-value link schema (:value knob)) schema unit)})
+      (and entry motion-schema)
+      (assoc :moving (cond-> {:level level :target (display (resolve-value link motion-schema (:value knob))
+                                                         motion-schema (or (:unit link) (:unit motion-schema)))}
+                       motion-view (assoc :targets (:targets motion-view []))))
       steps (assoc :steps (count steps)
                    :step (let [i (.indexOf ^java.util.List steps resolved)]
                            (if (<= 0 i) i (link-step link level (count steps))))))))
@@ -1502,18 +1657,24 @@
   links that exist and have an envelope, well formed, keeping the level
   they started from, their start beat (no later than the restored transport
   beat, so a move never waits for the future) and rate (a follower's
-  velocity and acceleration too, #914), and the step last committed. Counters, crossings and the recorded source are dropped:
-  crossings are planned again against the current schema and commits carry
-  the knob's own source. Anything else is dropped, per link."
-  [{:keys [motion links value]} beat epoch]
+  velocity and acceleration too, #914), and the step last committed. Replan
+  crossings against the restored schema. Agent parameter moves keep their
+  source and map their admitted targets to this epoch's instance IDs."
+  [{knob-id :id :keys [motion links value]} beat epoch instance-ids]
   (let [enveloped (set (map :id (filter enveloped? links)))
-        following (set (map :id (filter following? links)))]
+        following (set (map :id (filter following? links)))
+        parameters (set (keep #(when (= :param (get-in % [:destination :kind])) (:id %)) links))]
     (not-empty (into {} (for [[id entry] motion
                               :when (and (enveloped id) (motion-entry? entry))
                               :let [start (if (and (time/finite-number? beat) (> (:start entry) beat)) (double beat) (:start entry))
-                                    entry (-> (select-keys entry (if (following id) [:from :beats :written :velocity :accel :brake]
-                                                                    [:from :beats :written]))
-                                              (assoc :start start :turn (str "restore/" epoch "/" start)))
+                                    agent? (and (parameters id) (holds/agent-source? (:source entry)))
+                                    entry (cond-> (-> (select-keys entry (if (following id) [:from :beats :written :velocity :accel :brake]
+                                                                            [:from :beats :written]))
+                                                      (assoc :start start :turn (str "restore/" epoch "/" start)))
+                                            agent? (assoc :source (:source entry))
+                                            agent? (update :turn str "/" (pr-str knob-id))
+                                            (and agent? (contains? entry :admitted-targets))
+                                            (assoc :admitted-targets (into [] (keep instance-ids) (:admitted-targets entry))))
                                     prepared (if (:accel entry) (prepare-follower-motion entry value) entry)]
                               :when prepared]
                           [id prepared])))))
@@ -1557,7 +1718,7 @@
                                                                          :message (str "Launch " old " did not survive the restore")}))
                                                 link))
                                             links)))
-                       motion (restored-motion knob beat epoch)]
+                       motion (restored-motion knob beat epoch instance-ids)]
                    (if motion (assoc knob :motion motion) (dissoc knob :motion))))))))
 
 (defn saved-state

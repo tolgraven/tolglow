@@ -8,6 +8,7 @@
             [clojure.test :refer [deftest is]]
             [tolglow.perf.native-timing :as native-timing]
             [tolglow.perf.weighted-live :as live]
+            [tolglow.perf.weighted-live.producer-stages :as stages]
             [tolglow.perf.weighted-live.transport :as transport]
             [tolglow.show :as show])
   (:import [java.nio.file Files]
@@ -134,6 +135,58 @@
 (defn- nested-in? [outer inner]
   (<= (:start-ns outer) (:start-ns inner) (:end-ns inner) (:end-ns outer)))
 
+(deftest producer-stages-belong-to-the-measured-sink-slot-and-calling-thread
+  (let [sink (Object.) worker-sink (Object.)
+        window {:sink sink :first-slot 2 :last-slot 3}
+        ticks (atom 0)
+        patch (frame/compile-patch [{:id :pixel :universe 1 :address 1 :channels {:dimmer 1}}])
+        fail (IllegalStateException. "producer failed")
+        render-slot! (fn [_ {:keys [render]}] (render))
+        original-factory compute/frame-renderer
+        report
+        (with-redefs [show/render-slot! render-slot!]
+          (stages/observe window #(swap! ticks inc)
+            (fn []
+              (let [render (compute/frame-renderer nil (System/nanoTime))
+                    resolve! #(vec (get-in (render patch [] {}) [:universes 1]))
+                    submit! (fn [selected-sink slot f] (show/render-slot! {:sink selected-sink} {:slot slot :render f}))]
+                (submit! sink 1 resolve!)
+                (submit! worker-sink 2 resolve!)
+                {:output (submit! sink 2
+                           #(let [worker (fixture-task (bound-fn [] (resolve!)))]
+                              (doto (Thread. worker) (.start))
+                              (is (= (resolve!) (.get worker 2 TimeUnit/SECONDS)))
+                              :rendered))
+                 :failure (thrown-by #(submit! sink 3 (fn [] (throw fail))))}))))
+        [completed failed] (:frame-stage-receipts report)
+        [resolve-span producer-span] (:spans completed)]
+    (is (= :rendered (:output report)))
+    (is (identical? fail (:failure report)))
+    (is (identical? original-factory compute/frame-renderer))
+    (is (= [2 3] (mapv #(get-in % [:frame :slot]) (:frame-stage-receipts report))))
+    (is (= [:resolve-frame :producer] (mapv :stage (:spans completed))))
+    (is (nested-in? producer-span resolve-span))
+    (is (= (.getId (Thread/currentThread)) (:thread-id producer-span) (:thread-id resolve-span)))
+    (is (= [[:producer :threw]] (mapv (juxt :stage :outcome) (:spans failed))))))
+
+(deftest unavailable-producer-cpu-keeps-wall-and-does-not-mask-a-producer-error
+  (let [sink (Object.) window {:sink sink :first-slot 1 :last-slot 1}
+        original-factory compute/frame-renderer
+        error (IllegalStateException. "producer failed")
+        render! (fn [_ ticket] ((:step ticket)))
+        run! (fn [step]
+               (stages/observe window (constantly 10)
+                 #(do (show/render-slot! {:sink sink} {:slot 1 :step step}) {})))]
+    (with-redefs-fn {#'show/render-slot! render!
+                     #'stages/with-cpu-clock (fn [capture!] (capture! (constantly -1)))}
+      (fn []
+        (let [span (-> (run! (constantly nil)) :frame-stage-receipts first :spans first)]
+          (is (= {:stage :producer :start-ns 10 :end-ns 10 :outcome :returned}
+                 (dissoc span :thread-id)))
+          (is (identical? error (thrown-by #(run! (fn [] (throw error))))))
+          (is (identical? original-factory compute/frame-renderer))
+          (is (identical? render! show/render-slot!)))))))
+
 (deftest selected-slot-measures-native-submit-and-both-future-overloads-once
   (let [sink (Object.)
         foreign-sink (Object.)
@@ -183,6 +236,7 @@
         [host] (:render-slot by-stage)]
     (is (identical? original submit-fixture!))
     (is (= base (dissoc report :native-material-timing)))
+    (is (= :monotonic-nanos (get-in report [:native-material-timing :clock])))
     (is (= [3] (mapv :slot (get-in report [:native-material-timing :frames]))))
     (is (= 3 slot))
     (is (= [:expanded :expanded :expanded :fixture-frame :fixture-frame :expanded]
@@ -195,6 +249,9 @@
 
 (deftest observed-native-result-and-fallback-pack-the-normal-dmx-values
   (let [sink (Object.)
+        ticks (atom 0)
+        read-wall #(swap! ticks inc)
+        window {:sink sink :first-slot 1 :last-slot 3 :capture-clock-ns read-wall}
         patch (frame/compile-patch [{:id :pixel :universe 1 :address 1 :channels {:dimmer 1}}])
         cpu (ir/compile-batch {:dimmer {:op :const :value 0.2}})
         gpu (ir/compile-batch {:dimmer {:op :const :value 0.6}})
@@ -224,17 +281,33 @@
                            (let [render (compute/frame-renderer owner (System/nanoTime))
                                  output (render patch (batch result) {})]
                              (bit-and 255 (aget ^bytes (get-in output [:universes 1]) 0))))}
-          #(native-timing/observe {:sink sink :first-slot 1 :last-slot 3 :submit-var #'submit-fixture!}
+          #(native-timing/observe (assoc window :submit-var #'submit-fixture!)
              (fn []
-               {:dmx (mapv (fn [slot result] (show/render-slot! {:sink sink} {:slot slot :result result}))
-                           [1 2 3] [:success :timeout :failed])})))
-        frames (get-in report [:native-material-timing :frames])]
+               (stages/observe window read-wall
+                 (fn []
+                   {:dmx (mapv (fn [slot result] (show/render-slot! {:sink sink} {:slot slot :result result}))
+                               [1 2 3] [:success :timeout :failed])})))))
+        frames (get-in report [:native-material-timing :frames])
+        producer-frames (:frame-stage-receipts report)]
     (is (= [153 51 51] (:dmx report)))
     (is (= [1 2 3] (mapv :slot frames)))
+    (is (= 3 (count producer-frames)))
+    (is (= :capture-monotonic-nanos (get-in report [:native-material-timing :clock])))
     (is (= {:active :native-gpu :native-dispatches 1 :cpu-fallbacks 2 :deadline-fallbacks 1}
            (dissoc @status :last-fallback)))
     (is (= [:returned :timeout :failed]
-           (mapv (fn [f] (:outcome (first (filter #(= :native-await (:stage %)) (:spans f))))) frames)))))
+           (mapv (fn [f] (:outcome (first (filter #(= :native-await (:stage %)) (:spans f))))) frames)))
+    (doseq [[native producer] (map vector frames producer-frames)]
+      (let [native-stages (group-by :stage (:spans native))
+            producer-stages (group-by :stage (:spans producer))
+            wait-span (first (:native-await native-stages))
+            pass-span (first (:deferred-materials native-stages))
+            resolve-span (first (:resolve-frame producer-stages))]
+        (is (= (:slot native) (get-in producer [:frame :slot])))
+        (is (nested-in? (first (:producer producer-stages)) (first (:render-slot native-stages))))
+        (is (nested-in? resolve-span pass-span))
+        (is (nested-in? pass-span wait-span))
+        (is (<= 1 (:start-ns wait-span) (:end-ns wait-span) @ticks))))))
 
 (deftest native-timing-failure-saves-the-capture-and-leaves-the-default-command-alone
   (let [file (Files/createTempFile "weighted-native-timing" ".edn" (make-array FileAttribute 0))
@@ -261,21 +334,38 @@
         (is (= matched (edn/read-string (slurp path)))))
       (finally (Files/deleteIfExists file)))))
 
-(deftest optional-gc-receipts-work-with-defaults-and-native-timing
+(deftest optional-timing-modes-can-be-combined
   (let [file (Files/createTempFile "weighted-gc-pauses" ".edn" (make-array FileAttribute 0))
         path (str file)
         captured (atom [])
-        report {:summary {:show-output-exercised? true}
+        report {:summary {:show-output-exercised? true} :first-slot 1 :last-slot 2
                 :gc-pauses {:status :unavailable :reason :unverified-monotonic-clock}
                 :native-material-timing {:frames [{:slot 2 :spans [{:stage :native-await :outcome :returned}]}]}
                 :native-material-session {:session {:draws 1}}
+                :frame-stage-receipts [{:frame {:slot 2}
+                                        :spans (mapv (fn [stage] {:stage stage :outcome :returned})
+                                                     [:producer :render-frame :spatial :engine :resolve-frame :complete])}]
                 :renders [{:slot 2 :ready-at-ms 49}]}]
     (try
       (with-redefs [live/capture (fn [options] (swap! captured conj options) report)]
         (live/-main path "--gc-pauses")
-        (live/-main path "4000" "50" "120" "--gc-pauses" "--native-material-timing-ms" "250")
+        (live/-main path "4000" "50" "120" "--gc-pauses" "--producer-stages" "--native-material-timing-ms" "250")
         (is (= [{:gc-pauses? true}
-                {:pixels 4000 :warmup 50 :slots 120 :gc-pauses? true :native-material-budget-ms 250}]
+                {:pixels 4000 :warmup 50 :slots 120 :gc-pauses? true :producer-stages? true :native-material-budget-ms 250}]
                @captured))
         (is (= report (edn/read-string (slurp path)))))
+      (finally (Files/deleteIfExists file)))))
+
+(deftest an-incomplete-producer-stage-capture-is-saved-before-the-command-fails
+  (let [file (Files/createTempFile "weighted-producer-stages" ".edn" (make-array FileAttribute 0))
+        path (str file)
+        report {:summary {:show-output-exercised? true} :first-slot 2 :last-slot 4
+                :renders [{:slot 1 :ready-at-ms 25} {:slot 3} {:slot 4 :ready-at-ms 98}]
+                :frame-stage-receipts [{:frame {:slot 4} :spans [{:stage :producer :outcome :returned}]}]}]
+    (try
+      (with-redefs [live/capture (constantly report)]
+        (let [error (thrown-by #(live/-main path "--producer-stages"))]
+          (is (= "Ready renders lack complete producer stage receipts" (ex-message error)))
+          (is (= {:report path :slots [4]} (ex-data error)))
+          (is (= report (edn/read-string (slurp path))))))
       (finally (Files/deleteIfExists file)))))

@@ -175,32 +175,38 @@
 
 (defn yin
   "Bounded YIN over the last 2 × max-lag samples of values: the cumulative-mean
-  normalised difference d′ for lags 1..max-lag. Returns {:lag fractional
+  normalised difference d′ through the first qualifying dip or max-lag. Returns {:lag fractional
   :aperiodicity d′} for the first local minimum below `yin-threshold` at or
   above min-lag, else the deepest one in range, or nil when values are too
   short. Confidence is 1 − aperiodicity."
   [^doubles values min-lag max-lag]
   (let [min-lag (long (max 2 min-lag)) max-lag (long max-lag)]
     (when (and (< min-lag max-lag) (>= (alength values) (* 2 max-lag)))
-      (let [cmnd (double-array (+ 2 max-lag))]
-        (aset cmnd 0 1.0)
-        (loop [lag 1 total 0.0]
-          (when (<= lag (inc max-lag))
-            (let [d (if (> lag max-lag) (aget cmnd max-lag) (difference values max-lag lag))
-                  total (+ total d)]
-              (when (<= lag max-lag)
-                (aset cmnd lag (if (zero? total) 1.0 (/ (* d lag) total))))
-              (recur (inc lag) total))))
-        (aset cmnd (inc max-lag) (aget cmnd max-lag))
-        (let [dips (filter #(and (<= (aget cmnd %) (aget cmnd (dec %))) (<= (aget cmnd %) (aget cmnd (inc %))))
-                           (range min-lag max-lag))
-              lag (or (first (filter #(< (aget cmnd %) yin-threshold) dips))
-                      (when (seq dips) (apply min-key #(aget cmnd %) dips)))]
-          (when lag
-            (let [left (aget cmnd (dec lag)) center (aget cmnd lag) right (aget cmnd (inc lag))
-                  divisor (* 2.0 (- (+ left right) (* 2.0 center)))
-                  delta (if (zero? divisor) 0.0 (max -0.5 (min 0.5 (/ (- left right) divisor))))]
-              {:lag (+ lag delta) :aperiodicity (max 0.0 (min 1.0 center))})))))))
+      (let [cmnd (double-array (inc max-lag))
+            dip? (fn [lag]
+                   (let [center (aget cmnd lag)]
+                     (and (<= center (aget cmnd (dec lag))) (<= center (aget cmnd (inc lag))))))
+            qualifying-lag
+            (loop [right-lag 1 total 0.0]
+              (when (<= right-lag max-lag)
+                (let [d (difference values max-lag right-lag)
+                      total (+ total d)
+                      center-lag (dec right-lag)]
+                  (aset cmnd right-lag (if (zero? total) 1.0 (/ (* d right-lag) total)))
+                  ;; A dip and its interpolation both need the right neighbour.
+                  (if (and (>= center-lag min-lag)
+                           (< (aget cmnd center-lag) yin-threshold)
+                           (dip? center-lag))
+                    center-lag
+                    (recur (inc right-lag) total)))))
+            lag (or qualifying-lag
+                    (when-let [dips (seq (filter dip? (range min-lag max-lag)))]
+                      (apply min-key #(aget cmnd %) dips)))]
+        (when lag
+          (let [left (aget cmnd (dec lag)) center (aget cmnd lag) right (aget cmnd (inc lag))
+                divisor (* 2.0 (- (+ left right) (* 2.0 center)))
+                delta (if (zero? divisor) 0.0 (max -0.5 (min 0.5 (/ (- left right) divisor))))]
+            {:lag (+ lag delta) :aperiodicity (max 0.0 (min 1.0 center))}))))))
 
 (defn- refine-period
   "Sharpen a coarse period (in samples of values) by the raw difference over
@@ -287,10 +293,35 @@
   {:band :bass :extract :envelope :window {:bars 1} :points 32
    :silence-db -50.0 :min-confidence 0.8})
 
+(def default-tail-guard
+  "How far before the bar line a cycle's analysed tail ends, in beats, when
+  the spec has no `:tail-guard` (#912). Audio that leads the transport by less
+  than this keeps the next bar's first attack out of the tail."
+  {:beats 0.03125})
+
+(def tail-guard-limits
+  "The guard in milliseconds is kept within these bounds whatever the tempo:
+  at least 5 ms at a fast tempo, and at most what every band's ring holds."
+  {:min-ms 5.0 :max-ms 60.0 :max-beats 0.125})
+
+(defn requested-guard-ms
+  "The spec's `:tail-guard` beats (default 1/32 beat) in ms at a tempo,
+  before `tail-guard-limits`."
+  [spec bpm]
+  (time/estimate-ms {:unit :beats :value (double (:beats (or (:tail-guard spec) default-tail-guard)))} (double bpm)))
+
+(defn tail-guard-ms
+  "The cycle tail guard in milliseconds at a tempo: the spec's `:tail-guard`
+  beats (default 1/32 beat), clamped to `tail-guard-limits`. An explicit
+  {:beats 1/8} meets the 60 ms ceiling below 125 BPM; the extraction then
+  reports `:clamped? true`."
+  [spec bpm]
+  (max (:min-ms tail-guard-limits) (min (:max-ms tail-guard-limits) (requested-guard-ms spec bpm))))
+
 (defn validate-spec
   "Return [] or path/message errors for an extractor spec."
   [spec]
-  (let [{:keys [band extract window points silence-db min-confidence]} (merge default-spec spec)
+  (let [{:keys [band extract window points silence-db min-confidence tail-guard]} (merge default-spec spec)
         problem (fn [path message] [{:path path :message message}])]
     (vec (concat
           (when-not (try (band-range band) true (catch clojure.lang.ExceptionInfo _ false))
@@ -304,15 +335,23 @@
           (when-not (and (finite? silence-db) (<= -120 silence-db 0))
             (problem [:silence-db] "Silence threshold must be −120..0 dBFS"))
           (when-not (and (finite? min-confidence) (<= 0 min-confidence 1))
-            (problem [:min-confidence] "Minimum confidence must be 0..1"))))))
+            (problem [:min-confidence] "Minimum confidence must be 0..1"))
+          (when-not (or (nil? tail-guard)
+                        (and (map? tail-guard) (= [:beats] (keys tail-guard)) (finite? (:beats tail-guard))
+                             (< 0 (:beats tail-guard)) (<= (:beats tail-guard) (:max-beats tail-guard-limits))))
+            (problem [:tail-guard] "Tail guard is {:beats x} with x above 0 and at most 1/8, kept within 5–60 ms"))))))
 
-(defn- ring-size
-  "Samples a band keeps: YIN's 2 × max-lag plus room for averaging, at least
-  four periods of the lowest frequency, capped at 16384."
+(defn ring-size
+  "Samples a band keeps: YIN's 2 × max-lag (at the full rate) plus the longest
+  tail guard, and up to four periods of history at the lowest search
+  frequency. A power of two from 1024 to 32768. At 48 kHz this is 8192 for
+  the full range and 16384 for :sub."
   [band sample-rate]
-  (let [{:keys [frequency-range]} (analysis-plan band sample-rate)
-        needed (long (Math/ceil (* 4.0 (/ sample-rate (first frequency-range)))))]
-    (long (min 16384 (max 1024 (Long/highestOneBit (dec (* 2 needed))))))))
+  (let [{:keys [frequency-range factor max-lag]} (analysis-plan band sample-rate)
+        periods (long (Math/ceil (* 4.0 (/ sample-rate (first frequency-range)))))
+        tail (+ (* 2 factor max-lag) (long (Math/ceil (* sample-rate (/ (:max-ms tail-guard-limits) 1000.0)))))
+        needed (max periods tail)]
+    (long (min 32768 (max 1024 (Long/highestOneBit (dec (* 2 needed))))))))
 
 (defn new-bank
   "An empty extractor bank for one sample rate. A bank is owned by one thread,
@@ -349,17 +388,24 @@
 
 (defn- ring-tail
   "A fresh chronological copy of the front's ring followed by the first upto
-  samples of filtered: everything captured before that sample, at most the
-  ring's length."
-  ^doubles [{:keys [^doubles ring at filled]} ^doubles filtered upto]
+  samples of filtered, without its last guard samples: everything captured
+  more than guard samples before sample upto, at most the ring's length less
+  the guard."
+  ^doubles [{:keys [^doubles ring at filled]} ^doubles filtered upto guard]
   (let [size (alength ring)
         upto (long upto)
         from-ring (min (long filled) (- size (min size upto)))
         from-block (min size upto)
-        out (double-array (+ from-ring from-block))
-        start (mod (- (long at) from-ring) size)]
-    (dotimes [i from-ring] (aset out i (aget ring (mod (+ start i) size))))
-    (System/arraycopy filtered (int (- upto from-block)) out (int from-ring) (int from-block))
+        kept (max 0 (- (+ from-ring from-block) (long guard)))
+        ring-part (min kept from-ring)
+        block-part (- kept ring-part)
+        out (double-array kept)
+        start (mod (- (long at) from-ring) size)
+        first-run (min ring-part (- size start))]
+    ;; The ring part wraps at most once: two bulk copies.
+    (System/arraycopy ring (int start) out 0 (int first-run))
+    (System/arraycopy ring 0 out (int first-run) (int (- ring-part first-run)))
+    (System/arraycopy filtered (int (- upto from-block)) out (int ring-part) (int block-part))
     out))
 
 (defn- write-ring [{:keys [^doubles ring at filled] :as front} ^doubles filtered]
@@ -409,15 +455,25 @@
 
 (defn- window-job
   "The immutable hand-off for a closed window. A cycle job carries a fresh copy
-  of the band's samples up to the window edge; nothing else holds it."
+  of the band's samples up to the tail guard before the window edge (#912);
+  nothing else holds it. edge-beat is the transport beat of sample at-sample,
+  the first sample in the next window. The closing block's clock projects the
+  analysis cutoff to `:analysed-until-beat` using step, the beats per sample."
   [id {:keys [spec digest extractor-generation seq]} window sum-sq n ^doubles squares ^longs counts
-   front filtered at-sample sample-rate]
-  (cond-> {:id id :spec spec :digest digest :extractor-generation extractor-generation
-           :seq (inc seq) :sample-rate sample-rate
-           :window (assoc (select-keys window [:index :start-beat :end-beat]) :samples n)
-           :sum-sq sum-sq :n n}
-    (= :envelope (:extract spec)) (assoc :squares (vec squares) :counts (vec counts))
-    (= :cycle (:extract spec)) (assoc :samples (ring-tail front filtered at-sample))))
+   front filtered at-sample sample-rate edge-beat step bpm]
+  (let [cycle? (= :cycle (:extract spec))
+        guard-ms (when cycle? (tail-guard-ms spec bpm))
+        clamped? (and cycle? (not= guard-ms (requested-guard-ms spec bpm)))
+        guard (if cycle? (long (Math/round (* (double guard-ms) (/ (double sample-rate) 1000.0)))) 0)]
+    (cond-> {:id id :spec spec :digest digest :extractor-generation extractor-generation
+             :seq (inc seq) :sample-rate sample-rate
+             :window (assoc (select-keys window [:index :start-beat :end-beat]) :samples n)
+             :analysed-until-beat (- (double edge-beat) (* (inc guard) (double step)))
+             :sum-sq sum-sq :n n}
+      (= :envelope (:extract spec)) (assoc :squares (vec squares) :counts (vec counts))
+      cycle? (assoc :samples (ring-tail front filtered at-sample guard)
+                    :tail-guard (cond-> {:beats (* guard (double step)) :ms (* 1000.0 (/ guard (double sample-rate)))}
+                                  clamped? (assoc :clamped? true))))))
 
 (defn- advance-lfo
   "Run one LFO's window accumulation over a filtered block. Returns [lfo jobs]."
@@ -457,7 +513,8 @@
             ;; in the new one. A jump in either direction starts incomplete.
             (let [contiguous? (and window (= index (inc windex)))
                   job (when (and contiguous? (:complete? window))
-                        (window-job id (assoc lfo :seq seq) window sum-sq wn squares counts front filtered i sample-rate))
+                        (window-job id (assoc lfo :seq seq) window sum-sq wn squares counts front filtered i sample-rate
+                                    beat step (:bpm clock)))
                   ;; A window opened on its first sample is whole too.
                   at-edge? (<= (- beat (+ origin (* index length))) (* 1.5 step))
                   opened (open! index (boolean (or contiguous? at-edge?)))]
@@ -501,13 +558,18 @@
 
 (defn finish-job
   "Turn a window job into an extraction. Pure and potentially costly (cycle
-  mode runs YIN): call it off the capture thread."
-  [{:keys [spec digest extractor-generation seq window sum-sq n squares counts samples sample-rate]}]
+  mode runs YIN): call it off the capture thread. The extraction reports the
+  analysis cutoff projected as a transport beat in `:analysed-until-beat`,
+  and for a cycle the `:tail-guard` before the window edge in beats and ms,
+  with `:clamped? true` when the 5–60 ms limits changed it (#912)."
+  [{:keys [spec digest extractor-generation seq window sum-sq n squares counts samples sample-rate analysed-until-beat tail-guard]}]
   (let [{:keys [extract points silence-db min-confidence band]} spec
         rms (Math/sqrt (/ sum-sq (max 1 n)))
         level-db (* 20.0 (Math/log10 (max rms 1.0e-9)))]
     (merge (cond-> {:seq seq :level-db level-db :window window :spec-digest digest}
-             (some? extractor-generation) (assoc :extractor-generation extractor-generation))
+             (some? extractor-generation) (assoc :extractor-generation extractor-generation)
+             analysed-until-beat (assoc :analysed-until-beat analysed-until-beat)
+             tail-guard (assoc :tail-guard tail-guard))
            (cond
              (< level-db silence-db) {:status :silent}
              (= :envelope extract) (analyze-envelope squares counts)

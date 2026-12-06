@@ -4,6 +4,7 @@
   (:require [tolglow.studio.access :as access]
             [tolglow.studio.origin :as origin]
             [clojure.data.json :as json]
+            [tolglow.agent-launch-budget :as launch-budget]
             [tolglow.cue-staging :as cue-staging]
             [tolglow.data :as data]
             [tolglow.effects.group-channels :as group-channels]
@@ -59,6 +60,8 @@
         response))))
 
 (def ^:private block-query-path "/api/translation/blocks/query")
+
+(def ^:private look-preview-path "/api/agent/observation/preview")
 
 (defn- read-body-text [request]
   (with-open [reader (io/reader (or (:body request) (java.io.StringReader. "")) :encoding "UTF-8")]
@@ -159,6 +162,7 @@
           params (cond
                    (str/starts-with? (:uri request) "/api/show/checkpoints/")
                    (assoc data ::text-checkpoint-id? (not transit?))
+                   (= look-preview-path (:uri request)) data
                    form? (cond->> (normalize-form (:uri request) data)
                            (not transit?) (normalize-group-json (:uri request)))
                    :else data)]
@@ -309,6 +313,27 @@
                     (assoc :origin (listener-source json-params)))]
       (await-acknowledgement (submit! operation payload) (:receipt-id payload)))))
 
+(defn- agent-launch-budget-handler [submit!]
+  (fn [{:keys [json-params] :as request}]
+    (let [authority (access/operator-authority request)
+          {:keys [runtime-id expected-epoch expected-launches-per-beat launches-per-beat]} json-params]
+      (cond
+        (nil? authority)
+        (acknowledgement {:status :rejected :code :operator-required
+                          :message "The agent launch budget requires a trusted operator"})
+
+        (not (and (string? runtime-id) (not (str/blank? runtime-id)) (nat-int? expected-epoch)
+                  (launch-budget/valid-limit? expected-launches-per-beat) (launch-budget/valid-limit? launches-per-beat)))
+        (acknowledgement {:status :rejected :code :invalid-agent-launch-budget
+                          :message "Share the current show identity, configured limit and requested launch limit"})
+
+        :else
+        (await-acknowledgement
+         (submit! {:scope launch-budget/settings-scope :values {:launches-per-beat launches-per-beat}
+                   :runtime-id runtime-id :expected-epoch expected-epoch :expected-launches-per-beat expected-launches-per-beat
+                   :source (listener-source json-params)}
+                  authority))))))
+
 (def ^:private history-operations #{:history/undo :history/redo :history/select})
 
 (def ^:private history-ack-timeout-ms 5000)
@@ -390,10 +415,14 @@
 (defn- get-routes
   [{:keys [snapshot! materials! definition! export! heartbeat! provider-get! chat-history! patch! checkpoint!
            app-agent! fixture! rdm! audio! video! sync! section-reference! waveform! workspace! terminal! sensor! repl! calibration! photometry! fog-calibration! event-subscribers! show-identity!
-           capture! live-runs! live-launcher! parameter-frames! agent-observation!]}]
+           capture! live-runs! live-launcher! run-signals! parameter-frames! agent-observation!]}]
   (merge
    {;; The runtime, show and epoch a window binds to before it loads Studio (#669).
     "/api/identity" (available show-identity! "Show identity unavailable" (fn [_] (ok (show-identity!))))
+    "/api/run-signals" (read-action run-signals! :status "Signal capture unavailable")
+    "/api/run-signals/recordings" (read-action run-signals! :recordings "Signal capture unavailable")
+    "/api/run-signals/summary" (read-action run-signals! :summary "Signal capture unavailable"
+                                             #(query-fields % {:recording-id nil :track-id nil :from nil}))
     "/api/event-subscribers" (available event-subscribers! "Event subscribers unavailable" (fn [_] (ok (event-subscribers!))))
     "/api/fog-calibration" (available fog-calibration! "Venue calibration unavailable" (fn [_] (ok (fog-calibration!))))
     "/api/photometry" (available photometry! "Fixture photometry unavailable" (fn [_] (ok (photometry!))))
@@ -467,8 +496,9 @@
     ;; The cue launcher's 64 pads (#228): the same projection as show/live-launcher.
     "/api/live-launcher" (read-action live-launcher! :status "Cue launcher unavailable" #(query-fields % {:page-id nil}))
     "/api/capture/last.mid" (available capture! "Phrase capture unavailable"
-                                       (fn [_]
-                                         (let [{:keys [filename bytes]} (capture! :smf {})]
+                                       (fn [request]
+                                         (let [id (get-in request [:query-params "take"])
+                                               {:keys [filename bytes]} (capture! :smf (if (nil? id) {} {:download-id id}))]
                                            {:status 200 :body bytes
                                             :headers {"Content-Type" "audio/midi" "Cache-Control" "no-store"
                                                       "Content-Disposition" (str "attachment; filename=\"" filename "\"")}})))
@@ -549,14 +579,18 @@
               (available service unavailable-message #(respond (service operation (:json-params %))))])))
 
 (defn- post-routes [{:keys [material-preview! variable-sources! spatial-search! submit! submit-history! submit-staged-action! heartbeat! provider-put! chat! chat-select!
-                             app-agent! checkpoint! cue-variation-preview! block-assignment-query!
+                             submit-agent-launch-budget!
+                             app-agent! checkpoint! cue-variation-preview! block-assignment-query! agent-look-preview!
                              sensor! terminal! workspace! repl! repl-eval! waveform! expressive! fixture! rdm! audio! sync! section-reference!
-                             capture! video! live-launcher! live-runs! parameter-frames!]
+                             capture! video! live-launcher! live-runs! run-signals! parameter-frames!]
                      :or {material-preview! materials/preview}}]
   (merge
    (into {} (for [[path op] operations]
               [path (if (= :command op) (command-handler submit! heartbeat! submit-history! submit-staged-action!)
                                       (submit-handler submit! heartbeat! op))]))
+   {"/api/agent/launch-budget"
+    (available submit-agent-launch-budget! "Agent launch budget unavailable"
+               (agent-launch-budget-handler submit-agent-launch-budget!))}
    (post-actions "/api/application-agents/" app-agent! ok
                  {"configure" :configure "start" :start "cancel" :cancel} "Application agents unavailable")
    (post-actions "/api/show/checkpoints/" checkpoint! acknowledgement
@@ -593,10 +627,16 @@
    (post-actions "/api/audio/returns/" audio! ok {"start" :return-start "stop" :return-stop})
    (post-actions "/api/sync/" sync! ok {"configure" :configure "start" :start "stop" :stop "source" :source "handoff" :handoff "arrange" :arrange
                                       "learn-parameter" :learn-parameter "forget-parameter" :forget-parameter})
-   (post-actions "/api/section-reference/" section-reference! acknowledgement {"reconnect" :reconnect})
+   (post-actions "/api/section-reference/" section-reference! acknowledgement
+                 {"reconnect" :reconnect "select-profile" :select-profile})
    ;; The browser receives the capture summary; the phrase itself stays on the host.
-   (post-actions "/api/capture/" (when capture! (fn [op payload] (dissoc (capture! op payload) :phrase))) ok
-                 {"capture" :capture} "Phrase capture unavailable")
+   {"/api/capture/capture"
+    (available capture! "Phrase capture unavailable"
+               (fn [{:keys [json-params]}]
+                 (let [{:keys [runtime-id expected-epoch]} json-params]
+                   (when-not (and (string? runtime-id) (not (str/blank? runtime-id)) (nat-int? expected-epoch))
+                     (throw (ex-info "Capture requires a runtime ID and expected show epoch" {:code :invalid-capture-session})))
+                   (ok (dissoc (capture! :capture json-params) :phrase)))))}
    (post-actions "/api/" sync! ok {"live" :live})
    ;; The cue launcher's Live setup and pad-clip write go through the running
    ;; Live bridge, as show/setup-live-launcher! does at the REPL (#228).
@@ -604,10 +644,14 @@
    ;; Mirror the run record into Live over the running bridge, configuring each
    ;; run track's parameter devices (#625), as show/sync-live-runs! does.
    (post-actions "/api/live-runs/" live-runs! ok {"sync" :sync} "Run record unavailable")
+   (post-actions "/api/run-signals/" run-signals! ok {"arm" :arm "finish" :finish "cancel" :cancel}
+                 "Signal capture unavailable")
    (post-actions "/api/parameter-frames/" parameter-frames! ok {"subscribe" :subscribe "unsubscribe" :unsubscribe}
                  "Parameter frames unavailable")
    {block-query-path
     (available block-assignment-query! "Block assignments unavailable" #(ok (block-assignment-query! (:json-params %))))
+    look-preview-path
+    (available agent-look-preview! "Candidate look preview unavailable" #(ok (agent-look-preview! (:json-params %))))
     "/api/cue-variations/preview"
     (available cue-variation-preview! "Cue variations unavailable" #(ok (cue-variation-preview! (:json-params %))))
     "/api/materials/preview" #(ok (material-preview! (:json-params %)))
@@ -647,6 +691,9 @@
                                    ["/api/compute/stream" {:get (available (:compute-stream! services) "Compute unavailable" (:compute-stream! services))}]
                                    ["/api/debug/events" {:name :api/debug-events
                                                          :get (available (:debug-stream! services) "Debug stream unavailable" (:debug-stream! services))}]
+                                   ["/api/agent/observation/stream"
+                                    {:get (available (:agent-observation-stream! services) "Observation stream unavailable"
+                                                     (:agent-observation-stream! services))}]
                                    ["/api/preview/airplay/interfaces"
                                     {:get (available (:airplay-interfaces services) "Preview receiver unavailable"
                                                      (fn [_] (ok ((:airplay-interfaces services)))))}]

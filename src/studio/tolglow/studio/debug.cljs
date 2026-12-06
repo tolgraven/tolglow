@@ -3,6 +3,7 @@
             [goog.dom :as dom]
             [re-frame.core :as rf]
             [reagent.core :as r]
+            [tolglow.studio.agent-observation :as observation]
             [tolglow.studio.debug-socket]
             [tolglow.studio.pretty :as pretty]
             [tolglow.studio.subscriber-editor :as editor]))
@@ -235,9 +236,14 @@
        [:header.debug-heading [:h1 "Debug"] [:span.debug-status {:data-state (name (or (:status debug) :connecting))}
                                            (case (:status debug) :connected "Connected" :reconnecting "Reconnecting" "Connecting")]]
        [:div.debug-tabs {:aria-label "Debug views"}
-        (for [[k title] [[:events "Event feed"] [:subscribers "Subscribers"] [:dmx "DMX output"]]]
+        (for [[k title] [[:events "Event feed"] [:subscribers "Subscribers"] [:dmx "DMX output"]
+                         [:observation "Agent observation"]]]
           ^{:key k} [:button {:type "button" :aria-pressed (= k (:tab debug))
                               :on-click #(emit! [:debug/tab k])} title])]
        (when (:error debug) [:p.debug-gap {:role "status"} (:error debug)])
-       (case (:tab debug) :subscribers [editor/panel] :dmx [dmx debug] [event-list debug])])
+       (case (:tab debug)
+         :subscribers [editor/panel]
+         :dmx [dmx debug]
+         :observation [observation/panel]
+         [event-list debug])])
     (finally (emit! [:debug/close handle]))))

@@ -45,8 +45,8 @@ refused with the reason.
 3. **Shape.** With `:extract :envelope` the window is divided into `:points`
    equal beat spans and each point is the band's RMS there, divided by the
    loudest point, so the cycle is the window's rhythm and dynamics. With
-   `:extract :cycle` the band's samples at the window's end (21–340 ms, by the
-   band's lowest frequency) go to a bounded YIN: only the last 2 × max-lag
+   `:extract :cycle` the band's samples before the window's tail guard go to a
+   bounded YIN: only the last 2 × max-lag
    samples, after decimating band-limited audio by up to 16 so a low band costs
    no more than a high one (`:sub` searches 150 lags at 3 kHz instead of 2400 at
    48 kHz; `:full`, being unfiltered, is not decimated). The period is then
@@ -62,6 +62,15 @@ refused with the reason.
    `:low-confidence`. On the test material white noise scores 0.09–0.39, three
    ringing plucked notes 0.28–0.84 by band, and a steady synth or sine
    0.88–1.0.
+
+The cycle tail guard keeps a slightly early downbeat out of the previous
+window. The default is 1/32 beat, or about 26.8 ms at 70 BPM, 15.6 ms at
+120 BPM and 10.4 ms at 180 BPM. The applied guard is limited to 5–60 ms.
+Set `:tail-guard {:beats x}` where `0 < x ≤ 1/8`, or set `:tail-guard nil`
+to restore the default. The extractor projects the analysis cutoff from the
+closing block's transport clock as `:analysed-until-beat` and reports the
+cycle guard as `:tail-guard {:beats … :ms …}`.
+The guard also reports `:clamped? true` when a millisecond limit applies.
 
 The worker hands the newest extraction per LFO to the show through a mailbox
 that keeps only the latest per LFO. Each result carries the capture run, the
@@ -135,14 +144,54 @@ snapshot of the last target, so bindings keep playing it.
 ```
 
 Configuration keys: `:band`, `:extract`, `:window`, `:points` (8–63, default
-32), `:silence-db`, `:min-confidence`, `:morph`, `:curve`, `:smoothing`,
+32), `:silence-db`, `:min-confidence`, `:tail-guard`, `:morph`, `:curve`, `:smoothing`,
 `:on-silence`, `:rest-shape`. An unknown key or invalid value is refused with
 `:control/error :invalid-audio-lfo` and the reason; the LFO keeps its previous
-configuration. Changing the band, mode, window, points or thresholds waits for
+configuration. Changing the band, mode, window, points, thresholds or guard waits for
 the next whole window under the new spec.
 
 The scan period is the binding's `:period`; a linked knob can drive it, and the
 `:from`/`:to` endpoints, like any other LFO ([Linked knobs](linked-knobs.md)).
+
+## Linked knobs
+
+A linked knob can also drive the LFO's own **band** and **morph time**, through
+an `:audio-lfo` destination. The knob command applies the resolved value with
+the same validation as `:audio-lfo/configure`, so a Studio slider, a Push
+encoder (`:knob/nudge`), a knob look recall, a stem level routed to the knob
+([stems](stems.md#routing)) and the REPL all change the LFO the same way.
+
+```clojure
+@(show/submit! runtime :command
+   {:op :knob/create :knob-id :sweep :name "Sweep"
+    :links [{:id "band" :destination {:kind :audio-lfo :lfo-id :bass :field :band} :range [:sub :full]}
+            {:id "morph" :destination {:kind :audio-lfo :lfo-id :bass :field :morph}
+             :range [1 8] :quantize {:ratios :preferred}}]})
+@(show/submit! runtime :command {:op :knob/set :knob-id :sweep :value 0.2}) ; moves to :bass, 4/3 beats
+(:knobs (audio-lfo/lfo-view (:model @(:state runtime)) :bass))             ; the knobs that drive it
+```
+
+Band links and quantized morph links use the normal stepped knob envelope.
+Add `:envelope {}` to a link to apply its step immediately, including while
+the transport is stopped.
+
+- **Band** is a stepped destination over `:sub :bass :low-mid :mid :high :full`
+  (low to high, then unfiltered); a link's endpoints are two of them. Like any
+  band change it waits for the next whole window under the new band, and a
+  shape measured under the old band is not admitted. Without audio input the
+  LFO keeps its rest shape: a knob only changes the configuration.
+- **Morph time** is beats in 1/16–64 and is written as `{:beats n}`. With
+  `{:ratios :preferred}` the knob steps through musical ratios (1, 4/3, 3/2, 2,
+  8/3, 3, 4, 6, 8 over 1–8 beats). A new morph time **retimes a morph under
+  way** from the progress it reached at the owner's transport beat: the shape
+  showing does not move and the remaining part takes the new length. A
+  settled LFO uses it from the next shape. A configure with a new `:morph`
+  from Studio or the REPL behaves the same way.
+- A stopped transport holds its beat, so a retime while stopped takes effect
+  from the held beat and play continues with no catch-up.
+- Removing the LFO leaves the link visible as dangling (`:lfo-missing`) and
+  skipped. An edit from the LFO's own form shows on the link as diverged until
+  the knob moves.
 
 Offline, the same extractor, admission and morph run over any mono PCM:
 
@@ -157,21 +206,69 @@ Offline, the same extractor, admission and morph run over any mono PCM:
 
 **Connections → Audio LFOs** lists each LFO from the shared `:audio-lfos`
 projection. A card shows the band, status, level, confidence, pitch, how late
-the last shape was committed after its window ended, and the shape count. The
-**Source band** chart draws the last window the worker measured: two periods of
+the last shape was committed after its window ended, and the shape count.
+**Analysed to** readout shows the beat and optional cycle guard from
+`(:last (audio-lfo/lfo-view model id))`. Set the guard in the REPL. A Studio
+**Apply** preserves the configured guard.
+The **Source band** chart draws the last window the worker measured: two periods of
 the band-isolated waveform for a cycle, or the band level across the window
 over its beat grid for an envelope. The **LFO cycle** chart draws the previous
 targets, the shape the morph started from, the target and the current morph as
 the owner samples it, with a progress bar. **Band**, **Shape from**,
 **Window**, **Morph over**, **Smoothing**, **In silence** and **Apply** send
 `:audio-lfo/configure`; **Remove** and **Add audio LFO** send the other owner
-commands. The waveform appears in every LFO picker with its glyph.
+commands. Both duration selectors show the owner's exact custom period.
+Apply sends only edited fields, so a knob or REPL change to any untouched
+field stays in the show. Below the form each knob that drives the LFO has
+its slider (the same `:knob/set` as the Knobs panel), and **Knob drives**,
+**From**, **To**, **Knob** and **Link knob** link an existing or new knob to the
+band or morph time with `:knob/link` or `:knob/create`. The waveform appears
+in every LFO picker with its glyph.
 
 `lein run -m tolglow.qa.audio-lfo-studio <port> <control-dir>` runs a
 preview-only show with two LFOs on a paced synthetic input and the Breathe
 cue's level bound to one of them; `node dev/studio/audio-lfo-browser-qa.mjs`
 checks the panel against `/api/state`, applies a change, mutes the input to
 show the hold policy and writes desktop and phone stills.
+
+### Cycle timing tolerance
+
+`tolglow.qa.audio-lfo-studio-test` replays four bars of the delayed synth at
+70, 120 and 180 BPM, with offsets of −30, −25, −20, −10, −5, 0, +1, +2, +5,
++8 and +10 ms. Negative means the transport is early. The expected bounds for
+that fixture are −30 through +10 ms at 70 and 120 BPM, and −25 through +10 ms
+at 180 BPM. Within those tested points each replayed window is `:ok` with
+confidence at least 0.8 and the pitch within 1 Hz of 82.5 Hz. At 180 BPM and
+−30 ms the guard moves the tail onto the delayed synth's 3/8-beat echo attack.
+The paced capture and shape workers also check +10 ms at 120 BPM and −25 ms
+at 180 BPM. These tolerances describe the injected passage and fixed offsets.
+Physical interface and beat-follower qualification remain open on
+[#912](https://github.com/tolgraven/tolglow/issues/912).
+
+Before the guard, the delayed synth scored 0.91–0.93 when its audio led the
+transport by 50 samples (roughly 1 ms at 48 kHz), 0.62–0.66 at 100 samples,
+and 0 at 300 samples. The incoming downbeat was inside YIN's 67 ms full-band
+tail. The original paced QA source also failed this way when it started its
+passage at the beat of its first read. The source now reports its opening
+time as `:started-at-ms`. [#878](https://github.com/tolgraven/tolglow/issues/878)
+
+An eight-bar sweep at these same tempos and offsets compared offline replay
+with the capture and shape workers on simulated time. All 666 windows completed
+by both paths had the same status. The workers completed another 27 windows at
+the end of the passages. At zero offset, all 63 replay statuses matched the
+pre-guard build. [Raw windows and replay scripts](https://github.com/tolgraven/tolglow/tree/0b4310086ea552735c556ac740396d84911af069/offset-sweep-2026-12-03)
+
+| Input | Capture-worker result |
+| --- | --- |
+| 110 Hz sine | All 231 windows qualified. |
+| Synth ending on 82.5 Hz | 226 of 231 windows qualified. The five misses occurred at 180 BPM and −30 ms. At zero offset the largest pitch error was 0.159 Hz. |
+| Plucked guitar | 101 of 117 played windows qualified. Three strings ring together near the end of each played bar. A chord can fall below 0.8 confidence even with zero offset. |
+
+When pitch confidence falls, the previous target and its morph stay in effect.
+The cue can keep moving as its LFO phase advances. **Hold** and **Release**
+choose what happens on silence. In a running 180 BPM show, Hold retained the
+waveform through silence and Release targeted zero with its rest shape set to
+low. Both accepted a later played window. [Bound cue and waveform observations](https://github.com/tolgraven/tolglow/tree/9c1321fb9338178d067c7e8c9eff89d4b9a2bfac/live-hold-and-drift-2026-12-03)
 
 ## Device sample clocks
 
@@ -250,7 +347,10 @@ input phase, beat-locked envelopes at 70, 120 and 180 BPM, silence and noise,
 stop and resume without catch-up, block-size independence, morph continuity,
 smoothing, both silence policies, stale and duplicate extractions, one registry
 version after thirty shapes, parameter LFO sampling while stopped and on resume,
-a linked knob on the scan period, persistence and rebase, the two-tempo replay,
+a linked knob on the scan period, persistence and rebase,
+knobs on the band and morph time (`tolglow.audio-lfo-knobs-test`: validated
+links, the retimed morph, a stopped transport, and the owner shaping the band
+a knob chose from injected PCM), the two-tempo replay,
 the bounded and decimated YIN, refined periods, confidence against noise,
 shared band fronts and handed-off copies, the shape worker's newest-wins
 hand-off, drain and cancel, the eight-LFO cap, and the real owner, capture
@@ -263,8 +363,9 @@ worker and shape worker on injected PCM.
   remains to be compared ([#681](https://github.com/tolgraven/tolglow/issues/681)).
 - One analyzer input feeds every LFO. Per-stem routing is
   [#675](https://github.com/tolgraven/tolglow/issues/675).
-- Band, window and morph time are Studio and REPL controls; linked knobs reach
-  the scan period and endpoints but not the LFO's own configuration.
+- Linked knobs reach the band and morph time; window, extraction mode,
+  smoothing and silence policy remain Studio and REPL controls. A curve change
+  mid-morph is not retimed and can jump.
 - Autopilot signals that name a registered waveform, and effects that lower one,
   use the latest target, not the per-frame morph.
 - Cycle mode needs a monophonic, steady band at the window's end; chords and
@@ -272,18 +373,5 @@ worker and shape worker on injected PCM.
   seamless input: an early version of the QA source that re-read the passage
   at each block's transport beat put a seam in every block, and every cycle
   window reported low confidence while envelopes were unaffected.
-- Cycle mode finds the period with YIN on only the last 2 × max-lag samples
-  before the bar line (67 ms on the full band at 48 kHz), then refines it and
-  averages the shape over up to eight periods ending there, so it needs input
-  that is in time with or later than the transport. Replaying the delayed synth 50 samples (1 ms)
-  ahead of the transport still gives 0.91–0.93 confidence; 100 samples ahead
-  gives 0.62–0.66 and 300 gives 0, because the next bar's first note is in the
-  analysed tail. JavaSound timestamps use the sample counter with the device
-  correction described above. The QA source used to start
-  its passage at the beat of its first read, 4–7 ms ahead of the capture's
-  timestamps, and failed this way until it began reporting its own start
-  time ([#878](https://github.com/tolgraven/tolglow/issues/878)). A clock
-  that runs late against the audio (for example a lagging beat follower)
-  would do the same and is not yet guarded.
 - Ship/defer: the slice is ready to try on real material; the decision on
   defaults per instrument waits for the recordings above.

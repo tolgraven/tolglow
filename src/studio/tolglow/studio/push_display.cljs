@@ -9,6 +9,7 @@
             [tolglow.studio.page-overview :as pages]
             [tolglow.studio.parameter-widgets :as widgets]
             [tolglow.studio.param-visualization :as visualization]
+            [tolglow.surface.waveform-picker-display :as waveform-picker]
             [tolglow.visualization.parameter-views :as views]))
 
 (defn- saved-show-catalog [catalog]
@@ -50,7 +51,8 @@
                           :cue :effect :swatch :category-colors :page-overview :display-mode :scene :room-parameter-overlay?
                           :audio-waveform :instance-id
                           :parameter-bank :active-effect-navigation :touched-parameter :fine? :musical-timing])
-        (assoc :touched-parameters (vec (take 8 (:touched-parameters view)))
+        (assoc :effect-selection (select-keys (:effect-selection view) [:soloed? :muted? :suppressed-by])
+               :touched-parameters (vec (take 8 (:touched-parameters view)))
                :personality (personality (:personality view))
                :saved-show-catalog (saved-show-catalog (:saved-show-catalog view))
                :pad-overlay (when-let [overlay (:pad-overlay view)]
@@ -63,6 +65,15 @@
                                 (assoc (select-keys overlay [:layout :ratio-mode :param :title :current-ratio])
                                        :cells (mapv #(select-keys % [:position :label :selected?])
                                                     (take 16 (:cells overlay))))
+                                (#{:waveform-period "waveform-period"} (:layout overlay))
+                                (cond-> (assoc (select-keys overlay [:layout :title :mode :next-mode :current-period
+                                                                    :pending-period :shape-name :current-shape :pending-shape])
+                                               :beats (vec (take 8 (:beats overlay)))
+                                               :cycles (vec (take 8 (:cycles overlay)))
+                                               :cells (mapv #(select-keys % [:position :label :selected?])
+                                                            (take 64 (:cells overlay))))
+                                  (contains? overlay :rows) (assoc :rows (vec (take 8 (:rows overlay))))
+                                  (contains? overlay :modes) (assoc :modes (vec (take 3 (:modes overlay)))))
                                 (#{:xyz-pads "xyz-pads"} (:layout overlay))
                                 (assoc (select-keys overlay [:layout :title])
                                        :coordinates (vec (take 3 (:coordinates overlay)))
@@ -249,6 +260,14 @@
                                      :title (str (widgets/label (:cue-id effect)) " · " (widgets/label (:phase effect)))}])]])
      (when-let [label (bank-label (:parameter-bank view))] [:span.push-bank label])
      (when (:fine? view) [:span.push-fine "Fine"])]))
+
+(defn- effect-selection-status [{:keys [soloed? muted? suppressed-by]}]
+  (when (or soloed? muted? (#{:solo "solo"} suppressed-by))
+    [:div.push-effect-selection {:aria-label "Effect Solo and Mute"}
+     (when soloed? [:span {:data-effect-selection "solo"} "Solo"])
+     (when muted? [:span {:data-effect-selection "mute"} "Mute"])
+     (when (#{:solo "solo"} suppressed-by)
+       [:span {:data-effect-selection "excluded"} "Excluded by Solo"])]))
 
 (defn- parameter-id [parameter] (or (:param parameter) (:id parameter)))
 
@@ -448,6 +467,46 @@
                :aria-label (when selected? (str label ", current"))}
          (or label "—")])]]))
 
+(defn- waveform-period-overlay
+  [{:keys [title beats current-period pending-period current-shape pending-shape cells] :as overlay}]
+  (let [{:keys [heading columns-label rows-label rows shape-label fixed-shape? button-label]} (waveform-picker/panel overlay)
+        by-position (into {} (map (juxt :position identity)) cells)]
+    [:section.push-waveform-period {:aria-label (str heading " pad picker")}
+     [:div.push-period-state
+      [:h2 heading]
+      [:div.push-period-context
+       [:span.push-period-target {:title title} title]
+       (when fixed-shape? [:small "Shape fixed"])]
+      (if shape-label
+        [:table.push-period-readout {:aria-label "Current and staged period and shape"}
+         [:thead [:tr [:td] [:th {:scope "col"} "Period"] [:th {:scope "col"} shape-label]]]
+         [:tbody
+          [:tr [:th {:scope "row"} "Current"] [:td current-period] [:td (or current-shape "—")]]
+          [:tr.push-period-staged [:th {:scope "row"} "Staged"]
+           [:td (or pending-period "Choose a pad")] [:td (or pending-shape "—")]]]]
+        [:dl
+         [:dt "Current"] [:dd current-period]
+         [:dt "Staged"] [:dd.push-period-staged (or pending-period "Choose a pad")]])
+      [:small (str "Period · " button-label "   /   Lift encoder · Cancel")]]
+     [:table.push-period-matrix {:aria-label "Beats per cycle"}
+      [:caption columns-label]
+      [:thead [:tr [:th {:scope "col"} rows-label]
+               (for [[column beat] (map-indexed vector beats)]
+                 ^{:key column} [:th {:scope "col"} beat])]]
+      [:tbody
+       (for [[row axis-value] (map-indexed vector rows)]
+         ^{:key row} [:tr [:th {:scope "row"} axis-value]
+                      (for [column (range (count beats))
+                            :let [{:keys [label selected?]} (get by-position [column (- 7 row)])]]
+                        ^{:key column}
+                        [:td {:class (cond selected? "selected" (nil? label) "unavailable")
+                              :aria-label (cond selected? (str label (if (= "1" label) " beat" " beats") " per cycle, "
+                                                               (when (= "Beats per cycle" columns-label)
+                                                                 (str rows-label " " axis-value ", "))
+                                                               "staged")
+                                                (nil? label) "Unavailable pad")}
+                         (or label "—")])])]]]))
+
 (defn- xyz-overlay [{:keys [title coordinates cells]}]
   (let [by-position (into {} (map (juxt :position identity)) cells)]
     [:section.push-targets.push-xyz {:aria-label "XYZ pad chooser"}
@@ -524,6 +583,7 @@
         [:span.push-personality {:title name} [:img {:src icon :alt (or name "Track feel")}]])
       [:span.push-page (widgets/label (:page view))]
       [:strong.push-selection (or (:name cue) (:name effect) (some-> (:selected view) widgets/label) "Choose a cue")]
+      [effect-selection-status (:effect-selection view)]
       (if-let [armed (get-in view [:target-picker :armed])]
         [:span.push-armed-target (str "Next cue → " (:label armed))]
         [navigation view])
@@ -537,6 +597,8 @@
       [:span.push-status {:class (cond (:blackout? view) "blackout" (:releasing? cue) "releasing" active? "active")}
        (cond (:blackout? view) "BLACKOUT" (:releasing? cue) "RELEASE" active? "PLAYING" :else (widgets/label (:status view)))]]
      (cond
+       (#{:waveform-period "waveform-period"} (get-in view [:pad-overlay :layout]))
+       [waveform-period-overlay (:pad-overlay view)]
        (#{:beat-ratios "beat-ratios"} (get-in view [:pad-overlay :layout])) [ratio-overlay (:pad-overlay view)]
        (#{:xyz-pads "xyz-pads"} (get-in view [:pad-overlay :layout])) [xyz-overlay (:pad-overlay view)]
        (#{:color-pads "color-pads"} (get-in view [:pad-overlay :layout])) [color-pad-overlay (:pad-overlay view)]
