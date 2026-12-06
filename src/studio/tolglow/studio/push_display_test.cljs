@@ -369,6 +369,28 @@
         where)
     (is (= (contains? #{"rgba" "hsla"} layout) (str/includes? html "α")) where)))
 
+(deftest the-push-display-shows-the-palette-and-rendered-draft-in-pad-order
+  (let [red [1 0 0] blue [0 0 1]
+        ramp [{:position 0 :color red} {:position 1 :color blue}]
+        cells [{:position [7 0] :color red :order 1} {:position [0 7] :color blue :order 2}]
+        html (fn [kind draft]
+               (let [view (display/normalize-view {:pad-overlay {:layout "color-pads" :title "Ember · Fade"
+                                                                 :kind kind :draft draft :cells cells}})]
+                 (renderToStaticMarkup (r/as-element [display/display view]))))
+        gradient (html "gradient" ramp)
+        color (html "color" red)]
+    (is (str/includes? gradient "linear-gradient(90deg,rgb(255,0,0) 0%,rgb(0,0,255) 100%)"))
+    (is (str/includes? gradient "Gradient with 2 stops"))
+    (is (< (str/index-of gradient "Pad 1, 1, rgb(0,0,255), stop 2")
+           (str/index-of gradient "Pad 8, 8, rgb(255,0,0), stop 1")))
+    (is (str/includes? color "Color preview"))
+    (is (str/includes? color "background:rgb(255,0,0)"))
+    (let [long-ramp (conj (mapv #(hash-map :position (/ % 64) :color [0 0 0]) (range 64))
+                          {:position 1 :color [1 1 1]})
+          long-preview (html "gradient" long-ramp)]
+      (is (str/includes? long-preview "Gradient with 65 stops"))
+      (is (str/includes? long-preview "rgb(255,255,255) 100%)")))))
+
 (deftest a-touched-knob-shows-its-links-in-the-encoder-area
   ;; Transit/JSON delivery turns keywords into strings; both spellings render.
   (let [view {:touched-control {:target "knob" :knob-id "look" :editable? true}
@@ -437,3 +459,46 @@
     (is (not (str/includes? html "Knob looks")) "the looks return when the encoder is released")
     (is (str/includes? (renderToStaticMarkup (r/as-element [display/display (display/normalize-view (dissoc view :touched-control))]))
                        "Knob looks"))))
+
+(deftest the-waveform-period-overlay-keeps-exact-text-and-physical-rows
+  (let [overlay {:layout "waveform-period" :title "Ember · Level"
+                 :beats ["1" "2" "4" "8" "16" "32" "64" "128"]
+                 :cycles ["1/4" "1/2" "1" "2" "3" "4" "6" "8"]
+                 :current-period "1/2 beats" :pending-period "1/3 beats"
+                 :cells [{:position [0 7] :label "4"}
+                         {:position [0 3] :label "1/3" :selected? true}
+                         {:position [7 0] :label "16"}]}
+        normalized (display/normalize-view {:pad-overlay overlay})
+        html (renderToStaticMarkup (r/as-element [display/display normalized]))]
+    (is (= overlay (:pad-overlay normalized)))
+    (is (str/includes? html "<dd>1/2 beats</dd>"))
+    (is (str/includes? html "1/3 beats per cycle, staged"))
+    (is (str/includes? html "<th scope=\"row\">1/4</th><td>4</td>"))
+    (is (str/includes? html "<th scope=\"row\">3</th><td class=\"selected\""))
+    (is (= 61 (count (re-seq #"Unavailable pad" html))) "Uncaptured pads stay in their physical positions")))
+
+(deftest waveform-shapes-show-both-readouts-and-an-unambiguous-next-button-action
+  (let [overlay {:layout "waveform-period" :title "Ember · Level" :mode "slope" :modes ["cycles" "width" "slope"]
+                 :next-mode "cycles" :shape-name "Edge slope"
+                 :beats ["1" "2" "4" "8" "16" "32" "64" "128"]
+                 :rows ["0%" "12.5%" "25%" "33⅓%" "50%" "66⅔%" "75%" "100%" "ignored"]
+                 :current-period "1/2 beat" :current-shape "12.5%"
+                 :cells [{:position [0 7] :label "1"} {:position [0 3] :label "1"} {:position [7 0] :label "128"}]}
+        staged (-> overlay
+                   (assoc :pending-period "1 beat" :pending-shape "50%")
+                   (assoc-in [:cells 1 :selected?] true))
+        render #(renderToStaticMarkup (r/as-element [display/display (display/normalize-view {:pad-overlay %})]))
+        open-html (render overlay)
+        staged-html (render staged)
+        fixed-html (render (assoc (dissoc overlay :current-shape :shape-name :next-mode) :mode :cycles :modes [:cycles]))]
+    (is (= 8 (count (get-in (display/normalize-view {:pad-overlay overlay}) [:pad-overlay :rows]))))
+    (is (str/includes? open-html "LFO period · Slope"))
+    (is (str/includes? open-html "<th scope=\"col\">Edge slope</th>"))
+    (is (str/includes? open-html "<td>1/2 beat</td><td>12.5%</td>"))
+    (is (str/includes? open-html "Period · Cycles"))
+    (is (str/includes? staged-html "<td>1 beat</td><td>50%</td>"))
+    (is (str/includes? staged-html "1 beat per cycle, Slope 50%, staged"))
+    (is (str/includes? staged-html "<th scope=\"row\">0%</th><td>1</td>"))
+    (is (str/includes? staged-html "Period · Apply"))
+    (is (str/includes? fixed-html "Shape fixed"))
+    (is (str/includes? fixed-html "Period · Close"))))

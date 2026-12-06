@@ -103,14 +103,14 @@
     }
   },
   "sched": {
-    "legend": {"upcoming": ["due_beat", "id", "op", "owner", "group", "intent", "guarded"],
-               "ramps": ["id", "dest", "progress", "value", "to", "end_beat", "owner"],
-               "recent": ["id", "status", "reason"]},
-    "upcoming": [[144.0, "p9-breath", "cue/launch", "agent:a3f9c1d", "g-p9", ["lift"], false],
-                 [144.0, "p9-swell", "param/ramp", "agent:a3f9c1d", "g-p9", ["lift"], true],
-                 [160.0, "kick-accents/41", "cue/launch", "subscriber", null, [], false]],
-    "ramps": [["p8-dim", "cat:intensity/opacity", 0.56, 0.78, 0.6, 136.0, "agent:a3f9c1d"]],
-    "recent": [["p8-drop", "cancelled", "guard"], ["p8-wash", "fired", null]]
+    "legend": {"upcoming": ["due_beat", "id", "op", "owner"],
+               "ramps": ["id", "dest", "progress", "value", "to", "end_beat", "owner", "end_ms"],
+               "recent": ["id", "status", "reason", "code"]},
+    "upcoming": [[144.0, "p9-breath", "cue/launch", "agent:a3f9c1d"],
+                 [144.0, "p9-swell", "param/ramp", "agent:a3f9c1d"],
+                 [160.0, "kick-accents/41", "cue/launch", "subscriber"]],
+    "ramps": [["p8-dim", "2:17/opacity", 0.56, 0.78, 0.6, 136.0, "agent:a3f9c1d", null]],
+    "recent": [["p8-drop", "cancelled", "human-held"], ["p8-wash", "fired", null]]
   },
   "audio": {
     "ok": true, "age_beats": 0.05,
@@ -155,9 +155,15 @@
   "budgets": {
     "light": {"limit": 0.6, "use": 0.41, "unmet_w": 0, "max_lit": 8, "lit": 5},
     "frame": {"deadline_ms": 25.0, "compute_ms_p95": 6.1, "instances": 3},
-    "sched": {"events": [3, 256], "ramps": [1, 256], "batch": 64},
+    "sched": {"events": [3, 256], "ramps": [1, 256], "batch": 64, "agent_launches_per_beat": 8},
     "agent": {"actions_per_bar": [3, 16], "definitions": [2, 32]},
-    "forecast": [{"at_beat": 144.0, "lit": 9, "max_lit": 8, "over": true}]
+    "forecast": {
+      "scope": "scheduled_agent_launches",
+      "calibration": null,
+      "legend": ["due_beat", "launch_count", "unestimated_event_count", "estimated_cost"],
+      "beats": [[144.0, 0, 1, null]],
+      "beats_source": "sha256:b47ba5f9a5f98bed"
+    }
   },
   "humans": {
     "present": ["push-3", "studio"],
@@ -166,7 +172,7 @@
     "recent": [[120.0, "push-3", "cue/launch", "strobe"], [126.5, "push-3", "param/set", "2:17/level"]]
   },
   "feedback": [
-    {"decision": "d-000409", "event": "p8-drop", "status": "cancelled", "reason": "guard", "at_beat": 127.0},
+    {"decision": "d-000409", "event": "p8-drop", "status": "cancelled", "reason": "human-held", "at_beat": 127.0},
     {"decision": "d-000407", "signal": "human-override", "dest": "2:17/level", "by": "push-3", "at_beat": 126.5}
   ]
 }

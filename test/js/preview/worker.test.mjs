@@ -212,6 +212,43 @@ test('actual worker renders while input runs, fences epochs, resizes and safely 
     assert.equal(fallback.navigation.interacting, true); assert.equal(fallback.navigationDisposed, true);
     assert.deepEqual(fallback.observed, fallback.navigation);
     assert.deepEqual(fallback.secondaryObserved, fallback.navigation); assert.equal(fallback.cameraShared, true);
+
+    const sharedFallback = await page.evaluate(async () => {
+      const canvas = document.createElement('canvas'); canvas.style.cssText = 'width:160px;height:100px'; document.body.append(canvas);
+      const url = URL.createObjectURL(new Blob([
+        `self.onmessage = ({data}) => {if (data === 'fail') postMessage({type:'error',message:'deliberate startup failure'});};`
+      ], {type: 'text/javascript'}));
+      Object.defineProperty(document, 'hidden', {configurable: true, value: true});
+      const renderer = new RoomPreview(canvas, document.querySelector('#status'), {workerFactory: () => new Worker(url)});
+      const lease = detail => canvas.dispatchEvent(new CustomEvent('tolglow-preview-external', {detail}));
+      const withDeadline = async (operation, failure) => {
+        let timer;
+        const deadline = new Promise((_, reject) => {timer = setTimeout(() => reject(new Error(failure)), 20000);});
+        try {return await Promise.race([operation, deadline]);}
+        finally {clearTimeout(timer);}
+      };
+      try {
+        renderer.setQuality('low'); renderer.setWorkLight(1); renderer.update(snapshot);
+        lease(true); lease({owner: 'airplay', active: true});
+        const worker = renderer.worker;
+        const failed = new Promise(resolve => worker.addEventListener('message', resolve, {once: true}));
+        worker.postMessage('fail');
+        await withDeadline(failed, 'Worker did not deliver the injected startup error');
+        const active = renderer.fallback?.visible === true;
+        if (!active) return {active};
+        const ready = await withDeadline(renderer.whenReady, 'Hidden fallback did not present its first image');
+        lease({owner: 'airplay', active: false});
+        const pipKeepsDrawing = await renderer.draw();
+        lease(false);
+        const stopped = await renderer.draw() === false;
+        renderer.dispose();
+        lease(true);
+        return {active, ready, pipKeepsDrawing, stopped, disposed: !renderer.fallback.activity.active && !canvas.tolglowPreview};
+      } finally {
+        renderer.dispose(); URL.revokeObjectURL(url); delete document.hidden; canvas.remove();
+      }
+    });
+    assert.deepEqual(sharedFallback, {active: true, ready: true, pipKeepsDrawing: true, stopped: true, disposed: true});
     assert.deepEqual(errors, []);
     t.diagnostic(JSON.stringify({scope: 'Chromium SwiftShader, not physical GPU/Safari', first, heartbeat, starved, fenced, readers, resized, fallback}));
   } finally {await browser?.close(); await new Promise(resolve => server.close(resolve));}

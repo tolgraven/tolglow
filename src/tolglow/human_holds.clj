@@ -12,7 +12,8 @@
   holds it. A hold on an instance (any of its parameters or its opacity) also
   covers ending that instance. Pure data on the show model under
   [:event-subscribers :holds]; no clocks or callbacks."
-  (:require [afterglow.time :as time]))
+  (:require [afterglow.control.quantization :as grid]
+            [afterglow.time :as time]))
 
 (def default-grace-bars
   "Proposed default (operator decision D8): the grace ends on the first bar
@@ -47,29 +48,17 @@
 
 (defn- beat [model] (double (get-in model [:transport :beat] 0)))
 
-(defn- bar-line-at-or-after
-  "The first bar line at or after b, counted from beat zero in meter, as the
-  scheduler's :grid {:bars 1} counts it."
-  [b meter]
-  (let [bpb (rationalize (time/duration->beats {:bars 1} meter))
-        q (/ (rationalize b) bpb)
-        whole (if (ratio? q)
-                (let [n (numerator q) d (denominator q) f (quot n d)] (if (neg? n) f (inc f)))
-                q)]
-    (double (* bpb whole))))
-
-(defn- grace-end*
-  [meter bars release-beat]
-  (if (zero? bars)
-    (double release-beat)
-    (bar-line-at-or-after (+ release-beat (time/duration->beats {:bars bars} meter)) meter)))
-
 (defn grace-end
   "Beat at which a hold released at release-beat ends under the show's current
   grace and meter: the first bar line at least grace-bars bars after release,
   or the release itself for a zero grace."
   [model release-beat]
-  (grace-end* (get-in model [:transport :meter]) (grace-bars model) release-beat))
+  (let [bars (grace-bars model)]
+    (if (zero? bars)
+      (grid/beat-double release-beat)
+      (grid/next-grid-beat {:bars 1}
+                           {:beat release-beat :meter (get-in model [:transport :meter])}
+                           bars))))
 
 (defn starts-hold?
   "The policy point (#854) that decides whether a committed human write holds
@@ -204,17 +193,20 @@
       (cond-> model (empty? (get-in model [:event-subscribers :holds])) (update :event-subscribers dissoc :holds)))
     (update model :event-subscribers dissoc :holds)))
 
+(defn- find-hold [model destination blocks?]
+  (let [k (destination-key destination)
+        current (holds model)]
+    (if (and (= :instance (:target k)) (:instance-id k))
+      (some (fn [[hk hold]] (when (and (= (:instance-id k) (:instance-id hk)) (blocks? hold)) hold))
+            (sort-by (comp pr-str key) current))
+      (when-let [hold (get current k)] (when (blocks? hold) hold)))))
+
 (defn holding
   "The hold that keeps agents off destination at beat b, or nil. An instance
   destination with no parameter (ending an instance) is held by any hold on
   that instance."
   [model destination b]
-  (let [k (destination-key destination)
-        current (holds model)]
-    (if (and (= :instance (:target k)) (:instance-id k))
-      (some (fn [[hk hold]] (when (and (= (:instance-id k) (:instance-id hk)) (covers? model hold b)) hold))
-            (sort-by (comp pr-str key) current))
-      (when-let [hold (get current k)] (when (covers? model hold b) hold)))))
+  (find-hold model destination #(covers? model % b)))
 
 (defn- ended? [before after]
   (or (nil? after) (and (= :releasing (:phase after)) (not= :releasing (:phase before)))))
@@ -240,6 +232,12 @@
   [model hold]
   (if (touched? hold) (grace-end model (beat model)) (until-beat model hold)))
 
+(defn admission-hold
+  "The hold that rules out an agent's due beat at admission. For an instance
+  end, check the earliest possible end of every hold on that instance."
+  [model destination due]
+  (find-hold model destination #(< due (known-end model %))))
+
 (defn refusal
   "ex-info data for an agent write a hold refuses."
   [model hold]
@@ -256,11 +254,12 @@
   (let [b (beat model)]
     (->> (holds model)
          (keep (fn [[_ hold]]
-                 (when (covers? model hold b)
-                   (cond-> {:destination (:destination hold) :touched? (touched? hold)
-                            :touched-beat (:touched-beat hold) :until-beat (until-beat model hold)}
-                     (:source hold) (assoc :source (:source hold))
-                     (:released-beat hold) (assoc :released-beat (:released-beat hold))))))
+                 (let [end (until-beat model hold)]
+                   (when (or (nil? end) (< b end))
+                     (cond-> {:destination (:destination hold) :touched? (nil? end)
+                              :touched-beat (:touched-beat hold) :until-beat end}
+                       (:source hold) (assoc :source (:source hold))
+                       (:released-beat hold) (assoc :released-beat (:released-beat hold)))))))
          (sort-by (comp pr-str :destination))
          vec)))
 

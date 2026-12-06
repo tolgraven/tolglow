@@ -288,6 +288,27 @@ Configure the interval or storage directory under `:show`, for example `{:recove
 
 To resume a checkpoint at configured startup, enable `:show-state` and set `:restore` to `:recovery`, `:named`, or `:prior`. An existing `:load-file` is loaded first, so it can establish the show ID. If that show has no checkpoint of the requested kind, startup proceeds with the configured state. A corrupt checkpoint produces a restore error. [Recovery issue](https://github.com/tolgraven/tolglow/issues/551)
 
+### Checkpoint timeline
+
+Add `:timeline` under `:show` → `:recovery` to keep chronological snapshots for a show:
+
+```clojure
+{:recovery {:timeline {:interval-ms 60000 :retain 20}}}
+```
+
+An empty `:timeline` map uses the settings above. Set `:retain` from 1 to 64. The recovery worker captures and writes one complete show snapshot at a time, on its own schedule. Each snapshot includes the committed output preview, effect states, changes from autonomous sources, and the operator edit tree at that point. The worker keeps the newest files per show ID in the local recovery directory. Removing `:timeline` stops capture and leaves the retained files available. Set `:enabled? false` alongside `:timeline` to turn off the working autosave only.
+
+In Studio, open **Restore show** and find **Checkpoint timeline**. **Refresh** updates the list and retention count. Choose the timestamp you want, then confirm the restore. From the REPL, use the same selection and owner command:
+
+```clojure
+(require '[tolglow.show :as show])
+
+(def snapshots (get-in (show/recovery-status runtime) [:timeline :entries]))
+@(show/load-timeline-checkpoint! runtime (:id (first snapshots)))
+```
+
+The selected snapshot replaces the show and its edit tree as of that time and starts a new show epoch. With a physical sink attached, lighting follows the next newly rendered frame. In a preview show, the captured frame is available immediately. Audio capture and sync connections stay stopped until explicitly started. A newly restored external video source stays available in the show’s settings. Use **Connect** in the Studio video source list or `(show/video-action! runtime :edit {:op :activate-source :id source-id})` to open it. Later snapshots remain available until retention expires, so you can return to a more recent state. Save the current show first if you need changes made since the last snapshot. [Issue #510](https://github.com/tolgraven/tolglow/issues/510)
+
 ### The checkpoint from before per-folder recovery
 
 A show folder opened in the Mac app autosaves to its own directory, named by the folder's `.tolglow-folder-id` ([windows](studio-ui.md#windows-and-tabs)). Desktop shows from before that change autosaved to the shared directory above. The first Mac folder claim freezes that directory's working and prior checkpoints once into `before-folders/`, so later `lein run` sessions are never mistaken for them. Every Mac show folder is offered the frozen working file as `:legacy` and an undiscarded prior slot as `:legacy-prior`, for the show's ID, until one folder takes one or they are dismissed. Startup restore never loads them. `(:folder (show/recovery-status runtime))` describes the folder's identity file, with `:new? true` on its first open and `:copy-of` when it was detected as a copy.

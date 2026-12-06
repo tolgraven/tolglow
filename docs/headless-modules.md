@@ -9,6 +9,7 @@ A show file, a MIDI surface and the web controller work with the same show model
 | Configure capture and process sample blocks | `tolglow.audio.capture` | `validate-config`, `create-manager`, `start!`, `stop!` |
 | Sample authored waveforms or summarize PCM | `tolglow.waveforms` | `preview`, `new-capture`, `capture-block`, `capture-view` |
 | Inspect expressive mappings for a device and cue | `tolglow.show` | `expressive-preview` uses the active show's device profiles and cue registry |
+| Forecast registered cue launches | `tolglow.show` | `hypothetical-frame` returns the forecast packet and [`hypothetical-look`](agent-observation.md#candidate-look) measures its changes against the committed packet |
 | Read and write complete show documents | `tolglow.persistence` | `freeze`, `write-string`, `read-string`, `thaw` |
 | Start an agent chat on the active show | `tolglow.show` | `start-chat!` binds agent tools to the current show session |
 | Configure providers, review conversation history and manage credentials | `tolglow.agents`, `tolglow.agents.credentials` | `configure!`, `history`, `cancel-all!` |
@@ -35,6 +36,53 @@ Use the device's mapping ID, or its session ID when no mapping ID is configured.
 
 A connected device supplies its axes and mapping defaults. For an offline model,
 use `tolglow.expressive/preview` with a declared device kind.
+
+`(show/hypothetical-frame runtime [{:id :ember}])` previews a registered cue
+using its admitted definition and launch parameters at the committed instant.
+The preview keeps live state and output sink history intact. Running cues keep
+their committed revisions, sampled parameters and layer priorities. The forecast
+applies the owner's authored response envelopes after the sampled parameter
+overrides. The raw render applies effect group levels, the last sampled master
+and the configured pause look. A fixture keeps its committed position on axes with no writer.
+Synchronized aim path launch checks use the committed pose. Pass `[]` to sample at the
+committed time. While playing, a launch preview samples at the longest attack
+of the admitted cues, with the sampled inputs held steady. While stopped, both
+effect clocks stay at the committed sample. Each forecast evaluates effects once
+from copied instance state. An effect that changes output on each evaluation can
+produce a different value at the same clock. Read the committed snapshot for the
+actual packet.
+
+Pass `{:offsets []}` to sample a proposed launch at the committed clock, or
+list the ticks to simulate after that launch. The result is the frame at the
+last tick. For example, this samples a full bar every quarter beat in a 4/4
+show at the committed tempo.
+
+```clojure
+(show/hypothetical-frame runtime [{:id :ember}]
+  {:offsets (conj (mapv (fn [i] {:beats (/ i 4)}) (range 1 16)) {:bars 1})})
+```
+
+The launch frame uses committed waveform and ramp values. The copy can apply
+a newly launched controller's first random draw at that same clock. Later
+ticks advance seeded modulation, registered waveforms and instance phase on
+the copy.
+Resolved variables, reactive values, ramp overlays and the sampled master stay
+at their committed values. Callers supply the tick schedule because a sampled
+phase or RNG catch-up can vary with cadence. Future ticks require a playing
+transport. Executable inputs, effects requiring uncaptured video, shader,
+spatial or reactive input, and reactive transitions raise
+`:forecast-input-unsupported`. The result is a raw forecast before owner
+output policies such as the lighting budget and flash guard. Studio's
+committed output remains the reference for delivered packets. The timeline
+forecast is available through the JVM API.
+
+A forecast uses one successful owner render and throws
+`:forecast-snapshot-unavailable` until one is available after start, restore or
+a frame render failure.
+
+The raw frame precedes output response and lighting budget. It models declared
+effect group membership. Output layers sourced from live spatial sampling and
+other device inputs are outside this forecast.
 
 With a provider configured on the active show, start a chat with the same tool
 access as Studio. The returned handle has a `:result` promise and a `:cancel!`
@@ -64,7 +112,13 @@ The original show authoring namespaces remain available, including `tolglow.conf
 
 Use a positive single-unit grid such as `{:beats 1/4}`, `{:beats 1}`, `{:bars 1}` or `{:phrases 1}`. A grid request at the boundary can fire in that owner cycle after pending release and cancellation requests have been processed. Tempo changes leave the due beat intact. Pausing holds the queue. A restart or discontinuous source change marks queued requests missed, and loading a show starts with an empty queue. Omit the grid or pass `:off` to launch immediately. Blackout and the ordinary end commands remain immediate.
 
-The intake promise reports `:pending` for a grid, while `quantized-cue-status` reads its latest receipt. The receipt distinguishes raw observation, request, due beat and actual admission. Supply `:raw {:time-ms ... :beat ...}` for known coordinates in the show clock domain, or supply just the one coordinate observed at the input. When `:raw` is omitted, the owner observation is used. Cancelling with `{:op :cue/cancel-launch :launch-command-id id :reason :operator-cancel …}` requires the same originating source. A held release uses `:held-release` and targets the resulting instance if the cue has already fired.
+The intake promise reports `:pending` for a grid, while `quantized-cue-status` reads its latest receipt. The receipt distinguishes raw observation, request, due beat and actual admission. Supply `:raw {:time-ms ... :beat ...}` for known coordinates in the show clock domain, or supply just the one coordinate observed at the input. When `:raw` is omitted, the owner observation is used. Cancelling with `{:op :cue/cancel-launch :launch-command-id id :reason :operator-cancel …}` requires the same originating source.
+
+Studio, Push 2, Push 3 and the Live bridge can release a grid hold with
+`:cue/cancel-launch`, `:reason :held-release` and the original `:launch-command-id`.
+The owner cancels the queued launch or ends that source's exact running instance
+if it already fired. From a plain REPL source, read `:instance-id` from the fired
+receipt and submit `{:op :instance/end :instance-id instance-id}`.
 
 Studio has a Launch grid selector and a cancellable list of queued cues. For a Push 2 or Push 3 session, add `:launch-grid {:beats 1/4}` to the existing device connection options. The Live bridge accepts the same setting for playback with per-note overrides. By default these launch immediately. LFO phase is a separate setting on a parameter source or effect block. See [modulation](modulation.md) and [Live synchronization](sync-progress.md).
 

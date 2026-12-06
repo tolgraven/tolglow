@@ -38,7 +38,10 @@
 (defn- update-governor! [service]
   (let [plans (keep :plan (vals @(:cache service)))
         eligible (count plans)
-        wrap-groups (frequencies (keep #(not-empty (mapv :period-ms (:millisecond-wraps %))) plans))]
+        wrap-groups (frequencies (keep (fn [{:keys [millisecond-wraps replay-clock]}]
+                                        (when (seq millisecond-wraps)
+                                          [(mapv :period-ms millisecond-wraps) (:period-ms replay-clock)]))
+                                      plans))]
     (swap! (:governor service) #(if (zero? eligible) {:level 0 :clients 0}
                                   (assoc % :clients eligible :wrap-groups wrap-groups)))))
 
@@ -135,10 +138,35 @@
           [clock period] (:args division)
           period-ms (:value period)]
       (when (and (= :add (:op cycle)) (= 2 (count (:args cycle))) (= :divide (:op division))
+                 (= 2 (count (:args division)))
                  (= :time (:op clock)) (= :const (:op period)) (= :const (:op phase))
                  (registry/finite-number? period-ms) (pos? period-ms)
                  (registry/finite-number? (:value phase)))
         {:period-ms (double period-ms) :phase (double (:value phase)) :elapsed? (not= :absolute (:clock clock))}))))
+
+(defn- unit-constant? [{:keys [op value]}]
+  (and (= :const op) (registry/finite-number? value) (<= 0 value 1)))
+
+(defn- replay-clock
+  "Certify the complete pad output as affine in one saw's phase. One replace
+  dimmer scales a constant emitter color after fixture color correction and
+  gamut limiting. Dynamic compositing is screened separately at sampling."
+  [definition outputs match-plan fixture-id]
+  (let [by-attribute (group-by :attribute outputs)
+        {dimmer :value} (first (:dimmer by-attribute))
+        {color :value} (first (:color by-attribute))
+        [low high saw] (:args dimmer)]
+    (when (and (nil? match-plan) (not-any? #(contains? definition %) [:blocks :envelope :reactive :shader])
+               (= 1 (count (:dimmer by-attribute))) (<= (count (:color by-attribute)) 1)
+               (every? #(and (#{:color :dimmer} (:attribute %)) (= :replace (:blend % :replace))
+                             (or (nil? (:targets %)) (some #{fixture-id} (:targets %)))) outputs)
+               (or (empty? (:color by-attribute))
+                   (and (= :const (:op color)) (vector? (:value color)) (= 3 (count (:value color)))
+                        (every? #(and (registry/finite-number? %) (<= 0 % 1)) (:value color)))))
+      (or (millisecond-wrap dimmer)
+          (when (and (= :mix (:op dimmer)) (= 3 (count (:args dimmer)))
+                     (unit-constant? low) (unit-constant? high))
+            (millisecond-wrap saw))))))
 
 (defn- build-plan [model cue definition selected]
   (when (and definition (not= false (:pad-preview cue)))
@@ -162,6 +190,7 @@
                                               (mapcat #(tree-seq (comp seq :args) :args (:value %)))
                                               (keep millisecond-wrap)
                                               (distinct)) outputs)
+             :replay-clock (replay-clock definition outputs match-plan (:id fixture))
              :dimmer-tint (when (and (every? (:channels fixture) [:red :green :blue])
                                      (some #{:dimmer} attrs)
                                      (not-any? (conj registry/emitter-attributes :color) attrs))
@@ -248,11 +277,23 @@
 
 (def ^:private max-retry-ms 2000.0)
 
+(def ^:private replay-edge-tolerance 1.0e-9)
+
 (defn- keyframe-interval [bpm level]
   (* (bit-shift-left 1 level) (max 60.0 (min 250.0 (/ 15000.0 bpm)))))
 
 (defn- continuous? [window t beat tolerance]
   (< (abs (- beat (+ (:beat window) (* (- t (:at window)) (:rate window 0))))) tolerance))
+
+(defn- clock-position [{:keys [period-ms phase elapsed?]} offset start t]
+  ;; Match the private clock and scalar expression's arithmetic order.
+  (let [private-ms (- (double t) offset)
+        position (if elapsed? (max 0.0 (- private-ms start)) private-ms)]
+    (+ (/ position period-ms) phase)))
+
+(defn- clock-phase [clock offset start t]
+  (let [position (clock-position clock offset start t)]
+    (- position (Math/floor position))))
 
 ;; A window's :identity (show epoch, HDR mode and the instance's id and start
 ;; time, or nil for an idle cue) says whose preview it is: when it changes the
@@ -266,6 +307,7 @@
 
 (defn- window-valid? [window identity timing t beat playing?]
   (and (= identity (:identity window)) (= timing (:timing window)) (= playing? (:playing? window))
+       (not (:held? window))
        (<= (:at window) t) (< t (:until window))
        (continuous? window t beat valid-tolerance-beats)))
 
@@ -275,41 +317,50 @@
   since that keyframe was predicted for the old timing."
   [window identity timing t beat playing? interval]
   (and window playing? (:playing? window) (= identity (:identity window)) (= timing (:timing window))
-       (some? (:to window)) (nil? (:fault window)) (not (:wrap? window))
+       (some? (:to window)) (nil? (:fault window)) (not (:wrap? window)) (not (:replay window)) (not (:held? window))
        (<= (:until window) t) (< t (+ (:until window) interval))
        (continuous? window t beat chain-tolerance-beats)))
 
-(defn- window-color [{:keys [from to at until]} time]
+(defn- window-color [{:keys [from to at until replay]} time]
   (when (and from to)
-    (interpolate from to (if (and (> until at) (< until Double/POSITIVE_INFINITY))
-                           (min 1.0 (max 0.0 (/ (- time at) (- until at))))
-                           0.0))))
+    (interpolate from to
+                 (if replay
+                   (let [{:keys [context low high]} replay
+                         {:keys [clock offset start]} context
+                         phase (clock-phase clock offset start (min until (max at time)))]
+                     (/ (- phase low) (- high low)))
+                   (if (and (> until at) (< until Double/POSITIVE_INFINITY))
+                     (min 1.0 (max 0.0 (/ (- time at) (- until at))))
+                     0.0)))))
 
 (defn- frozen
   "Stopping the transport pauses the preview at the colour it shows, with no
   prediction, until the transport plays again."
-  [window identity timing t beat]
-  (let [color (window-color window t)]
+  [window identity timing t beat previous-t]
+  (let [{:keys [clock offset start]} (get-in window [:replay :context])
+        ;; Stop can arrive on the first frame across an edge. Adjacent clock
+        ;; doubles can both round past the edge, so check the last visible time.
+        on-wrap? (when (and clock previous-t (< previous-t t) (<= t (:until window)))
+                   (let [position (clock-position clock offset start t)
+                         cycle (Math/floor position)
+                         prior (Math/floor (clock-position clock offset start (max (:at window) previous-t)))]
+                     (and (< prior cycle) (<= (- position cycle) replay-edge-tolerance))))
+        color (if on-wrap? (:to window) (window-color window t))]
     {:identity identity :timing timing :at t :until Double/POSITIVE_INFINITY :beat beat :rate 0 :playing? false
      :from color :to color}))
 
 (defn- next-wrap
   "Bracket the first millisecond phase wrap within one governed window.
-  Faster oscillators keep their governed cadence when a whole cycle would
-  not fit. Only the constant clock arithmetic is evaluated here."
+  Ordinary windows ignore faster oscillators. A certified replay checks the
+  same boundary over one oscillator period. Only clock arithmetic runs here."
   [wraps instance at interval]
   (when-not (get-in instance [:system :paused?])
     (let [offset (double (get-in instance [:system :clock-offset-ms] 0))
           start (double (:started-at-ms instance 0))]
-      (reduce (fn [earliest {:keys [period-ms phase elapsed?]}]
+      (reduce (fn [earliest {:keys [period-ms] :as clock}]
                 (if (< period-ms interval)
                   earliest
-                  (let [cycle (fn [t]
-                                ;; Keep the private-clock, elapsed clamp and
-                                ;; scalar expression's arithmetic order.
-                                (let [private-ms (- (double t) offset)
-                                      position (if elapsed? (max 0.0 (- private-ms start)) private-ms)]
-                                  (Math/floor (+ (/ position period-ms) phase))))
+                  (let [cycle #(Math/floor (clock-position clock offset start %))
                         initial (cycle at)
                         until (:until earliest (+ at interval))]
                     (if (< initial (cycle until))
@@ -325,6 +376,27 @@
                       earliest))))
               nil wraps))))
 
+(defn- replay-context [plan snapshot instance]
+  (let [{:keys [paused? gate opacity gain clock-offset-ms] :or {opacity 1.0 gain 1.0 clock-offset-ms 0}}
+        (:system instance)]
+    (when (and (:replay-clock plan) (not (:preview-hdr snapshot)) (not paused?) (nil? gate)
+               (== opacity 1.0) (== gain 1.0) (or (nil? instance) (= :running (:phase instance))))
+      {:clock (:replay-clock plan) :offset (double clock-offset-ms) :start (double (:started-at-ms instance 0))})))
+
+(defn- replay-keyframes
+  "Use the existing two predictions on opposite sides of one verified edge.
+  Only reuse those colors through this one governed window."
+  [{:keys [clock offset start] :as context} instance t interval]
+  (when-let [period (:period-ms clock)]
+    (when (< period interval)
+      (when-let [{after :until before :prediction} (next-wrap [clock] instance t period)]
+        (let [low (clock-phase clock offset start after)
+              high (clock-phase clock offset start before)]
+          ;; At extreme clock coordinates, the adjacent floating-point samples
+          ;; can skip a significant part of the ramp. Keep ordinary sampling.
+          (when (and (<= low replay-edge-tolerance) (>= high (- 1.0 replay-edge-tolerance)))
+            {:context context :first-sample after :second-sample before :low low :high high}))))))
+
 (defn- next-window
   "The next keyframe window. While playing, a chained window starts where the
   expired one ended and reuses its last prediction (one prediction); any other
@@ -332,7 +404,8 @@
   expire. A failure becomes a fault window that retries after the interval,
   doubling up to two seconds while it keeps failing."
   [service snapshot plan cue instance previous identity timing t beat rate playing? interval]
-  (let [chain? (chainable? previous identity timing t beat playing? interval)
+  (let [replay (when playing? (replay-keyframes (replay-context plan snapshot instance) instance t interval))
+        chain? (and (nil? replay) (chainable? previous identity timing t beat playing? interval))
         wraps (:millisecond-wraps plan)
         wrap-at (fn [at] (when (and playing? (seq wraps)) (next-wrap wraps instance at interval)))
         chained-wrap (when chain? (wrap-at (:until previous)))
@@ -340,7 +413,7 @@
         chain? (and chain? (or (nil? chained-wrap) (< t (:until chained-wrap))))
         at (if chain? (:until previous) t)
         at-beat (if chain? (+ (:beat previous) (* (- at (:at previous)) (:rate previous))) beat)
-        wrap (if chain? chained-wrap (wrap-at at))
+        wrap (when-not replay (if chain? chained-wrap (wrap-at at)))
         until (cond wrap (:until wrap) playing? (+ at interval) :else Double/POSITIVE_INFINITY)
         prediction (:prediction wrap until)
         base {:identity identity :timing timing :at at :until until :beat at-beat :rate (if playing? rate 0)
@@ -351,9 +424,11 @@
                                                 (catch Exception error
                                                   (throw (ex-info (.getMessage error) {::stage :parameters} error)))))
                    (virtual-instance cue (get-in snapshot [:model :transport :meter])))
-            from (if chain? (:to previous) (predict! service snapshot plan inst at at-beat))]
-        (assoc base :from from
-               :to (if playing? (predict! service snapshot plan inst prediction (+ at-beat (* (- prediction at) rate))) from)))
+            predict-at! (fn [time] (predict! service snapshot plan inst time (+ at-beat (* (- time at) rate))))
+            from (if chain? (:to previous) (predict-at! (or (:first-sample replay) at)))
+            to (if playing? (predict-at! (or (:second-sample replay) prediction)) from)]
+        (cond-> (assoc base :from from :to to)
+          replay (assoc :replay (dissoc replay :first-sample :second-sample))))
       (catch Exception error
         (let [stage (or (::stage (ex-data error)) :sample)
               failures (inc (:failures previous 0))]
@@ -382,18 +457,26 @@
             playing? (boolean playing?)
             t (double (or (:last-frame-time-ms model) (:time-ms model) 0))
             window (:window cached)
+            replay-stale? (and playing? (:replay window)
+                               (not= (replay-context (:plan cached) snapshot instance) (get-in window [:replay :context])))
             identity [identity-base (when instance [(:id instance) (:started-at-ms instance)])]
             timing (when instance
                      [(:phase instance) (boolean (get-in instance [:system :paused?])) (:release-at-ms instance)])]
         ;; Most cues are covered on most frames; keep that path to one small map.
-        (if (and window (window-valid? window identity timing t beat playing?))
+        (if (and window (not replay-stale?) (window-valid? window identity timing t beat playing?))
           {:id cue-id :entry cached :state :current}
           (let [same? (and window (= identity (:identity window)))
                 ;; The cue launched (its idle preview becomes an instance) or
                 ;; ended (the reverse): the colour shown is the nearest one.
                 launched-or-ended? (and window (= identity-base (first (:identity window)))
-                                        (not= (some? instance) (some? (second (:identity window)))))]
-            {:id cue-id :entry cached :cue cue :instance instance :identity identity :timing timing
+                                        (not= (some? instance) (some? (second (:identity window)))))
+                ;; A deferred cue keeps one color while its replay is invalid,
+                ;; and keeps its place by the original expiry time.
+                entry (if (and replay-stale? (or same? launched-or-ended?))
+                        (let [color (window-color window t)]
+                          (assoc cached :window (-> window (dissoc :replay) (assoc :held? true :from color :to color))))
+                        cached)]
+            {:id cue-id :entry entry :cue cue :instance instance :identity identity :timing timing
              :t t :beat beat :rate (if playing? (/ bpm 60000.0) 0) :playing? playing?
              :interval (keyframe-interval bpm level)
              :state (cond (nil? window) :stale
@@ -424,10 +507,10 @@
 
 (defn- steady-demand [{:keys [clients wrap-groups] :or {wrap-groups {}}} dt interval]
   (let [wraps (reduce-kv
-               (fn [rate periods occurrences]
+               (fn [rate [periods replay-period] occurrences]
                  (let [eligible (filterv #(>= % interval) periods)
                        extra (case (count eligible)
-                               0 0.0
+                               0 (if (and replay-period (< replay-period interval)) (/ 1.0 interval) 0.0)
                                ;; Every period starts with two predictions,
                                ;; then uses one per remaining chained window.
                                1 (let [period (first eligible)]
@@ -445,8 +528,9 @@
   faster level.
 
   The estimate counts one prediction per chained window and extra predictions
-  for eligible saw wraps. The 16 pressed and 32 calm frames in a row are the
-  hysteresis, so a page opening can relax as soon as its steady demand fits."
+  for eligible saw wraps and two-keyframe replays. After 16 pressed or 32 calm
+  frames the level can change, so a page opening can relax as soon as its
+  steady demand fits."
   [{:keys [pad-level pad-hot pad-cool] :or {pad-level 0 pad-hot 0 pad-cool 0} :as governor}
    pressed? bpm dt budget]
   (let [hot (if pressed? (inc pad-hot) 0)
@@ -489,10 +573,11 @@
     (cond
       (not= key (:key frame))
       (do (close-frame! service frame snapshot)
-          (vreset! (:frame service) {:key key :source snapshot :t (frame-time snapshot) :spent 0 :deferred 0 :dropped 0
+          (vreset! (:frame service) {:key key :source snapshot :t (frame-time snapshot) :previous-t (:t frame)
+                                     :spent 0 :deferred 0 :dropped 0
                                      :done #{} :colors {} :faults {}}))
       (not (identical? snapshot (:source frame)))
-      (vswap! (:frame service) assoc :source snapshot :done #{} :colors {} :faults {}))))
+      (vswap! (:frame service) assoc :source snapshot :previous-t (:t frame) :done #{} :colors {} :faults {}))))
 
 (defn- spend-budget
   "Refresh the cues that need keyframes until the frame's prediction budget
@@ -506,11 +591,12 @@
                           [(rank state) (or (get-in entry [:window :until]) Double/NEGATIVE_INFINITY)])
                         (filter (comp rank :state) demands))
         budget (:samples-per-frame service)
+        previous-t (:previous-t @(:frame service))
         ;; Only entries that changed are written back to the shared cache.
         replanned (into {} (keep (fn [{:keys [id entry state] :as demand}]
                                    (cond (= :freeze state)
                                          [id (assoc entry :window (frozen (:window entry) (:identity demand) (:timing demand)
-                                                                          (:t demand) (:beat demand)))]
+                                                                          (:t demand) (:beat demand) previous-t))]
                                          (not (identical? entry (get old id))) [id entry])))
                         demands)
         miss! (fn [k] (vswap! (:frame service) update k inc) (vswap! (:totals service) update k inc))]
@@ -558,7 +644,8 @@
         (when (some (fn [[id {:keys [plan]}]]
                       (let [prior (:plan (get old id))]
                         (or (not= (boolean prior) (boolean plan))
-                            (not= (:millisecond-wraps prior) (:millisecond-wraps plan)))))
+                            (not= (:millisecond-wraps prior) (:millisecond-wraps plan))
+                            (not= (:replay-clock prior) (:replay-clock plan)))))
                     changed)
           (update-governor! service))
         (vswap! (:frame service)

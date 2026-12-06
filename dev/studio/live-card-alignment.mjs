@@ -5,7 +5,8 @@ import {join} from 'node:path';
 function geometry(board) {
   const box = element => {
     const {x,y,width,height} = element.getBoundingClientRect();
-    return {x, y, width, height, right:x+width, bottom:y+height};
+    return {x, y, width, height, right:x+width, bottom:y+height,
+      clipped:element.scrollWidth > element.clientWidth + 1 || element.scrollHeight > element.clientHeight + 1};
   };
   return [...board.querySelectorAll('[data-live-instance]')].map(card => {
     const bank = card.querySelector('[data-slot-grid]');
@@ -18,6 +19,7 @@ function geometry(board) {
       title:box(card.querySelector('h3')), phase:box(card.querySelector('.live-effect-phase')),
       tags:[...card.querySelectorAll('.category-tag')].map(box), details:card.querySelector('.live-effect-expand') && box(card.querySelector('.live-effect-expand')),
       actionsBox:box(card.querySelector('.live-effect-header-actions')),
+      headerButtons:[...card.querySelectorAll('.live-effect-header-actions button')].map(box),
       footer:box(card.querySelector('.performance-instance')), actions:[...card.querySelectorAll('.performance-actions>.button')].map(box),
       bank:box(bank),
       overflow:bank.scrollWidth-bank.clientWidth, cells};
@@ -25,6 +27,24 @@ function geometry(board) {
 }
 
 const spread = values => values.length ? Math.max(...values)-Math.min(...values) : 0;
+
+function checkNarrowCardHeader(card, label) {
+  const inside = (item, box) => item.x>=box.x-1 && item.right<=box.right+1 && item.y>=box.y-1 && item.bottom<=box.bottom+1;
+  for(const item of [card.title, card.phase, ...card.tags]) {
+    assert.ok(inside(item, card.header) && !item.clipped, label+' header labels fit');
+    assert.ok(item.right<=card.actionsBox.x+1, label+' header labels clear the actions');
+  }
+  for(const tag of card.tags) assert.ok(tag.y>=card.phase.y-2, label+' category rows start with or below the phase');
+  for(const [buttons, bounds] of [[card.headerButtons, card.header], [card.actions, card.footer]]) {
+    for(const [index, button] of buttons.entries()) {
+      assert.ok(inside(button, bounds) && !button.clipped, label+' actions fit their row');
+      for(const next of buttons.slice(index+1))
+        assert.ok(button.right<=next.x+1 || next.right<=button.x+1 || button.bottom<=next.y+1 || next.bottom<=button.y+1,
+                  label+' actions do not overlap');
+    }
+  }
+}
+
 export async function checkCardAlignment(page, profile, directory, measurement) {
   const cards = await page.locator('.live-board').evaluate(geometry);
   const orbital = cards.find(card => card.name === 'Orbital wash');
@@ -49,12 +69,14 @@ export async function checkCardAlignment(page, profile, directory, measurement) 
   const before = process.env.STUDIO_LAYOUT_BASELINE==='1';
   if (!before) {
     for(const card of cards) {
-      assert.ok(card.overflow<=1,profile+' '+card.name+' bank fits');
+      const label=profile+' '+card.name;
+      assert.ok(card.overflow<=1,label+' bank fits');
       // A macro member has no Detail toggle: its large size is its Detail (#795).
-      assert.ok(card.title.right<=(card.details||card.actionsBox).x+1,profile+' '+card.name+' title clears details');
-      assert.ok(card.title.bottom<=card.phase.y,profile+' '+card.name+' state has its own line');
-      for(const tag of card.tags) assert.ok(Math.abs(tag.y-card.phase.y)<=2,profile+' '+card.name+' category and state align');
-      assert.ok(spread(card.actions.map(button=>button.y))<=1,profile+' '+card.name+' system actions align');
+      assert.ok(card.title.right<=(card.details||card.actionsBox).x+1,label+' title clears details');
+      assert.ok(card.title.bottom<=card.phase.y,label+' state has its own line');
+      if(profile==='narrow-phone') checkNarrowCardHeader(card,label);
+      else for(const tag of card.tags) assert.ok(Math.abs(tag.y-card.phase.y)<=2,label+' category and state align');
+      assert.ok(spread(card.actions.map(button=>button.y))<=1,label+' system actions align');
     }
     assert.ok(Math.abs(measurement.bank.unusedLeft-measurement.bank.unusedRight)<=1,profile+' the slot grid is centred in its bank');
     assert.ok(measurement.bank.labelSpread<=1,profile+' bank labels share a baseline');

@@ -71,6 +71,13 @@
   (let [{:keys [plan state]} @owner]
     (when plan (state-at plan state now))))
 
+(defn restored-sample
+  "Project the initial restored atmosphere without changing the live venue owner."
+  [model compiled-patch now]
+  (let [owner (atom {})]
+    (configure! owner model compiled-patch now true)
+    (sample owner now)))
+
 (defn for-save [runtime output]
   (let [last-sample (:atmosphere output)]
     (if (= :sent-dmx (:basis last-sample))

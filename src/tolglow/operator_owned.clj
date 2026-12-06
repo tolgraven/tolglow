@@ -24,6 +24,11 @@
   (or (:blackout-mask? effect)
       (and (:operator-only? cue) (= :held (:launch-mode cue)))))
 
+(defn momentary-blackout-cue?
+  "Whether a cue's current or pinned effect requires a momentary pad."
+  [model cue]
+  (momentary-blackout? cue (registry/cue-effect (:registry model) cue)))
+
 (defn auto-excluded?
   "Whether the cue or its effect is a show control or requires an operator."
   [model cue-id]
@@ -88,6 +93,18 @@
 (defn- refuse [message]
   {:status :rejected :code :operator-owned :message message})
 
+(defn- push-blackout-refusal
+  "Check the resolved cue at admission, including when a grid launch fires."
+  [model {:keys [op source cue-id launch gesture-id command-id cue-timing]}]
+  (when (and (= :cue/launch op) (#{:push-2 :push-3} (adapter source)))
+    (when-let [cue (get-in model [:registry :cues cue-id])]
+      (when (and (momentary-blackout-cue? model cue)
+                 (not (and (= :held (:mode launch)) (some? (:session-id source))
+                           (string? gesture-id) (<= 1 (count gesture-id) 128)
+                           (or (nil? cue-timing) (= command-id gesture-id)))))
+        {:status :rejected :code :held-cue
+         :message "Press the Push pad again to hold this momentary blackout"}))))
+
 (defn- touched
   "The cue, effect and instance definitions a command would act on."
   [model {:keys [op cue-id effect-id instance-id cue kind definition selector]}]
@@ -111,13 +128,15 @@
 (defn refusal
   "Refuse launches, publications, cue edits and instance changes that touch
   a protected cue or effect. A human surface or show restore can act. Macro
-  commands inherit the initiating source through :requested-by."
+  commands inherit the initiating source through :requested-by. A Push
+  blackout also needs the pad's held-launch gesture at execution."
   [model {:keys [source] :as command}]
-  (when (some protected? (touched model command))
-    (let [judged (acting-for source)
-          class (source-class judged)]
-      (when-not (or (= :human class) (= :restore (adapter judged)))
-        (refuse (case class
-                  :missing "Name an operator surface to act on this cue"
-                  :unknown "The command's source names no known operator surface"
-                  "This cue stays with the operator"))))))
+  (or (when (some protected? (touched model command))
+        (let [judged (acting-for source)
+              class (source-class judged)]
+          (when-not (or (= :human class) (= :restore (adapter judged)))
+            (refuse (case class
+                      :missing "Name an operator surface to act on this cue"
+                      :unknown "The command's source names no known operator surface"
+                      "This cue stays with the operator")))))
+      (push-blackout-refusal model command)))

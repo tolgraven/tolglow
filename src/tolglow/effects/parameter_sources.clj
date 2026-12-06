@@ -9,8 +9,10 @@
             [tolglow.audio.shape :as audio-shape]
             [tolglow.audio-lfo :as audio-lfo]
             [tolglow.modulation :as modulation]
+            [tolglow.modulation.period-grid :as period-grid]
             [tolglow.oscillator :as oscillator]
-            [tolglow.signals :as signals]))
+            [tolglow.signals :as signals]
+            [tolglow.signals.pulse :as pulse]))
 
 (def ^:private builtins (delay (signals/new-registry)))
 
@@ -115,14 +117,29 @@
 (defn- source-identity [entry definition waveform]
   [(:bound-at entry) (:id definition) (:version definition) (:version waveform)])
 
+(defn- patch-binding [current waveform edit]
+  (cond-> current
+    (contains? edit :period) (assoc :period (:period edit))
+    (contains? edit :inputs)
+    (update :inputs
+            (fn [inputs]
+              (let [incoming (:inputs edit)
+                    [input value] (when (map? incoming) (first incoming))]
+                (require! (and (map? incoming) (= 1 (count incoming))
+                               (some #(= input (:input %)) (vals (period-grid/shape-axes waveform inputs))))
+                          "Choose one shape axis supported by the current waveform" :unsupported-shape-axis)
+                (require! (params/valid-value? (get-in waveform [:params input]) value)
+                          "Waveform shape must be between 0 and 1" :invalid-shape-value)
+                (assoc inputs input value))))))
+
 (defn- stale-source-message
-  "Why a move's expected source identity no longer matches the bound one.
+  "Why the expected source identity no longer matches the bound one.
   Identities are [bound-at definition-id definition-version waveform-version]."
   [expected current]
   (let [[bound-at definition version waveform] (when (and (vector? expected) (= 4 (count expected))) expected)
         [bound-at' definition' version' waveform'] current
         change (cond
-                 (not (vector? expected)) "the move did not name the source it saw"
+                 (not (vector? expected)) "the request did not name the source it saw"
                  (or (not= definition definition') (not= version version'))
                  (str "the effect revision changed from " (pr-str version) " to " (pr-str version'))
                  (not= waveform waveform')
@@ -130,6 +147,11 @@
                  (not= bound-at bound-at') "the waveform was replaced or edited after it was shown"
                  :else "the source changed")]
     (str "The source or its effect revision changed: " change ". Reopen the source and try again.")))
+
+(defn- require-current-source! [source definition waveform expected-source]
+  (require! source "No waveform is bound to the source parameter" :no-source)
+  (let [current (source-identity source definition waveform)]
+    (require! (= expected-source current) (stale-source-message expected-source current) :stale-source)))
 
 (defn- without-binding [instance param]
   (let [remaining (dissoc (:parameter-bindings instance) param)]
@@ -149,8 +171,9 @@
   expression is not assumed to be periodic."
   [{:keys [id expression]}]
   (boolean (or (and (keyword? id) (= "audio" (namespace id)))
-               (when-let [builtin (get-in @builtins [:waveforms id])]
-                 (.equals ^Object (:expression builtin) expression)))))
+               (some (fn [[[known-id _] builtin]]
+                       (and (= known-id id) (.equals ^Object (:expression builtin) expression)))
+                     (:versions @builtins)))))
 
 (defn- carried-phase
   "Keep a cue-launch waveform's phase continuous when it moves to another
@@ -175,13 +198,18 @@
 
 (defn bind
   "Attach or edit a waveform on one running input, or move a bound waveform.
+  An edit with :expected-source compares it with the current projected source
+  identity. A binding with just :period, one supported :inputs shape axis, or
+  both is a patch. It requires that identity and retains the current waveform
+  and the rest of its settings.
+
   A move names its current input with :from-param, and with
   :from-instance-id when that input belongs to another running activation,
   plus the projected source :identity as :expected-source and the
   destination's :from and :to as :binding. A move to another activation
   needs `frame` ({:time-ms :transport}) to carry its phase.
 
-  Attach and move validate against the definition the frame owner samples:
+  Binding changes validate against the definition the frame owner samples:
   `modulation/owner-definition` read through `basis`, the model as the last
   frame read it (`tolglow.show.programs/frame-view` with that frame's
   deferred compiles). While a pending revision waits for its programs (#774)
@@ -195,6 +223,9 @@
                             (modulation/owner-definition basis instance)))
          instance (get-in model [:instances instance-id])
          moving? (contains? payload :from-param)
+         patch? (and (not moving?) (not (contains? payload :from-instance-id))
+                     (map? binding) (seq binding) (every? #{:period :inputs} (keys binding)))
+         period-edit? (or (not patch?) (contains? binding :period))
          source-id (if (contains? payload :from-instance-id) from-instance-id instance-id)
          across? (and moving? (not= source-id instance-id))
          source-instance (get-in model [:instances source-id])
@@ -202,17 +233,16 @@
          definition (when instance (sampled instance-id))
          schema (destination-schema definition param)
          registry (waveforms model)
-         binding (if moving?
+         binding (cond
+                   moving?
                    (let [source (get-in source-instance [:parameter-bindings from-param])
                          source-definition (when source-instance (sampled source-id))
-                         waveform (get-in registry [:waveforms (get-in source [:binding :waveform])])
-                         current (when source (source-identity source source-definition waveform))]
+                         waveform (get-in registry [:waveforms (get-in source [:binding :waveform])])]
                      (require! instance "Unknown running instance or parameter" :unknown-instance)
                      (require! source-instance "Unknown source activation for the waveform" :unknown-instance)
                      (require! (or (not across?) (= :running (:phase instance)))
                                "The destination activation is no longer running" :destination-ended)
-                     (require! source "No waveform is bound to the source parameter" :no-source)
-                     (require! (= expected-source current) (stale-source-message expected-source current) :stale-source)
+                     (require-current-source! source source-definition waveform expected-source)
                      (require! (or across? (not= from-param param)) "Choose another parameter for the waveform"
                                :same-destination)
                      (require! (not (contains? bindings param)) "A waveform is already bound to the destination parameter"
@@ -222,24 +252,34 @@
                      (cond-> (merge (:binding source) binding)
                        (not= priority-param param) (dissoc :hysteresis)
                        across? (carried-phase waveform source-instance instance frame)))
-                   binding)
+
+                   (or patch? (contains? payload :expected-source))
+                   (let [source (get bindings param)
+                         waveform (get-in registry [:waveforms (get-in source [:binding :waveform])])]
+                     (require! instance "Unknown running instance or parameter" :unknown-instance)
+                     (require-current-source! source definition waveform expected-source)
+                     (if patch? (patch-binding (:binding source) waveform binding) binding))
+
+                   :else binding)
          waveform (get-in registry [:waveforms (:waveform binding)])]
      (require! (and instance schema) "Unknown running instance or parameter" :unknown-parameter)
      (require! (not (and (= priority-param param) (get-in instance [:source :native-layer])))
                "Compound layer members share one priority. Set it with the layer priority command."
                :native-layer-priority)
      ;; A new binding takes the controller period range; saved bindings keep loading.
-     (when-let [message (modulation/period-range-error
-                         "Waveform period :period" (:period binding)
-                         (if (= :transport (:phase-reference binding))
-                           (get-in model [:transport :meter]) (:timing-meter instance))
-                         (if (= :transport (:phase-reference binding)) "transport" "cue's captured"))]
-       (require! false message :period-out-of-range))
-     (let [entry {:binding (try (checked-binding schema waveform binding (= priority-param param))
-                                (catch clojure.lang.ExceptionInfo error
-                                  (throw (if (and moving? (= ::invalid-binding (:type (ex-data error))))
-                                           (ex-info (.getMessage error) (assoc (ex-data error) :reason :invalid-endpoints))
-                                           error))))
+     (when period-edit?
+       (when-let [message (modulation/period-range-error
+                           "Waveform period :period" (:period binding)
+                           (if (= :transport (:phase-reference binding))
+                             (get-in model [:transport :meter]) (:timing-meter instance))
+                           (if (= :transport (:phase-reference binding)) "transport" "cue's captured"))]
+         (require! false message :period-out-of-range)))
+     (let [checked (try (checked-binding schema waveform binding (= priority-param param))
+                        (catch clojure.lang.ExceptionInfo error
+                          (throw (if (and moving? (= ::invalid-binding (:type (ex-data error))))
+                                   (ex-info (.getMessage error) (assoc (ex-data error) :reason :invalid-endpoints))
+                                   error))))
+           entry {:binding (if patch? binding checked)
                   :schema schema :waveform-version (:version waveform)
                   :bound-at [(:epoch model 0) (inc (:revision model 0))]}]
        ;; One model update: the waveform leaves its input and reaches the
@@ -286,18 +326,9 @@
                         message-receipts)]
     (if (seq completed) (vec (take-last 256 (into previous completed))) previous)))
 
-(def ^:private pulse-expression
-  (let [phase {:op :param :key signals/phase-input}
-        duty {:op :param :key :duty}
-        zero {:op :const :value 0.0}
-        one {:op :const :value 1.0}
-        fraction {:op :fract :args [phase]}
-        margin {:op :subtract :args [one {:op :clamp :args [duty zero one]}]}]
-    {:op :subtract :args [one {:op :floor :args [{:op :add :args [fraction margin]}]}]}))
-
 (defn- pulse-cycle [waveform schema binding interpolate evaluate]
   (when (and (= :pulse (:id waveform))
-             (.equals ^Object pulse-expression (:expression waveform))
+             (pulse/hard-at? waveform (get (:inputs binding) :slope (get-in waveform [:params :slope :default])))
              (.equals ^Object [0.0 1.0] (:range waveform))
              ;; A published vector schema can be arbitrarily wide.
              (not-any? #(and (vector? %) (> (count %) 64)) [(:from binding) (:to binding)]))
@@ -416,7 +447,8 @@
         cache-key [(:show-id model) (:epoch model) (:id definition) (:version definition)
                    waveform schema binding]
         plan (or (get-in previous [:plans cache-key]) (get-in result [:plans cache-key])
-                 (prepare registry waveform schema binding priority?))
+                 (assoc (prepare registry waveform schema binding priority?)
+                        :shape-axes (period-grid/shape-axes waveform (:inputs binding))))
         ;; A live audio-shaped waveform samples its morphing table at this
         ;; frame's transport beat; the compiled template is its latest target.
         live (when-not (:error plan)
@@ -431,6 +463,7 @@
         result (assoc-in result [:plans cache-key] plan)
         period-beats (period-beats binding instance transport-clock)
         source (cond-> {:type :lfo :binding binding :held? held? :identity (source-identity entry definition waveform)}
+                 (and (nil? (:error plan)) (seq (:shape-axes plan))) (assoc :shape-axes (:shape-axes plan))
                  period-beats (assoc :period-beats period-beats)
                  (and held? (:reason hold)) (assoc :hold-reason (:reason hold)))
         diagnostic (fn [result message]

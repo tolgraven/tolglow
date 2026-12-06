@@ -440,6 +440,7 @@ export class WorkerRoomPreview {
   }
   fail(error) {
     if (this.disposed || this.fallback) return;
+    const activity = this.activity;
     const navigation = this.navigation?.state(); this.stopProxy(); this.rendering = false;
     const reason = String(error?.message || error);
     if (!this.presenter && !this.startedRendering) {
@@ -457,6 +458,7 @@ export class WorkerRoomPreview {
       this.fallback.onNavigationChange(state => this.notifyNavigation(state));
       if (this.paused) this.fallback.pause();
       this.fallback.whenReady.then(this.resolveReady);
+      this.fallback.activity.inheritLeases(activity);
     } else {
       this.error = reason; this._ready = false; this.resolveReady(false); this.setStatus(`Preview unavailable: ${reason}`);
     }

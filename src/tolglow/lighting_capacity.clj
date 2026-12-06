@@ -206,6 +206,27 @@
             (aset-double result i (* (dimmer-level buffers head) (/ light weight)))))))
     result))
 
+(defn source-emissions
+  "Measure visible sources from a committed packet in meter-head order.
+  Return a caller-owned array with four values per source: local brightness,
+  then the three unnormalised colour components on the shared fixture scale.
+  Closed shutters and shared master dimmers affect all four values."
+  [{:keys [meter-heads] :as plan} universes]
+  (let [buffers (object-array (map universes (:universes plan)))
+        ^objects heads meter-heads
+        totals (double-array 5)
+        result (double-array (* 4 (alength heads)))]
+    (dotimes [i (alength heads)]
+      (let [^MeterHead head (aget heads i)
+            weight (.-weight head)
+            base (* 4 i)]
+        (when (pos? weight)
+          (java.util.Arrays/fill totals 0.0)
+          (meter-head! totals buffers head)
+          (aset-double result base (/ (aget totals 0) weight))
+          (System/arraycopy totals 2 result (inc base) 3))))
+    result))
+
 (defn measure-group-brightness
   "Calculate the group's two means, range and lowest attainable hue ceiling in
   one pass. Include every source even when Studio displays a bounded selection."

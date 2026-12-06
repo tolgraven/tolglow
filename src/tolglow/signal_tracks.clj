@@ -11,7 +11,8 @@
     row per event, keeping the event's own musical beat;
   - parameter writes (`:param/set`) from human controller surfaces
     (`tolglow.event-subscribers/human-source?`), one row per accepted write,
-    keeping the instance it addressed.
+    keeping the instance it addressed. Optional operator gesture rows use
+    the canonical values from each command's committed write.
 
   Every row is `[beat time-ms value confidence & extra]`: the transport beat
   of the frame that resolved the value, the capture (show) time in
@@ -112,20 +113,28 @@
 ;; ---------------------------------------------------------------------------
 ;; Recording
 
+(def track-sources #{:port :event :control})
+
 (defn new-recording
   "An empty recording. Options:
     :id           recording ID (string, required)
     :attached-to  what the tracks belong to: {:kind :rehearsal-take ...},
                   {:kind :run-take :take-id ...} or {:kind :command-recording ...}
-    :max-rows     bound on rows kept per track (default 4096)."
-  [{:keys [id attached-to max-rows] :or {max-rows default-max-rows}}]
+    :max-rows     bound on rows kept per track (default 4096)
+    :record-gestures?  include accepted numeric operator gesture samples and cancellations
+    :sources      set of :port, :event and :control (default all three)."
+  [{:keys [id attached-to max-rows sources record-gestures?]
+    :or {max-rows default-max-rows sources track-sources}}]
   (when-not (recording-id? id)
     (fail! "A recording ID is 1-128 letters, digits or :._-" {:id id}))
   (when-not (attachment? attached-to)
     (fail! "A recording is attached to a :rehearsal-take, :run-take or :command-recording" {:attached-to attached-to}))
   (when-not (and (pos-int? max-rows) (<= max-rows max-max-rows))
     (fail! "max-rows must be a positive integer up to 65536" {:max-rows max-rows}))
+  (when-not (and (set? sources) (seq sources) (every? track-sources sources))
+    (fail! "Choose at least one signal source: :port, :event or :control" {:sources sources}))
   {:signal-tracks/version version :id id :attached-to attached-to :max-rows max-rows
+   ::sources sources ::record-gestures? (and (true? record-gestures?) (contains? sources :control))
    :show nil :tempo [] :tempo-dropped 0 :frames 0 :frames-dropped 0
    :tracks {} :track-order [] :sources-dropped 0
    ::last nil ::sequence 0})
@@ -204,13 +213,20 @@
   (or (get-in port [:port :unit]) (if (= :midi (:kind port)) :midi-value :normalized)))
 
 (defn- port-rows [recording model beat last-ports]
-  (reduce (fn [recording [id {:keys [observed-at-ms value confidence kind range] :as port}]]
+  (reduce (fn [recording [id {:keys [observed-at-ms value confidence gate? kind range] :as port}]]
             (if (or (= observed-at-ms (get last-ports id)) (not (finite? value)))
               recording
-              (add-row recording (id-name id)
-                       {:source :port :source-id id :kind kind :unit (port-unit port) :range range
-                        :address (dissoc (:port port) :onset-count :run-id)}
-                       [beat observed-at-ms (double value) (double (or confidence 1.0))])))
+              (let [track-id (id-name id)
+                    index (count (get-in recording [:tracks track-id :rows]))
+                    updated (add-row recording track-id
+                                     {:source :port :source-id id :kind kind :unit (port-unit port) :range range
+                                      :address (dissoc (:port port) :onset-count :run-id)}
+                                     [beat observed-at-ms (double value) (double (or confidence 1.0))])]
+                ;; Routing retains the last positive Hz for the release envelope.
+                (cond-> updated
+                  (and (= :bass-pitch-hz (get-in port [:port :signal])) (= :audio kind)
+                       (false? gate?) (pos? value) (contains? (get-in updated [:tracks track-id :rows]) index))
+                  (update-in [:tracks track-id :closed-pitch-rows] (fnil conj #{}) index)))))
           recording
           (sort-by (comp str key) (get-in model [:routing :ports]))))
 
@@ -239,50 +255,76 @@
                           (double (if (finite? (:beat event)) (:beat event) beat))])))
             recording fresh-events)))
 
-(defn- control-rows [recording model beat last-id]
-  (reduce (fn [recording id]
-            (let [{:keys [command ack]} (get-in model [:control :history id])
-                  {:keys [op source param value instance-id]} command
-                  instance-id (or instance-id (:instance-id ack))
+(defn- control-entries [model last-id gesture-writes]
+  (let [history (get-in model [:control :history])
+        fresh (history-tail model last-id)]
+    (if (seq gesture-writes)
+      (sort-by (comp :revision :ack) (into (keep #(when-not (contains? gesture-writes %) (get history %)) fresh)
+                                          (vals gesture-writes)))
+      (map history fresh))))
+
+(defn- control-rows [recording model beat last-id target-instance gesture-writes]
+  (reduce (fn [recording {:keys [command ack operator-id write]}]
+            (let [{:keys [op source param control-id gesture-id]} command
+                  {recorded-value :value {:keys [schema cue-id]} ::target} write
+                  value (if write recorded-value (:value command))
+                  instance-id (or (:instance-id command) (:instance-id ack))
                   instance (get-in model [:instances instance-id])
-                  cue-id (or (:cue-id instance) (:cue-id command))]
-              (if-not (and (= :param/set op) (= :accepted (:status ack)) (subscribers/human-source? source)
-                           (finite? value) (some? instance-id) (id? param))
+                  cue-id (or cue-id (:cue-id instance) (:cue-id command))
+                  schema (or schema (get-in instance [:definition :params param]))
+                  gesture (when (and write (subscribers/human-source? source)
+                                     (not (#{:live-playback :tolglow-feedback} (:origin source)))
+                                     (every? id? [operator-id control-id gesture-id]))
+                            [operator-id control-id gesture-id op (:type schema)])]
+              (if-not (and (or gesture (and (= :param/set op) (subscribers/human-source? source)))
+                           (= :accepted (:status ack))
+                           (finite? value) (some? instance-id) (id? param)
+                           (or (nil? target-instance) (= target-instance instance-id)))
                 recording
-                (let [schema (get-in instance [:definition :params param])
-                      source (select-keys source [:adapter :session-id])]
-                  (add-row recording (str "control/" (id-name (:adapter source)) "/" (id-name cue-id) "/" (id-name param)
-                                          (when-let [session (:session-id source)] (str "@" session)))
-                           {:source :control :kind :control :unit (or (:unit schema) :parameter)
-                            :range (or (:bounds schema) [0.0 1.0])
-                            :address {:adapter (:adapter source) :session-id (:session-id source) :cue-id cue-id :param param}}
-                           [beat (double (:time-ms model 0.0)) value 1.0 instance-id])))))
-          recording (history-tail model last-id)))
+                (let [{:keys [adapter session-id]} source
+                      track-id (str "control/" (id-name adapter) "/" (id-name cue-id) "/" (id-name param)
+                                    (when session-id (str "@" session-id)))
+                      rows-path [:tracks track-id :rows]
+                      index (count (get-in recording rows-path))
+                      recording (add-row recording track-id
+                                         {:source :control :kind :control :unit (or (:unit schema) :parameter)
+                                          :range (or (:bounds schema) [0.0 1.0])
+                                          :address {:adapter adapter :session-id session-id :cue-id cue-id :param param}}
+                                         [beat (double (:time-ms model 0.0)) value 1.0 instance-id])]
+                  (cond-> recording
+                    (and gesture (contains? (get-in recording rows-path) index))
+                    (assoc-in [:tracks track-id :gesture-rows index] gesture))))))
+          recording (control-entries model last-id gesture-writes)))
 
 (defn observe
   "Fold a committed model. Rows are positioned in the segment the frame
   interval began in. A clock discontinuity opens the next segment after
-  the frame. A new show epoch starts with fresh input baselines."
-  [recording model]
-  (let [last (::last recording)
-        segment (tempo-segment model)]
-    (cond
-      (nil? last) (start recording model)
-      (not= (:epoch last) (:epoch model)) (assoc (note-tempo recording segment) ::last (baseline model))
-      :else
-      (let [index (::segment-index recording)
-            beat (:beat segment)
-            recording (if (some? index)
-                        (-> recording
-                            (assoc ::position [index (segment-offset (::segment recording) (:time-ms segment))])
-                            (event-rows model beat (:event-count last))
-                            (port-rows model beat (:ports last))
-                            (control-rows model beat (:history-id last)))
-                        recording)]
-        (-> recording
-            (update :frames inc)
-            (note-tempo segment)
-            (assoc ::last (baseline model)))))))
+  the frame. A new show epoch starts with fresh input baselines. When given a
+  target instance, keep human parameter writes only for that instance.
+  Gesture writes are supplied by the frame owner for this one resolving frame."
+  ([recording model] (observe recording model nil nil))
+  ([recording model target-instance] (observe recording model target-instance nil))
+  ([recording model target-instance gesture-writes]
+   (let [last (::last recording)
+         segment (tempo-segment model)]
+     (cond
+       (nil? last) (start recording model)
+       (not= (:epoch last) (:epoch model)) (assoc (note-tempo recording segment) ::last (baseline model))
+       :else
+       (let [index (::segment-index recording)
+             sources (::sources recording track-sources)
+             beat (:beat segment)
+             recording (if (some? index)
+                         (cond-> (assoc recording ::position [index (segment-offset (::segment recording) (:time-ms segment))])
+                           (sources :event) (event-rows model beat (:event-count last))
+                           (sources :port) (port-rows model beat (:ports last))
+                           (sources :control) (control-rows model beat (:history-id last) target-instance
+                                                            (when (::record-gestures? recording) gesture-writes)))
+                         recording)]
+         (-> recording
+             (update :frames inc)
+             (note-tempo segment)
+             (assoc ::last (baseline model))))))))
 
 (defn finish
   "The finished bundle: {:recording r :tracks {hash track}}. The recording
@@ -295,7 +337,7 @@
          hashed (mapv (juxt content-hash identity) tracks)
          frames-dropped (+ (:frames-dropped recording 0) frames-dropped)]
      {:recording (-> recording
-                     (dissoc ::last ::sequence ::position ::segment ::segment-index :track-order)
+                     (dissoc ::last ::sequence ::position ::segment ::segment-index ::sources ::record-gestures? :track-order)
                      (assoc :frames-dropped frames-dropped
                             :truncated? (boolean (or (pos? frames-dropped) (pos? (:sources-dropped recording))
                                                      (pos? (:tempo-dropped recording)) (some :truncated? tracks)))
@@ -400,11 +442,11 @@
   (let [layout (recording-layout recording tracks)
         source-order {:event 0 :port 1 :control 2}
         rows (for [[id _] (:tracks recording)
-                   :let [{:keys [source rows row-order] :as track} (track bundle id)
-                         track-data (dissoc track :rows :row-order)]
+                   :let [{:keys [source rows row-order closed-pitch-rows] :as track} (track bundle id)
+                         track-data (dissoc track :rows :row-order :closed-pitch-rows)]
                    [index row] (map-indexed vector rows)]
                {:track id :source source :index index :track-data track-data
-                :row (logical-row source row)
+                :row (cond-> (logical-row source row) (contains? closed-pitch-rows index) (conj false))
                 :position (case layout
                             :ordered (nth row-order index)
                             :archived-order (subvec row 0 3)
@@ -530,6 +572,23 @@
   [recording]
   (update recording :attached-to copy-attachment))
 
+(defn- valid-pitch-closures? [{:keys [source kind address rows closed-pitch-rows] :as track} layout]
+  (or (not (contains? track :closed-pitch-rows))
+      (and (= :ordered layout) (= :port source) (= :audio kind) (= :bass-pitch-hz (:signal address))
+           (set? closed-pitch-rows) (<= (count closed-pitch-rows) (count rows))
+           (every? #(and (nat-int? %) (< % (count rows)) (pos? (get-in rows [% 2]))) closed-pitch-rows))))
+
+(defn- valid-gesture-rows? [{:keys [source rows gesture-rows] :as track} layout]
+  (or (not (contains? track :gesture-rows))
+      (and (= source :control) (= layout :ordered) (map? gesture-rows) (<= (count gesture-rows) (count rows))
+           (every? (fn [[index metadata]]
+                     (when (and (nat-int? index) (< index (count rows))
+                                (vector? metadata) (= 5 (count metadata)))
+                       (let [[actor control id op type] metadata]
+                         (and (every? id? [actor control id]) (#{:gesture/sample :gesture/cancel} op)
+                              (case type :number true :integer (integer? (get-in rows [index 2])) false)))))
+                   gesture-rows))))
+
 (defn- valid-track-data? [track layout archived?]
   (boolean
    (and (map? track) (id? (:id track)) (#{:port :event :control} (:source track))
@@ -541,6 +600,8 @@
                           (every? position? positions)))
           (not (contains? track :row-order)))
         (every? #(valid-row? (:source track) % (= :archived-order layout)) (:rows track))
+        (valid-pitch-closures? track layout)
+        (valid-gesture-rows? track layout)
         (nat-int? (:dropped track)) (boolean? (:truncated? track))
         (vector? (:range track)) (= 2 (count (:range track)))
         (let [[low high] (:range track)] (and (finite? low) (finite? high) (<= low high)))

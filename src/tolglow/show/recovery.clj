@@ -1,5 +1,5 @@
 (ns tolglow.show.recovery
-  "An independently scheduled working file and one prior-session slot per show."
+  "Working recovery, a prior-session slot and an optional timeline per show."
   (:require [clojure.edn :as edn]
             [clojure.java.io :as io]
             [clojure.string :as str]
@@ -40,17 +40,28 @@
       :else (io/file (or (not-empty (System/getenv "XDG_STATE_HOME")) (io/file home ".local" "state"))
                      "tolglow" "recovery"))))
 
+(defn- timeline-options [config]
+  (let [{:keys [interval-ms retain] :as options} (when (map? config)
+                                                 (merge {:interval-ms 60000 :retain 20} config))]
+    (when-not (and (every? #{:interval-ms :retain} (keys options))
+                   (pos-int? interval-ms) (pos-int? retain) (<= retain 64))
+      (throw (ex-info "Checkpoint timeline requires a positive interval-ms and retains 1 to 64 snapshots" {})))
+    options))
+
 (defn options [value]
   (when-not (or (nil? value) (boolean? value) (map? value))
     (throw (ex-info "Invalid show recovery options" {})))
-  (let [{:keys [enabled? interval-ms directory legacy-directory] :as options}
+  (let [{:keys [enabled? interval-ms directory legacy-directory legacy-signal-track-directory timeline] :as options}
         (merge {:enabled? true :interval-ms 10000}
                (cond (false? value) {:enabled? false} (map? value) value))]
-    (when-not (and (every? #{:enabled? :interval-ms :directory :legacy-directory} (keys options))
+    (when-not (and (every? #{:enabled? :interval-ms :directory :legacy-directory :legacy-signal-track-directory :timeline} (keys options))
                    (boolean? enabled?) (pos-int? interval-ms))
       (throw (ex-info "Invalid show recovery options" {})))
     (cond-> (assoc options :directory (.getAbsoluteFile (io/file (or directory (default-directory)))))
-      legacy-directory (assoc :legacy-directory (.getAbsoluteFile (io/file legacy-directory))))))
+      (some? timeline) (assoc :timeline (timeline-options timeline))
+      legacy-directory (assoc :legacy-directory (.getAbsoluteFile (io/file legacy-directory)))
+      legacy-signal-track-directory
+      (assoc :legacy-signal-track-directory (.getAbsoluteFile (io/file legacy-signal-track-directory))))))
 
 (defn show-directory
   "The directory under a recovery directory that holds one show's files."
@@ -127,10 +138,11 @@
     (.formatHex (HexFormat/of) (.doFinal mac (.getBytes (pr-str identity) StandardCharsets/UTF_8)))))
 
 (defn read-selected-source
-  "Return a bounded in-memory show source and opaque proof for a trusted file
-  resolver and selection scope. Return nil when a stable, identifiable local
-  file cannot be captured. The caller compares the token before admitting the
-  captured bytes to the show owner. Resolution and reads run off the frame lock."
+  "Return a bounded in-memory show source, canonical local path and opaque
+  proof for a trusted file resolver and selection scope. Return nil when a
+  stable, identifiable local file cannot be captured. The caller compares the
+  token before admitting the captured bytes to the show owner. Resolution and
+  reads run off the frame lock."
   [resolve-file scope]
   (try
     (when-let [{:keys [^Path path identity]} (source-identity (resolve-file))]
@@ -139,7 +151,7 @@
                                reader (io/reader input :encoding "UTF-8")]
                      (read-document reader))]
         (when (= identity (:identity (source-identity (resolve-file))))
-          {:source source
+          {:source source :path path
            :token (source-token [scope identity (.formatHex (HexFormat/of) (.digest digest))])})))
     (catch java.io.IOException _ nil)
     (catch clojure.lang.ExceptionInfo _ nil)))
@@ -246,17 +258,74 @@
     (catch Exception error
       (when @open? (swap! status assoc :last-error (ex-message error))))))
 
-(defn start! [{:keys [enabled? interval-ms] :as config} active? capture! publish!]
+(def ^:private timeline-file-pattern
+  #"timeline-(([0-9]{1,15})-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\.transit")
+
+(def ^:private no-follow-links (into-array LinkOption [LinkOption/NOFOLLOW_LINKS]))
+
+(defn- local-timeline-directory [directory show-id]
+  (let [^java.io.File file (show-directory directory show-id)]
+    (when (Files/isDirectory (.toPath file) no-follow-links) file)))
+
+(defn- timeline-entry [^java.io.File file]
+  (when-let [[_ id timestamp] (re-matches timeline-file-pattern (.getName file))]
+    (when (Files/isRegularFile (.toPath file) no-follow-links)
+      {:id id :captured-at-ms (Long/parseLong timestamp) :bytes (.length file) :file file})))
+
+(defn- timeline-entries [directory show-id]
+  (when-let [^java.io.File local (local-timeline-directory directory show-id)]
+    (->> (.listFiles local)
+         (keep timeline-entry)
+         (sort-by (juxt :captured-at-ms :id) #(compare %2 %1)))))
+
+(defn timeline-status [{:keys [directory timeline status]} show-id]
+  (merge {:enabled? (some? timeline)
+          :entries (into [] (comp (take (:retain timeline 64)) (map #(dissoc % :file)))
+                         (timeline-entries directory show-id))}
+         timeline
+         (when-let [error (:timeline-error @status)] {:last-error error})))
+
+(defn timeline-file [{:keys [directory]} show-id id]
+  (let [name (when (string? id) (str "timeline-" id ".transit"))]
+    (when (and name (re-matches timeline-file-pattern name))
+      (when-let [local (local-timeline-directory directory show-id)]
+        (:file (timeline-entry (io/file local name)))))))
+
+(defn- capture-timeline! [{:keys [directory status open? active? timeline]} capture! publish!]
+  (try
+    (when (and @open? @active?)
+      (let [captured-at-ms (System/currentTimeMillis)]
+        (when-let [{:keys [show-id source] :as captured} (capture!)]
+          (let [^java.io.File folder (show-directory directory show-id)
+                _ (Files/createDirectories (.toPath folder) (make-array FileAttribute 0))
+                local (or (local-timeline-directory directory show-id)
+                          (throw (ex-info "Checkpoint timeline requires a local recovery directory" {})))
+                file (io/file local (str "timeline-" captured-at-ms "-" (UUID/randomUUID) ".transit"))]
+            (when (write-source! file source
+                    (fn [replace!]
+                      (publish! captured #(when (and @open? (local-timeline-directory directory show-id)) (replace!)))))
+              (doseq [{:keys [^java.io.File file]} (drop (:retain timeline) (timeline-entries directory show-id))
+                      :while (local-timeline-directory directory show-id)]
+                (Files/deleteIfExists (.toPath file)))
+              (swap! status dissoc :timeline-error))))))
+    (catch Exception error
+      (when @open? (swap! status assoc :timeline-error (ex-message error))))))
+
+(defn start! [{:keys [enabled? interval-ms timeline] :as config} active? capture! publish!]
   (let [owner (assoc config :open? (atom true) :active? (atom active?)
                             :settled-shows (atom #{}) :status (atom {}) :legacy (atom nil))]
-    (if enabled?
+    (if (or enabled? timeline)
       (let [worker (volatile! nil)
             factory (reify ThreadFactory
                       (newThread [_ task]
                         (vreset! worker (doto (Thread. task "tolglow-show-recovery") (.setDaemon true)))))
             executor (ScheduledThreadPoolExecutor. 1 factory)]
-        (.scheduleWithFixedDelay executor ^Runnable #(autosave! owner capture! publish!)
-                                 interval-ms interval-ms TimeUnit/MILLISECONDS)
+        (when enabled?
+          (.scheduleWithFixedDelay executor ^Runnable #(autosave! owner capture! publish!)
+                                   interval-ms interval-ms TimeUnit/MILLISECONDS))
+        (when-let [interval (:interval-ms timeline)]
+          (.scheduleWithFixedDelay executor ^Runnable #(capture-timeline! owner capture! publish!)
+                                   interval interval TimeUnit/MILLISECONDS))
         (assoc owner :executor executor :worker worker))
       owner)))
 
@@ -278,11 +347,13 @@
 (defn status [owner]
   (merge (select-keys owner [:enabled? :interval-ms]) (some-> owner :status deref)))
 
-(defn- fixed-checkpoint-path? [directory ^java.io.File file]
+(defn- reserved-checkpoint-path? [directory ^java.io.File file]
   (when-let [^java.io.File parent (some-> file .getParentFile)]
-    (and (contains? #{"recovery.transit" "manual.edn" prior-name} (.getName file))
-         (re-matches #"[0-9a-f]{64}" (.getName parent))
-         (= directory (.getParentFile parent)))))
+    (let [name (.getName file)]
+      (and (or (contains? #{"recovery.transit" "manual.edn" prior-name} name)
+               (re-matches timeline-file-pattern name))
+           (re-matches #"[0-9a-f]{64}" (.getName parent))
+           (= directory (.getParentFile parent))))))
 
 (defn manual-path! [{:keys [directory]} path]
   (let [file (.getAbsoluteFile (io/file path))
@@ -290,8 +361,8 @@
         ;; An atomic move replaces the final directory entry, even if it is a symlink.
         destination (when-let [parent (.getParentFile file)]
                       (io/file (.getCanonicalFile parent) (.getName file)))]
-    (when (or (fixed-checkpoint-path? directory destination)
-              (fixed-checkpoint-path? directory (.getCanonicalFile file)))
+    (when (or (reserved-checkpoint-path? directory destination)
+              (reserved-checkpoint-path? directory (.getCanonicalFile file)))
       (throw (ex-info "This path is reserved for show recovery" {:code :reserved-recovery-path}))))
   path)
 
