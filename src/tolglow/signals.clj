@@ -5,6 +5,7 @@
             [afterglow.render.ir :as ir]
             [afterglow.render.blocks :as blocks]
             [tolglow.registry :as registry]
+            [tolglow.signals.pulse :as pulse]
             [tolglow.effects :as fx]))
 
 (def phase-input :signal/phase)
@@ -102,23 +103,19 @@
                      (:expression (blocks/plan {:base 0.0 :stages [{:block id :inputs params}]})))
         sine (fx/clamp (from-block :lfo/sine inputs))
         triangle (from-block :lfo/triangle inputs)
-        saw (from-block :lfo/saw inputs)
-        pulse (from-block :lfo/pulse (assoc inputs :duty (fx/param :duty)))]
+        saw (from-block :lfo/saw inputs)]
     [{:id :sine :version 1 :name "Sine" :category :smooth :range [0.0 1.0] :params {}
       :expression sine :discontinuities []}
      {:id :triangle :version 1 :name "Triangle" :category :angular :range [0.0 1.0] :params {}
       :expression triangle :discontinuities [{:channel :slope :phase 0.0} {:channel :slope :phase 0.5}]}
      {:id :saw :version 1 :name "Saw" :category :discontinuous :range [0.0 1.0] :params {}
       :expression saw :discontinuities [{:channel :value :phase 0.0}]}
-     {:id :pulse :version 1 :name "Pulse" :category :discontinuous :range [0.0 1.0]
-      :params {:duty (fx/parameter 0.5 {:bounds [0.0 1.0] :semantic/type :duty-cycle
-                                      :semantic/unit :ratio :control/axis :slide})}
-      :expression pulse :discontinuities [{:channel :value :phase 0.0} {:channel :value :phase-param :duty}]}]))
+     pulse/shaped]))
 
 (defn new-registry
   "Create an immutable versioned registry. The zero-argument form installs the
   four builtin definitions. Supply a vector to choose a different initial set."
-  ([] (new-registry (builtin-waveforms)))
+  ([] (new-registry (into [pulse/hard] (builtin-waveforms))))
   ([definitions]
    (when-not (vector? definitions) (fail! [] "Initial waveforms must be a vector"))
    (reduce publish {:version 1 :revision 0 :waveforms {} :versions {}} definitions)))
@@ -182,7 +179,8 @@
       (fail! [:window] "Derivative window must be between 1e-6 and 0.25 cycles"))
     (when-not (and (registry/finite-number? span) (pos? span))
       (fail! [:angle-span-deg] "Angular span must be positive finite degrees"))
-    (let [sample #(bind-template (:expression definition) (assoc replacements phase-input %))
+    (let [template (pulse/bound-template definition replacements)
+          sample #(bind-template template (assoc replacements phase-input %))
           value (sample phase) before (sample (fx/subtract phase window)) after (sample (fx/add phase window))
           slope (fx/divide (fx/subtract after before) (* 2.0 window))
           curvature (fx/divide (fx/add after (fx/multiply -2.0 value) before) (* window window))]

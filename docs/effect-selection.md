@@ -87,8 +87,10 @@ effect that is selected by both. Use Studio's layer and category rows for group
 selection.
 
 - **Push 2**. The dedicated Mute and Solo buttons (CC 60 and 61, respectively)
-  work on the normal Tolglow connection when they are free. An existing button
-  assignment keeps priority. Set `:effect-selection? false` to opt out.
+  work on the normal Tolglow connection when they are free. An existing mapping
+  keeps priority. Set `:effect-selection-buttons #{61}` to use only Solo, or
+  pass an empty set to skip both. Omit the option or pass `nil` to use both
+  when free. Set `:effect-selection? false` to opt out.
 - **Push 3**. Capture your chosen User Mode buttons in `:layout :buttons`, then
   name them `:solo` and `:mute` to use the defaults when those names are free.
   To remap, bind captured IDs in `:button-bindings`. For example, use

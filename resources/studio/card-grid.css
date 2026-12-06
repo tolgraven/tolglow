@@ -135,8 +135,8 @@
 #view-perform [data-slot-grid] .rings-component>.parameter-rotary-control { width: min(100cqw, (100cqh - 16px) * 100 / 94); height: auto; aspect-ratio: 100 / 94; }
 #view-perform [data-slot-grid] .rings-components>.text-button { min-height: 32px; }
 
-/* A driven parameter's plot sits below the Detail grid. */
-#view-perform .detail-plots { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 8px; margin: 8px 0 0; }
+/* Driven plots sit below the Detail grid and share its width. */
+#view-perform .detail-plots { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 8px; margin: 8px 0 0; }
 #view-perform .detail-plot { margin: 0; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; min-width: 0; }
 #view-perform .detail-plot>figcaption { font-size: 12px; font-weight: 550; margin: 0 0 4px; }
 #view-perform .detail-plot .parameter-visualizer { display: block; }

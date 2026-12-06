@@ -56,7 +56,9 @@
 ;; immutable value; a different list replaces it.
 (defonce ^:private patch-widths (atom nil))
 
-(defn- fine-bits [model instance param]
+(defn fine-bits
+  "The destination width used for fine nudges on this running parameter."
+  [model instance param]
   (let [[cache bits] (parameter-edit/patch-step @patch-widths model instance param)]
     (reset! patch-widths cache)
     bits))

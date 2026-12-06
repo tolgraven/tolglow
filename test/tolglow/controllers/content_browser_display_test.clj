@@ -1,5 +1,6 @@
 (ns tolglow.controllers.content-browser-display-test
   (:require [afterglow.control.codecs.push-2 :as push-2]
+            [afterglow.control.devices.session :as session]
             [clojure.java.io :as io]
             [clojure.test :refer [deftest is testing]]
             [tolglow.controllers.content-browser :as browser]
@@ -32,6 +33,19 @@
     (when (pos? attempts)
       (let [view (.poll views 25 TimeUnit/MILLISECONDS)]
         (if (and view (predicate view)) view (recur (dec attempts)))))))
+
+(defn- await-reconnected-device [devices session-id retired]
+  (let [connected (promise)
+        watch-key (Object.)
+        observe! (fn [registered]
+                   (when-let [device (get registered session-id)]
+                     (when-not (identical? retired device)
+                       (deliver connected device))))]
+    (add-watch devices watch-key (fn [_ _ _ registered] (observe! registered)))
+    (try
+      (observe! @devices)
+      (deref connected 10000 nil)
+      (finally (remove-watch devices watch-key)))))
 
 (deftest captured-buttons-browse-and-preview-without-intercepting-live-pad-ownership
   (let [callback (atom nil) forwarded (atom []) requests (atom []) view-thread (atom nil)
@@ -324,6 +338,7 @@
                                  (constantly nil))
             receive (atom nil) openings (atom 0) closes (atom 0)
             frames (LinkedBlockingQueue. 96)
+            projection-sequence (atom 0)
             transport display/transport
             options (cond-> {:session-id "captured" :schedule! nil :timeout-ms 30000
                              :catalog-controls restore-controls :catalog-saves saves
@@ -347,10 +362,13 @@
           (is (= :accepted (:status (deref (show/submit! runtime {:op :master/set :value 0.91}) 3000 {}))))
           (with-redefs [display/process-capture (constantly {:open! (constantly :camera) :close! (fn [_])
                                                             :capture! (fn [_ view] view)})
-                        display/transport (fn [options]
-                                            (transport (update options :presented!
-                                                         (fn [presented!]
-                                                           (fn [view] (presented! view) (.offer frames view))))))]
+                        display/transport (fn [{:keys [pre-project! presented!] :as options}]
+                                            (transport
+                                              (assoc options
+                                                :pre-project! (fn [view]
+                                                                (let [sequence (swap! projection-sequence inc)]
+                                                                  (vary-meta (pre-project! view) assoc ::projection-sequence sequence)))
+                                                :presented! (fn [view] (presented! view) (.offer frames view)))))]
             (let [device (catalog/connect-device! runtime kind options)
                   old-input @receive
                   before (:epoch (show/snapshot runtime))]
@@ -381,14 +399,19 @@
               (expect! #(= :restored (checkpoint-status %)))
               (is (= [show-id (inc before) master] ((juxt :show-id :epoch :master) (show/snapshot runtime))))
               (is (= [2 1] [@openings @closes]))
-              (let [new-device (get @(:devices runtime) "captured")]
-                (is (some? new-device))
-                (is (not (identical? device new-device))))
-              (old-input [0xb0 55 127])
-              (old-input [0xb0 55 0])
-              (expect! #(= :restored (checkpoint-status %)))
-              (press! 55)
-              (expect! #(nil? (:saved-show-catalog %)))))
+              ;; Opening the transport can present the restore before its session is registered.
+              (let [replacement (await-reconnected-device (:devices runtime) "captured" device)]
+                (is (some? replacement) "The owner registers the replacement instead of retaining the retired session")
+                (when replacement
+                  (old-input [0xb0 55 127])
+                  (old-input [0xb0 55 0])
+                  (let [last-projection @projection-sequence]
+                    (session/refresh! replacement)
+                    (expect! #(and (< last-projection (or (::projection-sequence (meta %)) 0))
+                                   (= :restored (checkpoint-status %)))))
+                  (press! 55)
+                  (session/refresh! replacement)
+                  (expect! #(nil? (:saved-show-catalog %)))))))
           (finally
             (show/stop! runtime)
             (doseq [entry (reverse (file-seq directory))] (io/delete-file entry))))))))
