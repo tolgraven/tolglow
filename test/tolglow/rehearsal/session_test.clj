@@ -266,7 +266,9 @@
         (session/action! rt :start {})
         (is (wait-for #(> (:beat (session/status rt)) 3.0) 5000))
         (session/action! rt :stop {})
-        (is (false? (edited?))))
+        (is (false? (edited?)))
+        (is (not-any? (fn [[adapter]] (#{:agent :auto} adapter)) (keys (show/accepted-by-source rt)))
+            "agent conversations and auto are not counted, so the counts stay bounded"))
       (testing "an auto plan edit from Studio with the same session label as the rehearsal"
         (is (= :accepted (:status @(show/submit! rt :auto-plan {:plan {:max-lit 2}
                                                               :source {:adapter :web :session-id "rehearsal"}}))))

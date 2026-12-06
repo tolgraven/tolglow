@@ -235,15 +235,18 @@
   "Accepted messages per [adapter session-id type op], across commits, so a
   host can tell an operator's edits from its own automated ones: the
   rehearsal session (#670) counts what is not its own, its agent's or auto's.
-  Studio and REPL messages without a source count under a nil adapter."
+  Studio and REPL messages without a source count under a nil adapter. Agent
+  and auto messages are not counted: every agent conversation brings a new
+  session ID, so counting them would grow this map for the life of the show."
   [counts message-receipts]
   (reduce (fn [m [message [_ ack _ replayed?]]]
-            (if (and (= :accepted (:status ack)) (not replayed?))
-              (let [{:keys [adapter session-id]} (get-in message [:payload :source])]
-                (update m [(some-> adapter keyword) (some-> session-id str) (:type message)
+            (let [{:keys [adapter session-id]} (get-in message [:payload :source])
+                  adapter (some-> adapter keyword)]
+              (if (and (= :accepted (:status ack)) (not replayed?) (not (#{:agent :auto} adapter)))
+                (update m [adapter (some-> session-id str) (:type message)
                            (some-> (get-in message [:payload :op]) keyword)]
-                        (fnil inc 0)))
-              m))
+                        (fnil inc 0))
+                m)))
           (or counts {}) message-receipts))
 
 (defn accepted-by-source
