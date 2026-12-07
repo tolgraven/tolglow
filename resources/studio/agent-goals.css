@@ -120,3 +120,14 @@
 @media(pointer:coarse){
   .agent-retarget-row input,.agent-launch-budget-row input[type=number],.agent-launch-budget-option{min-height:44px;min-width:44px}
 }
+/* HTTP agent credential on Connections (#930). */
+.agent-credential{margin-top:20px}
+.agent-credential .panel-top{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.agent-credential .panel-top>.text-button{margin-left:auto}
+.agent-credential>:not(.panel-top){margin:10px 16px}
+.agent-credential [data-credential=revoked]{color:var(--danger)}
+.agent-credential-confirm{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
+.agent-credential-sessions{max-width:32rem;padding:0;list-style:none}
+.agent-credential-sessions li{display:flex;justify-content:space-between;gap:12px;padding:3px 0;overflow-wrap:anywhere}
+.agent-credential [role=alert]{color:var(--danger)}
+@media(pointer:coarse){.agent-credential .text-button{min-height:44px}}

@@ -731,6 +731,32 @@ calls a minute, invalid ones included. A call over a bound gets 429 with
 :web-server {... :agent-limits {:per-session 1 :in-flight 4 :calls 120 :window-ms 60000}}
 ```
 
+#### Seeing and revoking HTTP agents
+
+**Connections → HTTP agent credential** lists each agent session that called
+`/api/agent/tool` with the credential, with its call count and last call, and
+revokes the credential without a restart. Revoke asks for a second press.
+From the next request on, the agent token gets 403 with `:code`
+`agent-credential-revoked` on every route; a call already admitted finishes.
+Operator sign-ins and sessions are unaffected. A revoked credential stays
+revoked until the listener restarts, so bind agents again by restarting with a
+new token in the environment variable. The REPL reads and revokes the same
+credential through the listener `listen!` returned (in a configured
+application, the `:web` module's value):
+
+```clojure
+(studio/agent-credential web)
+;; => {:configured? true :revoked? false :revoked-at-ms nil
+;;     :sessions [{:session-id "http-agent/claude" :calls 3 :first-ms … :last-ms …}]}
+(studio/revoke-agent-credential! web)
+```
+
+Studio uses `GET /api/agent/credential` and `POST /api/agent/credential/revoke`,
+which need the operator; the agent credential is refused there, so one agent
+cannot lock out another. The status never contains the token. Studio's
+**Scheduled** list names who posted each event and ramp, so an HTTP agent's
+work reads as `by agent http-agent/<session>` beside the operator's own.
+
 A cooperating client on the operator credential can also opt into agent
 limits by sending `"source": {"adapter": "agent", "session-id": "<label>"}`.
 The claim covers only `/api/command`, `/api/auto`, `/api/settings` and

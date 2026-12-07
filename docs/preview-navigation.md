@@ -89,3 +89,32 @@ renderer tests do not establish physical GPU performance or Safari/iPad device
 performance. Tour visibility is based on emitted light, not occlusion or cinematic
 shot scoring. Camera settings are session-local; show-file camera persistence is
 not implemented by this change.
+
+## Tracked head pose (glasses walkthrough, #1256)
+
+A fourth mode, `tracked`, follows an external head pose exactly:
+`setTrackedPose({position, orientation, 'diagonal-fov'})` on the preview engine,
+in rig metres (Y up, room floor centre at the origin) with a unit quaternion
+`[x y z w]`. Passing `null`, or picking another mode, ends it and restores the
+operator's field of view. There is no smoothing, room clamping or fixture clearance,
+because the walker's body really is there, and keys, touches and wheel are ignored
+while tracking. The vertical field of view comes from the glasses' diagonal at the
+canvas aspect, which differs by about 2.3° between 16:9 and 16:10 for a 58°
+display. The worker receives the camera quaternion, so roll and steep pitch are
+not re-levelled or clamped by OrbitControls.
+
+`/walkthrough` is a Studio page with only the Perform Room, on black, with no
+chrome or overlay text. It forwards `tolglow:head-pose` window events (same
+detail, or `null`) to the engine without passing through app-db. The iPhone
+app's **Studio › Glasses walkthrough** opens it in an external-display window
+on USB-C glasses at the largest mono mode they offer. ARKit world tracking
+supplies the pose, aligned with the rig scanner's two floor points: aim the cross
+at the rig origin, then at a floor point at least 0.5 m along +Z (towards the
+audience). Then mount the phone on the head with the rear camera forward. It
+only holds while the app is in the foreground. Venue mode (beams only over the
+real room) and field mode (closed room) are follow-ups on the issue, as is
+side-by-side stereo.
+
+Node tests cover the diagonal-to-vertical conversion, pose validation, exact pose
+application, input lockout, aspect changes and leaving tracking. Glasses display
+modes, motion-to-photon latency and drift need the hardware walk recorded on #1256.
