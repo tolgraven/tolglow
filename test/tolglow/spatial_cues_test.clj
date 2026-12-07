@@ -437,3 +437,37 @@
         (is (= [255 0 0 204] (take 4 after)))
         (is (= [#{:left :w}] members))
         (is (empty? faults))))))
+
+(deftest beam-volumes-swap-a-sweeping-head-between-left-and-right-looks
+  ;; #483: "everything pointing left gets one look, everything pointing right
+  ;; another", with a moving head changing look as its beam crosses.
+  (doseq [batch? [true false]]
+    (let [rt (host/runtime batch?)
+          head {:id :moving :position [0 1 0] :direction [0 0 1] :beam-angle 6
+                :universe 1 :address 1 :channels {:red 1 :green 2 :blue 3 :pan 4 :tilt 5}}
+          point {:id :point :version 1 :params {:point {:type :vector :size 3 :default [-2.0 1.0 3.0]}}
+                 ;; A beam is selected only while it emits light.
+                 :outputs {:aim {:op :param :key :point} :green 0.5}}
+          model (-> (state rt) (assoc-in [:rig :fixtures] [head]) (assoc-in [:registry :effects :point] point))
+          half (fn [id cell x paint]
+                 (assoc request :id id :cell cell :paint paint
+                        :volume {:shape :rounded-box :position [x 1.0 3.0] :size [3.9 4.0 3.0] :rounding 0.0
+                                 :selection #{:beam}}))
+          rgb #(let [[r _ b] (host/output rt)] [(pos? r) (pos? b)])]
+      (try
+        (host/submit rt 0 :import {:source (persistence/write-string model)})
+        (let [aim (:instance-id (host/submit rt 0 :command {:op :effect/launch :effect-id :point}))
+              left (:instance-id (host/submit rt 0 :spatial-cue (half :left-look [2 1] -2.0 {:red 1.0})))
+              right (:instance-id (host/submit rt 0 :spatial-cue (half :right-look [3 1] 2.0 {:blue 1.0})))
+              members (fn [id] (get-in (state rt) [:variables :spatial :members (cues/key-for (get-in (state rt) [:instances id]))]))
+              sweep (fn [t x] (change! rt t aim :point [x 1.0 3.0]) (host/tick rt (+ t 25)))]
+          (host/tick rt 25)
+          (is (= [#{:moving} nil] [(members left) (not-empty (members right))]) "pointing left")
+          (is (= [true false] (rgb)))
+          (sweep 50 2.0)
+          (is (= [nil #{:moving}] [(not-empty (members left)) (members right)]) "swept right")
+          (is (= [false true] (rgb)))
+          (sweep 100 -2.0)
+          (is (= [#{:moving} nil] [(members left) (not-empty (members right))]) "and back")
+          (is (= [true false] (rgb))))
+        (finally (show/stop! rt))))))
