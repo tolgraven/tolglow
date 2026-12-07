@@ -277,3 +277,16 @@
     (let [fx (transition (assoc-in connected [:ui :palette :capturing] :palette/open)
                          [:actions/device-rebind :palette/open {:device-kind :push-3 :control :note}])]
       (is (= :studio/failure (first (:dispatch fx)))))))
+
+(deftest counted-macro-runs
+  (let [steps [{:id :tabs/next :title "Next tab"}]
+        db (assoc-in connected [:actions :macros :a] {:steps steps})]
+    (testing "3@a runs the steps three times"
+      (let [fx (transition db [:action-macro/run {:register "a"} {:count 3}])]
+        (is (= 3 (count (nth (:dispatch fx) 2))))))
+    (testing "3@@ after a plain action invokes it three times"
+      (let [db (assoc-in connected [:actions :last] {:id :show/blackout-toggle :surface :keyboard})]
+        (is (= 3 (count (:fx (transition db [:actions/repeat-last {:count 3}])))))))
+    (testing "3@@ after a macro passes the count on"
+      (let [db (assoc-in db [:actions :last] {:id :action-macro/a :surface :keyboard})]
+        (is (= [:actions/invoke :action-macro/a :keyboard {:count 3}] (:dispatch (transition db [:actions/repeat-last {:count 3}]))))))))

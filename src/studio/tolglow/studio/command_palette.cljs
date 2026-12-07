@@ -145,9 +145,13 @@
       db)))
 
 (rf/reg-event-fx :actions/repeat-last
-  (fn [{:keys [db]} _]
+  ;; 3@@: a macro runs its steps three times; another action is invoked three times.
+  (fn [{:keys [db]} [_ {:keys [count]}]]
     (if-let [{:keys [id surface args]} (get-in db [:actions :last])]
-      {:dispatch [:actions/invoke id surface args]}
+      (cond
+        (nil? count) {:dispatch [:actions/invoke id surface args]}
+        (= "action-macro" (namespace id)) {:dispatch [:actions/invoke id surface (assoc args :count count)]}
+        :else {:fx (vec (repeat (min 100 count) [:dispatch [:actions/invoke id surface args]]))})
       {:dispatch [:studio/toast "No action to repeat yet."]})))
 
 ;; Action macros (vim q / @)
@@ -356,7 +360,9 @@
                steps)))
 
 (rf/reg-event-fx :action-macro/run
-  (fn [{:keys [db]} [_ {:keys [register count]}]]
+  ;; A keyboard count arrives as a second map ({:count 3}) after the macro's own.
+  (fn [{:keys [db]} [_ {:keys [register] :as opts} more]]
+    (let [count (or (:count more) (:count opts))]
     (if-let [macro (get (macros db) (keyword register))]
       (let [run-id (str (random-uuid))
             steps (actions/expand-steps (inline-steps db (:steps macro) #{(keyword register)}) count)]
@@ -364,7 +370,7 @@
                ;; @@ after @a repeats @a, as in Vim.
                :always (assoc-in [:actions :last] {:id (keyword "action-macro" register) :surface :keyboard}))
          :dispatch [:action-macro/step run-id steps 0]})
-      {:dispatch [:studio/toast (str "@" register " is empty.")]})))
+      {:dispatch [:studio/toast (str "@" register " is empty.")]}))))
 
 (rf/reg-event-fx :action-macro/step
   (fn [{:keys [db]} [_ run-id steps index]]
@@ -457,11 +463,16 @@
        (false? (:recordable? action)) (false? (:repeatable? action))
        (actions/allowed? action :keyboard)))
 
+(defonce ^:private count-state
+  ;; A Vim count being typed ({:n :at}), like sequence-state.
+  (atom nil))
+
 (defn reset-sequence!
-  "Drop a held key prefix. A pointer press between two Shifts (Shift-click
-  twice to add to a selection) is not Shift Shift."
+  "Drop a held key prefix and count. A pointer press between two Shifts
+  (Shift-click twice to add to a selection) is not Shift Shift."
   []
-  (reset! sequence-state nil))
+  (reset! sequence-state nil)
+  (reset! count-state nil))
 
 (defn handle-keydown!
   "The document keydown listener. Resolves the key through the bindings and
@@ -481,9 +492,22 @@
         ;; Only a physical keyboard reaches non-text targets; a soft keyboard types into fields.
         (when-not (or editor? (text-target? target)) (rf/dispatch [:actions/keyboard-present true]))
         (when step
-          (let [{:keys [state action binding]} (actions/resolve-key (get @compiled-modes @key-mode) @sequence-state step (.now js/Date))
-                [action args] (if (vector? action) action [action nil])]
+          (let [compiled (get @compiled-modes @key-mode)
+                now (.now js/Date)
+                counting (when-not (or editor? typing? (seq (:pending @sequence-state)))
+                           (actions/count-digit compiled @count-state step now))]
+            (if counting
+              ;; A Vim count (3@a): held until the action it multiplies.
+              (do (reset! count-state counting) (.preventDefault event))
+          (let [{:keys [state action binding]} (actions/resolve-key compiled @sequence-state step now)
+                [action args] (if (vector? action) action [action nil])
+                n (when (and (not (:pending state)) @count-state
+                             (<= (- now (:at @count-state)) actions/register-timeout-ms))
+                    (:n @count-state))
+                args (if (and n action (actions/count-applies? action)) (assoc args :count n) args)]
             (reset! sequence-state state)
+            ;; A count lasts through a prefix (3 @ a) and ends with the action.
+            (when-not (:pending state) (reset! count-state nil))
             (when (and action
                        (if editor?
                          (actions/editor-binding? binding action)
@@ -496,7 +520,7 @@
                   ;; Synchronously, and rendered at once, so the palette's input
                   ;; has focus before the next key arrives (type straight after Cmd-K).
                   (do (rf/dispatch-sync (cond-> run args (conj args))) (r/flush))
-                  (rf/dispatch [:actions/invoke action :keyboard args]))))))))))
+                  (rf/dispatch [:actions/invoke action :keyboard args]))))))))))))
 
 ;; View
 

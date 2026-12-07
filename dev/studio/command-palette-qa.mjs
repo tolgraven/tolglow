@@ -107,7 +107,7 @@ try {
   await page.keyboard.press('Enter');
   await page.waitForURL(/\/rig$/);
   await page.waitForTimeout(300);
-  await page.keyboard.press('1');
+  await page.keyboard.press('Control+1');
   await page.waitForURL(/\/perform$/);
 
   // A click on the backdrop closes it.
@@ -136,13 +136,13 @@ try {
   await page.locator('#macro-recording').waitFor();
   await page.keyboard.press('b');
   await waitFor(blackout, 'b while recording did not toggle blackout');
-  await page.keyboard.press('3');
+  await page.keyboard.press('Control+3');
   await page.waitForURL(/\/rig$/);
   await waitFor(async () => /Recording @a · 2 steps/.test(await page.locator('#macro-recording').innerText()),
                 'recording chip did not count 2 steps: ' + await page.locator('#macro-recording').innerText());
   await page.keyboard.press('q');
   await page.locator('#macro-recording').waitFor({state: 'detached'});
-  await page.keyboard.press('1');
+  await page.keyboard.press('Control+1');
   await page.waitForURL(/\/perform$/);
   await page.keyboard.press('@');
   await page.keyboard.press('a');
@@ -180,7 +180,7 @@ try {
   await page.keyboard.press('Escape');
   await palette.waitFor({state: 'detached'});
   // And the reloaded macro still runs.
-  await page.keyboard.press('1');
+  await page.keyboard.press('Control+1');
   await page.waitForURL(/\/perform$/);
   await page.keyboard.press('@');
   await page.keyboard.press('a');
@@ -188,6 +188,35 @@ try {
   await waitFor(blackout, 'reloaded @a did not toggle blackout');
   await page.keyboard.press('b');
   await waitFor(async () => !(await blackout()), 'blackout stuck after reloaded macro');
+
+  // A count runs a macro that many times: 3@a toggles blackout three times (on).
+  await page.keyboard.press('q');
+  await page.keyboard.press('d');
+  await page.locator('#macro-recording').waitFor();
+  await page.keyboard.press('b');
+  await waitFor(blackout, 'b while recording @d did not toggle blackout');
+  await page.keyboard.press('q');
+  await page.locator('#macro-recording').waitFor({state: 'detached'});
+  await page.keyboard.press('b');
+  await waitFor(async () => !(await blackout()), 'blackout stuck before 3@d');
+  // 2@d turns blackout on and off again; 3@d leaves it on.
+  let sawOn = false;
+  const watch = setInterval(async () => { if (await blackout()) sawOn = true; }, 20);
+  await page.keyboard.press('2');
+  await page.keyboard.press('@');
+  await page.keyboard.press('d');
+  await waitFor(async () => sawOn, '2@d never turned blackout on');
+  await waitFor(async () => !(await blackout()), '2@d did not toggle back off');
+  clearInterval(watch);
+  await page.waitForTimeout(1600);  // past the toggle intent window
+  await page.keyboard.press('3');
+  await page.keyboard.press('@');
+  await page.keyboard.press('d');
+  await waitFor(blackout, '3@d did not leave blackout on');
+  await page.waitForTimeout(500);
+  assert.equal(await blackout(), true, '3@d toggled an even number of times');
+  await page.keyboard.press('b');
+  await waitFor(async () => !(await blackout()), 'blackout stuck after 3@d');
 
   // A REPL evaluation while recording is a step; replay evaluates it in the background.
   const replHistory = async () => (await (await fetch(origin + '/api/repl?session-id=main', {headers: {accept: 'application/json'}})).json()).history || [];
