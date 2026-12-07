@@ -14,6 +14,7 @@
             [afterglow.render.easing :as easing]
             [afterglow.runtime.events :as staging]
             [afterglow.runtime.faults :as faults]
+            [tolglow.agent-event-limits :as event-limits]
             [tolglow.agent-launch-budget :as launch-budget]
             [tolglow.agent-retargets :as retargets]
             [tolglow.automation.random :as random]
@@ -47,7 +48,7 @@
 (def operations
   "Owner domain commands: schedule edits, validated show-variable writes and
   macro start/stop. Their receipts use the shared reducer."
-  #{:schedule/post :schedule/cancel :schedule/move :variable/set :macro/run :macro/stop
+  #{:schedule/post :schedule/cancel :schedule/move :schedule/decide :variable/set :macro/run :macro/stop
     :holds/clear :holds/release-session})
 
 (def ^:private timing-keys #{:delay :at :in :grid})
@@ -1554,8 +1555,20 @@
              ;; This absolute assignment stays fixed when the timeline rebases its history.
              (= :absolute (:anchor run)) (assoc :scheduled-due-beat (double (:due-beat run)))
              (:late-beats scheduled) (assoc :late? true :late-beats (:late-beats scheduled))
-             (:subscriber run) (assoc :subscriber-id (:subscriber run)))
+             (:subscriber run) (assoc :subscriber-id (:subscriber run))
+             ;; Palette changes are rate-limited per phrase (#831), fired ones included.
+             (and (= :auto/configure (:op action)) (some? (get-in action [:request :randomize :palette])))
+             (assoc :palette? true))
            extra)))
+
+(defn- mood-action?
+  "An auto change agents are limited on (#831): one that starts or
+  reconfigures auto. Stopping auto is standing down, never limited."
+  [action]
+  (and (= :auto/configure (:op action)) (not (false? (get-in action [:request :enabled?])))))
+
+(defn- palette-action? [action]
+  (and (mood-action? action) (some? (get-in action [:request :randomize :palette]))))
 
 (defn- record-fired
   "Record a scheduled run's outcome. An agent run whose every target yielded
@@ -1564,9 +1577,9 @@
   [model before run now yields]
   (if (:scheduled run)
     (let [error (get-in model [:event-subscribers :last-error])
-          entries (:entries yields)]
-      (remember model
-                (cond
+          entries (:entries yields)
+          action (get (:steps run) (:index run))
+          entry (cond
                   (and (identical? error before) (seq entries) (= (count entries) (:targets yields)))
                   (let [entry (first entries)]
                     (run-entry model run :cancelled
@@ -1577,7 +1590,11 @@
                              (cond-> nil
                                (not (identical? error before)) (merge (select-keys error [:message :code]))
                                (seq entries) (assoc :yielded entries))
-                             now))))
+                             now))]
+      (cond-> (remember model entry)
+        ;; Kept apart from recent, which a busy schedule turns over within a phrase.
+        (and (= :fired (:status entry)) (mood-action? action))
+        (event-limits/record-change (:source entry) (:due-beat entry) (palette-action? action))))
     model))
 
 (defn- merge-yields [a b]
@@ -1891,6 +1908,42 @@
                 label (assoc :label label)
                 late (assoc :late-beats (double late)))})
 
+(defn- rate-limited! [refusal]
+  (throw (ex-info (str "Agent event limit reached (" (name (:limit refusal)) " " (:max refusal)
+                       (when (:bar refusal) (str " in bar " (inc (:bar refusal)))) ")")
+                  {:control/error :rate-limited :details refusal})))
+
+(defn- agent-mood-changes
+  "[due-beat palette?] for every agent mood change pending or applied this
+  phrase. A withdrawn change does not count: an agent may revise a change
+  that has not happened (#831)."
+  [model runs]
+  (concat (for [r runs
+                :let [action (get (:steps r) (:index r 0))]
+                :when (and (:scheduled r) (agent-source? (get-in r [:scheduled :source])) (mood-action? action))]
+            [(:due-beat r) (palette-action? action)])
+          (event-limits/applied-changes model)))
+
+(defn admit-immediate-auto
+  "Charge an agent's auto request that applies now (no :at) against the mood
+  and palette limits, as if posted for this beat, and record it. Returns
+  {:model} or {:refusal}. Human requests and stops pass untouched."
+  [model source request]
+  (let [action {:op :auto/configure :request request}]
+    (if-not (and (agent-source? source) (mood-action? action))
+      {:model model}
+      (let [due (get-in model [:transport :beat] 0)
+            palette? (palette-action? action)
+            changes (agent-mood-changes model (:runs (state model)))
+            {:keys [refusal]} (event-limits/admit-events
+                               model source (:runs (state model)) [] []
+                               {:moods (cons due (map first changes))
+                                :palettes (cond->> (map first (filter second changes)) palette? (cons due))
+                                :new-changes [due]})]
+        (if refusal
+          {:refusal refusal}
+          {:model (event-limits/record-change model source due palette?)})))))
+
 (defn post
   "Validate a batch atomically, then reserve its launch slots in request order.
   Append the admitted events as one-step runs and return per-event refusals."
@@ -1918,6 +1971,23 @@
           now (:time-ms command (:time-ms model 0))
           evicted-through (:launch-lines-evicted-through s)
           counts (when limit (pending-launch-counts model (:runs s) (into #{} (map (comp double :due)) prepared) evicted-through))
+          ;; Agent allowances (#831) admit or refuse the batch as a whole;
+          ;; only events the launch budget then keeps are charged.
+          look? (fn [{:keys [action]}] (and (launch-ops (:op action)) (not= :one-shot (:mode (launch-options action)))))
+          mood? (comp mood-action? :action)
+          palette? (comp palette-action? :action)
+          agent-auto (agent-mood-changes model (:runs s))
+          kinds (fn [events] {:moods (concat (map :due (filter mood? events)) (map first agent-auto))
+                              :palettes (concat (map :due (filter palette? events)) (map first (filter second agent-auto)))
+                              :new-changes (map :due (filter mood? events))})
+          {rate-limit :refusal} (event-limits/admit-events model source (:runs s) (map :due prepared)
+                                                           (map :due (filter look? prepared)) (kinds prepared))
+          rate-limit (or rate-limit
+                         (some (fn [{:keys [action due]}]
+                                 (when (#{:instance/end :instance/kill} (:op action))
+                                   (event-limits/dwell-refusal model source due (get-in action [:select :ids]))))
+                               prepared))
+          _ (when rate-limit (rate-limited! rate-limit))
           posted (reduce (fn [{:keys [model counts] :as posted} event]
                            (let [serial (inc (get-in model [:event-subscribers :next-run]))
                                  run (cond-> (posted-run serial source command-id beat event)
@@ -1934,7 +2004,13 @@
                                    (update :event-ids conj (:id event))
                                    (update :due-beats conj (double (:due event)))))))
                          {:model (ensure-state model) :counts counts :event-ids [] :due-beats [] :refusals []}
-                         prepared)]
+                         prepared)
+          kept (set (:event-ids posted))
+          kept-events (filter #(kept (:id %)) prepared)
+          posted (update posted :model #(or (:model (event-limits/admit-events % source (:runs s) (:due-beats posted)
+                                                                               (map :due (filter look? kept-events))
+                                                                               (kinds kept-events)))
+                                            %))]
       (check (<= (+ (count (filter :scheduled (:runs s))) (count (:event-ids posted))) scheduled-limit)
              "The schedule is full" {:limit scheduled-limit})
       (cond-> (dissoc posted :counts)
@@ -2007,7 +2083,21 @@
                       (assoc-in model [:event-subscribers :runs] (vec kept)) gone)
         ramp-hit? #(and (may-cancel? (:source %))
                         (selection-match? criteria (:event-id %) (:source %) (:label %) (:destination %) nil))
-        {stopped true kept false} (group-by (comp boolean ramp-hit?) (get-in model [:event-subscribers :ramps]))]
+        {stopped true kept false} (group-by (comp boolean ramp-hit?) (get-in model [:event-subscribers :ramps]))
+        ;; An agent's cancellations of its own work are an allowance per phrase (#831).
+        ;; Standing down (withdrawing everything it still has pending) is never
+        ;; refused, so an agent can always clear its plan; it is still counted.
+        stand-down? (and (not (human-source? source))
+                         (not-any? #(when-let [posted (get-in % [:scheduled :source])] (owner? source posted))
+                                   (get-in model [:event-subscribers :runs]))
+                         (not-any? #(owner? source (:source %)) kept))
+        {charged :model refusal :refusal} (event-limits/admit-cancel model source
+                                                                     (+ (count gone) (count stopped)) stand-down?)
+        _ (when refusal
+            (throw (ex-info (str "Agent cancellation limit reached for this phrase (" (:used refusal) " of " (:max refusal)
+                                 " used, " (:requested refusal) " requested)")
+                            {:control/error :rate-limited :details refusal})))
+        model charged]
     {:model (if (seq stopped)
               (reduce (fn [m ramp]
                         (let [held (hold-ramp m ramp now)
@@ -2054,7 +2144,17 @@
       (check (or (not (contains? action :at)) (>= due beat))
              (str "Position " (position-text (:at action)) " (beat " (double due) ") has already passed") {})
       (check-held model (get-in run [:scheduled :source]) action due)
-      (let [moved (assoc run :steps [action] :due-beat due :anchor anchor)]
+      (let [moved (assoc run :steps [action] :due-beat due :anchor anchor)
+            ;; A move into another bar is charged there (#831); the old charge stays.
+            {limited :model rate-limit :refusal}
+            (if (== due (:due-beat run))
+              {:model model}
+              ;; The requester's allowance: a human's move is never limited.
+              (event-limits/admit-events model source (remove #(= (:id run) (:id %)) runs) [due]))
+            _ (when rate-limit
+                (throw (ex-info (str "Agent event limit reached (" (name (:limit rate-limit)) " " (:max rate-limit) ")")
+                                {:control/error :rate-limited :details rate-limit})))
+            model limited]
         (when-let [limit (when (and (launch-slots moved) (not (== due (:due-beat run))))
                            (launch-budget/configured-limit model))]
           (let [evicted-through (get-in model [:event-subscribers :launch-lines-evicted-through])
@@ -2066,6 +2166,64 @@
                    (cond-> moved
                      (not= run moved) (assoc-in [:scheduled :timing-revision] (inc (:revision model 0)))))
          (double due)]))))
+
+(def ^:private decide-part-limit 16)
+
+(defn- at-part
+  "Run one part of a decision, naming its place in any refusal."
+  [part index f]
+  (try (f)
+       (catch clojure.lang.ExceptionInfo error
+         (throw (ex-info (str (name part) " " index ": " (ex-message error))
+                         (assoc (ex-data error) :part part :part-index index
+                                :errors [{:path [part index] :message (ex-message error)}]))))))
+
+(defn decide
+  "Apply one agent decision atomically (#853): its :cancel selections, then
+  its :move edits, then its :events as one post, against the same model. Any
+  part that fails refuses the whole command, so the model is unchanged. Each
+  part is checked exactly as its own command would be (ownership, holds,
+  allowances); a cancel that names an event which is not pending and the
+  caller's, or a post with an event over the launch budget, fails its part.
+  Returns {:model :cancelled :moved :event-ids :due-beats}."
+  [model {cancels :cancel moves :move events :events :as command}]
+  (check (or (seq cancels) (seq moves) (seq events)) "A decision needs a cancel, move or post part" {})
+  (check (and (or (nil? cancels) (and (vector? cancels) (<= (count cancels) decide-part-limit)))
+              (or (nil? moves) (and (vector? moves) (<= (count moves) batch-limit))))
+         (str "A decision cancels at most " decide-part-limit " selections and moves at most " batch-limit " events") {})
+  (let [base (select-keys command [:source :time-ms :command-id])
+        [model cancelled]
+        (reduce (fn [[model ids] [i selection]]
+                  (at-part :cancel i
+                           #(do (check (map? selection) "A cancel part is a selection map" {})
+                                (let [r (cancel model (merge {:reason :agent-decision}
+                                                             (select-keys selection [:event-ids :label :destination])
+                                                             base))
+                                      missed (remove (set (:event-ids r)) (map id-text (:event-ids selection)))]
+                                  ;; A named event that is gone, or not this source's, would
+                                  ;; leave a replacement running beside it.
+                                  (check (empty? missed) (str "No pending event of yours has ID " (str/join ", " missed))
+                                         {:event-ids (vec missed)})
+                                  [(:model r) (into ids (:event-ids r))]))))
+                [model []] (map-indexed vector cancels))
+        [model moved]
+        (reduce (fn [[model done] [i edit]]
+                  (at-part :move i
+                           #(do (check (map? edit) "A move part is {:event-id .. :at|:in|:grid ..}" {})
+                                (let [[model due] (move model (merge (select-keys edit [:event-id :at :in :grid]) base))]
+                                  [model (conj done {:event-id (id-text (:event-id edit)) :due-beat due})]))))
+                [model []] (map-indexed vector moves))
+        posted (when (seq events)
+                 (let [p (post model (assoc (select-keys command [:source :time-ms :command-id]) :events events))]
+                   ;; The post part is atomic too: one refused launch refuses the decision.
+                   (check (empty? (:refusals p)) "An event is over the agent launch budget"
+                          {:control/error :over-budget :details {:refusals (:refusals p)}
+                           :errors (vec (for [r (:refusals p)] {:path [:events] :event-id (:event-id r)
+                                                                 :message "Over the agent launch budget"}))})
+                   p))]
+    {:model (if posted (:model posted) model)
+     :cancelled (vec (distinct cancelled)) :moved moved
+     :event-ids (:event-ids posted []) :due-beats (:due-beats posted [])}))
 
 (defn apply-operation
   "Pure [model command] operation for control/apply-domain-command: schedule
@@ -2080,6 +2238,14 @@
       :schedule/cancel
       (let [{:keys [model event-ids]} (cancel model command)]
         {:model model :events [{:type :schedule/cancelled :event-ids event-ids}] :result {:event-ids event-ids}})
+      :schedule/decide
+      (let [{:keys [model cancelled moved event-ids] :as decided} (decide model command)]
+        {:model model
+         :events (cond-> []
+                   (seq cancelled) (conj {:type :schedule/cancelled :event-ids cancelled})
+                   (seq moved) (conj {:type :schedule/moved :event-ids (mapv :event-id moved)})
+                   (seq event-ids) (conj {:type :schedule/posted :event-ids event-ids}))
+         :result (dissoc decided :model)})
       :schedule/move
       (let [[model due] (move model command)]
         {:model model :events [{:type :schedule/moved :event-ids [(id-text (:event-id command))]}]

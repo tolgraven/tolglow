@@ -704,7 +704,7 @@ rendering the same bytes. Publish a newer revision or submit `:instance/retry`
 to try again. Modulation owned by or aimed at the cue is sampled for both
 outcomes, so a rejected revision leaves its controllers and overlays untouched;
 see [modulation](modulation.md#a-frame-with-a-pending-hot-reload). The engine contract is in Afterglow's
-[effect failure isolation](../../afterglow/doc/architecture/effect-fault-isolation.md#state-migration-on-reload).
+[effect failure isolation](https://github.com/tolgraven/afterglow/blob/master/doc/architecture/effect-fault-isolation.md#state-migration-on-reload).
 
 The focused tests render real scalar and typed contributions at quarter-cycle
 positions, compare final DMX bytes, exercise fractional periods, captured meter

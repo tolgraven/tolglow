@@ -798,3 +798,30 @@
       ;; 39 boundaries from 1/4 to 39/4 are skipped and beat 10 is sampled.
       (is (= [41 10.25] ((juxt :ticks :next-beat) (controller jumped))))
       (is (= 39 (:skipped (first (:diagnostics jumped))))))))
+
+(deftest a-controller-naming-layer-priority-draws-integer-tiers-outside-effect-params
+  (let [show (-> (model)
+                 (assoc-in [:instances "0:2"] (assoc (instance "0:2" effect) :order 1 :priority 3))
+                 (assoc-in [:instances "0:3"] (assoc (instance "0:3" effect) :order 2
+                                                     :source {:native-layer {:id :pair}})))
+        config {:params [:level modulation/priority-param] :ranges {:layer/priority [2 5]}}
+        frames (reductions (fn [result beat] (modulation/advance (:state result) show (frame beat)))
+                           (modulation/advance (start config) show (frame 0)) (range 1 9))]
+    (testing "tiers are integers in range, per instance, and never enter :overrides"
+      (doseq [result frames]
+        (is (= #{"0:1" "0:2"} (set (keys (:priority-overrides result)))) "native layer members are skipped")
+        (is (every? #(and (integer? %) (<= 2 % 5)) (vals (:priority-overrides result))))
+        (is (every? #(= #{:level} (set (keys %))) (vals (:overrides result))))))
+    (is (< 1 (count (set (mapcat (comp vals :priority-overrides) frames)))) "the tier changes over time")
+    (testing ":all never selects the reserved destination"
+      (is (= {} (:priority-overrides (modulation/advance (start {:params :all}) show (frame 0))))))
+    (testing "the overlay still fits the captured effect"
+      (let [context {:instance (get-in show [:instances "0:1"])}]
+        (is (map? ((modulation/middleware (:overrides (last frames))) context)))))
+    (testing "a held priority keeps the committed tier"
+      (let [held (modulation/hold (:state (last frames)) {:instance-id "0:1" :params [:layer/priority]})]
+        (is (not (contains? (:priority-overrides (modulation/advance held show (frame 9))) "0:1")))))
+    (testing "saved cells restore the same tiers without advancing"
+      (let [saved (assoc show :modulation (:state (last frames)))]
+        (is (= (:priority-overrides (last frames)) (modulation/captured-priority-overrides saved)))
+        (is (not (some #(contains? % :layer/priority) (vals (modulation/captured-overrides saved)))))))))

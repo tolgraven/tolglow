@@ -77,6 +77,7 @@
             [tolglow.knob-presets :as knob-presets]
             [tolglow.agent-goals :as agent-goals]
             [tolglow.agent-launch-budget :as launch-budget]
+            [tolglow.agent-event-limits :as event-limits]
             [tolglow.agent-retargets :as retargets]
             [tolglow.lighting-capacity :as capacity]
             [tolglow.lighting-scenes :as lighting-scenes]
@@ -319,6 +320,8 @@
         held (into #{} (remove #(contains? admitted %)) (keys configs))]
     (cond-> video (seq held) (assoc :held-sources held))))
 
+(declare device-reconnect-view)
+
 (defn project-snapshot [runtime {:keys [model output status modulation-view parameter-samples] :as snapshot}]
   (let [sources (parameter-sources/source-index model (assoc parameter-samples :diagnostics (:diagnostics modulation-view)))
         responses? (some #(not= false (:enabled? %)) (:responses model))
@@ -395,6 +398,7 @@
             :knob-presets (knob-presets/projection model) ; knob looks (#547)
             :agent-goals (agent-goals/projection model) ; operator goals for the agent (#857)
             :agent-rate-limits (retargets/projection model)
+            :agent-event-limits (event-limits/projection model) ; per-bar events, pending, cancels (#831)
             :agent-launches-per-beat (launch-budget/setting-value model)
             :operator-history (operator-history/project (:id runtime) model)
             :staged-cues (cue-staging/projection model) ; staged cue launches (#477)
@@ -462,6 +466,7 @@
                                    :audio-returns (duplex/status (:audio-returns runtime))
                                    :output-scheduler (output-scheduler/status (:publisher runtime))
                                    :device-retirement (some-> (:device-retirement-state runtime) deref)
+                                   :device-reconnect (device-reconnect-view runtime)
                                    :output (or (get-in runtime [:sink :description]) {:type :preview})})})))
 
 (defn snapshot [runtime] (project-snapshot runtime @(:state runtime)))
@@ -1051,7 +1056,9 @@
       ;; Shared parameter-visualization frames (#625), started by the first view.
       :parameter-frames (delay (parameter-frames/create (merge {:snapshot! #(deref (:state @runtime-ref))}
                                                                (:parameter-frames options))))
-      :connections owned :midi-provider midi-provider :devices (atom {}) :device-reconnects (atom {}) :surface-refusals (atom {}) :development development
+      :connections owned :midi-provider midi-provider :devices (atom {}) :device-reconnects (atom {})
+      ;; Studio reconnect of MIDI controller sessions (#928).
+      :device-recipes (atom {}) :device-reconnect-state (atom {:connecting #{}}) :surface-refusals (atom {}) :development development
       ;; Sessions a restore or epoch change retires close on one serial lane
       ;; per session ID, off the render thread (#226, #905). A lane's thread
       ;; exits once its queue is empty; the monitor wakes stop!'s bounded wait.
@@ -1147,6 +1154,7 @@
     (cond-> (-> model
                 subscribers/restart
                 retargets/clear
+                event-limits/clear
                 spatial/clear-session
                 ;; A candidate (#667) was drafted from launches the restart ends.
                 knob-candidates/restart
@@ -1176,11 +1184,13 @@
 
 (defn- hold-manual-priority
   "A manual priority or reorder command takes precedence over a waveform bound
-  to that launch's layer priority, as a parameter edit does over its source.
+  to, or a random controller drawing, that launch's layer priority, as a
+  parameter edit does over its source.
   The hold records why, and the operator resumes the waveform explicitly."
   [model result {:keys [op instance-id]}]
   (if (and (manual-priority-ops op)
-           (get-in model [:instances instance-id :parameter-bindings parameter-sources/priority-param]))
+           (or (get-in model [:instances instance-id :parameter-bindings parameter-sources/priority-param])
+               (modulation/priority-targeted? model instance-id)))
     (update-in result [:model :modulation] (fnil modulation/hold (modulation/new-state))
                {:instance-id instance-id :params [parameter-sources/priority-param] :until-beat nil
                 :reason :manual-priority})
@@ -2126,6 +2136,11 @@
     (= :schedule/post (:op payload))
     (command model (prepare-auto-events model payload) time-ms authority)
 
+    ;; One agent decision (#853): its post part gets the same auto preparation.
+    (= :schedule/decide (:op payload))
+    (command model (assoc (prepare-auto-events model (assoc payload :op :schedule/post)) :op :schedule/decide)
+             time-ms authority)
+
     (= :cue/cancel-launch (:op payload))
     (cue-timing/cancel-owned model (cue-clock-identity runtime model) time-ms payload command)
 
@@ -2588,6 +2603,16 @@
                   (human-holds/validate-settings! settings))
               _ (when (= scope retargets/settings-scope) (retargets/validate-settings! settings))
               _ (when (= scope launch-budget/settings-scope) (launch-budget/validate-settings! settings))
+              _ (when (= scope event-limits/settings-scope)
+                  (when (human-holds/agent-source? (:source payload))
+                    (throw (ex-info "Agent rate limits are operator settings" {:code :operator-required})))
+                  ;; A Studio edit names the values it was made against (#831).
+                  (when-let [expected (:expected-event-limits payload)]
+                    (let [current (event-limits/settings model)]
+                      (when-not (and (map? expected) (= expected (select-keys current (keys expected))))
+                        (throw (ex-info "Another operator changed this limit. Review the current value before applying."
+                                        {:code :stale-agent-event-limits :current current})))))
+                  (event-limits/validate-settings! settings))
               _ (when (= scope :audio-returns) (audio-return/validate-config model settings))
               settings (if (= scope :expressive) (expressive-mapping/normalize-config settings) settings)
               model (cond-> model
@@ -2640,12 +2665,18 @@
     ;; An agent's suggestion whose basis or beat window has passed (#670).
     (suggestion/refusal model (:suggestion payload))
     {:model model :ack (suggestion/refusal-ack (suggestion/refusal model (:suggestion payload)) (:command-id payload) model)}
+    ;; An agent's change now counts against the mood and palette limits like a posted one (#831).
+    (:refusal (subscribers/admit-immediate-auto model (:source payload) (apply dissoc payload auto-envelope-keys)))
+    (let [refusal (:refusal (subscribers/admit-immediate-auto model (:source payload) (apply dissoc payload auto-envelope-keys)))]
+      {:model model :ack {:status :rejected :code :rate-limited :details refusal
+                          :message (str "Agent event limit reached (" (name (:limit refusal)) " " (:max refusal) ")")}})
     :else
     (let [request (apply dissoc payload auto-envelope-keys)
           ;; The epoch and revision name the session: unique within a show
           ;; session and the same on replay.
           owner-id (str "auto/" (:epoch model) "/" (:revision model))
           replay-session (when (:capture-auto-turns? runtime) [:configure (or (:command-id payload) owner-id)])
+          model (:model (subscribers/admit-immediate-auto model (:source payload) request))
           {:keys [model enabled?]} (configure-auto model request time-ms owner-id replay-session)
           ;; Stop auto means stop: a change still waiting on its line would start it again.
           {model :model withdrawn :event-ids} (if enabled? {:model model}
@@ -4323,6 +4354,17 @@
                                    options (or (pause-look/blackout? model) (zero? (:master model)))
                                    (assoc slot :timeline-id clock-id :output-context @(:patch runtime)))))
 
+(defn- with-random-priorities
+  "Add the layer tiers random modulation controllers drew this frame to the
+  waveform samples' frame-local priority overrides. A waveform binding on the
+  same instance's priority wins. Hysteresis state (:priorities) is untouched."
+  [samples modulation-result]
+  (if-let [drawn (not-empty (:priority-overrides modulation-result))]
+    (-> samples
+        (update :priority-overrides #(merge drawn %))
+        (assoc :random-priority-overrides drawn))
+    samples))
+
 (defn- last-good-inputs
   "Sample modulation for the frame that rejects a pending hot reload, from the
   same prior controller state as the candidate samples. Return the engine's
@@ -4339,9 +4381,11 @@
         sampled #(select-keys % [:overrides :priorities :priority-overrides])
         modulation-differs? (and result
                                  (or (not= (:state result) (:state candidate)) (not= (:overrides result) (:overrides candidate))
+                                     (not= (:priority-overrides result) (:priority-overrides candidate))
                                      (not= (sampled samples) (sampled candidate-samples))))]
     (when (or modulation-differs? spatial-differs?)
       (let [[result samples] (if modulation-differs? [result samples] [candidate candidate-samples])
+            samples (with-random-priorities samples result)
             overrides (merge-with merge ramp-params (:overrides result) (:overrides samples) spatial-overrides)]
         {:modulation result :parameter-samples samples :overrides overrides
          :frame (assoc modulation/last-good-frame
@@ -4696,6 +4740,20 @@
   (let [spatial (when (and group-levels groups) (not-empty (select-keys group-levels (keys groups))))]
     {:spatial spatial :engine (if spatial (not-empty (apply dissoc group-levels (keys spatial))) group-levels)}))
 
+(defn composition
+  "How Afterglow composed a frame's native layers: :typed (typed colour
+  columns), the general-path fallback reason (such as :member-writes or
+  :fault-replay), or :none when nothing was recorded: no native layers,
+  only direct groups, or `:typed-layers? false`. Reported in
+  `[:status :composition]` so profiling and Studio can see which shows pay
+  for the general path."
+  [output]
+  (let [m (meta output)]
+    (cond
+      (:afterglow.render.typed-layers/typed m) :typed
+      (:afterglow.render.typed-layers/fallback m) (:afterglow.render.typed-layers/fallback m)
+      :else :none)))
+
 (defn- render-frame
   "Render one lighting frame from a model whose inputs this cycle already owns.
   The live owner and a private Room audition call this same path. Callers
@@ -4801,6 +4859,9 @@
                     (last-good-inputs model modulation-result parameter-samples last-good-samples
                                       (:params ramp-frame) (:overrides committed-fields) (some? candidate-fields) time-ms))
         model (assoc model :modulation (:state modulation-result))
+        ;; Random controllers can draw layer tiers too; a waveform bound to
+        ;; the same instance's priority wins.
+        parameter-samples (with-random-priorities parameter-samples modulation-result)
         ;; Active modulation and waveform bindings take precedence over a ramp overlay.
         ;; A ramp does not follow a pending reload: its candidate reads only
         ;; the ramped parameters its schemas still accept.
@@ -5039,7 +5100,8 @@
      :modulation-view (select-keys modulation-result [:overrides :diagnostics])
      :status (let [failures (programs/repeated-failures @(:compiler-context runtime))
                    rig-edit (rig-edit-status runtime model)]
-               (cond-> {:frame-ms (/ (- (System/nanoTime) started) 1.0e6) :last-intents (:intents result)}
+               (cond-> {:frame-ms (/ (- (System/nanoTime) started) 1.0e6) :last-intents (:intents result)
+                        :composition (composition (:output resolved))}
                  ;; A rig edit waiting for the worker's compiles (#811).
                  rig-edit (assoc :rig-edit-pending rig-edit)
                  ;; A program that keeps failing transiently is still retried; this says so.
@@ -5611,7 +5673,8 @@
                  started (System/nanoTime)
                  next-state
                  (if restored?
-                   (let [params (parameter-sources/sample model {:time-ms time-ms :transport (:transport model)} {})
+                   (let [params (-> (parameter-sources/sample model {:time-ms time-ms :transport (:transport model)} {})
+                                    (with-random-priorities {:priority-overrides (modulation/captured-priority-overrides model)}))
                          random (modulation/captured-overrides model)]
                      {:parameter-samples params :modulation-view {:overrides random}
                       :resolved-param-overrides (merge-with merge random (:overrides params))
@@ -6565,6 +6628,54 @@
       options)
     options))
 
+(def ^:private studio-reconnect-kinds
+  "Device kinds Studio may reopen (#928, operator decision 2026-12-07): MIDI
+  controllers only. OSC and sensors stay at the REPL."
+  #{:push-2 :push-3 :push-3-midi :x-touch :seaboard :midi})
+
+(defn- plain-data?
+  "Options Studio may replay: nested maps, vectors, sets and lists of
+  keywords, strings, numbers, booleans and nil. Functions, records,
+  transports, displays and other objects belong to the session they were
+  made for."
+  [x]
+  (cond (or (nil? x) (keyword? x) (string? x) (number? x) (boolean? x)) true
+        (record? x) false
+        (map? x) (and (every? plain-data? (keys x)) (every? plain-data? (vals x)))
+        (or (vector? x) (set? x) (list? x)) (every? plain-data? x)
+        :else false))
+
+(defn- record-reconnect-recipe!
+  "Remember how session id connected, for reconnect-device!. Only plain data
+  is kept; any other session is listed as reconnectable at the REPL only."
+  [runtime id kind requested]
+  (when-let [recipes (:device-recipes runtime)]
+    ;; Options name cues and parameters of this show only.
+    (swap! recipes assoc id (assoc (if (and (studio-reconnect-kinds kind) (plain-data? requested))
+                                     {:kind kind :options requested}
+                                     {:kind kind :repl-only? true})
+                                   :show-id (get-in @(:state runtime) [:model :show-id])))))
+
+(defn- device-reconnect-view
+  "Retired sessions Studio can see (#928): each ID's kind and whether it can
+  reconnect now (:reconnectable) or is :connecting, :closing, :restoring or
+  :repl-only, plus the last reconnect's result. Options are never projected."
+  [runtime]
+  (when-let [recipes (some-> (:device-recipes runtime) deref)]
+    (let [connected @(:devices runtime)
+          restoring @(:device-reconnects runtime)
+          closing (some-> (:device-retirement-state runtime) deref :closing)
+          {:keys [connecting last-result]} @(:device-reconnect-state runtime)]
+      (cond-> {:sessions (vec (for [[id {:keys [kind repl-only?]}] (sort-by key recipes)
+                                    :when (not (contains? connected id))]
+                                {:session-id id :kind kind
+                                 :state (cond (contains? connecting id) :connecting
+                                              (contains? restoring id) :restoring
+                                              (contains? closing id) :closing
+                                              repl-only? :repl-only
+                                              :else :reconnectable)}))}
+        last-result (assoc :last-result last-result)))))
+
 (defn- midi-lease
   "[transport handle] of a device session's open MIDI lease, or nil."
   [device]
@@ -6618,7 +6729,9 @@
                 (.setDaemon true))))))
 
 (defn connect-device!
-  "Explicit REPL connection; no devices open at application startup. kind is
+  "Explicit connection from the REPL, or from Studio through reconnect-device!
+  for a retired MIDI controller session (#928); no devices open at
+  application startup. kind is
   :push-2/:push-3/:push-3-midi/:seaboard/:x-touch/:midi/:osc/:sensor. Options select ports,
   expression modes and bindings; imported namespaces never acquire devices.
   On Push 2 and Push 3, hold Accent as you touch a cue encoder to make a
@@ -6690,12 +6803,13 @@
   again to apply. Set :period-button false to disable the picker."
   [runtime kind {:keys [session-id ::restore-lease ::reconnect-lease] :as options}]
   (require-devices! runtime [:connect-device kind])
-  (let [id session-id epoch (get-in @(:state runtime) [:model :epoch])]
+  (let [id session-id epoch (get-in @(:state runtime) [:model :epoch])
+        requested (dissoc options ::restore-lease ::reconnect-lease)]
     (when-not (and (string? id) (seq id)) (throw (ex-info "Device requires session-id" {})))
     (locking (:devices runtime)
       (locking (:lock runtime)
         (when-not @(:running runtime) (throw (ex-info "Show is stopped" {})))
-        (when (get @(:devices runtime) id) (throw (ex-info "Device session already connected" {:session-id id})))
+        (when (get @(:devices runtime) id) (throw (ex-info "Device session already connected" {:session-id id :code :device/connected})))
         ;; A retired session with this ID may still own its port or display (#226).
         (when (contains? (some-> (:device-retirement-state runtime) deref :closing) id)
           (let [message "Previous device session is still closing"
@@ -6873,6 +6987,7 @@
                          (or (nil? reconnect-lease)
                              (identical? reconnect-lease (get @(:device-reconnects runtime) id))))
                 (swap! (:devices runtime) assoc id device)
+                (record-reconnect-recipe! runtime id kind requested)
                 (swap! (:device-reconnects runtime) dissoc id)
                 ;; A refusal of this ID is answered once it connects again.
                 (some-> (:device-retirement-state runtime)
@@ -6931,9 +7046,94 @@
                               {:op :control-surface/detach :surface-id id}))))
       device)))
 
-(defn disconnect-device! [runtime id]
+(defn disconnect-device!
+  "Close session id on purpose. Unlike a lost lease or a restore, this also
+  forgets how to reconnect it, so Studio no longer offers it (#928)."
+  [runtime id]
   (retire-device-session! runtime id nil false)
+  (some-> (:device-recipes runtime) (swap! dissoc id))
+  (some-> (:device-reconnect-state runtime)
+          (swap! #(cond-> % (= id (get-in % [:last-result :session-id])) (dissoc :last-result))))
   nil)
+
+(defn reconnect-device!
+  "Reopen a retired MIDI controller session with the options it last
+  connected with (#928). Studio and the REPL send the same request:
+  {:session-id :runtime-id :expected-epoch}, all required. Only Push 2,
+  Push 3, Push 3 MIDI, X-Touch, Seaboard and generic MIDI sessions whose
+  options were plain data qualify; OSC, sensors and sessions built with
+  injected transports, displays or callbacks reconnect at the REPL with
+  connect-device!. A session that is connected, still closing, reopening
+  after a restore or already connecting is refused with :code
+  :device/connected, :device/closing, :device/restoring or
+  :device/connecting, and one connected to another show (show-id) with
+  :stale-show-session. The open itself runs on its own thread, so a
+  hanging USB or display open never holds the caller: the reply is
+  {:status :accepted :state :connecting}, and :status :device-reconnect
+  shows the session connecting and then the :last-result. Like any
+  connect-device!, that open holds the device monitor until it returns,
+  so other connects, disconnects and stop! wait for it.
+
+    (show/reconnect-device! runtime {:session-id \"xt-ext\" :runtime-id (:id runtime)
+                                     :expected-epoch (:epoch (show/snapshot runtime))})"
+  [runtime {:keys [session-id runtime-id expected-epoch] :as request}]
+  (let [refuse (fn [code message] {:status :rejected :operation :reconnect :session-id session-id
+                                   :code code :message message})
+        state (:device-reconnect-state runtime)]
+    (cond
+      (not (and (map? request) (= #{:session-id :runtime-id :expected-epoch} (set (keys request)))
+                (string? session-id) (seq session-id) (string? runtime-id) (nat-int? expected-epoch)))
+      (refuse :invalid-request "Reconnect requires the session ID, runtime ID and expected show epoch")
+
+      (nil? state)
+      (refuse :device/unknown "This runtime predates Studio reconnect; reconnect at the REPL")
+
+      :else
+      (let [[verdict message kind options]
+            (locking (:lock runtime)
+              (let [{:keys [kind options repl-only? show-id]} (get @(:device-recipes runtime) session-id)
+                    model (:model @(:state runtime))]
+                (cond
+                  (not (and @(:running runtime) (= runtime-id (:id runtime)) (= expected-epoch (:epoch model))))
+                  [:stale-show-session "Reconnect belongs to a previous show session"]
+                  (nil? kind) [:device/unknown "No retired device session has this ID"]
+                  (not= show-id (:show-id model))
+                  [:stale-show-session "This device session was connected to another show; connect it at the REPL"]
+                  (contains? @(:devices runtime) session-id) [:device/connected "This device session is already connected"]
+                  (contains? @(:device-reconnects runtime) session-id)
+                  [:device/restoring "This device session is reopening after a restore"]
+                  (contains? (some-> (:device-retirement-state runtime) deref :closing) session-id)
+                  [:device/closing "Previous device session is still closing"]
+                  repl-only?
+                  [:device/repl-only (str "Reconnect this session at the REPL with show/connect-device!: "
+                                          "only MIDI controllers connected with plain-data options reconnect from Studio")]
+                  (contains? (:connecting @state) session-id)
+                  [:device/connecting "This device session is already connecting"]
+                  :else (do (swap! state update :connecting conj session-id)
+                            [:ok nil kind options]))))]
+        (if (= :ok verdict)
+          (let [finish! (fn [result]
+                          (swap! state #(-> % (update :connecting disj session-id)
+                                            (assoc :last-result (merge {:session-id session-id} result)))))]
+            (try
+              (.start (doto (Thread. (fn []
+                                       (finish! (try (let [device (connect-device! runtime kind options)]
+                                                       ;; A lease already lost retires the new session at once.
+                                                       (if (identical? device (get @(:devices runtime) session-id))
+                                                         {:status :accepted}
+                                                         {:status :rejected :code :device/lease-lost
+                                                          :message "The device went away again while reconnecting"}))
+                                                     (catch Throwable error
+                                                       {:status :rejected
+                                                        :code (or (:code (ex-data error)) :device/open-failed)
+                                                        :message (or (.getMessage error) (.getName (class error)))}))))
+                                     (str "tolglow-device-reconnect " session-id))
+                        (.setDaemon true)))
+              {:status :accepted :operation :reconnect :session-id session-id :state :connecting}
+              (catch Throwable error
+                (finish! {:status :rejected :code :device/open-failed :message (.getMessage error)})
+                (refuse :device/open-failed (or (.getMessage error) "Could not start the reconnect")))))
+          (refuse verdict message))))))
 
 (defn link-surfaces!
   "Join attached surfaces into one logical surface with one window. Members
@@ -8584,7 +8784,7 @@
   (tick! runtime nil slot))
 
 (defn start!
-  "Start the scheduled show in preview or with :ola, :artnet or :outputs. An embedded
+  "Start the scheduled show in preview or with :ola, :artnet, :sacn or :outputs. An embedded
   host may supply its own sink opener. Set :recovery false to disable the
   automatic working checkpoint, or supply :interval-ms and :directory. An opt-in
   :timeline map under :recovery independently defines its :interval-ms and :retain."

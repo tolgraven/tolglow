@@ -277,6 +277,45 @@ iPad layouts and expanded/fullscreen interaction still require direct review.
 No AAA, physical photometry, real GPU frame-rate, Safari or device claim follows
 from compilation or these controlled captures.
 
+### Look views (`look.js`, #851)
+
+`LookRenderer` renders the agent's fixed-camera views (`room-look/1`) from
+committed frames: front of house, top down and a three-quarter side view,
+derived from the room and rig bounds by `lookCameras`. It wraps its own
+`SceneRenderer` with everything history- or clock-dependent pinned: Low tier
+with a full-light budget of 0, so every lit fixture (meshless ones included)
+is a faked beam and no cross-fade runs; a uniform haze field whose clock never
+advances (the show's atmosphere stream is ignored); held lighting; no grain;
+fixed exposure and bloom; the scene raster equals the view size (96×54
+default, at most the Low tier's 180,000 pixels). Mesh slots restart from rig
+order each render, so the same committed frame gives the same bytes on one
+machine and build, whatever was drawn before. A lost context throws. `summarizeSamples` turns the samples of one
+beat into a mean and a mean-absolute-difference image per camera,
+`contactSheet` tiles them (a row per camera), and `lookDigest` addresses
+thumbnails as `sha256:`. It never evaluates an effect.
+
+Host A is the Room worker: `WorkerRoomPreview.requestLook({size, timeoutMs})`
+asks it to draw the look cameras into a second context once every submitted
+Room frame has completed, and resolves with the views (RGBA `Uint8Array`s),
+the Room's last frame latency and budget, and `waitedMs`. One request is
+in flight; a newer one resolves the older with `{skipped: 'replaced'}`. Other
+`skipped` reasons: `hidden` (Room hidden or paused; Studio hidden means no
+views from host A), `room-over-budget` (the last Room frame took longer than two
+frame intervals, its render-ahead depth), `context-lost`, `no-rig`, `timeout` (5 s default),
+`main-thread` (the main-thread engine draws no looks) and `failed: …`. A look
+failure never stops the Room, but its draw runs on the Room's thread and can
+delay the next Room frame, so request a beat or a bar apart. Host A draws the
+newest applied snapshot, which is the Studio's projection (at most 128
+targets), so on a larger rig it can differ from host B fed the full
+committed output.
+
+`dev/preview/room-look.mjs` is the host B harness (a headless page the
+application owns): per-sample render and readback cost at each view size and
+fixture count, a determinism check, contact sheets, and a desktop Room's frame
+cost with and without a look sample every N frames. Room frames there end in a
+one-pixel readback, because `gl.finish()` returned early with a second context
+and let the look's readback absorb the Room's work. Results go on #851.
+
 ### Calibrated fog material
 
 The ray march, incident beams and reflected-light samples use Afterglow's

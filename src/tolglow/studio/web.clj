@@ -614,7 +614,8 @@
                              submit-agent-launch-budget!
                              app-agent! checkpoint! cue-variation-preview! block-assignment-query! agent-look-preview!
                              sensor! terminal! workspace! repl! repl-eval! waveform! expressive! fixture! rdm! audio! sync! section-reference!
-                             capture! video! live-launcher! live-runs! run-signals! parameter-frames! rehearsal!]
+                             capture! video! live-launcher! live-runs! run-signals! parameter-frames! rehearsal!
+                             device!]
                      :or {material-preview! materials/preview}}]
   (merge
    (into {} (for [[path op] operations]
@@ -661,6 +662,8 @@
                                       "learn-parameter" :learn-parameter "forget-parameter" :forget-parameter})
    (post-actions "/api/section-reference/" section-reference! acknowledgement
                  {"reconnect" :reconnect "select-profile" :select-profile})
+   ;; Reopen a retired MIDI controller session (#928), as show/reconnect-device! does.
+   (post-actions "/api/devices/" device! acknowledgement {"reconnect" :reconnect} "Device sessions unavailable")
    ;; Studio uses the host's checkpoint store and returns without waiting for arming.
    (post-actions "/api/rehearsal/"
                  (when rehearsal! (fn [op request] (rehearsal! op (dissoc request :checkpoint-path :wait-ms))))

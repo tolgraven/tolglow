@@ -188,7 +188,8 @@
        (case (some-> (get-in db [:show :status :output :type]) name)
          "art-net" "Art-Net output enabled"
          "ola" "OLA output enabled"
-         "routes" "Routed output enabled (OLA/Art-Net)"
+         "sacn" "sACN output enabled"
+         "routes" "Routed output enabled"
          "Local studio · preview")]
       [file-actions false]]]))
 

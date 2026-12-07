@@ -929,6 +929,34 @@ Read the same values from the running REPL:
 
 Studio submits the same settings command through Transit at `POST /api/settings`. It includes the runtime ID, epoch and the configured value the operator began editing. The editor also checks the show ID before applying a reply. If a second operator saves first, the first editor sees the conflict and can review the new value before applying another change.
 
+## Limit what agents schedule
+
+The show owner limits agent schedule posts (#831, setting scope
+`:agent-event-limits`, `tolglow.agent-event-limits`). Events count in the bar
+they fall due: 16 per bar from all agents and 8 per agent session, 4 looks
+(persistent launches) per bar, 1 mood change per bar and 2 per phrase,
+1 palette change per phrase, at most 128 pending agent events and 8 own
+cancellations per phrase (standing down is never refused). An agent cannot
+end a look another agent launched until a bar after it started. A batch over
+any limit is refused whole as `:rate-limited`, naming the limit. Human
+sources are never counted. A mood change is an `auto/configure` that starts or
+reconfigures auto, scheduled or applied at once through `configure_auto`;
+pending and applied changes count, a withdrawn one does not, and stopping
+auto is never limited. A changed per-bar limit applies from the next bar, a
+per-phrase one from the next phrase.
+
+```clojure
+(:agent-event-limits (show/snapshot runtime))   ; limits in force, next limits, this bar's counts
+(show/submit! runtime :settings {:scope :agent-event-limits :values {:looks-per-bar 2}
+                                 :source {:adapter :repl :session-id "repl"}})
+```
+
+Studio: Perform → Live → Goals → "Agent schedule limits" shows this bar's
+agent events by source and edits each limit. A save names the value it was
+edited from (`:expected-event-limits`) and is refused as
+`:stale-agent-event-limits` when another operator changed it first; a REPL
+change reaches the open panel.
+
 ## Schedule events and ramps on the beat clock
 
 Both surfaces read and change one projection: `:schedule` in the show
@@ -1589,12 +1617,40 @@ Studio's **Connections → Device sessions** panel shows the counters, each ID
 still closing, the last close or reopen error, and the last refused connect
 with the REPL's message, its `:code` as `:device/closing` and the session ID.
 A REPL refusal appears in an open Studio with the next state frame, and a
-successful REPL connect of that ID clears it there. The panel is read-only.
+successful REPL connect of that ID clears it there.
 
-Gap: Studio cannot connect or reconnect a device session; the REPL's
-`connect-device!` is the only path. Reconnecting from Studio needs an operator
-decision and owner-supplied reconnect paths, tracked in
-[#928](https://github.com/tolgraven/tolglow/issues/928).
+A connected session whose CoreMIDI lease ends (endpoint removed, helper
+exited) retires itself through the disconnect path and is counted as
+`:lease-lost`, with `:last-lease-loss {:session-id :reason}`
+([#1124](https://github.com/tolgraven/tolglow/issues/1124),
+[#1130](https://github.com/tolgraven/tolglow/issues/1130)).
+
+### Reconnect a retired MIDI controller
+
+Studio may reopen retired MIDI controller sessions (Push 2, Push 3, Push 3 MIDI,
+X-Touch, Seaboard, generic MIDI) whose connect options were plain data; OSC,
+sensors and sessions built with injected transports, displays or callbacks
+reconnect at the REPL (operator decision on
+[#928](https://github.com/tolgraven/tolglow/issues/928)). Both surfaces send
+the same request, with the show session it was chosen in, and read the same
+`:status :device-reconnect` projection. An explicit `disconnect-device!`
+forgets the session, so it is no longer offered.
+
+```clojure
+(get-in (show/snapshot runtime) [:status :device-reconnect])
+;; => {:sessions [{:session-id "xt-ext" :kind :x-touch :state :reconnectable}]}
+(show/reconnect-device! runtime {:session-id "xt-ext" :runtime-id (:id runtime)
+                                 :expected-epoch (:epoch (show/snapshot runtime))})
+;; => {:status :accepted :operation :reconnect :session-id "xt-ext" :state :connecting}
+```
+
+The open runs on its own thread; the session shows `:connecting` and then
+`:last-result`. Refusals carry the same message and `:code` on both surfaces:
+`:invalid-request`, `:stale-show-session`, `:device/unknown`,
+`:device/connected`, `:device/closing`, `:device/restoring` (a restore's own
+reopen is pending), `:device/connecting` and `:device/repl-only`. Studio's
+**Device sessions** panel lists each retired session with its state and a
+**Reconnect** button for the reconnectable ones.
 
 Checked by `tolglow.studio.output-isolation-test`, Studio's event tests
 (`tolglow.studio.device-retirement-test`), and
@@ -1802,6 +1858,53 @@ Studio's scheduled list labels each entry `by agent http-agent/<session>`,
 and both surfaces list the HTTP agents using the credential and revoke it
 live; see [Who issued a command](#who-issued-a-command) (#930).
 
+## Ask a proposer backend what it would schedule
+
+Every agent backend answers the same request (#826,
+`tolglow.integrations.proposer`). From the REPL, build one request from the
+committed show, send it to a backend and read the admitted proposals or the
+refusal code. Nothing is posted; post a chosen proposal with
+`tolglow.integrations.agent-wire/post-proposal!` and the returned `:revision`.
+
+```clojure
+(require '[tolglow.integrations.proposer :as proposer])
+(def model #(:model @(:state runtime)))
+(def obs (show/agent-observation runtime {:profile :compact :session "local"}))
+(def exchange (proposer/request (model) {:request-id "w-1/local" :source {:adapter :agent :session-id "local"}
+                                         :obs (get obs "token") :context obs
+                                         :deadline-beat (+ 8 (get-in (model) [:transport :beat]))}))
+(proposer/propose! (proposer/http :local "http://127.0.0.1:8765/propose") exchange model)
+;; => {:ok? true :proposals [...] :revision 412 :ms 640} or {:ok? false :code :late ...}
+```
+
+Studio has no proposer view yet. Reviewing proposals, refusals and their
+sources in Studio belongs to the operator controls in
+[issue #835](https://github.com/tolgraven/tolglow/issues/835).
+
+## Apply one agent decision
+
+An agent's decision (#853) cancels, moves and posts in one owner command,
+`:schedule/decide`: the parts apply in that order or, if any fails, not at
+all, with the failing part named (`move 0: …`). The command ID is
+`<session>/<decision id>`, so a repeated delivery gets its first receipt and
+the same ID with other parts is refused as `:command-id-conflict`. The host
+refuses first, without reaching the owner, a session lacking the `:control`
+scope, an untimed event without `:immediate`, a millisecond duration and a
+stale basis (`agent-wire/check-basis` against the request record).
+
+```clojure
+(require '[tolglow.agent-decision :as decision])
+(decision/decide! runtime {:id "d2" :cancel [{:event-ids ["a"]}] :move [{:event-id "b" :at {:bar 8}}]
+                           :events [{:op :cue/launch :id "lift" :cue-id :wash :at {:bar 4}}]}
+                  {:session "chat-1" :scopes #{:control}})
+;; => {:status :accepted :cancelled ["a"] :moved [{:event-id "b" :due-beat 32}] :event-ids ["lift"] ...}
+```
+
+Studio shows the outcome as ordinary schedule changes (who posted each event
+and its fate in the recent list). **Tracked gap.** Studio has no list of a
+session's decisions yet, and no agent tool sends a decision; both stay on
+[issue #853](https://github.com/tolgraven/tolglow/issues/853).
+
 ## Rehearse a passage with the agent
 
 A rehearsal uses no command of its own: the recorded agent sends
@@ -1994,11 +2097,30 @@ document and a record of every decision; it does not touch the running show.
 (def result (translate/translate (show/model runtime) :pars-strip)) ; or a target show model
 (println (translate/summary result))   ; open, blocked and lost items
 (get-in result [:record :digest])      ; same inputs, same digest
+;; A run record made on the source rig, for the translated show, on the same beats:
+(translate/translate-run-record (show/model runtime) :pars-strip run-record)
 ```
 
-**Tracked gap.** Studio cannot run, audition or review a translation; that is
-#889. Volumes, literal aim points and `:sync-arrival?` republication are still
-reported rather than translated (#883).
+The translation record (#887) is the same pass as reviewable data,
+`tolglow-xrig/1`. Applying it needs no model:
+
+```clojure
+(require '[tolglow.rig.xrig :as xrig])
+(def source (show/model runtime))
+(def r (xrig/record source :movers-pars-pixels))
+(println (xrig/summary r))                       ; judgement and operator decisions
+(def r (xrig/choose r "d-role-overhead.beam" "to:back.beam"))  ; a hand choice
+(xrig/stale r source :movers-pars-pixels)        ; what that invalidated
+(def r (xrig/refresh r source :movers-pars-pixels))
+(:model (xrig/apply-record source :movers-pars-pixels r))       ; the show, from the record alone
+```
+
+**Tracked gap.** Studio cannot run, audition or review a translation or make
+a hand choice on its record; that is #889. The record is not yet saved beside
+the translated show or in backups (#887). Volumes, literal aim points and aim
+paths (including `:sync-arrival?`
+moves, published again on the target) are translated; an aim computed from
+anything else is reported as open (#883).
 
 ## Inspect a saved cue on another rig
 

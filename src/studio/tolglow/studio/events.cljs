@@ -3,6 +3,7 @@
   (:require [clojure.string :as str]
             [re-frame.core :as rf]
             [tolglow.studio.agent-launch-budget :as agent-launch-budget]
+            [tolglow.studio.agent-event-limit-settings :as agent-event-limit-settings]
             [tolglow.studio.agent-retarget-settings :as agent-retarget-settings]
             [tolglow.studio.checkpoints :as checkpoints]
             [tolglow.studio.fog-fields :as fog]
@@ -529,6 +530,7 @@
                     spatial-drafts/settle
                     settle-agent-goal-draft
                     agent-retarget-settings/settle
+                    agent-event-limit-settings/settle
                     agent-launch-budget/settle
                     (assoc-in [:ui :page-id] (if (some #(= page-id (:id %)) (:pages show)) page-id (:id (first (:pages show))))))
         updated (settle-connection-drafts updated (:server-presentation db) (get-in db [:server-projection :view]))

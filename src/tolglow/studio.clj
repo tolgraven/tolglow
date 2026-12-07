@@ -139,7 +139,7 @@
       (assoc (select-keys view [:runtime-id :show-id :epoch :revision :time-ms :frame-number :transport
                                 :instances :groups :effect-group-channels :control-surfaces :effect-selection
                                 :output :status :auto :compositions :modulation :patch
-                                :agent-rate-limits :agent-launches-per-beat]) :partial? true)
+                                :agent-rate-limits :agent-event-limits :agent-launches-per-beat]) :partial? true)
       :else view))))
 
 (defn client-faults
@@ -323,6 +323,7 @@
                                     :status (show/section-reference-status runtime)
                                     :select-profile (show/select-section-profile! runtime payload)
                                     :reconnect (show/reconnect-section-reference! runtime payload)))
+            :device! (fn [op payload] (case op :reconnect (show/reconnect-device! runtime payload)))
             :waveform! #(show/waveform-action! runtime %1 %2)
             ;; Arm, start, stop and review a Room rehearsal (#670), as tolglow.rehearsal.session does at the REPL.
             :rehearsal! #(rehearsal-session/action! runtime %1 %2)

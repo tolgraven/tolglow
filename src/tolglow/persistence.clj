@@ -42,6 +42,7 @@
             [tolglow.composition :as composition]
             [tolglow.agents :as agents]
             [tolglow.agent-launch-budget :as launch-budget]
+            [tolglow.agent-event-limits :as event-limits]
             [tolglow.agent-retargets :as retargets]
             [tolglow.autopilot.actions :as conductor-actions]
             [tolglow.automation.policy :as policy]
@@ -473,6 +474,8 @@
        (catch clojure.lang.ExceptionInfo error (fail! [:settings retargets/settings-scope] (ex-message error))))
   (try (launch-budget/validate-settings! (get-in model [:settings launch-budget/settings-scope] {}))
        (catch clojure.lang.ExceptionInfo error (fail! [:settings launch-budget/settings-scope] (ex-message error))))
+  (try (event-limits/validate-settings! (get-in model [:settings event-limits/settings-scope] {}))
+       (catch clojure.lang.ExceptionInfo error (fail! [:settings event-limits/settings-scope] (ex-message error))))
   ;; Control surfaces and links (#705, #706): a malformed link would break every snapshot.
   (try (surface/validate-state! model)
        (when-let [s (get-in model [:settings :controllers])] (surface/validate-settings! s))
@@ -687,6 +690,7 @@
         ;; An unkept generated knob candidate (#667) is a draft, never saved.
         model (-> (dissoc model :knob-candidates)
                   retargets/clear
+                  event-limits/clear
                   (cond-> (:knobs model) (update :knobs knobs/saved-state))
                   cue-timing/without-queue
                   cue-staging/without-stages
@@ -768,6 +772,7 @@
                                                       (when-let [owner (get-in saved [:auto :state :owner-id])] [owner])))))
         model (-> (spatial/restore (lighting-scenes/restore saved ids) ids epoch)
                   retargets/clear
+                  event-limits/clear
                   ;; Cue grid selections name launches (#545).
                   (surface/remap-instances ids)
                   (assoc :epoch epoch :revision (inc (max (:revision current-model) (:revision saved)))))

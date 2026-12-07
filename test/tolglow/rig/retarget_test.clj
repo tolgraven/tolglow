@@ -382,9 +382,11 @@
 
 (deftest captured-replay-distinguishes-auto-decisions-on-the-same-frame
   (let [p (passage/club 670 {:bpm 120 :sections [{:id :groove :kind :groove :bars 1}]})
-        source (update (eight-par-source p) :registry registry/publish :effects
-                       {:id :unpublished-look :version 1 :outputs {:dimmer 0.1}})
-        target (assoc-in (captured-source-model p :pars) [:event-subscribers :next-run] 20)
+        ;; Two mood changes on one bar line: past the default agent limit (#831).
+        limits #(assoc-in % [:settings :agent-event-limits :moods-per-bar] 2)
+        source (limits (update (eight-par-source p) :registry registry/publish :effects
+                               {:id :unpublished-look :version 1 :outputs {:dimmer 0.1}}))
+        target (limits (assoc-in (captured-source-model p :pars) [:event-subscribers :next-run] 20))
         config {:enabled? true :scope {:cue-ids [:global-wash]} :interval {:beats 1}
                 :launch {:mode :timed :duration {:beats 1} :params {:level 0.75}}}
         event (fn [cap] {:op "auto/configure" :at {:bar 0} :request (assoc config :max-lit cap)})
