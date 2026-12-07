@@ -12,6 +12,7 @@ on:
       - 'js/preview/**'
       - 'dev/preview/**'
       - '.github/workflows/preview-gpu.yml'
+      - '.github/scripts/choose-mac-runner'
 permissions: {contents: read, statuses: read}
 concurrency:
   group: preview-gpu-${{ github.head_ref || github.ref_name }}

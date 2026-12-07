@@ -19,9 +19,9 @@ test('base and head runs pair by size, fixtures and config, as medians', () => {
 test('head-only runs have no change column, and errors are listed', () => {
   const {rows} = compare([{side: 'head', data: {label: 'head-1', runs: [run('full', 128, 20)]}}]);
   assert.equal(rows[0].baseMs, null);
-  const md = markdown({environment: 'chrome: 1', rows, look: {samples: [{size: [96, 54], fixtures: 16, totalMs: {median: 1.5, p95: 2}}]}, errors: ['x']});
+  const md = markdown({environment: 'chrome: 1', rows, look: {samples: [{width: 96, height: 54, fixtures: 16, totalMs: {median: 1.5, p95: 2}, deterministic: true}]}, errors: ['x']});
   assert.match(md, /\| 1920x1080 n=128 full \| – \| 20\.00 \| – \|/);
-  assert.match(md, /\| 96x54 n=16 \| 1\.50 \| 2\.00 \|/);
+  assert.match(md, /\| 96x54 n=16 \| 1\.50 \| 2\.00 \| yes \|/);
   assert.match(md, /1 problem/);
   assert.equal(median([]), null);
 });

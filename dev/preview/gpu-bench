@@ -17,13 +17,18 @@ set -uo pipefail
 
 out=${1:?usage: dev/preview/gpu-bench OUT [BASE_CHECKOUT]}
 base=${2:-}
+mkdir -p "$out" && out=$(cd "$out" && pwd)
+if [[ -n "$base" ]]; then
+  base=$(cd "$base" 2>/dev/null && pwd) || { echo "::error::${2} is not a directory"; exit 69; }
+fi
 root=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$root"
 export CHROMIUM_PATH=${CHROMIUM_PATH:-/Applications/Google Chrome.app/Contents/MacOS/Google Chrome}
 [[ -x "$CHROMIUM_PATH" ]] || { echo "::error::Chrome is missing at $CHROMIUM_PATH"; exit 69; }
 command -v node >/dev/null || { echo "::error::node is missing"; exit 69; }
 [[ -z "$base" || -d "$base/js/preview" ]] || { echo "::error::$base has no js/preview"; exit 69; }
-mkdir -p "$out"
+rm -rf "$out/profile" "$out/look" "$out/base.txt"
+[[ -z "$base" ]] || echo "$base" > "$out/base.txt"
 if [[ ! -d node_modules/playwright-core ]]; then
   npm ci --ignore-scripts --no-audit --no-fund || exit 69
 fi
