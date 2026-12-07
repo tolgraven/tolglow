@@ -5,8 +5,8 @@ Search [GitHub Issues](https://github.com/tolgraven/tolglow/issues) when a reque
 When a show feature changes, review it from both the running REPL and Studio. Name the common command or data, check feedback in each direction and record any remaining gap. See [REPL and Studio parity](docs/repl-studio-parity.md).
 
 Follow the [style guide](docs/style-guide.md) for all UI, CSS and Clojure/ClojureScript
-work; it is mandatory. Never `px` for sizing: `rem`/`em`, or viewport and container
-units where those are the point.
+work; it is mandatory. Never `px` for sizing: `rem`/`em`, or viewport units where
+those are the point (the guide lists the few exceptions and the px→rem divisors).
 
 Read the [architecture index](docs/README.md), the [v1 contract](docs/implementation-contract-v1.md)
 and the relevant issue before architectural work.
