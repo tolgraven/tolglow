@@ -166,6 +166,8 @@ async function verifySize(name,width,height) {
     assert.equal(await create.isVisible(),false);
     await page.locator('.workspace-file[title="src/core.clj"]').click();
     await page.locator('#workspace-source').waitFor();
+    // The textarea's own text is transparent; the coloured copy must hold the source.
+    await page.waitForFunction(()=>document.querySelector('.code-area__highlight code')?.innerHTML.includes('hljs-'),null,{timeout:5000});
     await screenshot(page,name);
     const m=measurements[name]=await measure(page);
     assert.equal(m.overflow,0);
