@@ -48,7 +48,7 @@
 (def operations
   "Owner domain commands: schedule edits, validated show-variable writes and
   macro start/stop. Their receipts use the shared reducer."
-  #{:schedule/post :schedule/cancel :schedule/move :variable/set :macro/run :macro/stop
+  #{:schedule/post :schedule/cancel :schedule/move :schedule/decide :variable/set :macro/run :macro/stop
     :holds/clear :holds/release-session})
 
 (def ^:private timing-keys #{:delay :at :in :grid})
@@ -2110,6 +2110,64 @@
                      (not= run moved) (assoc-in [:scheduled :timing-revision] (inc (:revision model 0)))))
          (double due)]))))
 
+(def ^:private decide-part-limit 16)
+
+(defn- at-part
+  "Run one part of a decision, naming its place in any refusal."
+  [part index f]
+  (try (f)
+       (catch clojure.lang.ExceptionInfo error
+         (throw (ex-info (str (name part) " " index ": " (ex-message error))
+                         (assoc (ex-data error) :part part :part-index index
+                                :errors [{:path [part index] :message (ex-message error)}]))))))
+
+(defn decide
+  "Apply one agent decision atomically (#853): its :cancel selections, then
+  its :move edits, then its :events as one post, against the same model. Any
+  part that fails refuses the whole command, so the model is unchanged. Each
+  part is checked exactly as its own command would be (ownership, holds,
+  allowances); a cancel that names an event which is not pending and the
+  caller's, or a post with an event over the launch budget, fails its part.
+  Returns {:model :cancelled :moved :event-ids :due-beats}."
+  [model {cancels :cancel moves :move events :events :as command}]
+  (check (or (seq cancels) (seq moves) (seq events)) "A decision needs a cancel, move or post part" {})
+  (check (and (or (nil? cancels) (and (vector? cancels) (<= (count cancels) decide-part-limit)))
+              (or (nil? moves) (and (vector? moves) (<= (count moves) batch-limit))))
+         (str "A decision cancels at most " decide-part-limit " selections and moves at most " batch-limit " events") {})
+  (let [base (select-keys command [:source :time-ms :command-id])
+        [model cancelled]
+        (reduce (fn [[model ids] [i selection]]
+                  (at-part :cancel i
+                           #(do (check (map? selection) "A cancel part is a selection map" {})
+                                (let [r (cancel model (merge {:reason :agent-decision}
+                                                             (select-keys selection [:event-ids :label :destination])
+                                                             base))
+                                      missed (remove (set (:event-ids r)) (map id-text (:event-ids selection)))]
+                                  ;; A named event that is gone, or not this source's, would
+                                  ;; leave a replacement running beside it.
+                                  (check (empty? missed) (str "No pending event of yours has ID " (str/join ", " missed))
+                                         {:event-ids (vec missed)})
+                                  [(:model r) (into ids (:event-ids r))]))))
+                [model []] (map-indexed vector cancels))
+        [model moved]
+        (reduce (fn [[model done] [i edit]]
+                  (at-part :move i
+                           #(do (check (map? edit) "A move part is {:event-id .. :at|:in|:grid ..}" {})
+                                (let [[model due] (move model (merge (select-keys edit [:event-id :at :in :grid]) base))]
+                                  [model (conj done {:event-id (id-text (:event-id edit)) :due-beat due})]))))
+                [model []] (map-indexed vector moves))
+        posted (when (seq events)
+                 (let [p (post model (assoc (select-keys command [:source :time-ms :command-id]) :events events))]
+                   ;; The post part is atomic too: one refused launch refuses the decision.
+                   (check (empty? (:refusals p)) "An event is over the agent launch budget"
+                          {:control/error :over-budget :details {:refusals (:refusals p)}
+                           :errors (vec (for [r (:refusals p)] {:path [:events] :event-id (:event-id r)
+                                                                 :message "Over the agent launch budget"}))})
+                   p))]
+    {:model (if posted (:model posted) model)
+     :cancelled (vec (distinct cancelled)) :moved moved
+     :event-ids (:event-ids posted []) :due-beats (:due-beats posted [])}))
+
 (defn apply-operation
   "Pure [model command] operation for control/apply-domain-command: schedule
   edits, validated show-variable writes and macro start/stop."
@@ -2123,6 +2181,14 @@
       :schedule/cancel
       (let [{:keys [model event-ids]} (cancel model command)]
         {:model model :events [{:type :schedule/cancelled :event-ids event-ids}] :result {:event-ids event-ids}})
+      :schedule/decide
+      (let [{:keys [model cancelled moved event-ids] :as decided} (decide model command)]
+        {:model model
+         :events (cond-> []
+                   (seq cancelled) (conj {:type :schedule/cancelled :event-ids cancelled})
+                   (seq moved) (conj {:type :schedule/moved :event-ids (mapv :event-id moved)})
+                   (seq event-ids) (conj {:type :schedule/posted :event-ids event-ids}))
+         :result (dissoc decided :model)})
       :schedule/move
       (let [[model due] (move model command)]
         {:model model :events [{:type :schedule/moved :event-ids [(id-text (:event-id command))]}]

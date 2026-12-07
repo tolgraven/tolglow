@@ -1825,6 +1825,30 @@ Studio has no proposer view yet. Reviewing proposals, refusals and their
 sources in Studio belongs to the operator controls in
 [issue #835](https://github.com/tolgraven/tolglow/issues/835).
 
+## Apply one agent decision
+
+An agent's decision (#853) cancels, moves and posts in one owner command,
+`:schedule/decide`: the parts apply in that order or, if any fails, not at
+all, with the failing part named (`move 0: …`). The command ID is
+`<session>/<decision id>`, so a repeated delivery gets its first receipt and
+the same ID with other parts is refused as `:command-id-conflict`. The host
+refuses first, without reaching the owner, a session lacking the `:control`
+scope, an untimed event without `:immediate`, a millisecond duration and a
+stale basis (`agent-wire/check-basis` against the request record).
+
+```clojure
+(require '[tolglow.agent-decision :as decision])
+(decision/decide! runtime {:id "d2" :cancel [{:event-ids ["a"]}] :move [{:event-id "b" :at {:bar 8}}]
+                           :events [{:op :cue/launch :id "lift" :cue-id :wash :at {:bar 4}}]}
+                  {:session "chat-1" :scopes #{:control}})
+;; => {:status :accepted :cancelled ["a"] :moved [{:event-id "b" :due-beat 32}] :event-ids ["lift"] ...}
+```
+
+Studio shows the outcome as ordinary schedule changes (who posted each event
+and its fate in the recent list). **Tracked gap.** Studio has no list of a
+session's decisions yet, and no agent tool sends a decision; both stay on
+[issue #853](https://github.com/tolgraven/tolglow/issues/853).
+
 ## Rehearse a passage with the agent
 
 A rehearsal uses no command of its own: the recorded agent sends

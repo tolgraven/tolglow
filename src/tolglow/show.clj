@@ -2120,6 +2120,11 @@
     (= :schedule/post (:op payload))
     (command model (prepare-auto-events model payload) time-ms authority)
 
+    ;; One agent decision (#853): its post part gets the same auto preparation.
+    (= :schedule/decide (:op payload))
+    (command model (assoc (prepare-auto-events model (assoc payload :op :schedule/post)) :op :schedule/decide)
+             time-ms authority)
+
     (= :cue/cancel-launch (:op payload))
     (cue-timing/cancel-owned model (cue-clock-identity runtime model) time-ms payload command)
 
