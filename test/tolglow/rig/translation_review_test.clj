@@ -239,6 +239,7 @@
         (let [[ended] (ticking runtime 1100.0 #(review/operate! runtime {:op :translation/audition :review-id id :discard? true}))]
           (is (= [:accepted true] ((juxt :status :discarded?) ended)))
           (is (nil? (show/scene-draft runtime)))
+          (is (nil? (:look (review/request runtime {:op :translation/look :review-id id}))) "no look once the audition ends")
           (is (nil? (:audition (review/projection runtime id)))))
         (testing "apply writes a new show document with the record and leaves the running show"
           (let [file (File/createTempFile "translated" ".transit")

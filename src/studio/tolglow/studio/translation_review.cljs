@@ -182,39 +182,79 @@
 (defn close-renderers! []
   (doseq [[_ r] (first (reset-vals! renderers nil))] (js-invoke r "dispose")))
 
+(defonce ^:private look-generation
+  ;; Bumped when a look opens or closes: a reply or engine load that resolves
+  ;; for an older generation draws nothing and creates no renderer.
+  (atom 0))
+
+(defn- same-room? [source target]
+  (= (get-in source [:rig :room]) (get-in target [:rig :room])))
+
+(defn- schedule-look! [generation token]
+  (js/setTimeout #(when (= generation @look-generation) (rf/dispatch [::look token generation])) look-ms))
+
+(defn- paint-note! [side note]
+  (when-let [status (js/document.querySelector (str "[data-look-status=\"" side "\"]"))]
+    (unchecked-set status "textContent" (str (unchecked-get status "textContent") " · " note))))
+
 (defn- draw-look!
-  "Draw the live show and the audition on the target rig, both from the
-  source rig's three fixed cameras, so the same places are compared."
-  [{:keys [source target]}]
-  (if-let [load (unchecked-get js/globalThis "tolglowLoadEngine")]
-    (-> (load "preview")
-        (.then (fn [module]
-                 (if-not (and source target)
-                   (doseq [side ["source" "target"]] (paint! side #js {:skipped "no audition frame yet"}))
-                   (let [source-js (snapshot->js source)
-                         rig (unchecked-get source-js "rig")
-                         cameras (js-invoke module "lookCameras" (unchecked-get rig "room") (unchecked-get rig "fixtures"))]
-                     (paint! "source" (js-invoke (renderer module "source") "render" source-js cameras))
-                     (paint! "target" (js-invoke (renderer module "target") "render" (snapshot->js target) cameras))))))
-        (.catch (fn [error]
-                  (close-renderers!)
-                  (paint! "target" #js {:skipped (str (or (unchecked-get error "message") error))}))))
-    (paint! "target" #js {:skipped "the preview engine is not loaded"})))
+  "Draw the live show and the audition on the target rig. When both rigs
+  share a room they are seen from the source rig's three cameras, so the
+  same places are compared; otherwise each from its own. Then schedule the
+  next look: one is in flight at a time."
+  [{:keys [look generation token]}]
+  (let [{:keys [source target]} look
+        live? #(= generation @look-generation)
+        next! #(when (live?) (schedule-look! generation token))]
+    (if-let [load (unchecked-get js/globalThis "tolglowLoadEngine")]
+      (-> (load "preview")
+          (.then (fn [module]
+                   (when (live?)
+                     (if-not (and source target)
+                       (doseq [side ["source" "target"]] (paint! side #js {:skipped "no audition frame yet"}))
+                       (let [source-js (snapshot->js source)
+                             rig (unchecked-get source-js "rig")
+                             shared? (same-room? source target)
+                             cameras (when shared?
+                                       (js-invoke module "lookCameras" (unchecked-get rig "room") (unchecked-get rig "fixtures")))]
+                         (paint! "source" (js-invoke (renderer module "source") "render" source-js cameras))
+                         (paint! "target" (js-invoke (renderer module "target") "render" (snapshot->js target) cameras))
+                         (when-not shared?
+                           (paint-note! "target" "from the target rig's own cameras: the rooms differ")))))
+                   (next!)))
+          (.catch (fn [error]
+                    (close-renderers!)
+                    (paint! "target" #js {:skipped (str (or (unchecked-get error "message") error))})
+                    (next!))))
+      (paint! "target" #js {:skipped "the preview engine is not loaded"}))))
 
 (rf/reg-fx ::draw-look draw-look!)
 
-(rf/reg-event-fx ::look (fn [{:keys [db]} [_ token]] (look db token)))
+(rf/reg-event-fx ::look (fn [{:keys [db]} [_ token generation]]
+                          (cond
+                            (not= generation @look-generation) nil
+                            ;; A hidden page draws nothing; it keeps its place in the cadence.
+                            (.-hidden js/document) {::look-retry [generation token]}
+                            :else
+                            (some-> (look db token)
+                                    (update :studio/http #(assoc % :on-success [::looked token generation]
+                                                                   :on-failure [::look-failed token generation]))))))
 
-(rf/reg-event-fx ::looked (fn [{:keys [db]} [_ token {:keys [look]}]] (when (current? db token) {::draw-look look})))
+(rf/reg-event-fx ::looked (fn [{:keys [db]} [_ token generation response]]
+                            (when (current? db token) {::draw-look {:look (:look response) :generation generation :token token}})))
 
-(rf/reg-event-fx ::look-failed (fn [_ _] nil))
+(rf/reg-fx ::look-retry (fn [[generation token]] (when (= generation @look-generation) (schedule-look! generation token))))
+
+(rf/reg-event-fx ::look-failed (fn [_ [_ token generation message]]
+                                 (paint! "target" #js {:skipped (or message "the look could not be read")})
+                                 {::look-retry [generation token]}))
 
 (defn- side-by-side [token]
-  (r/with-let [_ (rf/dispatch [::look token])
-               timer (js/setInterval #(rf/dispatch [::look token]) look-ms)]
+  (r/with-let [generation (swap! look-generation inc)
+               _ (rf/dispatch [::look token generation])]
     (let [[w h] look-size]
       [:section.translation-review-look {:aria-label "Source and target look"}
-       [:p.small.muted "The live show beside the audition on the target rig, from the same three cameras."]
+       [:p.small.muted "The live show beside the audition on the target rig, from the same three cameras when the rooms match."]
        [:div.translation-review-look-grid
         [:span.small "Source (live)"] [:span.small "Target (audition)"]
         (for [camera look-cameras]
@@ -223,7 +263,7 @@
            [:canvas {:data-look (str "source-" camera) :width w :height h :aria-label (str "Source look, " camera " camera")}]
            [:canvas {:data-look (str "target-" camera) :width w :height h :aria-label (str "Target look, " camera " camera")}]])
         [:span.small.muted {:data-look-status "source"}] [:span.small.muted {:data-look-status "target"}]]])
-    (finally (js/clearInterval timer) (close-renderers!))))
+    (finally (swap! look-generation inc) (close-renderers!))))
 
 (rf/reg-event-fx ::act (fn [{:keys [db]} [_ op]] (act db op)))
 

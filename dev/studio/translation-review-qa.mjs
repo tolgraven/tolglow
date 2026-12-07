@@ -79,7 +79,7 @@ try {
   await page.waitForTimeout(500);
   const auditioning = await sample();
   pass('audition-staged');
-  // The side-by-side look: the Room worker draws the live rig and the audition's target rig from the same cameras.
+  // The side-by-side look: the panel draws the live rig and the audition's target rig with the fixed-camera renderer.
   const lit = side => panel.evaluate((root, side) => {
     const canvas = root.querySelector(`canvas[data-look="${side}-foh"]`);
     const data = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
