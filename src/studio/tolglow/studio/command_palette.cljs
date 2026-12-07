@@ -162,16 +162,101 @@
                      (seq overrides) (assoc-in [:actions :key-overrides] overrides))}
         (seq overrides) (assoc :actions/bindings overrides)))))
 
+;; Push state comes from the exact decoded projection: [:show] presents
+;; keywords as strings.
+(defn- view [db] (get-in db [:server-projection :view]))
+
+(defn- push-connected? [db] (seq (get-in (view db) [:status :push-modes])))
+
+(defn- device-bindings
+  "The show's stored Push bindings, or the copy this window just saved while
+  that save is in flight, so a second bind builds on the first."
+  [db]
+  (or (get-in db [:actions :device-pending]) (get-in (view db) [:settings :controllers :action-bindings])))
+
+(defn- learn-fx
+  "Turn Push learn on or off while a row captures (#1326): the next free Push
+  button pressed binds like a key."
+  [on?]
+  [:studio/http {:path "/api/devices/learn" :body {:on? on?}
+                 :on-success [:actions/learn-answered] :on-failure [:actions/learn-failed on?]}])
+
+(rf/reg-event-fx :actions/learn-answered (fn [_ _] {}))
+
+(rf/reg-event-fx :actions/learn-failed
+  (fn [_ [_ on? message]]
+    (when on? {:dispatch [:studio/toast (str "Push learn is unavailable: " message)]})))
+
+(defn- end-learn-fx
+  "Learn off when db's palette row was capturing and a Push is connected."
+  [db]
+  (when (and (get-in db [:ui :palette :capturing]) (push-connected? db)) [(learn-fx false)]))
+
 (defn- bindings-fx
   "Effects after the user's key overrides change: store, recompile, and
   leave capture."
   [db overrides]
   {:db (-> db (assoc-in [:actions :key-overrides] overrides) (update-in [:ui :palette] dissoc :capturing))
    :actions/bindings overrides
-   :actions/store-bindings overrides})
+   :actions/store-bindings overrides
+   ;; A key ended the capture: stop waiting for a Push press too.
+   :fx (vec (end-learn-fx db))})
 
-(rf/reg-event-db :palette/capture
-  (fn [db [_ id]] (assoc-in db [:ui :palette :capturing] id)))
+(rf/reg-event-fx :palette/capture
+  (fn [{:keys [db]} [_ id]]
+    (let [was (get-in db [:ui :palette :capturing])]
+      (when (or id (get-in db [:ui :palette]))
+        (cond-> {:db (-> db (assoc-in [:ui :palette :capturing] id)
+                         ;; A press learned before this capture is not this capture's.
+                         (assoc-in [:ui :palette :learned-before] (get-in (view db) [:status :controller-learn :learned :at])))}
+          ;; Each new capture restarts the server's 10 s learn window.
+          (and (push-connected? db) (some? id) (not= id was)) (assoc :fx [(learn-fx true)])
+          (and (push-connected? db) (nil? id) (some? was)) (assoc :fx [(learn-fx false)]))))))
+
+(defn- device-save
+  "Save the show's Push bindings through the controllers settings scope,
+  keeping them pending in db until the save answers. message is toasted
+  once it is stored."
+  [db bindings message]
+  {:db (assoc-in db [:actions :device-pending] bindings)
+   :fx [[:studio/http {:path "/api/settings" :body {:scope "controllers" :values {:action-bindings bindings}}
+                       :on-success [:actions/device-saved message] :on-failure [:actions/device-save-failed]}]]})
+
+(rf/reg-event-fx :actions/device-saved
+  (fn [{:keys [db]} [_ message]]
+    (cond-> {:db (update db :actions dissoc :device-pending)}
+      message (assoc :dispatch [:studio/toast message]))))
+
+(rf/reg-event-fx :actions/device-save-failed
+  (fn [{:keys [db]} [_ message]]
+    {:db (update db :actions dissoc :device-pending)
+     :dispatch [:studio/failure (str "Push binding not saved: " message)]}))
+
+(rf/reg-fx :palette/focus-input
+  (fn [_] (js/setTimeout #(some-> (.getElementById js/document "command-palette-input") .focus) 0)))
+
+(rf/reg-event-fx :actions/device-rebind
+  (fn [{:keys [db]} [_ id {:keys [device-kind control]}]]
+    ;; Only for the row still capturing: one press binds once.
+    (when (= id (get-in db [:ui :palette :capturing]))
+      (let [action (actions/by-id id)
+            problem (:error (actions/device-command id :push))
+            label (actions/device-control-label {:device-kind device-kind :control control})
+            db (update-in db [:ui :palette] dissoc :capturing)]
+        (if problem
+          {:db db :palette/focus-input true :dispatch [:studio/failure (str label ": " problem)]}
+          (assoc (device-save db (actions/device-rebind (device-bindings db) device-kind control id)
+                              (str (:title action) ": " label))
+                 :palette/focus-input true))))))
+
+(defn- device-clear
+  "Remove action id from every device's stored bindings, while a Push is
+  connected (its hints are visible then). {:db :fx} or nil."
+  [db id f]
+  (when (push-connected? db)
+    (let [stored (device-bindings db)
+          cleared (reduce (fn [b kind] (f b kind id)) stored (keys stored))]
+      (when (not= stored cleared) (device-save db cleared "Push binding removed")))))
 
 (rf/reg-event-fx :actions/rebind
   (fn [{:keys [db]} [_ id step]]
@@ -188,19 +273,23 @@
         {:dispatch [:studio/toast (actions/binding-problem step)]}
 
         :else
-        (assoc (bindings-fx db (actions/rebind overrides id step))
-               :fx [[:dispatch [:studio/toast
+        (update (bindings-fx db (actions/rebind overrides id step))
+               :fx conj [:dispatch [:studio/toast
                                       (str (:title action) ": " (actions/binding-label step (mac?))
                                            (when (and previous-id (not= previous-id id))
-                                             (str " (was " (or (:title (lookup db previous-id)) (name previous-id)) ")")))]]])))))
+                                             (str " (was " (or (:title (lookup db previous-id)) (name previous-id)) ")")))]])))))
 
 (rf/reg-event-fx :actions/unbind
   (fn [{:keys [db]} [_ id]]
-    (bindings-fx db (actions/unbind (get-in db [:actions :key-overrides]) id))))
+    (let [{device-db :db device-fx :fx} (device-clear db id actions/device-unbind)]
+      (update (bindings-fx (or device-db db) (actions/unbind (get-in db [:actions :key-overrides]) id))
+              :fx into device-fx))))
 
 (rf/reg-event-fx :actions/reset-binding
   (fn [{:keys [db]} [_ id]]
-    (bindings-fx db (actions/reset-binding (get-in db [:actions :key-overrides]) id))))
+    (let [{device-db :db device-fx :fx} (device-clear db id actions/device-reset)]
+      (update (bindings-fx (or device-db db) (actions/reset-binding (get-in db [:actions :key-overrides]) id))
+              :fx into device-fx))))
 
 (rf/reg-event-fx :action-macro/record
   (fn [{:keys [db]} [_ {:keys [register]}]]
@@ -301,12 +390,16 @@
   (fn [db [_ present?]]
     (if (= present? (get-in db [:ui :keyboard?])) db (assoc-in db [:ui :keyboard?] present?))))
 
-(rf/reg-event-db :palette/open
-  (fn [db [_ {:keys [shortcuts?]}]]
-    (assoc-in db [:ui :palette] {:open? true :query "" :selected 0 :shortcuts? (boolean shortcuts?)})))
+(rf/reg-event-fx :palette/open
+  (fn [{:keys [db]} [_ {:keys [shortcuts?]}]]
+    (cond-> {:db (assoc-in db [:ui :palette] {:open? true :query "" :selected 0 :shortcuts? (boolean shortcuts?)})}
+      ;; Reopening drops a capturing row: stop its Push learn.
+      (end-learn-fx db) (assoc :fx (end-learn-fx db)))))
 
-(rf/reg-event-db :palette/close
-  (fn [db _] (update db :ui dissoc :palette)))
+(rf/reg-event-fx :palette/close
+  (fn [{:keys [db]} _]
+    (cond-> {:db (update db :ui dissoc :palette)}
+      (end-learn-fx db) (assoc :fx (end-learn-fx db)))))
 
 (rf/reg-event-db :palette/query
   (fn [db [_ query]]
@@ -408,15 +501,48 @@
 (rf/reg-sub ::bindings :<- [::overrides]
   (fn [overrides _] (actions/mode-bindings :normal (actions/effective-bindings overrides))))
 
-(defn- key-hints [{:keys [id register]} mac? hint-bindings]
+(rf/reg-sub ::push-modes (fn [db _] (get-in (view db) [:status :push-modes])))
+
+(rf/reg-sub ::learning? (fn [db _] (true? (get-in (view db) [:status :controller-learn :learning?]))))
+
+(rf/reg-sub ::device-labels
+  (fn [db _]
+    ;; Push hints only while a Push is connected (#1326).
+    (when (push-connected? db)
+      (actions/device-binding-labels
+       (for [[kind controls] (device-bindings db) [control target] controls]
+         {:device-kind kind :control control :target target})))))
+
+(rf/reg-sub ::learned (fn [db _] (get-in (view db) [:status :controller-learn :learned])))
+
+(rf/reg-sub ::learned-before (fn [db _] (get-in db [:ui :palette :learned-before])))
+
+(defn- key-hints [{:keys [id register]} mac? hint-bindings device-labels]
   (into [:span.palette-keys]
         (cond
           ;; Registers read as Vim writes them.
           register [^{:key register} [:kbd (str "@" register)]]
           (= :action-macro/record id) [^{:key "q"} [:kbd "q a–z"]]
           :else
-          (for [binding (take 2 (actions/bindings-for hint-bindings id))]
-            ^{:key binding} [:kbd (actions/binding-label binding mac?)]))))
+          (concat
+           (for [binding (take 2 (actions/bindings-for hint-bindings id))]
+             ^{:key binding} [:kbd (actions/binding-label binding mac?)])
+           (for [label (take 1 (get device-labels id))]
+             ^{:key label} [:kbd.palette-device-key label])))))
+
+(defn- learn-watcher
+  "Binds the capturing row to the Push button learned after capture began."
+  [_ _ _]
+  (let [check (fn [this]
+                (let [[_ id learned before] (r/argv this)]
+                  ;; Learn status reaches every window; the focused one binds.
+                  (when (and learned (not= (:at learned) before) (.hasFocus js/document))
+                    (rf/dispatch [:actions/device-rebind id learned]))))]
+    (r/create-class
+     {:display-name "learn-watcher"
+      :component-did-mount check
+      :component-did-update check
+      :reagent-render (fn [_ _ _] nil)})))
 
 (rf/reg-event-db :palette/edit
   (fn [db [_ register]] (assoc-in db [:ui :palette :editing] register)))
@@ -462,7 +588,9 @@
                           (when-not (actions/modifier-step? step)
                             (rf/dispatch [:actions/rebind id step])
                             (when-not (actions/binding-problem step) (refocus)))))))}
-    "Press a key…"]
+    ;; The Push prompt only while the server's learn window is open.
+    (if (and @(rf/subscribe [::push-modes]) @(rf/subscribe [::learning?])) "Press a key or Push button…" "Press a key…")]
+   [learn-watcher id @(rf/subscribe [::learned]) @(rf/subscribe [::learned-before])]
    (when overridden?
      [:button.palette-icon {:type "button" :title "Restore the default shortcut"
                             ;; Before blur, so the click lands while capture is open.
@@ -493,6 +621,15 @@
      (str "Recording @" register " · " (count steps) (if (= 1 (count steps)) " step" " steps"))
      [:button {:type "button" :on-click #(rf/dispatch [:actions/invoke :action-macro/stop :palette])} "Stop (q)"]]))
 
+(defn push-mode-indicator
+  "A chip naming the mode of each connected Push that is not in live mode."
+  []
+  (let [modes (->> @(rf/subscribe [::push-modes]) vals (map keyword) (remove #{:push/live}) distinct)]
+    (when (seq modes)
+      (into [:div#push-mode.push-mode {:role "status" :aria-live "polite"}]
+            (for [mode modes]
+              ^{:key (str mode)} [:span (get-in actions/modes [mode :title] (name mode))])))))
+
 (defn- dialog-ref [node]
   (when (and node (not (.-open node))) (.showModal node)))
 
@@ -502,6 +639,7 @@
       (when-let [{:keys [query selected shortcuts? editing capturing]} @(rf/subscribe [::palette])]
         (let [results @(rf/subscribe [::results])
               hint-bindings @(rf/subscribe [::bindings])
+              device-labels @(rf/subscribe [::device-labels])
               overrides @(rf/subscribe [::overrides])
               keyboard? @(rf/subscribe [::keyboard?])
               n (count results)
@@ -557,7 +695,7 @@
                        (when keyboard?
                          (if (and capturing (= id capturing))
                            [binding-capture id (actions/overridden? overrides id)]
-                           [:<> [key-hints action mac? hint-bindings]
+                           [:<> [key-hints action mac? hint-bindings device-labels]
                             (when (actions/rebindable? action) [rebind-button id title])]))]))
                    results))])))))
 
