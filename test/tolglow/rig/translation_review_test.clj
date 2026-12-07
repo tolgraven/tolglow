@@ -3,6 +3,7 @@
   projection over the tolglow-xrig/1 record and operator edits logged as
   human decisions."
   (:require [clojure.test :refer [deftest is testing]]
+            [tolglow.aim-paths :as aim-paths]
             [tolglow.persistence :as persistence]
             [tolglow.registry :as registry]
             [tolglow.rig.reference :as reference]
@@ -168,6 +169,61 @@
                                 "chosen" "stand-in:gated:audio/energy"})))
     (is (= #{} (flags {"kind" "signal" "rule" "XJ10" "chosen" "substitute:audio/low-rms"})))
     (is (= #{} (flags {"rule" "XR4" "reason" "assigned"})))))
+
+(defn- rated
+  "model with calibrated motor rates on the movers in ids."
+  [model ids]
+  (update-in model [:rig :fixtures]
+             (fn [fs] (mapv #(cond-> % (contains? ids (:id %))
+                               (assoc-in [:calibration :motor-rate-deg-per-sec] {:pan 180 :tilt 120}))
+                            fs))))
+
+(defn- busy-show
+  "movers-pars with a synchronized sweep on movers 1-2, another on movers 3-4,
+  and a MIDI fader driving a cue parameter."
+  []
+  (let [movers #{:back-mover-1 :back-mover-2 :back-mover-3 :back-mover-4}
+        model (rated (reference/model :movers-pars) movers)
+        path (fn [id targets] (aim-paths/definition model {:id id :points [[-2.0 0.0 1.0] [2.0 0.0 1.0]]
+                                                           :targets targets :sync-arrival? true
+                                                           :duration {:beats 3}}))
+        spec {:sources {"midi/fader-1" {:kind :midi :range [0 127]}}
+              :destinations {:fader {:cue-id :near :param :level :range [0.0 1.0]}}
+              :routes [{:id :fader-route :source "midi/fader-1" :destination :fader}]}]
+    (-> model
+        (update :registry registry/publish :effects (path :near [:back-mover-1 :back-mover-2]))
+        (update :registry registry/publish :effects (path :far [:back-mover-3 :back-mover-4]))
+        (update :registry registry/publish :effects {:id :glow :version 1
+                                                     :params {:level {:type :number :default 1.0 :bounds [0.0 1.0]}}
+                                                     :outputs {:dimmer {:op :param :key :level}}})
+        (update :registry registry/publish :cues {:id :near :effect-id :near})
+        (update :registry registry/publish :cues {:id :far :effect-id :far})
+        (update :registry registry/publish :cues {:id :glow :effect-id :glow})
+        (assoc-in [:routing :spec] spec))))
+
+(deftest one-review-shows-a-stand-in-a-lost-cue-a-stretched-move-and-an-unreachable-aim
+  (let [runtime (show/create-runtime {:model (busy-show) :workspace-options nil})
+        ;; The venue's movers 3-4 have no calibrated rates, so the far sweep
+        ;; cannot be solved there, and the venue has no MIDI controller.
+        target (-> (reference/model :movers-pars) (update :rig #'translate-test/scale-rig [1.5 1.0 1.5])
+                   (rated #{:back-mover-1 :back-mover-2}))]
+    (try
+      (let [id (:review-id (review/operate! runtime {:op :translation/plan :target target :signals ["audio/energy"]}))
+            ready (review/await-ready runtime id 20000)
+            flagged (fn [flag] (set (keep #(when (contains? (:flags %) flag) (:subject %)) (:items ready))))]
+        (is (= :ready (:status ready)))
+        (is (= #{["signal" "midi/fader-1"]} (set (map #(vec (take 2 %)) (flagged :stand-in))))
+            "the fader with no venue controller gets a stand-in")
+        (is (= #{["effect" "near"]} (set (map #(vec (take 2 %)) (flagged :stretched))))
+            "the sweep the venue's movers can do is solved again on their slower rates")
+        (is (= #{["effect" "far"]} (set (map #(vec (take 2 %)) (flagged :unreachable)))))
+        (is (some #(and (= "effect" (get % "kind")) (= "far" (get % "id")) (= "aim-path-refused" (get % "reason")))
+                  (:lost ready))
+            "the sweep the venue cannot do is lost with its reason")
+        (is (= {:stand-in 1 :stretched 1 :unreachable 1}
+               (select-keys (:counts ready) [:stand-in :stretched :unreachable])))
+        (is (pos? (get-in ready [:counts :lost]))))
+      (finally (show/stop! runtime)))))
 
 (deftest a-runtime-keeps-its-newest-reviews
   (with-runtime
