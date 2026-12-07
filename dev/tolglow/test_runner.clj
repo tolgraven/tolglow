@@ -60,7 +60,7 @@
     tolglow.qa.naut-hardware-test tolglow.qa.naut-display-features-test
     tolglow.fixtures.definitions-test tolglow.fixtures.library-test
     tolglow.connections-test tolglow.studio.connections-host-test
-    tolglow.studio.output-options-test
+    tolglow.studio.output-options-test tolglow.output-routes-test
     tolglow.studio.fixture-host-test tolglow.rig-placement-test tolglow.rig-test tolglow.pixel-layout-test tolglow.pixel-layout-host-test tolglow.rig-surfaces-test
     tolglow.reflected-surfaces-test tolglow.fixture-photometry-test
     tolglow.rig.rdm-test tolglow.studio.rdm-host-test

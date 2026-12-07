@@ -26,7 +26,8 @@ sink explicitly for the current process:
 `--host` and `--port` select the Studio HTTP listener; `--ola-host` and
 `--ola-port` select the OLA daemon. `--artnet-port` defaults to 6454.
 Conflicting output choices are rejected before opening either transport.
-There is currently one physical sink per Studio process, not implicit fan-out.
+The command-line flags choose one sink. A configuration can open several at
+once with explicit per-universe routes (below); there is no implicit fan-out.
 
 In the REPL:
 
@@ -43,6 +44,48 @@ The connect and write defaults are each 1000ms. These are transport timeouts,
 not musical durations. Set the write budget to the desired output deadline;
 25ms is one frame at 40fps. The connect budget covers TCP connection setup;
 system hostname resolution occurs before that setup and can take longer.
+
+## Several outputs at once
+
+`:outputs` opens Afterglow's OLA and Art-Net drivers side by side, so OLA keeps
+USB/raw DMX while one or more Art-Net nodes run independently. Each route names
+one driver and the show universes it carries. A vector or set sends those
+universes unchanged; a map renumbers show universes to the device's universes:
+
+```clojure
+(show/start! {:outputs [{:ola {:host "127.0.0.1" :port 9010} :universes [1 2]}
+                        ;; show universes 3 and 4 become Art-Net 1 and 2 on node A
+                        {:artnet {:host "10.0.0.42"} :universes {3 1 4 2}}
+                        ;; universe 1 is mirrored to node B as well
+                        {:artnet {:host "10.0.0.43"} :universes [1]}]})
+```
+
+In a `TOLGLOW_CONFIG`/`--config` file the same vector goes under `:show
+:outputs`. Command-line output flags replace it.
+
+- Every route is validated before any transport opens: exactly one of `:ola` or
+  `:artnet`, a non-empty `:universes`, show universes 0..65535, device universes
+  in the driver's range (OLA 0..65535, Art-Net 1..32768), and no two show
+  universes on one device universe within a route. `:outputs` cannot be
+  combined with top-level `:ola` or `:artnet`.
+- A show universe listed in no route is not sent. One listed in several routes
+  is mirrored.
+- Routes open in order. If one fails to open, those already opened close.
+- Routes send in order on the publication thread. List Art-Net (UDP) routes
+  before an OLA route whose TCP write can wait for its deadline.
+- Each frame goes to every route carrying one of its universes. A route whose
+  send fails (for example a dropped OLA connection, which closes itself) is
+  retired: the other routes still get that frame, the scheduler receives the
+  error once, and later frames skip the retired route. Reopening is explicit,
+  as for a single sink. When every route is retired, each frame fails.
+- The sink description is `{:type :routes :routes [...]}` and shows each
+  route's `:driver`, universe map and driver description. Studio's sidebar
+  shows "Routed output enabled" (and now names plain OLA output too).
+
+The Mac app's preview-only windows remove `:outputs` along with `:ola` and
+`:artnet`. `tolglow.output-routes-test` covers validation, routing,
+renumbering, mirroring, failure isolation, opening cleanup and the Art-Net
+Port-Address on a loopback socket.
 
 From the REPL, callers can open the same drivers directly with `afterglow.output.ola/open-ola!` and `afterglow.output.artnet/open-artnet!`. Tolglow selects the driver from the show startup options.
 
@@ -89,8 +132,8 @@ Art-Net™ Designed by and Copyright Artistic Licence.
 
 ## Connection ownership and failure behavior
 
-`tolglow.output/open-sink!` accepts `{:ola {...}}`, `{:artnet {...}}`, or
-neither. `open-ola!` and `open-artnet!` return
+`tolglow.output/open-sink!` accepts `{:ola {...}}`, `{:artnet {...}}`,
+`{:outputs [...]}` or none of them. `open-ola!` and `open-artnet!` return
 `{:send! (fn [universes frame-number]) :close! (fn []) :description {...}}`.
 The host owns their lifetime. Output happens on the dedicated serial publication
 thread, outside pure effect evaluation and frame-worker state transitions.

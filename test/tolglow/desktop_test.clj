@@ -24,7 +24,7 @@
 
 (deftest device-free-shows-keep-their-preview-and-drop-every-device
   (let [cfg {:init {:components [:show] :modules [:osc :audio :web-server]}
-             :show {:hz 40 :artnet {:host "10.0.0.9"} :recovery false}
+             :show {:hz 40 :artnet {:host "10.0.0.9"} :outputs [{:ola {} :universes [1]}] :recovery false}
              :osc {:enabled true :port-in 16010}
              :audio true
              :web-server {:enabled true :port 8500}}
