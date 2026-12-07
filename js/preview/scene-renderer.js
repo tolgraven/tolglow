@@ -820,7 +820,7 @@ export class SceneRenderer {
     this.error = String(error?.message || error); this.ready = false;
     // Three's wording names the API, not what to do. Browsers refuse a context
     // when WebGL is off, or (Safari) after repeated GPU resets on this page (#1444).
-    this.setStatus(/Error creating WebGL context/.test(this.error)
+    this.setStatus(/Error creating WebGL context\.$/.test(this.error)
       ? 'Preview unavailable: the browser refused a WebGL2 context. Reload the page; if it persists, restart the browser.'
       : `Preview unavailable: ${this.error}`);
     this.pause(); this.visible = false; this.activity?.dispose(); this.resolveReady?.(false);

@@ -94,7 +94,7 @@ function afterCommit(done) {
 // logs a fatal-looking context error for a case the page thread handles.
 function workerWebGL2() {
   try {
-    const gl = new OffscreenCanvas(1, 1).getContext('webgl2');
+    const gl = new OffscreenCanvas(1, 1).getContext('webgl2', {antialias: false, powerPreference: 'high-performance'});
     gl?.getExtension('WEBGL_lose_context')?.loseContext();
     return Boolean(gl);
   } catch {return false;}
