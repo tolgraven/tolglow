@@ -55,12 +55,19 @@
 
 (defn- wire-id [x] (if (keyword? x) (name x) (str x)))
 
-(defn- json-data
-  "Plain JSON data: keywords become strings, keys stay as given."
+(defn- json-text
+  "A keyword as JSON text, keeping its namespace (:cue/launch is \"cue/launch\")."
   [x]
-  (cond (map? x) (into {} (map (fn [[k v]] [(wire-id k) (json-data v)])) x)
+  (if (keyword? x) (subs (str x) 1) (str x)))
+
+(defn- json-data
+  "Plain JSON data: keywords become strings with their namespace, sets become
+  sorted vectors. Anything else that is not JSON is refused."
+  [x]
+  (cond (map? x) (into {} (map (fn [[k v]] [(json-text k) (json-data v)])) x)
+        (set? x) (mapv json-data (sort-by json-text x))
         (sequential? x) (mapv json-data x)
-        (keyword? x) (name x)
+        (keyword? x) (json-text x)
         (or (string? x) (number? x) (boolean? x) (nil? x)) x
         :else (throw (ex-info "A proposer request holds JSON data only" {:type (type x)}))))
 
@@ -80,13 +87,15 @@
                     :open {:lanes [\"colour\"] :max-events 12} :goals [\"warm until the drop\"]
                     :context observation})
 
-  The window starts at the transport beat unless :from-beat is given. Returns
+  The window starts at the transport beat unless :from-beat is given. The
+  deadline defaults to the window's end; the orchestrator normally sets it at
+  the commit margin before the window's first line. Returns
   {:request document :record record}. Throws on a document the schema refuses."
   [model {:keys [request-id source obs from-beat window-beats deadline-beat open limits goals context]
           :or {window-beats 16 open {} limits {} goals [] context {}}}]
   (let [basis (wire/request-basis model source obs)
         from (double (or from-beat (:beat basis)))
-        deadline (double (or deadline-beat from))
+        deadline (double (or deadline-beat (+ from (double window-beats))))
         document {:contract contract
                   :request-id request-id
                   :source (str (wire-id (:adapter (:source basis))) "/" (:session-id (:source basis)))
@@ -107,38 +116,48 @@
   [request]
   (json/write-str (json-data request)))
 
+(defn request-data
+  "The request exactly as a backend receives it, decoded with keyword keys:
+  what an in-process backend is handed, so every kind sees the same values."
+  [request]
+  (json/read-str (request-json request) :key-fn keyword))
+
 ;; Deadlines ----------------------------------------------------------------------
 
 (defn budget-ms
   "Wall-clock milliseconds until `deadline-beat` at the committed transport
-  tempo, never negative. A stopped transport holds the deadline: the budget is
-  then `held-ms` (the caller's cap for a stopped show)."
+  tempo, never negative; zero once the transport has reached it. A stopped
+  transport holds the deadline: the budget is then `held-ms` (the caller's cap
+  for a stopped show)."
   [model deadline-beat held-ms]
-  (let [{:keys [beat bpm playing?]} (:transport model)]
-    (if (and playing? (number? bpm) (pos? bpm))
-      (long (Math/ceil (max 0.0 (/ (* 60000.0 (- (double deadline-beat) (double (or beat 0)))) bpm))))
-      (long held-ms))))
+  (let [{:keys [beat bpm playing?]} (:transport model)
+        remaining (- (double deadline-beat) (double (or beat 0)))]
+    (cond
+      (<= remaining 0.0) 0
+      (and playing? (number? bpm) (pos? bpm)) (long (Math/ceil (/ (* 60000.0 remaining) bpm)))
+      :else (long held-ms))))
 
 ;; Cancellation -------------------------------------------------------------------
 
 (defn cancel-token
-  "A token a backend polls or registers a cleanup with. `cancel!` fires each
-  registered cleanup once, outside any lock."
+  "A token for one request. A backend polls it or registers cleanups; each
+  cleanup runs exactly once, outside any lock, from whichever side wins."
   []
-  {::cancelled (atom false) ::cleanups (atom [])})
+  {::state (atom {:cancelled? false :cleanups []})})
 
-(defn cancelled? [token] @(::cancelled token))
+(defn cancelled? [token] (:cancelled? @(::state token)))
 
 (defn on-cancel!
   "Run f when token is cancelled, or at once if it already is."
   [token f]
-  (swap! (::cleanups token) conj f)
-  (when (cancelled? token) (f))
+  (let [[before _] (swap-vals! (::state token) (fn [s] (cond-> s (not (:cancelled? s)) (update :cleanups conj f))))]
+    (when (:cancelled? before) (try (f) (catch Exception _))))
   nil)
 
 (defn cancel! [token]
-  (when (compare-and-set! (::cancelled token) false true)
-    (doseq [f @(::cleanups token)] (try (f) (catch Exception _))))
+  (let [[before _] (swap-vals! (::state token) assoc :cancelled? true :cleanups [])]
+    (when-not (:cancelled? before)
+      (doseq [f (:cleanups before)] (try (f) (catch Exception _)))))
   nil)
 
 ;; Backends -----------------------------------------------------------------------
@@ -163,17 +182,21 @@
   ([id kind f]
    (backend id kind {}
             (fn [request _token _budget]
-              (let [reply (f request)]
+              (let [reply (f (request-data request))]
                 (if (string? reply) (wire/parse-reply reply) {:ok? true :value reply}))))))
 
 (defn- loopback? [^URI uri]
-  (contains? #{"127.0.0.1" "localhost" "::1" "[::1]"} (.getHost uri)))
+  (let [host (.getHost uri)]
+    (boolean (or (contains? #{"localhost" "::1" "[::1]"} host)
+                 (and host (re-matches #"127(?:\.\d{1,3}){3}" host))))))
+
+(def ^:private http-client (delay (HttpClient/newHttpClient)))
 
 (defn java-http-post!
-  "The default HTTP boundary: POST JSON body to url within timeout-ms. Returns
-  {:status :body}. Cancelling token aborts the exchange."
+  "The default HTTP boundary: POST JSON body to url within timeout-ms on one
+  shared client. Returns {:status :body}. Cancelling token aborts the exchange."
   [url body timeout-ms token]
-  (let [client (HttpClient/newHttpClient)
+  (let [^HttpClient client @http-client
         req (-> (HttpRequest/newBuilder (URI/create url))
                 (.timeout (Duration/ofMillis (max 1 timeout-ms)))
                 (.header "Content-Type" "application/json")
@@ -193,8 +216,12 @@
   ([id url] (http id url {}))
   ([id url {:keys [post! remote?] :or {post! java-http-post!}}]
    (let [uri (URI/create url)]
-     (when-not (and (#{"http" "https"} (.getScheme uri)) (nil? (.getUserInfo uri)) (or remote? (loopback? uri)))
-       (throw (ex-info "A proposer HTTP backend needs a loopback http(s) URL without credentials" {:id id})))
+     (when-not (and (#{"http" "https"} (.getScheme uri)) (nil? (.getUserInfo uri)))
+       (throw (ex-info "A proposer HTTP backend needs an http(s) URL without credentials" {:id id})))
+     (when-not (if remote? (= "https" (.getScheme uri)) (loopback? uri))
+       (throw (ex-info (if remote? "A hosted proposer backend needs an https URL"
+                           "A local proposer backend needs a loopback URL; pass :remote? true for a hosted one")
+                       {:id id})))
      (backend id (if remote? :hosted :http) {:url (str (URI. (.getScheme uri) nil (.getHost uri) (.getPort uri) (.getPath uri) nil nil))}
               (fn [request token budget]
                 (let [{:keys [status body]} (post! url (request-json request) budget token)]
@@ -216,7 +243,11 @@
   "The provider HTTP boundary for a provider backend: providers/http-transport!
   bounded by the deadline budget and aborted by the cancel token."
   [req {:keys [timeout-ms cancelled?]}]
-  (providers/http-transport! req nil {:timeout-ms (max 1 (long timeout-ms)) :cancelled? cancelled?}))
+  (let [streamed (StringBuilder.)
+        result (providers/http-transport! req #(.append streamed ^String %)
+                                          {:timeout-ms (max 1 (long timeout-ms)) :cancelled? cancelled?})]
+    ;; A streamed response arrives through the chunk callback, not the body.
+    (cond-> result (and (:stream? req) (nil? (:body result))) (assoc :body (str streamed)))))
 
 (defn provider
   "A backend over a chat model with structured output (agent-wire/reply-request):
@@ -250,15 +281,17 @@
      :default (into (into cues effects) instances)}))
 
 (defn unknown-ids
-  "Path errors for event selections naming IDs the committed model lacks."
+  "Path errors for events naming IDs the committed model lacks: selection IDs
+  and the macro a macro op names."
   [model proposals]
   (let [known (known-ids model)]
     (vec (for [[i {:keys [events]}] (map-indexed vector proposals)
-               [j {:keys [op select]}] (map-indexed vector events)
-               id (:ids select)
+               [j {:keys [op select macro-id]}] (map-indexed vector events)
+               [path id] (concat (for [id (:ids select)] [[:select :ids] id])
+                                 (when (some? macro-id) [[[:select :ids] macro-id]]))
                :let [allowed (get known op (:default known))]
                :when (not (contains? allowed (wire-id id)))]
-           {:path [:proposals i :events j :select :ids] :code :unknown-id
+           {:path (into [:proposals i :events j] path) :code :unknown-id
             :message (str "No " (case op "cue/launch" "cue" "effect/launch" "effect"
                                        ("macro/run" "macro/stop") "macro" "cue, effect or instance")
                           " " (pr-str id) " in this show")}))))
@@ -310,12 +343,20 @@
         stamp #(assoc % :ms ms :backend (:id backend))]
     (stamp
      (if-not (:ok? answer)
-       (let [code (:code answer)]
+       ;; Lateness and a moved show are the deadline's fault, not the
+       ;; backend's, whatever the answer was.
+       (let [code (:code answer)
+             moved (when-not (= :late code) (wire/check-basis record (model-now)))
+             late (filter #(= :late (:code %)) moved)]
+         (cond
+           (seq late) (refused :late late)
+           (seq moved) (refused :stale-basis moved)
+           :else
          ;; A reply that never parsed (not JSON, cut off, refused by the
          ;; provider) is an invalid reply; the reason stays as its :stage.
          (if (#{:not-json :truncated :refused :unexpected-stop} code)
            (refused :invalid-reply (:errors answer) {:stage code})
-           (refused (if (#{:late :backend-error} code) code :backend-error) (:errors answer) (select-keys answer [:usage]))))
+           (refused (if (#{:late :backend-error} code) code :backend-error) (:errors answer) (select-keys answer [:usage])))))
        (let [snapshot (model-now)
              basis-errors (wire/check-basis record snapshot)
              late (filter #(= :late (:code %)) basis-errors)]

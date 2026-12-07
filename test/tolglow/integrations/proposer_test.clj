@@ -79,7 +79,7 @@
         exchange (built model)
         service (serve! (constantly reply-text))
         provider-sent (atom [])
-        backends [(proposer/in-process :recorded (fn [request] (is (= (:request exchange) request)) reply-text))
+        backends [(proposer/in-process :recorded (fn [request] (is (= (proposer/request-data (:request exchange)) request)) reply-text))
                   (proposer/http :loopback (:url service))
                   (proposer/provider :claude {:provider :anthropic :model "claude-haiku-5-5" :max-tokens 8192 :stream? true}
                                      (constantly credential)
@@ -137,6 +137,14 @@
       (let [r (propose reply-text (assoc-in model [:auto :state :owner-id] "auto/9/1"))]
         (is (= :stale-basis (:code r)))
         (is (= [[:basis :auto-session]] (map :path (:errors r))))))
+    (testing "runs a macro the show does not have"
+      (let [r (propose (reply-with #(assoc-in % [0 :events 0] (merge (get-in % [0 :events 0])
+                                                                     {:op "macro/run" :select {:ids ["ghost-macro"] :categories [] :pick "all"}
+                                                                      :launch_mode "none" :params []}))))]
+        (is (= :unknown-id (:code r)) (pr-str (:errors r)))
+        (is (re-find #"No macro \"ghost-macro\"" (str (:message (first (:errors r))))))))
+    (testing "a malformed answer that also arrives late is late"
+      (is (= :late (:code (propose "{" (assoc-in model [:transport :beat] 61.0))))))
     (testing "echoes another observation"
       (let [r (propose (reply-with #(assoc-in % [0 :basis_obs] "o-9999")))]
         (is (= [:invalid-reply :basis] [(:code r) (:stage r)]))))
@@ -157,6 +165,9 @@
     (is (= 0 (proposer/budget-ms (assoc-in model [:transport :beat] 70.0) 60.0 1234)))
     (is (= 1234 (proposer/budget-ms (assoc-in model [:transport :playing?] false) 60.0 1234))
         "a stopped transport holds the deadline")
+    (is (= 0 (proposer/budget-ms (-> model (assoc-in [:transport :playing?] false) (assoc-in [:transport :beat] 70.0)) 60.0 1234))
+        "a deadline already passed while stopped gets no budget")
+    (is (= 16.0 (:deadline-beat (:request (built model {:deadline-beat nil})))) "the deadline defaults to the window's end")
     (testing "a backend slower than the budget is answered :late at the budget, not when it returns"
       (let [slow (proposer/backend :slow :in-process {} (fn [_ token _] (Thread/sleep 2000) {:ok? true :value {}}))
             ;; Two beats at 120 BPM: one second.
@@ -208,6 +219,10 @@
     (testing "the credential reaches only the provider request's header"
       (let [[req] @sent]
         (is (not (str/includes? (:body req) credential)))))
+    (testing "qualified keywords keep their namespace and sets become vectors"
+      (is (= {"op" "cue/launch" "a/id" 1 "b/id" 2 "tags" ["x" "y"]}
+             (get (json/read-str (proposer/request-json (:request (built model {:context {:op :cue/launch :a/id 1 :b/id 2 :tags #{:y :x}}}))))
+                  "context"))))
     (testing "a request carries JSON data only and refuses a non-schema document"
       (is (thrown? clojure.lang.ExceptionInfo (built model {:context {:socket (Object.)}})))
       (is (thrown? clojure.lang.ExceptionInfo (built model {:open {:max-proposals 9}}))))))
@@ -215,6 +230,23 @@
 (deftest an-http-backend-is-loopback-unless-explicitly-hosted
   (is (thrown? clojure.lang.ExceptionInfo (proposer/http :x "http://192.168.1.4:9000/propose")))
   (is (thrown? clojure.lang.ExceptionInfo (proposer/http :x "http://user:pw@127.0.0.1:9000/propose")))
+  (is (thrown? clojure.lang.ExceptionInfo (proposer/http :x "http://agents.example/propose" {:remote? true}))
+      "a hosted backend needs https")
+  (is (= :http (:kind (proposer/http :x "http://127.0.0.2:9000/propose"))))
   (is (= :hosted (:kind (proposer/http :x "https://agents.example/propose" {:remote? true}))))
   (is (= {:url "http://127.0.0.1:9000/propose"} (:config (proposer/http :x "http://127.0.0.1:9000/propose?key=abc")))
       "the logged URL drops the query"))
+
+(deftest the-real-provider-transport-reads-a-streamed-structured-reply
+  ;; providers/http-transport! against a loopback endpoint answering one SSE
+  ;; stream: the chunks it hands to its callback become the reply text.
+  (let [model (show-model)
+        service (serve! (constantly (sse reply-text)))
+        backend (proposer/provider :claude {:provider :anthropic :model "claude-haiku-5-5" :max-tokens 8192 :stream? true
+                                            :endpoint (:url service)}
+                                   (constantly credential) proposer/http-provider-transport)]
+    (try
+      (let [r (proposer/propose! backend (built model) (constantly model))]
+        (is (:ok? r) (pr-str (select-keys r [:code :errors])))
+        (is (= ["p1" "p2"] (map :id (:proposals r)))))
+      (finally ((:stop! service))))))
