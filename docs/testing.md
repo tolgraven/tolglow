@@ -1,6 +1,6 @@
 # Testing and compatibility gates
 
-Both project manifests now pin Clojure **1.12.7**. Java 25 is the one
+Both project manifests now pin Clojure **1.12.8**. Java 25 is the one
 supported JVM, the same major version the macOS app bundles; CI uses it with
 Leiningen **2.13.1**. New Tolglow code uses the companion Afterglow
 control/runtime/render modules in both lanes. The pinned Afterglow is the

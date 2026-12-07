@@ -7,9 +7,9 @@ verification report. Old source is a functional reference only. No runtime
 compatibility adapter is proposed.
 
 The main reference is
-[the original Push 2 controller](../../afterglow/src/afterglow/controllers/ableton_push_2.clj).
+[the original Push 2 controller](https://github.com/tolgraven/afterglow/blob/master/src/afterglow/controllers/ableton_push_2.clj).
 The current adapter is
-[the composable Push 2 profile](../../afterglow/src/afterglow/control/devices/push_2.clj).
+[the composable Push 2 profile](https://github.com/tolgraven/afterglow/blob/master/src/afterglow/control/devices/push_2.clj).
 Its declared capabilities are narrower than the original controller. Its
 physical MIDI/display behavior still needs real-device verification.
 
@@ -65,6 +65,6 @@ Current sources:
 [performance board](../src/studio/tolglow/studio/performance.cljs),
 [waveform widget](../src/studio/tolglow/studio/waveform.cljs),
 [web events](../src/studio/tolglow/studio/events.cljs),
-[original web routes](../../afterglow/src/afterglow/web/routes/show_control.clj),
-[session tests](../../afterglow/test/afterglow/control/devices/session_test.clj).
+[original web routes](https://github.com/tolgraven/afterglow/blob/master/src/afterglow/web/routes/show_control.clj),
+[session tests](https://github.com/tolgraven/afterglow/blob/master/test/afterglow/control/devices/session_test.clj).
 This audit ran no hardware or new browser gates.

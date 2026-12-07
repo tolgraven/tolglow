@@ -1,6 +1,8 @@
 # Dependency upgrades — 2026-11-21
 
-Both repositories now pin **Clojure 1.12.7**. The development image and CI use
+Both repositories now pin **Clojure 1.12.8** (2026-12-07; it replaces 1.12.7's
+fix for GHSA-x4c4-68gp-vrhc with the `*deserialize-code*` control; neither
+repository serializes functions). The development image and CI use
 **Leiningen 2.13.1**. Clojure 1.13 is an alpha release and was not selected.
 Release versions were queried from Maven Central, Clojars, npm, upstream GitHub
 releases and Docker registry manifests; this is not a memory-based version list.
