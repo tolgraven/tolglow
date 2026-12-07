@@ -1,7 +1,8 @@
 (ns tolglow.studio.command-palette-test
   "Action invocation, @ @ and vim-style action macros (#1326) through the
   registered events, without running their effects."
-  (:require [cljs.reader]
+  (:require [tolglow.studio.test-reactive :as reactive]
+            [cljs.reader]
             [cljs.test :refer-macros [deftest is testing]]
             [re-frame.core :as rf]
             [re-frame.db :as rf-db]
@@ -57,7 +58,7 @@
     (testing "it appears in the palette, titled from its steps"
       (reset! rf-db/app-db (:db (transition (:db stopped) [:palette/open])))
       (is (some #(= "Toggle blackout, then Next view tab" (:title %))
-                @(rf/subscribe [:tolglow.studio.command-palette/results]))))
+                (reactive/sub [:tolglow.studio.command-palette/results]))))
     (testing "@a runs the steps in order, each after the previous one finished"
       (let [run (transition (:db stopped) [:action-macro/run {:register "a" :count 2}])
             [_ run-id steps index] (:dispatch run)]

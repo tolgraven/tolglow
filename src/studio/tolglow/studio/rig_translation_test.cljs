@@ -2,7 +2,7 @@
   (:require [cljs.test :refer-macros [deftest is]]
             [tolglow.studio.rig-translation :as translation]))
 
-(def identity {:runtime-id "active-target" :show-id :target :epoch 3})
+(def target-identity {:runtime-id "active-target" :show-id :target :epoch 3})
 
 (def layout-path [:server-projection :view :rig :pixel-layouts])
 
@@ -11,11 +11,11 @@
 (def target-layouts (mapv (fn [id] {:id id :pixels 10}) [:tube "tube" :c :d :e :f :g]))
 
 (def base {:connection {:connected? true}
-           :server-projection {:view (assoc identity :rig {:pixel-layouts target-layouts
+           :server-projection {:view (assoc target-identity :rig {:pixel-layouts target-layouts
                                                          :fixtures [{:id :tube-head-1 :pixel-layout-id :tube
                                                                      :universe 9 :address 1}]})}})
 
-(def target (assoc identity :revision 4 :layouts target-layouts :patch-basis "patch-before"))
+(def target (assoc target-identity :revision 4 :layouts target-layouts :patch-basis "patch-before"))
 
 (def cue {:id :steps :name "Steps" :version 4 :effect-id :chase :effect-version 2})
 

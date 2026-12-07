@@ -259,7 +259,7 @@
 
 (defn- new-buffer [] #?(:clj (StringBuilder.) :cljs (StringBuffer.)))
 
-(defn- buffer-length [] #?(:clj (.length ^StringBuilder *buffer*) :cljs (.getLength *buffer*)))
+(defn- buffer-length [] #?(:clj (.length ^StringBuilder *buffer*) :cljs (.getLength ^js *buffer*)))
 
 (defn- emit! [^String text]
   #?(:clj (.append ^StringBuilder *buffer* text) :cljs (.append *buffer* text))

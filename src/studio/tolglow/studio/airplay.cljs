@@ -104,7 +104,7 @@
          (let [{:keys [phase interfaces address url width height]} @ui]
            [:<>
             [:video {:ref #(reset! video %) :muted true :plays-inline true :preload "metadata"
-                     :x-webkit-airplay "allow" :aria-hidden true
+                     "x-webkit-airplay" "allow" :aria-hidden true
                      :style {:position "absolute" :width 1 :height 1 :opacity 0 :pointer-events "none"}}]
             (case phase
               :idle (if-let [reason @(rf/subscribe [:show-window/preview-only])]

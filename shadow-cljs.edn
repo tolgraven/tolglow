@@ -1,18 +1,22 @@
 {:lein {:profile "+cljs"}
+ ;; Every build fails on a compiler warning, externs inference included
+ ;; (:infer-externs :auto warns wherever a JS property access lacks a ^js
+ ;; hint; a missed hint has blanked Studio in advanced builds).
  :builds
  {:compute-worker {:target :browser
                    :output-dir "resources/studio/compute/runtime"
                    :asset-path "/studio/compute/runtime"
                    :modules {:transport {:init-fn tolglow.studio.compute-transport/init! :web-worker true}}
-                   :compiler-options {:infer-externs true :output-feature-set :es-next}}
+                   :compiler-options {:infer-externs :auto :warnings-as-errors true :output-feature-set :es-next}}
   :studio-test {:target :node-test
                 :output-to "target/studio-tests.js"
                 :ns-regexp "tolglow.studio.*-test$"
-                :autorun false}
+                :autorun false
+                :compiler-options {:warnings-as-errors true}}
   :studio {:target :browser
            :output-dir "resources/studio/js"
            :asset-path "/studio/js"
            :modules {:main {:init-fn tolglow.studio.core/init!}}
-           :compiler-options {:infer-externs true :output-feature-set :es-next}
+           :compiler-options {:infer-externs :auto :warnings-as-errors true :output-feature-set :es-next}
            :devtools {:after-load tolglow.studio.core/mount!
                       :preloads []}}}}
