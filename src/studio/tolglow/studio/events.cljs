@@ -1301,6 +1301,29 @@
         db))))
 (rf/reg-event-db :studio/slot-params-reset
   (fn [db [_ index]] (assoc-in db [:ui :composition :slots index :params] {})))
+(rf/reg-event-db :studio/composition-add-empty
+  (fn [db _] (update-in db [:ui :composition :slots] conj {:kind "empty" :duration {:beats 1}})))
+(defn live-step
+  "The open sequence's running entry when it is playing this saved step, so a
+  mute reaches playback without a restart (#554)."
+  [db slot]
+  (let [composition (get-in db [:ui :composition])
+        entry (some #(when (= (wire-id (:id %)) (wire-id (:id composition))) %) (get-in db [:show :compositions]))]
+    (when (and (:running? entry) (= "sequence" (some-> (:mode entry) name)) (some? (:id slot))
+               (some #(= (wire-id %) (wire-id (:id slot))) (:member-slots entry)))
+      entry)))
+(rf/reg-event-fx :studio/slot-muted
+  (fn [{:keys [db]} [_ index muted?]]
+    (let [slot (get-in db [:ui :composition :slots index])]
+      (cond-> {:db (update-in db [:ui :composition :slots index] #(if muted? (assoc % :muted? true) (dissoc % :muted?)))}
+        (live-step db slot)
+        (assoc :studio/http {:path "/api/composition/step"
+                             :body {:id (get-in db [:ui :composition :id]) :op "set-muted" :step-id (:id slot) :muted? muted?}
+                             :on-success [:studio/slot-muted-live muted?]})))))
+(rf/reg-event-fx :studio/slot-muted-live
+  (fn [_ [_ muted? reply]]
+    {:dispatch [:studio/toast (cond (false? (:live? reply)) (str "Saved. Playback unchanged: " (:live-refusal reply "step not in the running sequence"))
+                                    muted? "Step muted in playback." :else "Step unmuted in playback.")]}))
 (rf/reg-event-db :studio/composition-remove
   (fn [db [_ index]] (update-in db [:ui :composition :slots] #(vec (concat (subvec % 0 index) (subvec % (inc index)))))))
 (rf/reg-event-db :studio/composition-move

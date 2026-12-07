@@ -744,7 +744,7 @@ To retry an uncertain reply, resubmit `append-request` unchanged. If it has expi
 
 ## Edit a running sequence's steps
 
-The REPL and `POST /api/composition/step` send the same `:composition-step` command. It mutes a step, adds an empty step, sets a duration or deletes a step, by step ID, on the saved sequence and on its running run without a restart ([#554](https://github.com/tolgraven/tolglow/issues/554)). Studio step controls and the Push overlay come next. The examples and timing rules are in [native-composition.md](native-composition.md#edit-a-running-sequence).
+The REPL and `POST /api/composition/step` send the same `:composition-step` command. It mutes a step, adds an empty step, sets a duration or deletes a step, by step ID, on the saved sequence and on its running run without a restart ([#554](https://github.com/tolgraven/tolglow/issues/554)). In **Compose**, each sequence step has a mute button and **Add empty step** adds a silent step. While the opened sequence plays, a mute on a saved step reaches playback at once; other draft edits wait for **Save & play**. The Push overlay comes next. The examples and timing rules are in [native-composition.md](native-composition.md#edit-a-running-sequence).
 
 ```clojure
 @(show/submit! runtime :composition-step {:id :chase :op :set-muted :step-id :wash :muted? true})
