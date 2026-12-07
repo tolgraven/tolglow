@@ -52,7 +52,7 @@
   agent allowances would refuse that schedule first."
   []
   (assoc-in (live-model) [:settings :agent-event-limits]
-            {:events-per-bar 4096 :events-per-bar-per-source 4096 :pending-events 256}))
+            {:events-per-bar 4096 :events-per-bar-per-source 4096 :looks-per-bar 4096 :pending-events 256}))
 
 (defn- dimmer [packets] (bit-and 255 (nth (peek @packets) 18)))
 

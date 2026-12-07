@@ -1921,7 +1921,14 @@
           counts (when limit (pending-launch-counts model (:runs s) (into #{} (map (comp double :due)) prepared) evicted-through))
           ;; Agent allowances (#831) admit or refuse the batch as a whole;
           ;; only events the launch budget then keeps are charged.
-          {rate-limit :refusal} (event-limits/admit-events model source (:runs s) (map :due prepared))
+          look? (fn [{:keys [action]}] (and (launch-ops (:op action)) (not= :one-shot (:mode (launch-options action)))))
+          {rate-limit :refusal} (event-limits/admit-events model source (:runs s) (map :due prepared)
+                                                           (map :due (filter look? prepared)))
+          rate-limit (or rate-limit
+                         (some (fn [{:keys [action due]}]
+                                 (when (#{:instance/end :instance/kill} (:op action))
+                                   (event-limits/dwell-refusal model source due (get-in action [:select :ids]))))
+                               prepared))
           _ (when rate-limit
               (throw (ex-info (str "Agent event limit reached (" (name (:limit rate-limit)) " " (:max rate-limit)
                                    (when (:bar rate-limit) (str " in bar " (inc (:bar rate-limit)))) ")")
@@ -1943,7 +1950,10 @@
                                    (update :due-beats conj (double (:due event)))))))
                          {:model (ensure-state model) :counts counts :event-ids [] :due-beats [] :refusals []}
                          prepared)
-          posted (update posted :model #(or (:model (event-limits/admit-events % source (:runs s) (:due-beats posted))) %))]
+          kept (set (:event-ids posted))
+          posted (update posted :model #(or (:model (event-limits/admit-events % source (:runs s) (:due-beats posted)
+                                                                               (map :due (filter (fn [e] (and (kept (:id e)) (look? e))) prepared))))
+                                            %))]
       (check (<= (+ (count (filter :scheduled (:runs s))) (count (:event-ids posted))) scheduled-limit)
              "The schedule is full" {:limit scheduled-limit})
       (cond-> (dissoc posted :counts)

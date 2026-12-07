@@ -129,3 +129,31 @@
         (is (= :rejected (:status (submit-at! rt 8030 :settings {:scope :agent-event-limits :source repl
                                                                  :values {:pending-events 999}})))))
       (finally (show/stop! rt)))))
+
+(deftest looks-per-bar-and-minimum-dwell
+  (let [rt (runtime)
+        launch (fn [id bar & [mode]] (cond-> {:op "cue/launch" :id id :at {:bar bar} :cue-id :wash}
+                                       mode (assoc :launch {:mode mode})))]
+    (try
+      (testing "four looks may launch in one bar; one-shots are not looks"
+        (is (= [:rejected :rate-limited :looks-per-bar]
+               (refusal (submit-at! rt 10 :command {:op :schedule/post :source (agent-src "a")
+                                                    :events (mapv #(launch (str "l" %) 64) (range 5))}))))
+        (is (= :accepted (:status (submit-at! rt 20 :command {:op :schedule/post :source (agent-src "a")
+                                                              :events (conj (mapv #(launch (str "l" %) 64) (range 4))
+                                                                            (launch "shot" 64 :one-shot))}))))
+        (is (= [:rejected :rate-limited :looks-per-bar]
+               (refusal (submit-at! rt 30 :command {:op :schedule/post :source (agent-src "b") :events [(launch "b-l" 64)]})))
+            "the look allowance is shared by every agent"))
+      (testing "an agent's look lives at least a bar before an agent may end it"
+        (let [launched (submit-at! rt 40 :command {:op :cue/launch :cue-id :wash :source (agent-src "a")
+                                                   :launch {:mode :persistent}})
+              id (:instance-id launched)
+              end (fn [time-ms event-id timing source]
+                    (submit-at! rt time-ms :command {:op :schedule/post :source source
+                                                     :events [(merge {:op "instance/end" :id event-id :instance-id id} timing)]}))]
+          (is (= :accepted (:status launched)) (pr-str launched))
+          (is (= [:rejected :rate-limited :dwell-bars] (refusal (end 50 "early" {:at {:beat 2}} (agent-src "b")))))
+          (is (= :accepted (:status (end 60 "on-time" {:at {:bar 2}} (agent-src "b")))))
+          (is (= :accepted (:status (end 70 "human" {:at {:beat 1}} repl))) "a human ends it whenever")))
+      (finally (show/stop! rt)))))

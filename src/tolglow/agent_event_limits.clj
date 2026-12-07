@@ -15,7 +15,9 @@
   {:events-per-bar 16
    :events-per-bar-per-source 8
    :pending-events 128
-   :cancels-per-phrase 8})
+   :cancels-per-phrase 8
+   :looks-per-bar 4
+   :dwell-bars 1})
 
 (def ^:private max-pending 256)
 
@@ -26,8 +28,9 @@
 
 (defn validate-settings!
   "Validate {:events-per-bar :events-per-bar-per-source :pending-events
-  :cancels-per-phrase}: nonnegative integers, pending at most 256. Zero allows
-  none. Missing keys use `defaults`."
+  :cancels-per-phrase :looks-per-bar :dwell-bars}: nonnegative integers,
+  pending at most 256. Zero allows none (zero dwell bars: no dwell). Missing
+  keys use `defaults`."
   [s]
   (when-not (and (map? s) (every? (set (keys defaults)) (keys s))
                  (every? #(and (integer? %) (not (neg? %))) (vals s))
@@ -90,11 +93,12 @@
   bars is not charged to this one, and a cancelled event keeps its charge, so
   withdrawing and reposting cannot thrash one bar. Returns {:model} with the
   charges recorded, or {:refusal {:limit :max ...}}. Human sources pass."
-  [model source runs dues]
+  ([model source runs dues] (admit-events model source runs dues []))
+  ([model source runs dues looks]
   (if-not (holds/agent-source? source)
     {:model model}
     (let [current (window model :bars)
-          {:keys [events-per-bar events-per-bar-per-source]} (:limits current)
+          {:keys [events-per-bar events-per-bar-per-source looks-per-bar]} (merge defaults (:limits current))
           pending-limit (:pending-events (settings model))
           ;; Charges for bars already passed are dropped; a meter change
           ;; renumbers bars, so it drops them all.
@@ -108,8 +112,11 @@
                             (let [b (bar-of model beat)]
                               (update bars b #(charge (or % {:total 0 :sources {}}) source))))
                           due-bars dues)
+          charged (reduce (fn [bars beat] (update-in bars [(bar-of model beat) :looks] (fnil inc 0)))
+                          charged looks)
           over (some (fn [[b w]]
                        (cond (> (:total w) events-per-bar) {:limit :events-per-bar :max events-per-bar :bar b}
+                             (> (:looks w 0) looks-per-bar) {:limit :looks-per-bar :max looks-per-bar :bar b}
                              (> (get-in w [:sources (tracked-key w source)] 0) events-per-bar-per-source)
                              {:limit :events-per-bar-per-source :max events-per-bar-per-source :bar b}))
                      (sort-by key (select-keys charged (map #(bar-of model %) dues))))]
@@ -122,7 +129,24 @@
         :else {:model (-> model
                           (assoc-in (conj state-path :bars) current)
                           (assoc-in (conj state-path :due-bars) charged)
-                          (assoc-in (conj state-path :due-meter) meter))}))))
+                          (assoc-in (conj state-path :due-meter) meter))})))))
+
+(defn dwell-refusal
+  "Refuse an agent ending or removing a look launched by an agent less than
+  :dwell-bars before the event's due beat, or nil. instance-ids are the
+  instances the event names. One-shots are exempt (they end themselves)."
+  [model source due instance-ids]
+  (when (holds/agent-source? source)
+    (let [bars (:dwell-bars (settings model))
+          span (double (time/duration->beats {:bars bars} (get-in model [:transport :meter])))]
+      (when (pos? bars)
+        (some (fn [id]
+                (let [{:keys [started-at-beat launch-mode] started-by :source} (get-in model [:instances id])]
+                  (when (and started-at-beat (holds/agent-source? started-by) (not= :one-shot launch-mode)
+                             (< (double due) (+ (double started-at-beat) span)))
+                    {:limit :dwell-bars :max bars :instance-id id
+                     :until-beat (+ (double started-at-beat) span)})))
+              instance-ids)))))
 
 (defn admit-cancel
   "Charge an agent's cancellation of n of its own pending events against its

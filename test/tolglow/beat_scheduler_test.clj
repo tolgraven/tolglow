@@ -694,7 +694,9 @@
                   (assoc-in [:registry :versions [:effects :wash 1]] (assoc effect :targets [:left]))
                   (assoc-in [:registry :cues :pinned] {:id :pinned :version 1 :effect-id :wash :effect-version 1})
                   (assoc-in [:registry :cues :exact] {:id :exact :version 1 :effect-id :wash
-                                                     :selector {:fixture-ids ["left"]}}))
+                                                     :selector {:fixture-ids ["left"]}})
+                  ;; Six launches share bar 3 to exercise the forecast, past the #831 look allowance.
+                  (assoc-in [:settings :agent-event-limits :looks-per-bar] 16))
         calibration {:value 12.5 :unit :microseconds :provenance {:workload "capture test"}}
         {:keys [rt packets]} (harness model {:launch-unit-cost calibration})
         now #(inc (get-in @(:state rt) [:model :time-ms]))
@@ -869,7 +871,7 @@
                   (assoc-in [:settings :agent-launch-budget :launches-per-beat] 1)
                   ;; Dense launch lines, not the #831 allowances, are under test.
                   (assoc-in [:settings :agent-event-limits] {:events-per-bar 4096 :events-per-bar-per-source 4096
-                                                             :pending-events 256}))
+                                                             :looks-per-bar 4096 :pending-events 256}))
         event (fn [id beat] {:id (str id) :op :cue/launch :cue-id :wash :at {:beat beat}})
         post (fn [model events] (subscribers/post model {:source agent :command-id "dense-lines" :events (vec events)}))
         post-batches (fn [model events] (reduce #(:model (post %1 %2)) model (partition-all 64 events)))
