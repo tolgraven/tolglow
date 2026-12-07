@@ -204,6 +204,12 @@ and CPU over wall time as busy cores. Ticks run back to back, so that is a
 saturated loop's core use, not a paced show's. Run it through `bench.yml` for
 a quiet host.
 
+`tolglow.perf.compile-warmup [threads ...]` starts each showcase timeline on
+a fresh runtime, ticking every 25 ms, and runs its compile tasks on one thread
+or on a pool. It reports task counts and durations, when the queue drained
+and the first two seconds of frame times, to estimate what more compile
+threads would save.
+
 ## One benchmark on a quiet hosted runner
 
 `.github/workflows/bench.yml` runs any `dev/` benchmark main alone on a fresh
