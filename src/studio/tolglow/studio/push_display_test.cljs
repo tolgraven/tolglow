@@ -467,6 +467,19 @@
     (is (str/includes? inspect-html "Level"))
     (is (not (str/includes? inspect-html "Slot 2")) "The touched slot replaces the columns")))
 
+(deftest the-step-editor-shows-its-page-and-the-picked-step
+  (let [overlay {:layout "step-editor" :title "Chase" :page 2 :pages 3 :count 20 :ignored 1}
+        html (renderToStaticMarkup (r/as-element [display/display (display/normalize-view {:pad-overlay overlay})]))
+        picked (display/normalize-view {:pad-overlay (assoc overlay :selected {:index 4 :name "Wash" :duration "2 beats" :muted? true
+                                                                                :playing? false :params [{:name "Level" :value 0.5}]})})
+        picked-html (renderToStaticMarkup (r/as-element [display/display picked]))]
+    (is (not (contains? (:pad-overlay picked) :ignored)))
+    (is (str/includes? html "20 steps · page 2/3"))
+    (is (str/includes? html "No step picked"))
+    (is (not (str/includes? html "Copy + tap")) "No Copy hint without a copy button")
+    (is (str/includes? picked-html "5 · Wash · 2 beats · muted"))
+    (is (str/includes? picked-html "Level"))))
+
 (deftest a-touched-knob-shows-its-value-while-knob-looks-are-open
   (let [view {:pad-overlay {:layout :knob-presets :title "Knob looks"
                             :cells [{:position [0 7] :slot 0 :state :empty :label "Look 1"}]}
