@@ -7017,7 +7017,7 @@
   so other connects, disconnects and stop! wait for it.
 
     (show/reconnect-device! runtime {:session-id \"xt-ext\" :runtime-id (:id runtime)
-                                     :expected-epoch (get-in (show/snapshot runtime) [:model :epoch])})"
+                                     :expected-epoch (:epoch (show/snapshot runtime))})"
   [runtime {:keys [session-id runtime-id expected-epoch] :as request}]
   (let [refuse (fn [code message] {:status :rejected :operation :reconnect :session-id session-id
                                    :code code :message message})

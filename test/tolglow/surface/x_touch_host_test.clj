@@ -1233,7 +1233,7 @@
                                      (let [{:keys [ended] leased-transport :transport} (leased (transport :ext))]
                                        (swap! leases conj ended)
                                        leased-transport))})
-        epoch #(get-in (show/snapshot runtime) [:model :epoch])
+        epoch #(:epoch (show/snapshot runtime))
         request (fn [& [overrides]] (merge {:session-id "xt-ext" :runtime-id (:id runtime) :expected-epoch (epoch)} overrides))
         code #(:code (show/reconnect-device! runtime %))]
     (try
@@ -1296,7 +1296,7 @@
       (is (= [{:session-id "xt" :kind :x-touch :state :repl-only}] (reconnect-sessions runtime)))
       (is (= :device/repl-only
              (:code (show/reconnect-device! runtime {:session-id "xt" :runtime-id (:id runtime)
-                                                     :expected-epoch (get-in (show/snapshot runtime) [:model :epoch])}))))
+                                                     :expected-epoch (:epoch (show/snapshot runtime))}))))
       (is (nil? (get-in (show/snapshot runtime) [:status :device-reconnect :sessions 0 :options]))
           "Options are never projected")
       (finally (show/stop! runtime)))))

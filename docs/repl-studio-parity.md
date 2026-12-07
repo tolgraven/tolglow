@@ -1612,7 +1612,7 @@ forgets the session, so it is no longer offered.
 (get-in (show/snapshot runtime) [:status :device-reconnect])
 ;; => {:sessions [{:session-id "xt-ext" :kind :x-touch :state :reconnectable}]}
 (show/reconnect-device! runtime {:session-id "xt-ext" :runtime-id (:id runtime)
-                                 :expected-epoch (get-in (show/snapshot runtime) [:model :epoch])})
+                                 :expected-epoch (:epoch (show/snapshot runtime))})
 ;; => {:status :accepted :operation :reconnect :session-id "xt-ext" :state :connecting}
 ```
 
