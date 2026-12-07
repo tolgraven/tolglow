@@ -2138,8 +2138,27 @@ The translation record (#887) is the same pass as reviewable data,
 (xrig/saved-record translated)
 ```
 
-**Tracked gap.** Studio cannot run, audition or review a translation or make
-a hand choice on its record; that is #889. A sharing export of the record
+A review (#889) runs that pass on a worker beside the running show and keeps
+operator edits as human decisions. These operation maps are what Studio's
+review will send (not wired yet, see the gap below):
+
+```clojure
+(require '[tolglow.rig.translation-review :as review])
+(def id (:review-id (review/operate! runtime {:op :translation/plan :target :movers-pars})))
+(review/await-ready runtime id 5000)             ; :planning until the worker finishes
+(review/operate! runtime {:op :translation/decide :review-id id :decision "d-role-back.pixel"
+                          :edit {:choice :candidate :value "to:back.beam"}
+                          :actor {:adapter :repl :session-id "me"}})
+(review/projection runtime id)                   ; items by cue, lost, counts, edit log
+```
+
+`:edit` is `{:choice :pin}`, `{:choice :lost}`, `{:choice :confirm}` or a
+candidate. Refusals come back with a `:code` (`:unknown-decision`,
+`:not-a-candidate`, `:review-not-ready`, …).
+
+**Tracked gap.** Studio cannot yet open a review, audition a translation as a
+Room draft or apply it as a new show (#889). Pin, lost and confirm edits are
+logged but do not change the translated show yet. A sharing export of the record
 waits for portable packages (#270). Volumes, literal aim points and aim
 paths (including `:sync-arrival?`
 moves, published again on the target) are translated; an aim computed from
