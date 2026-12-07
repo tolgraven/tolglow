@@ -36,6 +36,8 @@
                           :test-paths ["test-native"]}
              :benchmark {:source-paths [~(tolglow.build-manifest/fork-source "dev")]
                          :jvm-opts ["-Xms768m" "-Xmx768m" "-XX:-UseZGC"]}
+             ;; Layered on :benchmark to measure with the show host's collector.
+             :zgc {:jvm-opts ["-XX:+UseZGC"]}
              :cljs {:source-paths ^:replace ["src/studio" "src/shared" ~(tolglow.build-manifest/fork-source "src")]
                     :jvm-opts ["-XX:-UseZGC"]
                     :dependencies ^:replace [[org.clojure/clojure "1.12.8"]

@@ -228,6 +228,10 @@ gh api -X POST repos/tolgraven/tolglow/actions/workflows/bench.yml/dispatches \
   -f 'inputs[args]=20 mixed background bursts' -f 'inputs[repeats]=3'
 ```
 
+The `benchmark` profile fixes a 768 MB G1 heap, while the show host runs ZGC.
+`gc=zgc` adds the `zgc` profile, which keeps the heap and switches to ZGC. A
+revision without that profile runs G1 with a Lein warning.
+
 To measure an unmerged Afterglow branch pushed to tolgraven/afterglow, set
 `afterglow_ref` to it (a branch, tag or full sha) and
 `baseline_ref` to the same Tolglow revision: the candidate's
