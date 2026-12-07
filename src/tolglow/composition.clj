@@ -9,6 +9,7 @@
             [tolglow.authoring.card-layout :as card-layout]
             [tolglow.registry :as registry]
             [tolglow.composition.sequence :as sequence]
+            [tolglow.composition.sequence-edit :as sequence-edit]
             [tolglow.composition.macro :as macro]))
 
 (defn- fail! [path message]
@@ -123,7 +124,8 @@
   member's effect names its parameters, and pins whose parameter that effect
   no longer declares are dropped, so a stale pin never refuses a save or a
   load. Running executions retain their captured definition; restart
-  explicitly to use an edited one."
+  explicitly to use an edited one, or edit a running sequence's steps with
+  `edit-step`."
   [model definition]
   (when-not (and (map? definition) (registry/data? definition)
                  (identifier? (:id definition)) (#{:macro :sequence} (:mode definition))
@@ -395,7 +397,7 @@
                        (assoc execution :state state :clock clock
                               :playback {:kind :sequence :timebase (:timebase spec :ms)
                                          :playing? (:playing? clock) :started? (not waiting?)
-                                         :slot-count (count (:steps spec)) :index (:step-index state)
+                                         :slot-count (count (:steps spec)) :index (when-not (:vacated? state) (:step-index state))
                                          :slot-id (:id step) :cue-id (:cue-id step)
                                          :step-kind (when step (:kind step :cue)) :muted? (boolean (:muted? step))
                                          :phase (some-> phase double)
@@ -403,3 +405,68 @@
                                          :remaining-beats (some-> remaining-beats double) :done? done?}))))
 
        :else model)) model (sort-by (comp pr-str key) (:composition-runs model))))
+
+(def step-ops
+  "The step edits a :composition-step command names by :op."
+  #{:set-muted :add-empty :delete :set-duration})
+
+(defn- fresh-step-id
+  "The first \"step-N\" from the sequence's length that no given slot uses."
+  [definition slots]
+  (let [taken (set (map (comp sequence/step-key :id) slots))]
+    (first (remove taken (map #(str "step-" %) (iterate inc (count (:slots definition))))))))
+
+(defn- edit-steps [definition {:keys [op step-id after-id new-id muted? duration]}]
+  (case op
+    :set-muted (if (= (boolean muted?) (boolean (:muted? (sequence-edit/select-step definition step-id))))
+                 definition
+                 (sequence-edit/toggle-muted definition step-id))
+    :add-empty (sequence-edit/add-empty-step definition after-id new-id)
+    :delete (sequence-edit/delete-step definition step-id)
+    :set-duration (sequence-edit/set-duration definition step-id duration)))
+
+(defn edit-step
+  "Edit one step of a saved sequence by its stable ID and, when the sequence
+  is running, its live run, without a restart (#554). The edit is
+  `{:op :set-muted :step-id :muted? bool}`, `{:op :add-empty :after-id id}`
+  (nil after-id appends; optional :new-id, else the first free \"step-N\"),
+  `{:op :delete :step-id}` or `{:op :set-duration :step-id :duration {...}}`
+  in the sequence's clock domain. Push, Studio and the REPL share it. The
+  saved definition validates like a save. The run takes the same edit on the
+  definition it captured, so other saved but unrestarted edits stay out of
+  playback; when that copy refuses (for instance the step exists only in the
+  saved sequence) the run keeps playing unchanged and the result says
+  :live? false. See `tolglow.composition.sequence/retarget` for timing.
+  Returns {:model :step-id :live?}."
+  [model id edit time-ms]
+  (time! time-ms)
+  (let [definition (get-in model [:compositions id])
+        op (:op edit)]
+    (when-not (= :sequence (:mode definition))
+      (fail! [:id] "Choose an existing saved sequence"))
+    (when-not (step-ops op)
+      (fail! [:op] "Step edit is :set-muted, :add-empty, :delete or :set-duration"))
+    (when (and (= :set-muted op) (not (boolean? (:muted? edit))))
+      (fail! [:muted?] "Muted is true or false"))
+    (let [run (get-in model [:composition-runs id])
+          live? (and (:spec run) (= (:epoch run) (:epoch model)))
+          edit (cond-> edit (and (= :add-empty op) (nil? (:new-id edit)))
+                 (assoc :new-id (fresh-step-id definition (concat (:slots definition)
+                                                                  (when live? (get-in run [:definition :slots]))))))
+          edited (edit-steps definition edit)
+          ;; An edit that changes nothing (muting a muted step) leaves the model as it was.
+          saved (if (= edited definition) model (save model edited))
+          live (when live?
+                 (try (let [captured (edit-steps (:definition run) edit)]
+                        (if (= captured (:definition run))
+                          run
+                          (let [;; Validate and normalize the run's copy like a save, keeping only the definition.
+                                next (get-in (save saved captured) [:compositions id])
+                                spec (sequence-spec next)]
+                            (assoc run :definition next :spec spec
+                                   :state (sequence/retarget (:spec run) spec (:state run))
+                                   :playback (assoc (:playback run) :slot-count (count (:slots next)))))))
+                      (catch clojure.lang.ExceptionInfo _ nil)))]
+      {:model (cond-> saved live (assoc-in [:composition-runs id] live))
+       :step-id (if (= :add-empty op) (:new-id edit) (:step-id edit))
+       :live? (some? live)})))

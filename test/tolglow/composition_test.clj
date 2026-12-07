@@ -321,3 +321,86 @@
     (is (not= old-owner (get-in restarted [:composition-runs :sequence :owner-id])))
     (is (= #{:red} (running restarted)))
     (is (= #{:spot} (running (composition/advance restarted 200))))))
+
+(def live-loop {:id :chase :mode :sequence :loop :loop :timebase :ms
+                :slots [{:id :a :cue-id :red :duration-ms 100}
+                        {:id :b :cue-id :blue :duration-ms 100}
+                        {:id :c :cue-id :spot :duration-ms 100}]})
+
+(defn- live-edit [model edit time-ms]
+  (:model (composition/edit-step model :chase edit time-ms)))
+
+(defn- slot-ids [model]
+  (mapv :id (get-in model [:compositions :chase :slots])))
+
+(deftest muting-the-playing-step-releases-it-and-unmuting-relaunches-without-a-restart
+  (let [started (-> (show) (composition/save live-loop) (composition/start :chase 0) (composition/advance 0))
+        owner (get-in started [:composition-runs :chase :owner-id])
+        result (composition/edit-step started :chase {:op :set-muted :step-id :a :muted? true} 10)
+        muted (composition/advance (:model result) 10)
+        unmuted (-> muted (live-edit {:op :set-muted :step-id :a :muted? false} 20) (composition/advance 20))
+        next (composition/advance unmuted 100)]
+    (is (true? (:live? result)))
+    (is (true? (get-in muted [:compositions :chase :slots 0 :muted?])) "The saved sequence keeps the edit")
+    (is (true? (get-in muted [:composition-runs :chase :playback :muted?])))
+    (is (= #{} (running muted)))
+    (is (empty? (:composition-tokens muted)))
+    (is (= #{:red} (running unmuted)) "An unmuted step launches for the rest of its window")
+    (is (= #{:blue} (running next)))
+    (is (= owner (get-in next [:composition-runs :chase :owner-id])) "No restart")
+    (is (= started (live-edit started {:op :set-muted :step-id :a :muted? false} 10)) "Setting the current value changes nothing")))
+
+(deftest deleting-the-playing-step-silences-its-window-and-continues-in-order
+  (let [started (-> (show) (composition/save live-loop) (composition/start :chase 0) (composition/advance 0))
+        deleted (-> started (live-edit {:op :delete :step-id :a} 50) (composition/advance 50))
+        next (composition/advance deleted 100)
+        wrapped (composition/advance next 300)]
+    (is (= [:b :c] (slot-ids deleted)))
+    (is (= #{} (running deleted)))
+    (is (nil? (get-in deleted [:composition-runs :chase :playback :index])))
+    (is (= #{:blue} (running next)) "The step after the deleted one starts on the old boundary")
+    (is (= :b (get-in next [:composition-runs :chase :playback :slot-id])))
+    (is (= #{:blue} (running wrapped)) "The loop wraps over the remaining steps")
+    (is (thrown? clojure.lang.ExceptionInfo
+                 (-> deleted (live-edit {:op :delete :step-id :b} 60) (live-edit {:op :delete :step-id :c} 60)))
+        "A sequence keeps at least one step")))
+
+(deftest added-empty-steps-and-durations-apply-to-the-running-sequence
+  (let [started (-> (show) (composition/save live-loop) (composition/start :chase 0) (composition/advance 0))
+        result (composition/edit-step started :chase {:op :add-empty :after-id :a} 10)
+        added (:model result)
+        longer (live-edit added {:op :set-duration :step-id :a :duration {:ms 200}} 20)
+        still-red (composition/advance longer 150)
+        rest (composition/advance longer 200)
+        blue (composition/advance rest 1200)]
+    (is (= "step-3" (:step-id result)))
+    (is (= [:a "step-3" :b :c] (slot-ids added)))
+    (is (= #{:red} (running still-red)) "The playing step takes its new duration")
+    (is (= #{} (running rest)) "An added empty step lasts the default second")
+    (is (= :empty (get-in rest [:composition-runs :chase :playback :step-kind])))
+    (is (= #{:blue} (running blue)))
+    (is (thrown? clojure.lang.ExceptionInfo (live-edit started {:op :set-duration :step-id :a :duration {:beats 1}} 10))
+        "Durations stay in the sequence's clock domain")))
+
+(deftest the-run-takes-the-edit-on-its-own-captured-definition
+  (let [started (-> (show) (composition/save live-loop) (composition/start :chase 0) (composition/advance 0))
+        diverged (composition/save started (update live-loop :slots conj {:id :d :cue-id :red :duration-ms 100}))
+        result (composition/edit-step diverged :chase {:op :set-muted :step-id :d :muted? true} 10)
+        shared (composition/edit-step diverged :chase {:op :set-muted :step-id :b :muted? true} 10)]
+    (is (false? (:live? result)) "A step only the saved sequence has leaves playback unchanged")
+    (is (= (get-in diverged [:composition-runs :chase]) (get-in result [:model :composition-runs :chase])))
+    (is (true? (get-in result [:model :compositions :chase :slots 3 :muted?])))
+    (is (true? (:live? shared)))
+    (is (= [:a :b :c] (mapv :id (get-in shared [:model :composition-runs :chase :definition :slots])))
+        "Saved but unrestarted edits stay out of playback")))
+
+(deftest step-edits-refuse-unknown-sequences-ops-and-steps
+  (let [model (-> (show) (composition/save live-loop)
+                  (composition/save {:id :look :mode :macro :slots [{:id :a :cue-id :red}]}))]
+    (doseq [[id edit] [[:missing {:op :delete :step-id :a}]
+                       [:look {:op :delete :step-id :a}]
+                       [:chase {:op :rename :step-id :a}]
+                       [:chase {:op :delete :step-id :zz}]
+                       [:chase {:op :set-muted :step-id :a :muted? "yes"}]
+                       [:chase {:op :add-empty :after-id :a :new-id :b}]]]
+      (is (thrown? clojure.lang.ExceptionInfo (composition/edit-step model id edit 0)) (pr-str id edit)))))

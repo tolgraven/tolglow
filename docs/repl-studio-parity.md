@@ -742,6 +742,14 @@ From the running REPL, use the IDs from `show/snapshot`, preserving keyword and 
 
 To retry an uncertain reply, resubmit `append-request` unchanged. If it has expired, inspect the committed slots before starting another append. The shared operation saves cue membership and leaves running instances in place.
 
+## Edit a running sequence's steps
+
+The REPL and `POST /api/composition/step` send the same `:composition-step` command. It mutes a step, adds an empty step, sets a duration or deletes a step, by step ID, on the saved sequence and on its running run without a restart ([#554](https://github.com/tolgraven/tolglow/issues/554)). Studio step controls and the Push overlay come next. The examples and timing rules are in [native-composition.md](native-composition.md#edit-a-running-sequence).
+
+```clojure
+@(show/submit! runtime :composition-step {:id :chase :op :set-muted :step-id :wash :muted? true})
+```
+
 ## Size a macro's cards
 
 A running macro shows its member cards together on the Live board. **Arrange** on its heading shows **S**, **M** and **L** and **‹**/**›** on each card ([#795](https://github.com/tolgraven/tolglow/issues/795)). Studio sends `:composition-cards` with a `:resize` or `:move`, which the show applies to the arrangement it holds when the command arrives. The REPL submits the same command, or replaces the whole arrangement with `:cards`. `nil` returns every card to the default small size in slot order. Other running cards keep their standard sizes, and the macro still launches its slots in slot order.

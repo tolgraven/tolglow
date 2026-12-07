@@ -119,8 +119,32 @@ On transition, the preceding sequence step releases its own cue instance through
 its configured release envelope. Current-step playback data includes the step
 ID, kind, mute state and remaining time. [#554](https://github.com/tolgraven/tolglow/issues/554)
 
+### Edit a running sequence
+
+`:composition-step` edits one step of a saved sequence by its ID. When the
+sequence is running, the run takes the same edit without a restart. Push,
+Studio (`POST /api/composition/step`) and the REPL send the same command.
+
+```clojure
+@(show/submit! runtime :composition-step {:id :chase :op :set-muted :step-id :wash :muted? true})
+@(show/submit! runtime :composition-step {:id :chase :op :add-empty :after-id :wash})   ; ack names :step-id
+@(show/submit! runtime :composition-step {:id :chase :op :set-duration :step-id :pause :duration {:bars 1}})
+@(show/submit! runtime :composition-step {:id :chase :op :delete :step-id :wash-copy})
+```
+
+- Muting the playing step releases its cue at the next frame. Unmuting it
+  launches the cue for the rest of the step.
+- A new duration on the playing step keeps the step's start.
+- Cue and parameter changes to the playing step apply on its next visit.
+- Deleting the playing step leaves the rest of its window silent. The step that
+  followed it in playing order starts on the old boundary.
+- A sequence keeps at least one step, and durations stay in its clock domain.
+- The run edits the definition it captured at start, so saved but unrestarted
+  edits stay out of playback. If the step exists only in the saved sequence,
+  the ack says `:live? false` and playback is unchanged.
+
 The Push overlay needs a draft session that fences page and pad selections, then
-routes the edits through these step IDs. Code-authored steps need declared typed
+routes the edits through `:composition-step`. Code-authored steps need declared typed
 bindings with source provenance validated through the cue publication path before
 the overlay exposes those values to performance controls.
 

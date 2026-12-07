@@ -244,7 +244,11 @@
         (check-errors! (sequence/validate-sequence spec) [:composition-runs id :spec])
         (let [state (:state run) clock (:clock run)]
           (check! (and (map? state) (= (:owner-id run) (:owner-id state))
-                       (natural? (:step-index state)) (< (:step-index state) (count (:steps spec)))
+                       ;; A vacated window (its step deleted live) points one place before the next step.
+                       (integer? (:step-index state))
+                       (if (:vacated? state)
+                         (<= -1 (:step-index state) (count (:steps spec)))
+                         (< -1 (:step-index state) (count (:steps spec))))
                        (integer? (:seed state)) (natural? (:visit state))
                        (nonnegative? (:last-time-ms state))
                        (nonnegative? (:last-time-ms clock)) (nonnegative? (:logical-time-ms clock))

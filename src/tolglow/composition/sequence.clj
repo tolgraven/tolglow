@@ -159,6 +159,9 @@
                 (assoc :started-at-beat beat :last-beat beat :bpm bpm))]
     (set-step-window spec state position)))
 
+(defn- launches? [step]
+  (and (some? step) (not= :empty (:kind step)) (not (:muted? step))))
+
 (defn- launch-intent [spec state]
   (let [step (get-in spec [:steps (:step-index state)])]
     {:op :composition/launch :owner-id (:owner-id state) :member (:step-index state)
@@ -195,14 +198,14 @@
                     (throw (ex-info "Sequence advance exceeds transition budget"
                                     {:limit limit :time-ms time-ms})))
                   (let [start (get current end-key)
-                        next (select-step spec (update current :visit inc) false)
+                        next (select-step spec (-> current (update :visit inc) (dissoc :vacated?)) false)
                         next (if (:done? next) next
                                  (set-step-window spec next start))]
                     (recur next (inc transitions))))))
           ready? (>= position (:started-position state (:started-at-ms state)))
-          step (when (and ready? (not (:done? next-state)))
+          step (when (and ready? (not (:done? next-state)) (not (:vacated? next-state)))
                  (get-in spec [:steps (:step-index next-state)]))
-          token (when (and step (not= :empty (:kind step)) (not (:muted? step)))
+          token (when (launches? step)
                   [(:owner-id state) (:visit next-state)])
           old-token (:active-token state)
           changed? (not= token old-token)
@@ -222,6 +225,53 @@
                               (- (get next-state end-key) (get next-state start-key))))
        :remaining-ms remaining-ms
        :remaining-beats (when (= :beats (:timebase spec)) remaining)})))
+
+(defn retarget
+  "Carry a running state from old-spec onto an edited step vector, matching
+  steps by ID, so a live edit needs no restart (#554). A surviving current
+  step keeps its start and takes its new duration; mute, unmute and empty
+  apply at the next advance (release, or a launch for the rest of the step),
+  while cue and parameter edits apply at its next visit. A deleted current
+  step leaves its window silent (vacated) and the sequence moves on, at the
+  same boundary, to the step that followed it in playing order. A shuffle
+  bag keeps its surviving steps; added steps join at the next reshuffle."
+  [old-spec new-spec state]
+  (let [meter (:timing-meter state)
+        old (checked old-spec meter)
+        new (checked new-spec meter)
+        [start-key end-key duration-key] (position-keys new)
+        n (count (:steps new))
+        index-of (into {} (map-indexed (fn [i step] [(step-key (:id step)) i])) (:steps new))
+        new-index (fn [i] (some-> (get-in old [:steps i :id]) step-key index-of))
+        current (when-not (:vacated? state) (new-index (:step-index state)))
+        direction (:direction state 1)]
+    (when-not (= (:timebase old :ms) (:timebase new :ms) (:timebase state :ms))
+      (throw (ex-info "A live step edit keeps the sequence's clock domain" {:timebase (:timebase new)})))
+    (let [state (cond-> state
+                  (contains? state :remaining) (update :remaining #(vec (keep new-index %))))]
+      (cond
+        (:done? state) state
+
+        current
+        (let [end (+ (get state start-key) (get-in new [:steps current duration-key]))]
+          (when-not (registry/finite-number? end)
+            (throw (ex-info "Sequence step boundary exceeds finite time" {:start (get state start-key)})))
+          ;; An unmuted step launches under a fresh token: launch command
+          ;; IDs derive from it, and a reused ID replays the first receipt.
+          (cond-> (assoc state :step-index current end-key end)
+            (and (launches? (get-in new [:steps current]))
+                 (not (launches? (get-in old [:steps (:step-index state)]))))
+            (update :visit inc)))
+
+        :else
+        ;; Vacated: resume from the first surviving step after this position
+        ;; in playing order. Stepping back one place lets the next transition
+        ;; select it (or end, wrap or bounce) by the mode's own rule.
+        (let [next (or (first (keep new-index (take-while #(< -1 % (count (:steps old)))
+                                                          (iterate #(+ % direction)
+                                                                   (+ (:step-index state) direction)))))
+                       (if (neg? direction) -1 n))]
+          (assoc state :vacated? true :step-index (- next direction)))))))
 
 (defn stop
   "Release this execution's current token exactly once."
