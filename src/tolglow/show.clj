@@ -46,6 +46,7 @@
             [tolglow.surface.period-picker :as period-picker]
             [tolglow.surface.push-2 :as push-2-surface]
             [tolglow.surface.push-3 :as push-3-surface]
+            [tolglow.surface.push-3-roles :as push-3-roles]
             [tolglow.surface.action-bindings :as action-bindings]
             [tolglow.surface.push-staging :as push-staging]
             [tolglow.surface.x-touch :as x-touch]
@@ -7317,6 +7318,13 @@
                             nil)
             options (cond-> options
                       (#{:push-2 :push-3} kind) (assoc :period-button (or period-button false)))
+            ;; Every Push 3 button works without a capture (#1447): roles, learn and bindings
+            ;; see it. Added after the Period default, which follows the capture alone; a
+            ;; session still needs a capture with at least one control.
+            options (cond-> options
+                      (and (= :push-3 kind) (not (false? (:factory-buttons? options)))
+                           (map? (:layout options)) (some #(and (map? %) (seq %)) (vals (:layout options))))
+                      (update :layout push-3-roles/factory-layout))
             ;; The Push 3 Select/Reorder pad grid (#545), validated before any port opens.
             push-3-grid? (and (= :push-3 kind) (some? (:cue-grid options)))
             _ (when push-3-grid? (push-3-surface/validate-options! options))
@@ -7353,6 +7361,8 @@
                                      ;; Bindings the show stores for Push 3 (#1326).
                                      (seq (get-in (:model @(:state runtime)) (conj action-bindings/settings-path :push-3)))
                                      (some? (:velocity-button options))
+                                     ;; Factory roles and the button backlight (#1447).
+                                     (not (false? (:factory-buttons? options)))
                                      (push-3-surface/timeline-encoder! options)))
             push-3-history? (and (= :push-3 kind) (push-3-surface/history-button! options))
             surface-grid? (or push-2-grid? push-3-grid?)

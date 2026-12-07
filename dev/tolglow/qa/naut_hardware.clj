@@ -954,7 +954,8 @@
 (defn- push-3-options [layout transport]
   ;; Afterglow owns the MIDI-only hold cadence since afterglow#162 (#694), so the
   ;; kit no longer supplies a :schedule!.
-  {:session-id "naut-push-3" :user-mode? true :expression-mode :poly-aftertouch
+  ;; The pad scenario reads an input-only port, so no factory button lights (#1447).
+  {:session-id "naut-push-3" :user-mode? true :expression-mode :poly-aftertouch :factory-buttons? false
    :cue-gestures? true
    :layout layout :midi transport
    :encoder-bindings {:encoder-1 {:param :level} :master {:target :master}}

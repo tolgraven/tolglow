@@ -443,7 +443,7 @@
         callback (atom nil) surface (atom nil) sent (atom [])]
     (try
       (let [{:keys [tint aim pulse]} (setup! rt)
-            options {:session-id "knob-looks-push-3" :user-mode? true :schedule! nil :expression-mode :poly-aftertouch
+            options {:session-id "knob-looks-push-3" :user-mode? true :factory-buttons? false :schedule! nil :expression-mode :poly-aftertouch
                      :cue-variation-pads? true
                      :layout {:pads {[0 7] {:channel 3 :note 12} [1 7] {:channel 3 :note 13}
                                      [0 0] {:channel 3 :note 14}}

@@ -368,7 +368,7 @@
           runtime (show/create-runtime {:workspace-options nil
                                         :sink {:send! (fn [packet _]
                                                         (reset! dimmer (bit-and 255 (aget ^bytes (get packet 1) 0))))}})
-          options {:session-id "push3-owner" :user-mode? true :expression-mode :poly-aftertouch
+          options {:session-id "push3-owner" :user-mode? true :factory-buttons? false :expression-mode :poly-aftertouch
                    ;; Synthetic User Mode capture from the paired device regression.
                    :layout {:encoder-touches {:level {:channel 2 :note 9}}
                             :encoders {:level {:channel 2 :controller 19}}
@@ -469,7 +469,7 @@
           model (assoc-in (demo/model) [:registry :effects :ember :params :offset]
                           {:type :vector :size 3 :bounds [0 1] :default [0.25 0.5 0.75]})
           runtime (show/create-runtime {:model model :workspace-options nil :workers 1 :recovery false})
-          options {:session-id "push3-axis-owner" :user-mode? true :expression-mode :poly-aftertouch
+          options {:session-id "push3-axis-owner" :user-mode? true :factory-buttons? false :expression-mode :poly-aftertouch
                    :layout {:encoder-touches {:x {:channel 2 :note 9} :y {:channel 2 :note 10}}
                             :encoders {:x {:channel 2 :controller 19} :y {:channel 2 :controller 20}}
                             :encoder-slots {:x 0 :y 1}}

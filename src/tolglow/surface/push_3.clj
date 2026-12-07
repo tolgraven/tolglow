@@ -57,6 +57,7 @@
             [tolglow.surface.push-period :as period]
             [tolglow.surface.period-buttons :as period-buttons]
             [tolglow.surface.push-staging :as staging]
+            [tolglow.surface.push-3-roles :as roles]
             [tolglow.surface.push-macro-draft :as macro-draft]
             [tolglow.surface.push-studio :as studio]
             [tolglow.surface.push-steps :as steps]
@@ -92,7 +93,8 @@
   its ::macro-draft/draft, the Studio mode its ::studio/studio, and the
   velocity button ::velocity-held and its LED ::velocity-sent."
   [::push/grid ::sent ::overlay-sent ::push/capture ::push/vector ::vector-sent ::vector-shown ::period-sent
-   ::steps/steps ::macro-draft/draft ::studio/studio ::velocity-held ::velocity-sent action-bindings/held-key])
+   ::steps/steps ::macro-draft/draft ::studio/studio ::velocity-held ::velocity-sent action-bindings/held-key
+   ::roles/sent ::roles/asked])
 
 (defn mode
   "The Push mode of tolglow.studio.actions/modes this session is in."
@@ -929,9 +931,16 @@
                             (not= % (history-button! (dissoc options :action-bindings)))
                             (not= % (:host-button (:pad-overlay options))))
         action-bindings (action-bindings/validate! (:action-bindings options) binding-free? :push-3/error)
+        ;; Factory roles (#1447) on buttons no other part or binding takes.
+        role-free? #(and (binding-free? %) (not (contains? action-bindings %))
+                         ;; The profile's own default Solo/Mute effect selection.
+                         (or (false? (:effect-selection? options)) (not (#{:solo :mute} %))))
+        roles-by-button (roles/session-roles options role-free?)
+        idle (when-not (false? (:factory-buttons? options))
+               (into [] (filter #(and (role-free? %) (not (contains? roles-by-button %)))) (sort (keys (get-in options [:layout :buttons])))))
         afterglow-options (cond-> (-> (dissoc options :vector-encoders :staged-cue-launch :history-button :timeline-zoom-encoder
                                              :period-button :period-buttons :step-editor :macro-editor :studio-mode :action-bindings
-                                             :velocity-button action-bindings/learning-key)
+                                             :velocity-button :button-roles :factory-buttons? action-bindings/learning-key)
                                       (assoc :effect-selection-reserved-buttons
                                              (cond-> (into reserved (keys action-bindings)) velocity-button (conj velocity-button))))
                             host (assoc :pad-overlay host)
@@ -1012,6 +1021,10 @@
                                             (when-let [instance-id (:selected-instance after)]
                                               {:instance-id instance-id :param param}))))
                              :led (partial button-message default-leds (get-in options [:layout :buttons velocity-button]))})
+      ;; Inside the bindings, so a stored or session binding replaces a role.
+      (or (seq roles-by-button) (seq idle))
+      (roles/with-roles {:roles-by-button roles-by-button :idle idle :layout (:layout options)
+                         :palette (:palette (merge default-leds (:pad-leds options)))})
       ;; Outermost: a bound button runs its registry action and nothing else.
       ;; The show's stored bindings apply live, so the wrap is always there.
       true

@@ -753,6 +753,33 @@ bound MIDI or Push controls can run them; agents and the scheduler can't.
 ;; => {:status :accepted :sessions {"push" :push/step-editor}}
 ```
 
+#### Push 3 factory buttons
+
+A Push 3 needs no capture or mapping for its buttons ([#1447](https://github.com/tolgraven/tolglow/issues/1447)).
+Every channel-0 button in Ableton's Push MIDI map, plus the Push 3 extras, is
+named in the session's `:layout` (`push-3-roles/factory-buttons`, for example
+`:lock`, `:play`, `:session`, `:scene-1` for the top scene button, `:upper-1`
+to `:upper-8`). A name or address the capture already holds stays as captured.
+Studio's learn and action bindings see every button.
+
+Some buttons have a fixed role out of the box:
+
+| Button | Role | Light |
+|---|---|---|
+| Lock (CC 83) | Blackout on and off | red, blinking while blacked out |
+| Play (CC 85) | Play and pause the transport | green while playing, grey when stopped |
+
+Undo (CC 119) steps edit history, as it already did when captured, and Shift
+plus Undo redoes. Mute and Solo keep the effect selection. The Period button
+default still follows the capture alone. Other buttons that no part uses get a
+dim backlight; with the stock palette that is dark grey until the custom
+backlight slot (#1439) lands. A binding (stored or
+`:action-bindings`) replaces a role on its button. `:button-roles {id role}`
+moves a role to another button, or turns one off with `false`, and
+`:factory-buttons? false` turns the whole layer off. A session still needs a
+capture with at least one pad or encoder. More roles follow the
+plan in #1447.
+
 #### Push Studio mode
 
 On Push 3 (and Push 2, below), `:studio-mode {:button id}` adds a mode, `:push/studio`, in which

@@ -603,7 +603,8 @@
         layout (update push-3-layout :buttons update-vals #(assoc % :channel 3))]
     (try
       (submit! h {:op :cue/launch :cue-id :c0 :launch {:mode :persistent}})
-      (let [device (connect-3! h "push3" {:layout layout})]
+      ;; Synthetic channel-3 addresses: no factory buttons beside them.
+      (let [device (connect-3! h "push3" {:layout layout :factory-buttons? false})]
         (refresh-3! h device)
         (take-sent! h "push3")
         ((:input! h) "push3" [0x90 2 127])
