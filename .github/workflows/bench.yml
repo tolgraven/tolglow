@@ -142,7 +142,7 @@ jobs:
               started=$(date -u +%FT%TZ)
               jvm_opts=""
               [[ "$PROFILE" == jfr ]] && \
-                jvm_opts="-XX:StartFlightRecording=filename=$out/$tree-$i.jfr,settings=profile,dumponexit=true"
+                jvm_opts="-XX:FlightRecorderOptions=stackdepth=1024 -XX:StartFlightRecording=filename=$out/$tree-$i.jfr,settings=profile,dumponexit=true"
               set +e
               # Lein adds JVM_OPTS to the project JVM only.
               (cd "$tree" && JVM_OPTS="$jvm_opts" lein with-profile +benchmark run -m "$MAIN" "${argv[@]}") \

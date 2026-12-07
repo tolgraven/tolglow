@@ -200,7 +200,10 @@ GitHub-hosted runner and samples `/proc/loadavg` every five seconds, so a
 quiet-host gate (load < 4) can be checked without an attended Mac. With
 `baseline_ref` set, baseline and candidate alternate `repeats` times on the
 same runner, each in a fresh JVM. `profile=jfr` records a JDK Flight
-Recording of each run into the artifact. Dispatch it with, for example:
+Recording of each run into the artifact, with stacks 1,024 frames deep so
+deep lazy-sequence stacks still reach Tolglow and Afterglow frames. The
+recording starts at JVM launch: filter samples by start time to leave out
+namespace loading. Dispatch it with, for example:
 
 ```shell
 gh api -X POST repos/tolgraven/tolglow/actions/workflows/bench.yml/dispatches \
