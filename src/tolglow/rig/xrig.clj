@@ -109,7 +109,13 @@
   (let [{:keys [model] rec :record} result
         inventory (signal-plan/inventory target signals)
         signals (signal-plan/plan source-model inventory (:id rules) choices)
-        decisions (-> (mapv decision (:decisions rec)) (into (:decisions signals)) (into (:drops result)))
+        dropped (into #{} (keep #(when (= "lost" (get % "chosen")) (second (get % "subject")))) (:drops result))
+        ;; A dropped cue's own decisions no longer stand for anything.
+        decisions (-> (into [] (remove #(and (= "cue" (get % "kind")) (dropped (str (second (get % "subject"))))))
+                            (map decision (:decisions rec)))
+                      (into (:decisions signals))
+                      (into (:drops result)))
+        already-lost (into #{} (keep #(when (= :cue (:kind %)) (label (:id %)))) (:lost rec))
         role-ds (filter #(= "role" (get % "kind")) decisions)
         source-digest (replay/digest (document source-model))
         target-digest (:rig (:target rec))
@@ -131,7 +137,8 @@
      "decisions" decisions
      "signals" (:signals signals)
      "report" {"lost" (into (jsonish (:lost rec))
-                            (for [d (:drops result) :when (= "lost" (get d "chosen"))]
+                            (for [d (:drops result) :when (and (= "lost" (get d "chosen"))
+                                                               (not (already-lost (second (get d "subject")))))]
                               {"kind" "cue" "id" (second (get d "subject")) "reason" "dropped-by-operator"}))
                "stretched" [] "skipped" [] "stand_ins" (:stand-ins signals)
                "unfollowed_source_heads" (:unfollowed-source-heads rec)
@@ -163,9 +170,7 @@
   (-> model
       (update-in [:registry :cues] dissoc cue-id)
       (pages/forget-cue cue-id)
-      (update :pages (fn [ps] (into {} (map (fn [[k page]]
-                                              [k (update page :cells #(into {} (remove (fn [[_ v]] (= cue-id v))) %))]))
-                                    ps)))))
+      (update :pages translate/carried-pages (dissoc (get-in model [:registry :cues]) cue-id))))
 
 (defn- drop-decisions
   "The translated model with the cues the operator dropped removed, and one
@@ -321,7 +326,9 @@
             ;; follows the choice. Same inputs and choice, same bytes.
             "decisions" (vec (for [d (get fresh "decisions")
                                    :let [id (get d "id") was (get old id)]]
-                               (cond (again id) d
+                               (cond (again id) (cond-> d
+                                                  ;; A re-derived human choice keeps when and why.
+                                                  (and was (not= "rule" (get was "by"))) (merge (select-keys was ["at" "log"])))
                                      (and was (not= "rule" (get was "by"))) (merge d (select-keys was ["at" "log"]))
                                      :else was)))))))
 

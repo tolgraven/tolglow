@@ -89,7 +89,10 @@
         (is (= "lost" (get (first (filter #(= (xrig/drop-decision-id cue-id) (get % "id")) (get record "decisions"))) "chosen")))
         (is (nil? (get-in (#'review/translated-show (get @(#'review/held runtime) id)) [:registry :cues cue-id])))
         (is (= :cannot-drop (:code (review/operate! runtime {:op :translation/decide :review-id id
-                                                             :decision "d-role-back.pixel" :edit {:choice :lost}}))))))))
+                                                             :decision "d-role-back.pixel" :edit {:choice :lost}}))))
+        (is (= :cannot-drop (:code (review/operate! runtime {:op :translation/decide :review-id id
+                                                             :decision (xrig/drop-decision-id cue-id)
+                                                             :edit {:choice :lost}}))) "a drop is not dropped again")))))
 
 (deftest picking-another-candidate-derives-its-dependants-again
   (with-runtime

@@ -251,5 +251,11 @@
     (is (= (get-in dropped ["result" "digest"]) (:digest applied)) "the record still replays its own result")
     (is (some #(= {"kind" "cue" "id" "pair" "reason" "dropped-by-operator"} %) (get-in dropped ["report" "lost"])))
     (is (= [] (xrig/stale dropped s :movers-pars)))
+    (is (= "2026-12-07T17:00:00Z" (get d "at")) "refresh keeps when the operator dropped it")
+    (is (not-any? #(and (= "cue" (get % "kind")) (= "pair" (second (get % "subject")))) (get dropped "decisions"))
+        "the dropped cue's own decisions go with it")
+    (testing "dropping a cue the translation already lost lists it once"
+      (let [both (xrig/refresh (xrig/drop-cue record :strip) s :movers-pars)]
+        (is (= 1 (count (filter #(= "strip" (get % "id")) (get-in both ["report" "lost"])))))))
     (let [kept (xrig/refresh (xrig/choose dropped "d-drop-cue-pair" "keep") s :movers-pars)]
       (is (= (get-in record ["result" "digest"]) (get-in kept ["result" "digest"])) "keep brings the cue back"))))

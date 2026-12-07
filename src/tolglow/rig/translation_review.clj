@@ -217,12 +217,14 @@
   cue of an effect. nil when the decision is about neither."
   [source-model decision]
   (let [[kind id] (get decision "subject")
+        text (fn [x] (if (keyword? x) (subs (str x) 1) (str x)))
         named (fn [cues] (seq (sort-by str (keep (fn [[cue-id cue]] (when (cues cue-id cue) cue-id))
                                                  (get-in source-model [:registry :cues])))))]
-    (case kind
-      "cue" (named (fn [cue-id _] (= id (subs (str cue-id) (if (keyword? cue-id) 1 0)))))
-      "effect" (named (fn [_ cue] (= id (subs (str (:effect-id cue)) (if (keyword? (:effect-id cue)) 1 0)))))
-      nil)))
+    (when-not (= "drop" (get decision "kind"))
+      (case kind
+        "cue" (named (fn [cue-id _] (= (str id) (text cue-id))))
+        "effect" (named (fn [_ cue] (= (str id) (text (:effect-id cue)))))
+        nil))))
 
 (defn- decide-now
   "Validate and apply one edit against the review as it stands. Runs on the
