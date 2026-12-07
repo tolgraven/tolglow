@@ -1,0 +1,118 @@
+(ns tolglow.rehearsal.pairs-test
+  "Blind take comparison (#840): pairs of club takes that differ only in the
+  agent's seed, seeded presentation with hidden repeats, the preference
+  ledger and rater reliability."
+  (:require [clojure.java.io :as io]
+            [clojure.test :refer [deftest is testing]]
+            [tolglow.rehearsal.pairs :as pairs]))
+
+(def pair (delay (pairs/make-pair 670 [1 2])))
+
+(defn- temp-ledger []
+  (let [file (java.io.File/createTempFile "tolglow-preferences" ".edn")]
+    (.delete file)
+    (.deleteOnExit file)
+    (.getPath file)))
+
+(deftest two-agent-seeds-give-a-pair-that-replays-exactly
+  (let [{:keys [pair-id passage takes runs]} @pair]
+    (is (re-matches #"club-670-1-2-[0-9a-f]{12}" pair-id))
+    (is (= {:id :club :seed 670} (select-keys passage [:id :seed])))
+    (testing "the takes share the music and differ in the agent's decisions"
+      (is (= (get-in runs [:a :passage :onsets]) (get-in runs [:b :passage :onsets])))
+      (is (= (get-in runs [:a :passage :sections]) (get-in runs [:b :passage :sections])))
+      (is (not= (get-in takes [:a :sequence]) (get-in takes [:b :sequence])))
+      (is (re-matches #"sha256:[0-9a-f]{64}" (get-in takes [:a :sequence]))))
+    (testing "replaying with the same seeds reproduces both command sequences"
+      (is (pairs/replays? @pair)))))
+
+(deftest an-agent-seed-draws-differently-on-another-passage
+  (is (not= (:take-seed (pairs/take-passage 670 :a 1)) (:take-seed (pairs/take-passage 671 :a 1))))
+  (is (= [:a :b] (map #(get-in @pair [:runs % :passage :take]) [:a :b]))))
+
+(deftest equal-seeds-are-not-a-pair
+  (is (thrown-with-msg? clojure.lang.ExceptionInfo #"two different agent seeds" (pairs/make-pair 670 [3 3]))))
+
+(defn- ledger-pair [id a b]
+  {:pair-id id :passage {:id :club :seed 1}
+   :takes {:a {:agent-seed 1 :sequence a} :b {:agent-seed 2 :sequence b}}})
+
+(def three-pairs [(ledger-pair "p1" "sha256:a1" "sha256:b1")
+                  (ledger-pair "p2" "sha256:a2" "sha256:b2")
+                  (ledger-pair "p3" "sha256:a3" "sha256:b3")])
+
+(deftest a-session-orders-and-sides-pairs-from-its-seed-and-repeats-some-swapped
+  (let [session (pairs/new-session three-pairs {:seed 7 :rater "r1" :viewpoint :front-of-house :repeats 2})
+        {:keys [trials]} session]
+    (is (= session (pairs/new-session three-pairs {:seed 7 :rater "r1" :viewpoint :front-of-house :repeats 2})))
+    (is (= 5 (count trials)))
+    (is (= #{"p1" "p2" "p3"} (set (map :pair-id (take 3 trials)))))
+    (doseq [{:keys [repeat-of pair-id order]} (drop 3 trials)]
+      (let [original (some #(when (= repeat-of (:trial-id %)) %) trials)]
+        (is (= pair-id (:pair-id original)))
+        (is (= (reverse (:order original)) order))))
+    (testing "orders differ across seeds or raters"
+      (is (some #(not= (map (juxt :pair-id :order) trials)
+                       (map (juxt :pair-id :order) (:trials (pairs/new-session three-pairs %))))
+                (concat (for [s (range 8 20)] {:seed s :rater "r1" :repeats 2})
+                        [{:seed 7 :rater "r2" :repeats 2}]))))
+    (testing "another set of pairs is another session, with its own trial IDs in the ledger"
+      (is (not= (:session-id session) (:session-id (pairs/new-session (take 2 three-pairs) {:seed 7 :rater "r1" :repeats 2})))))
+    (is (thrown? clojure.lang.ExceptionInfo (pairs/new-session three-pairs {:seed 7 :rater "r1" :role :critic})))
+    (is (thrown? clojure.lang.ExceptionInfo (pairs/new-session [(dissoc (first three-pairs) :pair-id)] {:seed 7 :rater "r1"})))))
+
+(deftest a-choice-is-a-ledger-pair-naming-both-sequences-the-rater-viewpoint-and-order
+  (let [path (temp-ledger)
+        session (pairs/new-session [(dissoc @pair :runs)] {:seed 3 :rater "op-1" :role :operator
+                                                           :viewpoint :front-of-house :repeats 0})
+        {:keys [trial-id order]} (first (:trials session))
+        event (pairs/choose! session path trial-id :left)
+        [stored] (pairs/read-ledger path)]
+    (is (= event stored))
+    (is (= (first order) (:winner stored)))
+    (is (= (get-in @pair [:takes (first order) :sequence]) (:preferred stored)))
+    (is (= (get-in @pair [:takes (second order) :sequence]) (:over stored)))
+    (is (= {:rater "op-1" :role :operator :viewpoint :front-of-house :order order :picked :left}
+           (select-keys stored [:rater :role :viewpoint :order :picked])))
+    (is (= [] (pairs/pending session (pairs/read-ledger path))))
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"already answered" (pairs/choose! session path trial-id :right)))
+    (is (= 1 (count (pairs/read-ledger path))))))
+
+(deftest a-write-cut-short-loses-only-itself
+  (let [path (temp-ledger)
+        session (pairs/new-session three-pairs {:seed 5 :rater "r1" :repeats 0})
+        [t0 t1] (map :trial-id (:trials session))]
+    (pairs/choose! session path t0 :left)
+    (spit path "{:type :preference/pair :event-id \"cut" :append true)
+    (is (= [t0] (map :trial-id (pairs/read-ledger path))))
+    (pairs/choose! session path t1 :right)
+    (is (= [t0 t1] (map :trial-id (pairs/read-ledger path))))
+    (testing "an unreadable line before the last one is an error"
+      (spit path "{:also \"cut\n" :append true)
+      (spit path (str (pr-str {:type :note}) "\n") :append true)
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Unreadable" (pairs/read-ledger path))))
+    (io/delete-file path true)))
+
+(defn- answer-all!
+  "Answer every trial, picking the take named by prefer (a fn of pair ID),
+  except that the repeats are answered by repeat-prefer."
+  [session path prefer repeat-prefer]
+  (doseq [{:keys [trial-id pair-id order repeat-of]} (:trials session)]
+    (let [want ((if repeat-of repeat-prefer prefer) pair-id)]
+      (pairs/choose! session path trial-id (if (= want (first order)) :left :right)))))
+
+(deftest a-hidden-repeat-answered-inconsistently-lowers-the-raters-weight
+  (let [consistent (temp-ledger)
+        inconsistent (temp-ledger)
+        session (pairs/new-session three-pairs {:seed 11 :rater "dj-1" :role :dj :repeats 1})
+        prior (:weight (pairs/reliability [] "dj-1"))]
+    (answer-all! session consistent (constantly :a) (constantly :a))
+    (answer-all! session inconsistent (constantly :a) (constantly :b))
+    (is (= 0.5 prior))
+    (is (= {:repeats 1 :consistent 1} (select-keys (pairs/reliability (pairs/read-ledger consistent) "dj-1") [:repeats :consistent])))
+    (is (> (:weight (pairs/reliability (pairs/read-ledger consistent) "dj-1")) prior))
+    (is (< (:weight (pairs/reliability (pairs/read-ledger inconsistent) "dj-1")) prior))
+    (testing "another rater's answers do not count"
+      (is (= prior (:weight (pairs/reliability (pairs/read-ledger inconsistent) "dj-2")))))
+    (io/delete-file consistent true)
+    (io/delete-file inconsistent true)))
