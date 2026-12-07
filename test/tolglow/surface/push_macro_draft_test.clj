@@ -130,6 +130,56 @@
             (is (not-any? #(= [0x90 92 5] %) midi))
             (is (= [{} {}] [(::below (:state closed)) (get-in (:state closed) [::nested :sent])]))))))))
 
+(deftest the-display-lists-the-draft-and-a-touched-encoder-inspects-its-slot
+  (let [seen (atom [])
+        below {:input (fn [state event _ _] (swap! seen conj (:type event)) {:state state :commands []})
+               :feedback (fn [state _ _] {:state state :display {:title "Tolglow"}})}
+        profile (draft/with-macro-draft below (assoc editor :layout layout :leds push-3/default-leds :encoders [:e0 :e1]
+                                                     :pad-message push-3/pad-message :button-message push-3/button-message
+                                                     :pad-caches []))
+        model {:epoch 0 :show-id :s :pages {:main {:cells {[0 7] :c0}}}
+               :registry {:effects {:rig {:id :rig :params {:a {:type :number :name "Level"}}}}
+                          :cues {:c0 {:id :c0 :name "Wash" :effect-id :rig :color [1 0 0]}}}}
+        step (fn [state event] (:state ((:input profile) state event model {})))
+        open (-> (:initial-state profile) (assoc :page-id :main :origin [0 0])
+                 (step {:type :button :control-id :draft :pressed? true})
+                 (assoc-in [::draft/draft :slots] [{:cue-id :c0 :params {:a 0.25}}]))
+        shown (:display ((:feedback profile) open model {}))]
+    (is (= {:layout :macro-draft :title "Macro draft" :count 1 :more 0 :preview? false
+            :slots [{:index 0 :name "Wash" :color [1 0 0] :param-count 1 :touched? false}]}
+           (:pad-overlay shown)))
+    (is (= "Tolglow" (:title shown)) "The draft decorates the device's own view")
+    (let [touched (step open {:type :encoder-touch :control-id :e0 :pressed? true})
+          turned ((:input profile) touched {:type :encoder :control-id :e0 :delta 1} model {})]
+      (is (= {:index 0 :name "Wash" :params [{:name "Level" :value 0.25}]}
+             (get-in ((:feedback profile) touched model {}) [:display :pad-overlay :inspect])))
+      (is (= [] (:commands turned)))
+      (is (= [] @seen) "Open, the encoders reach nothing below")
+      (testing "releasing another encoder keeps the inspected slot"
+        (let [both (-> touched (step {:type :encoder-touch :control-id :e1 :pressed? true})
+                       (step {:type :encoder-touch :control-id :e0 :pressed? false}))]
+          (is (= 1 (get-in both [::draft/draft :touched])))))
+      (testing "an encoder touch releases where it began"
+        (reset! seen [])
+        (let [held-below (-> (:initial-state profile)
+                             (step {:type :encoder-touch :control-id :e0 :pressed? true})
+                             (step {:type :button :control-id :draft :pressed? true})
+                             (step {:type :encoder-touch :control-id :e0 :pressed? false}))]
+          (is (= [:encoder-touch :encoder-touch] @seen))
+          (reset! seen [])
+          (-> held-below
+              (step {:type :encoder-touch :control-id :e1 :pressed? true})
+              (step {:type :button :control-id :draft :pressed? true})
+              (step {:type :encoder :control-id :e1 :delta 1})
+              (step {:type :encoder-touch :control-id :e1 :pressed? false}))
+          (is (= [] @seen) "A touch begun in the draft keeps its turns and release after closing")))
+      (reset! seen [])
+      (let [closed (step touched {:type :button :control-id :draft :pressed? true})
+            {:keys [display state]} ((:feedback profile) (assoc-in closed [::draft/draft :shown] (:display ((:feedback profile) touched model {})))
+                                     model {})]
+        (is (nil? (:pad-overlay display)) "Closing restores the plain view")
+        (is (nil? (get-in state [::draft/draft :touched])))))))
+
 (deftest save-draft-drops-deleted-cues-and-refuses-an-empty-result
   (let [model (assoc (#'capture/model @#'capture/bank) :compositions {:push-macro-1 {:id :push-macro-1}})
         result (composition/save-draft model {:slots [{:cue-id :c0 :params {:a 0.2 :gone 1}} {:cue-id :deleted}]})]

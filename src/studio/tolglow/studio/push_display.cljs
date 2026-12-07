@@ -86,6 +86,15 @@
                                                   (mapv #(select-keys % [:position :color]) draft)
                                                   (vec (take 3 draft)))
                                          :cells (mapv #(select-keys % [:position :color :order]) (take 64 cells))))
+                                ;; A macro draft (#546): its slots and the touched slot's values.
+                                (#{:macro-draft "macro-draft"} (:layout overlay))
+                                (cond-> (assoc (select-keys overlay [:layout :title :count :more :preview?])
+                                               :slots (mapv #(select-keys % [:index :name :color :param-count :touched?])
+                                                            (take 8 (:slots overlay))))
+                                  (map? (:inspect overlay))
+                                  (assoc :inspect (assoc (select-keys (:inspect overlay) [:index :name])
+                                                         :params (mapv #(select-keys % [:name :value])
+                                                                       (take 16 (:params (:inspect overlay)))))))
                                 ;; Knob looks (#547): the top pad row's eight saved knob positions.
                                 (#{:knob-presets "knob-presets"} (:layout overlay))
                                 (assoc (select-keys overlay [:layout :title])
@@ -570,6 +579,38 @@
                         [:span.push-knob-look-value (str (or name (widgets/label knob-id)) " " text
                                                          (when missing? " ✕"))])])])]]))
 
+(defn- draft-value [value]
+  (if (sequential? value)
+    (str/join " " (map widgets/number-label value))
+    (if (number? value) (widgets/number-label value) (widgets/label value))))
+
+(defn- macro-draft-overlay
+  "A Push macro draft (#546): one column per slot, under its encoder; a
+  touched encoder lists that slot's captured parameter values."
+  [{:keys [title count more preview? slots inspect]}]
+  [:section.push-targets.push-macro-draft {:aria-label "Macro draft"}
+   [:div.push-targets-heading
+    [:strong title]
+    [:span (cond (zero? count) "Tap cue pads to add them"
+                 :else (str count (if (= 1 count) " cue" " cues") (when (pos? more) (str " · " more " more"))))]
+    [:small (str "Tap adds or removes · Touch an encoder to inspect · Save / Cancel"
+                 (when preview? " · Previewing in the Room"))]]
+   (if inspect
+     [:div.push-macro-draft-inspect
+      [:strong (str (inc (:index inspect)) " · " (:name inspect))]
+      (if (seq (:params inspect))
+        [:dl (for [[i {:keys [name value]}] (map-indexed vector (:params inspect))]
+               ^{:key i} [:<> [:dt name] [:dd (draft-value value)]])]
+        [:span "Cue defaults"])]
+     [:div.push-target-columns
+      (for [i (range 8) :let [{:keys [name color param-count touched?] :as slot} (get slots i)]]
+        ^{:key i}
+        [:article {:class (cond (nil? slot) "empty" touched? "selected" :else "available")
+                   :style (when color {"--cell-color" (widgets/color-css color)})}
+         [:small (str "Slot " (inc i))]
+         [:strong (or name "—")]
+         (when (and slot (pos? param-count)) [:span (str param-count (if (= 1 param-count) " value" " values"))])])])])
+
 (defn- live-display [view]
   (let [cue (:cue view) effect (:effect view) accent (widgets/color-css (or (:swatch view) (:color cue)))
         active? (:active? cue) audio? (contains? #{:audio "audio"} (:display-mode view))
@@ -605,6 +646,7 @@
        ;; A touched knob encoder shows its value even while knob looks are open.
        (= :knob (:kind (knob-model view))) [knob-display (knob-model view)]
        (#{:knob-presets "knob-presets"} (get-in view [:pad-overlay :layout])) [knob-preset-overlay (:pad-overlay view)]
+       (#{:macro-draft "macro-draft"} (get-in view [:pad-overlay :layout])) [macro-draft-overlay (:pad-overlay view)]
        (and (:pad-overlay view) (not (#{:cue-grid "cue-grid"} (get-in view [:pad-overlay :layout]))))
        [variation-overlay (:pad-overlay view)]
        (get-in view [:target-picker :open?]) [target-choices (:target-picker view)]

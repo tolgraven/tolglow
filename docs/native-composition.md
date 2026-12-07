@@ -208,7 +208,12 @@ With `:macro-editor`, a Push 3 composes a macro on its pads without playing it
 - Pads never launch a cue on the live show while the overlay is open. It has the
   same pad limits as the step editor, and it sits above it when both are configured.
 
-The draft is not yet shown on the display, and the encoders don't inspect it yet. The LEDs need the same hardware check as the step editor.
+- The display lists the draft's slots, one per encoder column, with how many
+  captured values each holds. Touching an encoder shows that slot's parameter
+  values by name. While the overlay is open, the encoders edit nothing.
+
+The display lists the first eight slots; a longer draft shows how many more it
+holds. The LEDs and the display need the same hardware check as the step editor.
 
 ## Planned blackout and master-scale steps
 
