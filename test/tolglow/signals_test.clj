@@ -1,5 +1,5 @@
 (ns tolglow.signals-test
-  (:require [clojure.test :refer [deftest is]]
+  (:require [clojure.test :refer [deftest is testing]]
             [clojure.edn :as edn]
             [afterglow.render.ir :as ir]
             [tolglow.signals :as signals]
@@ -19,7 +19,7 @@
         changed (assoc original :version 2 :expression (fx/constant 0.25))
         revised (signals/publish restored changed)]
     (is (= initial restored))
-    (is (= #{:sine :triangle :saw :pulse} (set (keys (:waveforms restored)))))
+    (is (= #{:sine :triangle :saw :pulse :adsr} (set (keys (:waveforms restored)))))
     (is (every? empty? (map signals/validate-waveform (vals (:waveforms restored)))))
     (is (identical? revised (signals/publish revised changed)))
     (is (= original (get-in revised [:versions [:sine 1]])))
@@ -197,3 +197,16 @@
                     (fn [] (signals/sample state :sine {:channel :unknown}))
                     (fn [] (signals/validate-registry (assoc-in state [:waveforms :sine :name] "Altered history")))]]
       (is (seq (try (action) nil (catch clojure.lang.ExceptionInfo error (:errors (ex-data error)))))))))
+
+(deftest adsr-rises-decays-holds-and-releases-within-one-cycle
+  (let [state (signals/new-registry)
+        values (fn [params] (mapv :value (:samples (signals/preview state :adsr {:samples 17 :params params}))))
+        ;; Sample every 1/16 cycle: attack 1/8, decay 1/8 to 0.5, release 1/4.
+        cycle (values {:attack 1/8 :decay 1/8 :sustain 1/2 :release 1/4})]
+    (is (every? empty? [(signals/validate-waveform (get-in state [:waveforms :adsr]))]))
+    (is (= [0.0 0.5 1.0 0.75 0.5 0.5 0.5 0.5 0.5 0.5 0.5 0.5 0.5 0.375 0.25 0.125 0.0]
+           (mapv #(/ (Math/round (* 1000.0 (double %))) 1000.0) cycle)))
+    (testing "zero-width stages become steps and the whole cycle stays in range"
+      (let [square (values {:attack 0 :decay 0 :sustain 1 :release 0})]
+        (is (every? #(<= 0.0 % 1.0) square))
+        (is (= 1.0 (nth square 8)))))))

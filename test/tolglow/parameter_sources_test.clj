@@ -1379,3 +1379,11 @@
       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"bounded number"
                             (bind-to (assoc-in model [:instances "0:1" :definition :params :level :bounds] nil)
                                      :level (assoc swing :clip? true)))))))
+
+(deftest an-adsr-waveform-binds-with-its-stage-inputs
+  (let [binding (assoc saw :waveform :adsr :inputs {:attack 1/4 :decay 1/4 :sustain 1/2 :release 1/4})
+        bound (bind-to (fixture/model) :level binding)
+        level #(get-in (sources/sample bound (fixture/frame %) {}) [:overrides "0:1" :level])]
+    (is (= [0.0 1.0 0.5 0.5 0.25] (mapv #(/ (Math/round (* 1e6 (double (level %)))) 1e6) [0 1/4 1/2 3/4 7/8])))
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"registered scalar parameters"
+                          (bind-to (fixture/model) :level (assoc-in binding [:inputs :attack] 2))))))

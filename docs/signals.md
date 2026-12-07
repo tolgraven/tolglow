@@ -6,12 +6,30 @@ the same numeric IR used by effects. Registry entries and lowered expressions
 are portable data; preview sampling uses the existing IR evaluator. There is no
 second runtime that independently advances signal clocks.
 
-The initial implementation includes versioned sine, triangle, saw and pulse
+The registry includes versioned sine, triangle, saw, pulse and ADSR
 waveforms, composition through ordinary arithmetic, and numeric selector
 metadata for a rich picker. Derived channels can drive other numeric effect
 outputs immediately. General bindings that modulate arbitrary running parameter
 values are a separate middleware integration; this module does not mutate a
 show or install hidden global modulation state.
+
+### ADSR
+
+`:adsr` ([source](../src/tolglow/signals/envelope.clj)) shapes one cycle as an
+envelope (#474). It rises to 1 over `:attack`, falls to `:sustain` over
+`:decay`, holds, then falls to 0 over the final `:release`. Attack, decay and
+release are fractions of the cycle, and sustain is a level; all four are in
+[0 1]. A zero-width stage is a step. Bind it like any waveform, so the cycle
+follows the binding's musical period:
+
+```clojure
+{:type :lfo :waveform :adsr :period {:bars 1} :from 0.0 :to 1.0
+ :inputs {:attack 1/16 :decay 1/8 :sustain 0.4 :release 1/4}}
+```
+
+Stages that overlap (attack plus decay past the release start) multiply, so
+the output stays in range. It is a per-cycle shape, not a note-triggered
+envelope; for envelopes on launch and release use the effect response ADSR.
 
 ## Registry contract
 
