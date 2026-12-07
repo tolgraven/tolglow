@@ -78,7 +78,7 @@
   (let [model (:model @(:state runtime))
         session (if (keyword? session) (name session) (str session))
         command-id (str session "/" (:id decision))
-        command (cond-> {:op :schedule/decide :command-id command-id
+        command (cond-> {:op :schedule/decide :command-id command-id :decision-id (:id decision)
                          :source {:adapter :agent :session-id session}}
                   (seq (:cancel decision)) (assoc :cancel (vec (:cancel decision)))
                   (seq (:move decision)) (assoc :move (vec (:move decision)))

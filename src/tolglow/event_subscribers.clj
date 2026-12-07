@@ -1551,6 +1551,8 @@
                     :at-beat (double (get-in model [:transport :beat] 0)) :time-ms now
                     :source (if scheduled (:source scheduled) (run-source run))}
              (:label scheduled) (assoc :label (:label scheduled))
+             ;; Joins the outcome to the agent decision that posted it (#853).
+             (:decision-id scheduled) (assoc :decision-id (:decision-id scheduled))
              (:timing-revision scheduled) (assoc :timing-revision (:timing-revision scheduled))
              ;; This absolute assignment stays fixed when the timeline rebases its history.
              (= :absolute (:anchor run)) (assoc :scheduled-due-beat (double (:due-beat run)))
@@ -1992,7 +1994,8 @@
                            (let [serial (inc (get-in model [:event-subscribers :next-run]))
                                  run (cond-> (posted-run serial source command-id beat event)
                                        ;; Checked again against the session and window when it fires.
-                                       (:suggestion command) (assoc-in [:scheduled :suggestion] (:suggestion command)))
+                                       (:suggestion command) (assoc-in [:scheduled :suggestion] (:suggestion command))
+                                       (:decision-id command) (assoc-in [:scheduled :decision-id] (:decision-id command)))
                                  model (assoc-in model [:event-subscribers :next-run] serial)
                                  reserved (if limit (reserve-launch counts evicted-through limit run) counts)]
                              (if (and limit (nil? reserved))
@@ -2214,7 +2217,7 @@
                                   [model (conj done {:event-id (id-text (:event-id edit)) :due-beat due})]))))
                 [model []] (map-indexed vector moves))
         posted (when (seq events)
-                 (let [p (post model (assoc (select-keys command [:source :time-ms :command-id]) :events events))]
+                 (let [p (post model (assoc (select-keys command [:source :time-ms :command-id :decision-id]) :events events))]
                    ;; The post part is atomic too: one refused launch refuses the decision.
                    (check (empty? (:refusals p)) "An event is over the agent launch budget"
                           {:control/error :over-budget :details {:refusals (:refusals p)}

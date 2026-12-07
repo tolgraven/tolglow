@@ -716,6 +716,29 @@
                           (and reason code) (conj (wire-id code)))))
                     (take-last 8 recent))}))
 
+(defn feedback-section
+  "This session's recent outcomes, newest last, each joined to the decision
+  that posted it (#853); an event posted outside a decision has none.
+  Other sessions' outcomes and every session ID stay out. `reader` is
+  {:session :salt}."
+  [model reader]
+  (let [{:keys [session]} (viewer reader)
+        {:keys [recent] :as view} (subscribers/schedule-view model)
+        names (event-names model view)
+        own? (fn [{:keys [source]}]
+               (and (= :agent (:adapter source))
+                    (= session (let [id (:session-id source)] (if (keyword? id) (name id) (some-> id str))))))]
+    (if-not (string? session)
+      []
+      (mapv (fn [{:keys [event-id status reason code decision-id at-beat]}]
+              (let [decision (when (string? decision-id) decision-id)
+                    why (or (when (keyword? reason) reason) (when (keyword? code) code))]
+                (cond-> {"event" (wid names :event event-id) "status" (wire-id status)}
+                  decision (assoc "decision" decision)
+                  why (assoc "reason" (wire-id why))
+                  (finite? at-beat) (assoc "at_beat" (qb at-beat)))))
+            (take-last 8 (filter own? recent))))))
+
 ;; Audio -----------------------------------------------------------------------------------
 
 (def ^:private stale-audio-ms 2000.0)
@@ -1065,7 +1088,7 @@
                 "budgets" (cond-> budgets
                             (not= :tick profile) (assoc "forecast" (launch-forecast-section cache model launch-unit-cost)))
                 "agents" {}
-                "feedback" []}}))
+                "feedback" (feedback-section model reader)}}))
 
 (defn- fit-document [cache {:keys [id model sections holds]} profile scale]
   (let [slow (into {} (map (fn [s] [s (slow-block cache s model profile scale)])) slow-sections)
