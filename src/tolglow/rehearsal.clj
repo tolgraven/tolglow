@@ -34,6 +34,7 @@
             [tolglow.show :as show]
             [tolglow.signal-tracks :as signal-tracks]
             [tolglow.signal-tracks.grid :as signal-grid]
+            [tolglow.signal-tracks.warp :as signal-warp]
             [tolglow.signal-tracks.recorder :as recorder]
             [tolglow.stems :as stems]))
 
@@ -311,11 +312,14 @@
           next-beat (if (false? playing?) beat (+ beat (/ (* (:frame-ms replay) bpm) 60000.0)))
           next-time (+ (or time-ms (:time-ms model)) (:frame-ms replay))
           cursor (when-let [cursor (:cursor replay)] (signal-tracks/replay-observe cursor model))
-          [rows cursor] (if-let [lane (:grid replay)]
-                          [[(signal-grid/replay-row lane next-beat next-time)] nil]
-                          (signal-tracks/due cursor (if (= :beat (:layout cursor)) next-beat next-time)))]
+          warp (:warp replay)
+          [rows cursor warp] (cond
+                               (:grid replay) [[(signal-grid/replay-row (:grid replay) next-beat next-time)] nil nil]
+                               warp (let [[rows warp] (signal-warp/due warp next-beat bpm next-time)] [rows nil warp])
+                               :else (conj (signal-tracks/due cursor (if (= :beat (:layout cursor)) next-beat next-time)) nil))]
       [rows (-> replay
                 (assoc :cursor cursor)
+                (cond-> warp (assoc :warp warp))
                 (update :delivered into (map (fn [{:keys [track row]}] [track (first row) next-beat])) rows))])))
 
 (defn- replay-events
@@ -448,7 +452,7 @@
         (reduce (fn [[entries taken] {:keys [track row track-data] :as entry}]
                   (let [row-beat (first row)
                         {:keys [value instance-id param] :as command} (signal-tracks/replay-command entry)
-                        value (if (= :ordered (get-in replay [:cursor :layout]))
+                        value (if (= :ordered (or (get-in replay [:cursor :layout]) (get-in replay [:warp :layout])))
                                 value
                                 (replay-control-value model instance-id param value))
                         command (assoc command :value value)
@@ -603,14 +607,22 @@
   and recorded rows are placed on their resolving frames in recorded order.
   The rows delivered are returned under :signal-replay. Supply :signal-grid
   with :track-id to sample one recorded rhythmic lane on a tempo-independent
-  beat grid. The result also includes the chosen grid under :signal-replay."
+  beat grid. The result also includes the chosen grid under :signal-replay.
+  Supply :signal-warp with :track-id instead to replay one recorded port or
+  controller track at the take's tempo (tolglow.signal-tracks.warp); the
+  decision taken is returned under [:signal-replay :warp]."
   ([passage] (run-take passage {}))
   ([passage {:keys [frame-ms max-frames model decide recorded-auto-launches recorded-auto-turns
-                    record-signals? max-rows signal-tracks signal-grid worker-timeout-ms]
+                    record-signals? max-rows signal-tracks signal-grid signal-warp worker-timeout-ms]
              :or {frame-ms default-frame-ms max-frames 20000 decide identity}}]
    (let [lane (when signal-grid (signal-grid/prepare signal-tracks signal-grid))
          passage (cond-> passage signal-tracks signal-input-passage)
          model (or model (passage/model (:bpm passage)))
+         _ (when (and signal-grid signal-warp)
+             (throw (ex-info "Replay one lane: :signal-grid or :signal-warp" {})))
+         ;; The decision is taken for the tempo the take plays at.
+         warp (when signal-warp
+                (signal-warp/prepare signal-tracks (assoc signal-warp :bpm (get-in model [:transport :bpm]))))
          start-time (double (or (get-in model [:transport :time-ms]) (:time-ms model) 0.0))
          captured (atom nil)
          rt (show/create-runtime (cond-> {:model model :sink (capture-sink captured) :workspace-options nil
@@ -645,8 +657,10 @@
                 progress (cond-> (assoc (initial-progress passage) :cancels cancels)
                            signal-tracks (assoc :signal-replay
                                                 (merge {:frame-ms frame-ms :delivered []}
-                                                       (if lane
-                                                         {:grid lane}
+                                                       (cond
+                                                         lane {:grid lane}
+                                                         warp {:warp warp}
+                                                         :else
                                                          {:cursor (-> (signal-tracks/validate-bundle signal-tracks)
                                                                       signal-tracks/replay-cursor
                                                                       (signal-tracks/replay-start (:model @(:state rt))))}))))
@@ -661,10 +675,13 @@
                  (merge (select-keys progress [:gestures :transport])
                         (when signals {:signal-tracks (recorder/finish! signals)})
                         (when signal-tracks
-                          (let [{:keys [cursor grid delivered]} (:signal-replay progress)
+                          (let [{:keys [cursor grid warp delivered]} (:signal-replay progress)
                                 {:keys [pending skipped]} cursor]
-                            {:signal-replay (cond-> {:delivered delivered :undelivered (+ (or skipped 0) (count pending))}
-                                              grid (assoc :grid (signal-grid/receipt grid)))}))
+                            {:signal-replay (cond-> {:delivered delivered
+                                                     :undelivered (+ (or skipped 0) (count pending)
+                                                                     (if warp (:undelivered (signal-warp/receipt warp)) 0))}
+                                              grid (assoc :grid (signal-grid/receipt grid))
+                                              warp (assoc :warp (signal-warp/receipt warp)))}))
                         {:passage passage :frame-ms frame-ms :frames frames
                          ;; From receipts, so a launch ended in its own tick counts too.
                          :auto-launches (observe!)

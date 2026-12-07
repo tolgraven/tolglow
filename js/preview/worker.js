@@ -1,6 +1,7 @@
 import {DisplayRefresh, nextDisplayDeadline} from './display-clock.js';
 import {showIdentity} from './presentation.js';
 import {SceneRenderer} from './scene-renderer.js';
+import {LookRenderer} from './look.js';
 
 let engine, canvas, stateId = 0, actionThrough = 0, frameId = 0;
 let state, stopped = false, lastDraw = 0, nextDraw = null, renderOnce = false;
@@ -11,6 +12,8 @@ let pendingLoad = null, lastAck = null, pollTimer = null, yielding = false;
 let surface = null, presenter = null, expectedIdentity = null;
 let observation = null, video = null;
 let proxyHz = null, workerHz = null;
+// Host A look views (#851): one request in flight, drawn after a Room frame.
+let look = null, lookRequest = null, lastRoomFrame = null;
 const frames = [];
 const send = value => postMessage(value);
 const canDraw = () => active && state?.generation === generation && (!state.paused || renderOnce);
@@ -51,6 +54,7 @@ function closeFrame(frame) {
 
 function retireFrames() {
   finishObservation();
+  lastRoomFrame = null;
   engine?.cancelPendingAutoTier();
   clearTimeout(pollTimer); pollTimer = null;
   for (const frame of frames) closeFrame(frame);
@@ -65,6 +69,8 @@ function stop() {
   refresh.setActive(false);
   engine?.displayClock.cancel();
   retireFrames();
+  finishLook('stopped');
+  look?.dispose(); look = null;
   engine?.dispose();
 }
 
@@ -109,6 +115,10 @@ function pollAgain(frame) {
 function completed(frame, now) {
   if (active && frame.metadata.generation === generation) {
     engine.lastReadyMs = now - frame.time;
+    // The look judges the Room by this frame's latency from its display
+    // callback: with two frames in flight a Room that keeps up can take two
+    // refreshes; software pacing keeps one frame and a wider interval.
+    lastRoomFrame = {readyMs: engine.lastReadyMs, budget: engine.frameInterval, showFrame: frame.metadata.showFrame};
     // With render-ahead, completed frames can arrive every refresh even
     // when their individual latency spans two refreshes.
     pendingLoad = {elapsed: Math.min(engine.lastReadyMs, lastAck === null ? Infinity : now - lastAck), now};
@@ -255,9 +265,46 @@ function advance() {
       // Deferred settings may have replaced the request. Otherwise the final
       // fence commits it regardless of how quickly that frame completed.
       if (engine.pendingAutoTier && canDraw()) engine.applyPendingAutoTier(performance.now());
+      if (lookRequest && lastRoomFrame && !frames.length) drawLook();
     }
     schedule();
   } catch (error) {fail(error);}
+}
+
+function finishLook(skipped, result = null) {
+  if (!lookRequest) return;
+  const {requestId} = lookRequest;
+  lookRequest = null;
+  if (!result) {send({type: 'look', requestId, skipped}); return;}
+  const views = Object.fromEntries(Object.entries(result.views).map(([name, bytes]) => [name, bytes.buffer]));
+  try {postMessage({type: 'look', requestId, ...result, views}, Object.values(views));}
+  catch (error) {send({type: 'look', requestId, skipped: `failed: ${error?.message || error}`});}
+}
+
+// The look yields to the Room: it draws only once every submitted Room frame
+// has completed, and skips when the Room's last frame took longer than its
+// two-frame render-ahead allows. Its own context keeps the Room's GPU resources and settings
+// untouched. Its draw runs on this thread, so it can delay the next Room
+// frame; callers pace requests (a beat or a bar apart). It renders the
+// newest applied snapshot, which can be newer than `roomShowFrame`.
+function drawLook() {
+  if (!active || state?.paused) return finishLook('hidden');
+  if (engine.lost) return finishLook('context-lost');
+  if (!engine.snapshot?.rig) return finishLook('no-rig');
+  const room = lastRoomFrame; lastRoomFrame = null;
+  if (room.readyMs > room.budget * 2) return finishLook('room-over-budget');
+  let result;
+  // A look failure must not stop the Room.
+  try {
+    const [width, height] = lookRequest.size;
+    if (look && (look.width !== width || look.height !== height)) {look.dispose(); look = null;}
+    look ||= new LookRenderer({size: [width, height]});
+    result = look.render(engine.snapshot);
+  } catch (error) {
+    look?.dispose(); look = null;
+    return finishLook(`failed: ${error?.message || error}`);
+  }
+  finishLook(null, {...result, roomReadyMs: room.readyMs, roomBudgetMs: room.budget, roomShowFrame: room.showFrame});
 }
 
 function render(time) {
@@ -309,6 +356,7 @@ function applyState(message, outputOnly = false) {
     if (engine.error) throw new Error(engine.error);
     const signal = engine.abort.signal;
     canvas.addEventListener('webglcontextlost', () => {
+      finishLook('context-lost');
       engine.displayClock.cancel();
       retireFrames();
     }, {signal});
@@ -345,6 +393,7 @@ function applyState(message, outputOnly = false) {
   send({type: 'state-ack', id: stateId, actionThrough});
   if (state.paused) {
     finishObservation();
+    finishLook('hidden');
     engine.cancelPendingAutoTier();
     lastDraw = 0; nextDraw = null; lastAck = null;
     engine.lighting.previous = null; engine.displayClock.cancel();
@@ -357,6 +406,8 @@ self.onmessage = event => {
     const message = event.data;
     if (message.type === 'activity') {
       finishObservation();
+      if (!message.active) finishLook('hidden');
+      lastRoomFrame = null;
       video = null;
       active = message.active; generation = message.generation;
       refresh.setActive(active && !!state && !state.paused);
@@ -419,6 +470,13 @@ self.onmessage = event => {
       else send({type: 'observation-frame', requestId: message.requestId});
     } else if (message.type === 'observation-cancel') {
       if (observation?.requestId === message.requestId) observation = null;
+    } else if (message.type === 'look-cancel') {
+      if (lookRequest?.requestId === message.requestId) lookRequest = null;
+    } else if (message.type === 'look-request') {
+      if (lookRequest) finishLook('replaced');
+      lookRequest = message;
+      if (!active || state?.paused) finishLook('hidden');
+      else schedule();
     } else if (message.type === 'dispose') {
       presenter?.transferFromImageBitmap(null); stop();
       if (presenter) afterCommit(() => close()); else close();

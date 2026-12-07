@@ -320,6 +320,8 @@
         held (into #{} (remove #(contains? admitted %)) (keys configs))]
     (cond-> video (seq held) (assoc :held-sources held))))
 
+(declare device-reconnect-view)
+
 (defn project-snapshot [runtime {:keys [model output status modulation-view parameter-samples] :as snapshot}]
   (let [sources (parameter-sources/source-index model (assoc parameter-samples :diagnostics (:diagnostics modulation-view)))
         responses? (some #(not= false (:enabled? %)) (:responses model))
@@ -464,6 +466,7 @@
                                    :audio-returns (duplex/status (:audio-returns runtime))
                                    :output-scheduler (output-scheduler/status (:publisher runtime))
                                    :device-retirement (some-> (:device-retirement-state runtime) deref)
+                                   :device-reconnect (device-reconnect-view runtime)
                                    :output (or (get-in runtime [:sink :description]) {:type :preview})})})))
 
 (defn snapshot [runtime] (project-snapshot runtime @(:state runtime)))
@@ -1053,7 +1056,9 @@
       ;; Shared parameter-visualization frames (#625), started by the first view.
       :parameter-frames (delay (parameter-frames/create (merge {:snapshot! #(deref (:state @runtime-ref))}
                                                                (:parameter-frames options))))
-      :connections owned :midi-provider midi-provider :devices (atom {}) :device-reconnects (atom {}) :surface-refusals (atom {}) :development development
+      :connections owned :midi-provider midi-provider :devices (atom {}) :device-reconnects (atom {})
+      ;; Studio reconnect of MIDI controller sessions (#928).
+      :device-recipes (atom {}) :device-reconnect-state (atom {:connecting #{}}) :surface-refusals (atom {}) :development development
       ;; Sessions a restore or epoch change retires close on one serial lane
       ;; per session ID, off the render thread (#226, #905). A lane's thread
       ;; exits once its queue is empty; the monitor wakes stop!'s bounded wait.
@@ -6617,6 +6622,54 @@
       options)
     options))
 
+(def ^:private studio-reconnect-kinds
+  "Device kinds Studio may reopen (#928, operator decision 2026-12-07): MIDI
+  controllers only. OSC and sensors stay at the REPL."
+  #{:push-2 :push-3 :push-3-midi :x-touch :seaboard :midi})
+
+(defn- plain-data?
+  "Options Studio may replay: nested maps, vectors, sets and lists of
+  keywords, strings, numbers, booleans and nil. Functions, records,
+  transports, displays and other objects belong to the session they were
+  made for."
+  [x]
+  (cond (or (nil? x) (keyword? x) (string? x) (number? x) (boolean? x)) true
+        (record? x) false
+        (map? x) (and (every? plain-data? (keys x)) (every? plain-data? (vals x)))
+        (or (vector? x) (set? x) (list? x)) (every? plain-data? x)
+        :else false))
+
+(defn- record-reconnect-recipe!
+  "Remember how session id connected, for reconnect-device!. Only plain data
+  is kept; any other session is listed as reconnectable at the REPL only."
+  [runtime id kind requested]
+  (when-let [recipes (:device-recipes runtime)]
+    ;; Options name cues and parameters of this show only.
+    (swap! recipes assoc id (assoc (if (and (studio-reconnect-kinds kind) (plain-data? requested))
+                                     {:kind kind :options requested}
+                                     {:kind kind :repl-only? true})
+                                   :show-id (get-in @(:state runtime) [:model :show-id])))))
+
+(defn- device-reconnect-view
+  "Retired sessions Studio can see (#928): each ID's kind and whether it can
+  reconnect now (:reconnectable) or is :connecting, :closing, :restoring or
+  :repl-only, plus the last reconnect's result. Options are never projected."
+  [runtime]
+  (when-let [recipes (some-> (:device-recipes runtime) deref)]
+    (let [connected @(:devices runtime)
+          restoring @(:device-reconnects runtime)
+          closing (some-> (:device-retirement-state runtime) deref :closing)
+          {:keys [connecting last-result]} @(:device-reconnect-state runtime)]
+      (cond-> {:sessions (vec (for [[id {:keys [kind repl-only?]}] (sort-by key recipes)
+                                    :when (not (contains? connected id))]
+                                {:session-id id :kind kind
+                                 :state (cond (contains? connecting id) :connecting
+                                              (contains? restoring id) :restoring
+                                              (contains? closing id) :closing
+                                              repl-only? :repl-only
+                                              :else :reconnectable)}))}
+        last-result (assoc :last-result last-result)))))
+
 (defn- midi-lease
   "[transport handle] of a device session's open MIDI lease, or nil."
   [device]
@@ -6670,7 +6723,9 @@
                 (.setDaemon true))))))
 
 (defn connect-device!
-  "Explicit REPL connection; no devices open at application startup. kind is
+  "Explicit connection from the REPL, or from Studio through reconnect-device!
+  for a retired MIDI controller session (#928); no devices open at
+  application startup. kind is
   :push-2/:push-3/:push-3-midi/:seaboard/:x-touch/:midi/:osc/:sensor. Options select ports,
   expression modes and bindings; imported namespaces never acquire devices.
   On Push 2 and Push 3, hold Accent as you touch a cue encoder to make a
@@ -6742,12 +6797,13 @@
   again to apply. Set :period-button false to disable the picker."
   [runtime kind {:keys [session-id ::restore-lease ::reconnect-lease] :as options}]
   (require-devices! runtime [:connect-device kind])
-  (let [id session-id epoch (get-in @(:state runtime) [:model :epoch])]
+  (let [id session-id epoch (get-in @(:state runtime) [:model :epoch])
+        requested (dissoc options ::restore-lease ::reconnect-lease)]
     (when-not (and (string? id) (seq id)) (throw (ex-info "Device requires session-id" {})))
     (locking (:devices runtime)
       (locking (:lock runtime)
         (when-not @(:running runtime) (throw (ex-info "Show is stopped" {})))
-        (when (get @(:devices runtime) id) (throw (ex-info "Device session already connected" {:session-id id})))
+        (when (get @(:devices runtime) id) (throw (ex-info "Device session already connected" {:session-id id :code :device/connected})))
         ;; A retired session with this ID may still own its port or display (#226).
         (when (contains? (some-> (:device-retirement-state runtime) deref :closing) id)
           (let [message "Previous device session is still closing"
@@ -6925,6 +6981,7 @@
                          (or (nil? reconnect-lease)
                              (identical? reconnect-lease (get @(:device-reconnects runtime) id))))
                 (swap! (:devices runtime) assoc id device)
+                (record-reconnect-recipe! runtime id kind requested)
                 (swap! (:device-reconnects runtime) dissoc id)
                 ;; A refusal of this ID is answered once it connects again.
                 (some-> (:device-retirement-state runtime)
@@ -6983,9 +7040,94 @@
                               {:op :control-surface/detach :surface-id id}))))
       device)))
 
-(defn disconnect-device! [runtime id]
+(defn disconnect-device!
+  "Close session id on purpose. Unlike a lost lease or a restore, this also
+  forgets how to reconnect it, so Studio no longer offers it (#928)."
+  [runtime id]
   (retire-device-session! runtime id nil false)
+  (some-> (:device-recipes runtime) (swap! dissoc id))
+  (some-> (:device-reconnect-state runtime)
+          (swap! #(cond-> % (= id (get-in % [:last-result :session-id])) (dissoc :last-result))))
   nil)
+
+(defn reconnect-device!
+  "Reopen a retired MIDI controller session with the options it last
+  connected with (#928). Studio and the REPL send the same request:
+  {:session-id :runtime-id :expected-epoch}, all required. Only Push 2,
+  Push 3, Push 3 MIDI, X-Touch, Seaboard and generic MIDI sessions whose
+  options were plain data qualify; OSC, sensors and sessions built with
+  injected transports, displays or callbacks reconnect at the REPL with
+  connect-device!. A session that is connected, still closing, reopening
+  after a restore or already connecting is refused with :code
+  :device/connected, :device/closing, :device/restoring or
+  :device/connecting, and one connected to another show (show-id) with
+  :stale-show-session. The open itself runs on its own thread, so a
+  hanging USB or display open never holds the caller: the reply is
+  {:status :accepted :state :connecting}, and :status :device-reconnect
+  shows the session connecting and then the :last-result. Like any
+  connect-device!, that open holds the device monitor until it returns,
+  so other connects, disconnects and stop! wait for it.
+
+    (show/reconnect-device! runtime {:session-id \"xt-ext\" :runtime-id (:id runtime)
+                                     :expected-epoch (:epoch (show/snapshot runtime))})"
+  [runtime {:keys [session-id runtime-id expected-epoch] :as request}]
+  (let [refuse (fn [code message] {:status :rejected :operation :reconnect :session-id session-id
+                                   :code code :message message})
+        state (:device-reconnect-state runtime)]
+    (cond
+      (not (and (map? request) (= #{:session-id :runtime-id :expected-epoch} (set (keys request)))
+                (string? session-id) (seq session-id) (string? runtime-id) (nat-int? expected-epoch)))
+      (refuse :invalid-request "Reconnect requires the session ID, runtime ID and expected show epoch")
+
+      (nil? state)
+      (refuse :device/unknown "This runtime predates Studio reconnect; reconnect at the REPL")
+
+      :else
+      (let [[verdict message kind options]
+            (locking (:lock runtime)
+              (let [{:keys [kind options repl-only? show-id]} (get @(:device-recipes runtime) session-id)
+                    model (:model @(:state runtime))]
+                (cond
+                  (not (and @(:running runtime) (= runtime-id (:id runtime)) (= expected-epoch (:epoch model))))
+                  [:stale-show-session "Reconnect belongs to a previous show session"]
+                  (nil? kind) [:device/unknown "No retired device session has this ID"]
+                  (not= show-id (:show-id model))
+                  [:stale-show-session "This device session was connected to another show; connect it at the REPL"]
+                  (contains? @(:devices runtime) session-id) [:device/connected "This device session is already connected"]
+                  (contains? @(:device-reconnects runtime) session-id)
+                  [:device/restoring "This device session is reopening after a restore"]
+                  (contains? (some-> (:device-retirement-state runtime) deref :closing) session-id)
+                  [:device/closing "Previous device session is still closing"]
+                  repl-only?
+                  [:device/repl-only (str "Reconnect this session at the REPL with show/connect-device!: "
+                                          "only MIDI controllers connected with plain-data options reconnect from Studio")]
+                  (contains? (:connecting @state) session-id)
+                  [:device/connecting "This device session is already connecting"]
+                  :else (do (swap! state update :connecting conj session-id)
+                            [:ok nil kind options]))))]
+        (if (= :ok verdict)
+          (let [finish! (fn [result]
+                          (swap! state #(-> % (update :connecting disj session-id)
+                                            (assoc :last-result (merge {:session-id session-id} result)))))]
+            (try
+              (.start (doto (Thread. (fn []
+                                       (finish! (try (let [device (connect-device! runtime kind options)]
+                                                       ;; A lease already lost retires the new session at once.
+                                                       (if (identical? device (get @(:devices runtime) session-id))
+                                                         {:status :accepted}
+                                                         {:status :rejected :code :device/lease-lost
+                                                          :message "The device went away again while reconnecting"}))
+                                                     (catch Throwable error
+                                                       {:status :rejected
+                                                        :code (or (:code (ex-data error)) :device/open-failed)
+                                                        :message (or (.getMessage error) (.getName (class error)))}))))
+                                     (str "tolglow-device-reconnect " session-id))
+                        (.setDaemon true)))
+              {:status :accepted :operation :reconnect :session-id session-id :state :connecting}
+              (catch Throwable error
+                (finish! {:status :rejected :code :device/open-failed :message (.getMessage error)})
+                (refuse :device/open-failed (or (.getMessage error) "Could not start the reconnect")))))
+          (refuse verdict message))))))
 
 (defn link-surfaces!
   "Join attached surfaces into one logical surface with one window. Members

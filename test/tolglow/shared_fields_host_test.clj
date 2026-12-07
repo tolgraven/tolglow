@@ -366,7 +366,9 @@
                                                    (.countDown completed)))))
                                     jobs))]
             (let [runtime (show/create-runtime {:model (predictive-wave-model) :workspace-options nil
-                                                :sink (bench/capture-sink) :workers 2 :worker-timeout-ms 2000
+                                                :sink (bench/capture-sink) :workers 2
+                                                ;; Each scenario waits out one deadline on purpose.
+                                                :worker-timeout-ms 500
                                                 :compute-backend backend :physical-now-ms #(deref clock)})
                   frame! (fn [time-ms command]
                            (vreset! clock (double time-ms))
