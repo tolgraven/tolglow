@@ -332,8 +332,11 @@ function applyState(message, outputOnly = false) {
     engine.update(snapshot, false, state.receivedAt - performance.timeOrigin);
   }
   engine.camera.position.fromArray(state.camera.position); engine.controls.target.fromArray(state.camera.target);
-  engine.camera.up.fromArray(state.camera.up); engine.camera.fov = state.camera.fov;
-  engine.cameraName = state.camera.name; engine.controls.update(); engine.resize();
+  engine.camera.up.fromArray(state.camera.up); engine.camera.fov = state.camera.fov; engine.cameraName = state.camera.name;
+  // A tracked head pose carries roll and steep pitch that OrbitControls would re-level and clamp.
+  engine.trackedCamera = Array.isArray(state.camera.quaternion);
+  if (engine.trackedCamera) engine.camera.quaternion.fromArray(state.camera.quaternion); else engine.controls.update();
+  engine.resize();
   for (const action of state.actions) if (action.id > actionThrough) {
     if (action.type === 'burst') engine.burst(action.options);
     else if (action.type === 'draw') renderOnce = true;
