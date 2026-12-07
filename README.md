@@ -42,6 +42,7 @@ are explicit operations; starting the Studio does not activate a rig by itself.
 git clone https://github.com/tolgraven/tolglow.git
 cd tolglow
 make init   # submodules, pinned JDK/Node/Leiningen/XcodeGen in subsystems/, npm ci
+eval "$(bin/get-path)"   # optional: use those tools in this shell too
 npm run studio:build
 ./bin/studio --port 8500
 ```
