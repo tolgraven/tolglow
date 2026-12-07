@@ -27,7 +27,7 @@
             [tolglow.development :as development]
             [tolglow.development.workspace :as workspace]
             [tolglow.development.agents :as app-agents]
-            [tolglow.development.terminal :as terminal]
+            [tolglow.development.shell :as shell]
             [tolglow.event-subscribers :as subscribers]
             [tolglow.studio.projection :as projection]
             [tolglow.sensors.osc :as sensor-osc]
@@ -76,7 +76,7 @@
                       :surfaces {observations/demand-query
                                  (partial observations/provider-lease (:browser-observations runtime) #(:model @(:state runtime)))
                                  :development/task-events #(app-agents/event-source (get-in runtime [:development :app-agents]) %)
-                                 :development/terminal-output #(terminal/output-source (get-in runtime [:development :terminal]) %)
+                                 :development/terminal-output #(shell/output-source (get-in runtime [:development :shell]) %)
                                  :room/pixels preview/diffuser-sampler
                                  :development/workspace
                                  (fn [[_ id & extra]]

@@ -81,7 +81,7 @@ cleanup and connection resumption occur outside the frame-owner lock.
 | [Phone and Watch sensors](sensors.md) | Maintained browser library, supported Apple APIs, pure middleware and owned OSC service |
 | [Web REPL](web-repl.md) | Actual JVM sessions, streaming completion and captured locals |
 | [Isolated workspaces](dev-workspaces.md) | Real paired Git worktrees, confined file editing and checks |
-| [Docker terminal](terminal.md) | Actual PTY/container lifecycle and tested limits |
+| [Studio terminal and Docker runner](terminal.md) | Login shell/tmux PTY sessions; container check-runner lifecycle and tested limits |
 | [Restart ownership](show-restart.md) | Execution reset and in-place input callback renewal |
 | [Scene contract](architecture/preview-scene-contract.md) | Shared fixture/rig optics and active visual acceptance |
 | [Live audio sends and returns](live-audio-returns.md) | Single-track and Drum Rack routing, processed return cues, patch sources and retained echo voices |
@@ -122,7 +122,7 @@ cleanup and connection resumption occur outside the frame-owner lock.
 | [Ableton Link and paused lighting](ableton-link.md) | Follow transport, match tempo and phase, set a pause look and restore the pairing |
 | [Runtime replay](runtime-replay.md) | Checked-in command/frame recording and deterministic output gate |
 | [Live routing](live-routing.md) | Typed musical patch graph, source research and host limits |
-| [Development workspace](product/development-workspace.md) | Popup REPL, source/scratch editing, agent branches, reload and Docker terminal |
+| [Development workspace](product/development-workspace.md) | Popup REPL, source/scratch editing, agent branches, reload and terminal |
 | [Show authoring](product/show-authoring.md) | Definitions, sequences, envelopes, randomization and auto show |
 | [Integrations](product/integrations.md) | Live, audio, agents, fixture sources, simulator and robotics |
 | [Local model lab](model-lab/README.md) | Prepared show, Clojure and GLSL corpora, model choices, tokenizer audit, hardware scenarios and release gates |

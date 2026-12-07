@@ -6,15 +6,8 @@
             [tolglow.development.workspace :as workspace]
             [tolglow.development.workspace-test :as fixtures]
             [tolglow.development.terminal :as terminal])
-  (:import [java.util Base64]
-           [java.nio.charset StandardCharsets]
-           [java.util.concurrent CountDownLatch TimeUnit]))
+  (:import [java.util.concurrent CountDownLatch TimeUnit]))
 
-(defn encode [s] (.encodeToString (Base64/getEncoder) (.getBytes ^String s StandardCharsets/UTF_8)))
-
-(defn output-bytes ^bytes [response] (.decode (Base64/getDecoder) ^String (:data response)))
-
-(defn decoded [response] (String. (output-bytes response) StandardCharsets/UTF_8))
 (declare poll)
 (defn with-container [options f]
   (fixtures/with-workspace {}
@@ -65,32 +58,6 @@
       (let [containers (workspace/run-trusted-process! {:cwd "/tmp" :argv ["docker" "ps" "-aq" "--filter" (str "label=tolglow.owner=" (:id terminal))]
                                                        :timeout-ms 5000 :max-output-bytes 4096})]
         (is (= "" (str/trim (:output containers))))))))
-
-(deftest real-zsh-pty-supports-bytes-resize-reconnect-and-close
-  (with-container {:max-sessions 1 :output-bytes 8192}
-    (fn [{:keys [terminal]}]
-      (let [opened (terminal/open! terminal {:workspace-id "container" :repo :tolglow :rows 25 :cols 90}) id (:session-id opened)]
-        (is (= :running (:state opened)))
-        (is (thrown? clojure.lang.ExceptionInfo (terminal/open! terminal {:workspace-id "container"})))
-        (terminal/input! terminal id (encode "printf '\\nPTY_%s\\n' READY\r"))
-        (let [output (poll #(terminal/read-output terminal id 0) #(str/includes? (decoded %) "PTY_READY") 10000)]
-          (is (str/includes? (decoded output) "PTY_READY") (decoded output))
-          (terminal/resize! terminal id 31 101)
-          (terminal/input! terminal id (encode "stty size\r"))
-          (let [resumed (poll #(terminal/read-output terminal id (:cursor output))
-                              #(str/includes? (decoded %) "31 101") 5000)
-                replay (terminal/read-output terminal id 0)]
-            (is (str/includes? (decoded resumed) "31 101") (decoded resumed))
-            (is (= (:cursor resumed) (+ (:cursor output) (alength (output-bytes resumed)))))
-            ;; zsh may append prompt bytes after either read. Compare the shared interval.
-            (is (= (concat (output-bytes output) (output-bytes resumed))
-                   (take (:cursor resumed) (output-bytes replay))))))
-        (terminal/input! terminal id (encode "python3 -c \"print('x'*30000)\"\r"))
-        (let [output (poll #(terminal/read-output terminal id 0) :dropped? 5000)]
-          (is (:dropped? output)) (is (<= (alength (.decode (Base64/getDecoder) ^String (:data output))) 8192)))
-        (is (= :closed (:state (terminal/close-session! terminal id))))
-        (is (thrown? clojure.lang.ExceptionInfo (terminal/input! terminal id (encode "must not execute"))))
-        (is (= :closed (:state (terminal/read-output terminal id 0))))))))
 
 (deftest missing-image-fails-explicitly-without-running-the-request-on-host
   (with-container {:image "tolglow-deliberately-missing-image:test"}

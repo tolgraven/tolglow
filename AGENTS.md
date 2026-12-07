@@ -104,8 +104,8 @@ Development workspace requirements are in
 [the workspace specification](docs/product/development-workspace.md). Keep live show
 authoring separate from branch/worktree application edits. A Quake/Bruvbox REPL,
 Neovim repository/scratch workflow, agent diffs/watchers, target-specific reload
-with last-good revert, and Docker/zsh terminal need actual execution and lifecycle
-evidence. Capture portable locals explicitly; do not serialize opaque closures.
+with last-good revert, and the login-shell/tmux terminal need actual execution and
+lifecycle evidence. Capture portable locals explicitly; do not serialize opaque closures.
 Keep manual, after-turn and preview reload policies visible and scoped.
 
 Sensor and deadline contracts are in [sensors](docs/sensors.md) and

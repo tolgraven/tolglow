@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""Owned PTY transport. argv comes only from the trusted JVM container service.
+"""Owned PTY transport. argv, executable, cwd and environment come only from the
+trusted JVM shell service.
 
 stdin/stdout are bounded JSON lines; child bytes are base64, never parsed as code.
-The child is the Docker CLI; the JVM separately owns/removes its named container.
+`executable` lets argv[0] carry the login(1) convention ("-zsh") while the
+resolved shell path is executed. `unset` names inherited variables to drop.
 """
 import base64
 import errno
@@ -27,9 +29,22 @@ def main():
     argv = options["argv"]
     if not isinstance(argv, list) or not argv or not all(isinstance(x, str) for x in argv):
         raise ValueError("argv must contain strings")
+    executable = options.get("executable")
+    environment = dict(os.environ)
+    for name in options.get("unset", []):
+        environment.pop(name, None)
+    environment.update(options.get("env", {}))
     child, master = pty.fork()
     if child == 0:
-        os.execvp(argv[0], argv)
+        try:
+            if options.get("cwd"):
+                os.chdir(options["cwd"])
+            if executable:
+                os.execve(executable, argv, environment)
+            os.execvpe(argv[0], argv, environment)
+        except BaseException as error:
+            os.write(2, ("tolglow: cannot start %s: %s\r\n" % (executable or argv[0], error)).encode())
+            os._exit(127)
     pending = b""
     closed = False
     try:

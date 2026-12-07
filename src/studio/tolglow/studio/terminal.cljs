@@ -1,6 +1,7 @@
 (ns tolglow.studio.terminal
-  "An actual xterm.js view over owned Docker PTYs. All UI state is in re-frame;
-  terminal instances and ResizeObservers have explicit component lifetimes."
+  "An actual xterm.js view over the operator's login shell, optionally attached
+  to a tmux session/window/pane. All UI state is in re-frame; terminal instances
+  and ResizeObservers have explicit component lifetimes."
   (:require [re-frame.core :as rf]
             [reagent.core :as r]
             ["@xterm/xterm" :refer [Terminal]]
@@ -69,14 +70,40 @@
     {:db (update db :terminals #(into {} (map (fn [[key s]]
                                                [key (assoc defaults :generation (inc (:generation s 0)) :mounted? (:mounted? s))])) %))
      :terminal/reset true}))
+(def launch-defaults {:kind "shell" :session "tolglow" :window "" :pane ""})
+
+(defn launch-state [db key] (merge launch-defaults (get-in db [:terminal-launch key])))
+
+(def ^:private tmux-name #"[A-Za-z0-9_.-]{1,64}")
+
+(defn launch-request
+  "The wire launch selection, or nil when a tmux name is invalid. Blank window
+  and pane mean the session's current window and pane."
+  [{:keys [kind session window pane]}]
+  (if (= "tmux" kind)
+    (let [optional #(when (seq %) %)
+          names [session (optional window) (optional pane)]]
+      (when (and (re-matches tmux-name (str session))
+                 (every? #(or (nil? %) (re-matches tmux-name %)) (rest names)))
+        (cond-> {:kind "tmux" :session session}
+          (optional window) (assoc :window window)
+          (optional pane) (assoc :pane pane))))
+    {:kind "shell"}))
+
+(rf/reg-sub :terminal/launch (fn [db [_ key]] (launch-state db key)))
+(rf/reg-event-db :terminal/launch-field
+  (fn [db [_ key field value]] (assoc-in db [:terminal-launch key field] value)))
 (rf/reg-event-fx :terminal/open
   (fn [{:keys [db]} [_ key workspace-id repo]]
-    (let [s (state db key)]
-      (when-not (#{"opening" "running"} (:status s))
+    (let [s (state db key) launch (launch-request (launch-state db key))]
+      (cond
+        (#{"opening" "running"} (:status s)) nil
+        (nil? launch) {:db (assoc-in db [:terminals key :error] "tmux names may use letters, digits, '.', '_' and '-' (up to 64).")}
+        :else
         (let [db (assoc-in db [:terminals key] (merge defaults {:mounted? true :generation (inc (:generation s))
                                                               :status "opening" :workspace-id workspace-id :repo repo}))]
           {:db db :studio/http (request db key :open {:workspace-id workspace-id :repo (events/wire-id repo)
-                                                     :rows 24 :cols 80})})))))
+                                                     :rows 24 :cols 80 :launch launch})})))))
 (defn output-query [s]
   (when (and (:mounted? s) (:session-id s) (or (= "running" (:status s)) (:draining? s)))
     [:development/terminal-output (:workspace-id s) (keyword (:repo s)) (:session-id s) (:cursor s)]))
@@ -134,7 +161,7 @@
         {:studio/http {:path "/api/terminal/close" :body {:session-id (:session-id response) :runtime-id (first captured)}}})
       (let [s (state db key)]
         (case operation
-          :open {:db (assoc-in db [:terminals key] (merge s (select-keys response [:session-id]) {:status (:state response) :error nil}))
+          :open {:db (assoc-in db [:terminals key] (merge s (select-keys response [:session-id :shell :launch]) {:status (:state response) :error nil}))
                  :fx [[:terminal/fit key] [:terminal/focus key]]}
           :input {:db (assoc-in db [:terminals key :sending?] false) :dispatch [:terminal/send key]}
           :close {:db (assoc-in db [:terminals key] (assoc s :status "closed" :draining? true :input "" :sending? false))}
@@ -151,7 +178,7 @@
 (defn viewport [key]
   (let [node (atom nil)]
     (r/create-class
-     {:display-name "Docker terminal"
+     {:display-name "Studio terminal"
       :component-did-mount
       (fn [_]
         (let [terminal (Terminal. #js {:cursorBlink true :fontSize 13 :scrollback 3000
@@ -180,25 +207,54 @@
         (when-let [{:keys [terminal input observer]} (get @resources key)]
           (.disconnect observer) (.dispose input) (.dispose terminal) (swap! resources dissoc key))
         (rf/dispatch [:terminal/unmount key]))
-      :reagent-render (fn [_] [:div.docker-terminal-screen {:ref #(reset! node %) :aria-label "Docker shell terminal"}])})))
+      :reagent-render (fn [_] [:div.studio-terminal-screen {:ref #(reset! node %) :aria-label "Shell terminal"}])})))
 
 (rf/reg-event-fx :terminal/fit (fn [_ [_ key]] {:terminal/fit key}))
 
+(defn- launch-label [{:keys [kind session window pane]}]
+  (if (= "tmux" (some-> kind name))
+    (str "tmux " session (when window (str ":" window)) (when pane (str "." pane)))
+    "login shell"))
+
+(defn- launch-controls [key launch disabled?]
+  (let [field (fn [id label k placeholder]
+                [:label.studio-terminal-field {:for id} label
+                 [:input {:id id :value (get launch k) :placeholder placeholder :disabled disabled?
+                          :auto-complete "off" :spell-check false :max-length 64
+                          :on-change #(rf/dispatch [:terminal/launch-field key k (.. % -target -value)])}]])]
+    [:div.studio-terminal-launch
+     [:label.studio-terminal-field {:for (str key "-kind")} "Launch"
+      [:select {:id (str key "-kind") :value (:kind launch) :disabled disabled?
+                :on-change #(rf/dispatch [:terminal/launch-field key :kind (.. % -target -value)])}
+       [:option {:value "shell"} "Login shell"]
+       [:option {:value "tmux"} "tmux"]]]
+     (when (= "tmux" (:kind launch))
+       [:<>
+        (field (str key "-session") "Session" :session "tolglow")
+        (field (str key "-window") "Window" :window "current")
+        (field (str key "-pane") "Pane" :pane "current")])]))
+
 (defn panel [workspace-id repo]
   (let [key (str (events/wire-id workspace-id) "/" (events/wire-id repo))
-        s @(rf/subscribe [:terminal/state key])]
-    [:section.docker-terminal
+        s @(rf/subscribe [:terminal/state key])
+        launch @(rf/subscribe [:terminal/launch key])
+        active? (#{"opening" "running" "closing"} (:status s))]
+    [:section.studio-terminal
      (when-let [query (output-query s)]
        (output/at query [:terminal/output key @(rf/subscribe [:terminal/token key]) (:cursor s)]))
-     [:div.docker-terminal-toolbar
+     [:div.studio-terminal-toolbar
       [:div [:strong "Terminal"] [:span.status-pill (:status s)]]
       [:div
        (if (#{"running" "closing"} (:status s))
-         [:button.text-button {:disabled (= "closing" (:status s)) :on-click #(rf/dispatch [:terminal/close key])} "End shell"]
+         [:button.text-button {:disabled (= "closing" (:status s)) :on-click #(rf/dispatch [:terminal/close key])}
+          (if (= "tmux" (some-> (:launch s) :kind name)) "Detach" "End shell")]
          [:button.primary-button {:disabled (= "opening" (:status s))
-                                  :on-click #(rf/dispatch [:terminal/open key workspace-id repo])} "Open Docker shell"])
+                                  :on-click #(rf/dispatch [:terminal/open key workspace-id repo])}
+          (if (= "tmux" (:kind launch)) "Attach tmux" "Open shell")])
        [:button.text-button {:disabled (not= "running" (:status s)) :on-click #(rf/dispatch [:terminal/input key "\u0003"])} "Ctrl-C"]]]
-     [:p.muted "zsh · " (events/wire-id repo) " · commands run in this application's development workspace"]
+     [launch-controls key launch (boolean active?)]
+     [:p.muted (or (:shell s) "Your login shell") " · " (launch-label (or (:launch s) (launch-request launch) launch))
+      " · " (events/wire-id repo) " worktree of this development workspace"]
      (when (:error s) [:p.form-error {:role "alert"} (:error s)])
      ^{:key key} [viewport key]
      (when (some? (:exit-code s)) [:p.muted "Process exited with code " (:exit-code s)])]))

@@ -64,3 +64,17 @@
     (is (= 0 (:cursor (terminal/state mounted key))))
     (is (= "owned-pty" (:session-id (terminal/state mounted key))))
     (is (nil? (:session-id (terminal/state reset key))))))
+
+(deftest open-sends-the-selected-login-shell-or-tmux-target
+  (let [closed (assoc-in base [:terminals key :status] "closed")
+        shell (transition closed [:terminal/open key "workspace" :tolglow])
+        tmux-db (-> closed (assoc-in [:terminal-launch key] {:kind "tmux" :session "show" :window "studio" :pane ""}))
+        tmux (transition tmux-db [:terminal/open key "workspace" :tolglow])
+        invalid (transition (assoc-in tmux-db [:terminal-launch key :window] "a b") [:terminal/open key "workspace" :tolglow])]
+    (is (= {:kind "shell"} (get-in shell [:studio/http :body :launch])))
+    (is (= {:kind "tmux" :session "show" :window "studio"} (get-in tmux [:studio/http :body :launch])))
+    (is (= "opening" (:status (terminal/state (:db tmux) key))))
+    (is (nil? (:studio/http invalid)) "An invalid tmux name never reaches the backend")
+    (is (some? (:error (terminal/state (:db invalid) key))))
+    (is (nil? (terminal/launch-request {:kind "tmux" :session ""})))
+    (is (nil? (terminal/launch-request {:kind "tmux" :session "x;id"})))))

@@ -2,6 +2,7 @@
   "Application development resources, separate from the saved lighting show.
   Branch creation, source editing and checks operate only in owned workspaces."
   (:require [clojure.java.io :as io]
+            [tolglow.development.shell :as shell]
             [tolglow.development.terminal :as terminal]
             [tolglow.development.agents :as app-agents]
             [tolglow.development.workspace :as workspace]))
@@ -48,6 +49,9 @@
         (reset! workspace-ref manager)
         (try
           (workspace/recover! manager)
+          (let [shell (when-not (and (contains? options :shell-options) (nil? (:shell-options options)))
+                        (shell/create-manager (assoc (:shell-options options)
+                                                     :resolve-workspace #(workspace/runtime-paths @workspace-ref %))))]
           (let [agent-options (:app-agent-options options {})
                 agents (app-agents/create-manager
                         (merge {:config-path (str (.resolve ^java.nio.file.Path (:parent manager) ".tolglow-application-agents.edn"))
@@ -56,9 +60,9 @@
                                agent-options {:workspaces manager}))]
             (try
               (app-agents/restore-configuration! agents)
-              {:workspaces manager :terminal terminal :profiles profiles :app-agents agents
+              {:workspaces manager :terminal terminal :shell shell :profiles profiles :app-agents agents
                :required-checks required :runner? (boolean runner)}
-              (catch Throwable error (app-agents/close! agents) (throw error))))
+              (catch Throwable error (app-agents/close! agents) (throw error)))))
           (catch Throwable error
             (workspace/close! manager)
             (when terminal (terminal/close! terminal))
@@ -86,6 +90,7 @@
                 (assoc (workspace/status manager) :available? true
                      :runner-ready? (if availability (:available? availability) (:runner? development))
                      :terminal availability
+                     :shell (some-> (:shell development) shell/availability)
                      :profiles (mapv (fn [[id profile]] (assoc (select-keys profile [:repo :argv :timeout-ms])
                                                               :id id :required? (boolean (some #{id} (:required-checks development)))))
                                      (sort-by key (:profiles development)))))
@@ -108,7 +113,9 @@
     (try (when-let [agents (:app-agents development)] (app-agents/close! agents))
          (finally
            (try (workspace/close! (:workspaces development))
-                (finally (when-let [manager (:terminal development)] (terminal/close! manager))))))))
+                (finally
+                  (try (when-let [manager (:shell development)] (shell/close! manager))
+                       (finally (when-let [manager (:terminal development)] (terminal/close! manager))))))))))
 
 (defn app-agent-operation!
   "Application editing has its own provider configuration and task lifecycle.
@@ -138,19 +145,20 @@
           (throw (ex-info "Unknown application-agent operation" {:operation operation})))))))
 
 (defn terminal-operation!
-  "A browser can select owned workspace/session IDs, never a Docker mount,
-  executable, image or daemon option. Shell input is carried as bounded bytes."
+  "A browser can select owned workspace/session IDs and a validated tmux target,
+  never an executable, path or environment. Shell input is carried as bounded bytes."
   [development operation payload]
-  (let [manager (:terminal development)]
-    (when-not manager (throw (ex-info "Docker terminal is not configured" {:http/status 503})))
+  (let [manager (:shell development)]
+    (when-not manager (throw (ex-info "Studio terminal is not configured" {:http/status 503})))
     (let [id (:session-id payload)]
       (case operation
-        :status (terminal/status manager)
-        :read (terminal/read-output manager id (integer-query (:cursor payload) 0))
-        :open (terminal/open! manager (-> (select-keys payload [:workspace-id :repo :rows :cols])
-                                           (update :workspace-id identity-string)
-                                           (update :repo keyword-id)))
-        :input (terminal/input! manager id (:data payload))
-        :resize (terminal/resize! manager id (:rows payload) (:cols payload))
-        :close (terminal/close-session! manager id)
+        :status (shell/status manager)
+        :read (shell/read-output manager id (integer-query (:cursor payload) 0))
+        :open (shell/open! manager (cond-> (-> (select-keys payload [:workspace-id :repo :rows :cols :launch])
+                                               (update :workspace-id identity-string)
+                                               (update :repo keyword-id))
+                                     (:launch payload) (update :launch #(select-keys % [:kind :session :window :pane]))))
+        :input (shell/input! manager id (:data payload))
+        :resize (shell/resize! manager id (:rows payload) (:cols payload))
+        :close (shell/close-session! manager id)
         (throw (ex-info "Unknown terminal operation" {:operation operation}))))))

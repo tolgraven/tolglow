@@ -162,7 +162,7 @@ scratch-form evaluation with explicit captured locals. Show-authoring agents and
 branch-isolated Codex/Claude application work use separate contexts, with actual
 diffs, watcher summaries and task status. Manual/after-turn/preview-instance
 reload policies must cover each supported target and preserve a last-good revert.
-A real Docker/zsh terminal is an independent lifecycle milestone. Narrow REPL
+A real login-shell terminal (optionally tmux; #1231) is an independent lifecycle milestone. Narrow REPL
 backend tests do not complete these browser/workspace workflows.
 
 The completed pure [output policy](output-presentation.md) retains original compute
