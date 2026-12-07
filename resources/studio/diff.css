@@ -1,0 +1,147 @@
+/* ui/diff.cljs: one card per changed file with a folding header and a
+   unified table of old/new line numbers (polytope's diff cards). */
+.diff-cards {
+  display: grid;
+  gap: var(--space-xs);
+  margin-top: var(--space-s);
+}
+
+.diff-card {
+  background: var(--bg-1);
+  border: var(--line-width-hair) solid var(--line);
+  border-radius: var(--radius-xs);
+  min-width: 0;
+  overflow: hidden;
+}
+
+.diff-card__header {
+  align-items: center;
+  background: var(--bg-3);
+  display: flex;
+  gap: var(--space-xs);
+  min-height: var(--control-h-dense);
+  padding-right: var(--space-xs);
+}
+
+.diff-card__toggle {
+  align-items: center;
+  align-self: stretch;
+  background: none;
+  border: 0;
+  color: var(--text);
+  display: flex;
+  flex: 1;
+  font: inherit;
+  font-size: var(--font-xs);
+  gap: var(--space-xxs);
+  min-width: 0;
+  padding: 0 var(--space-xs);
+  text-align: left;
+}
+
+.diff-card__toggle:hover {
+  color: var(--status-active);
+}
+
+.diff-card__path {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.diff-card__pills {
+  display: flex;
+  flex: none;
+  gap: var(--space-xxs);
+}
+
+.diff-pill {
+  border-radius: var(--radius-xs);
+  font-size: var(--font-xxs);
+  font-variant-numeric: tabular-nums;
+  padding: .15em .45em;
+  user-select: none;
+}
+
+.diff-pill--add {
+  background: var(--status-success-bg-pressed);
+  color: var(--status-success);
+}
+
+.diff-pill--del {
+  background: var(--status-error-bg-pressed);
+  color: var(--status-error);
+}
+
+.diff-pill--info {
+  background: var(--status-info-bg-pressed);
+  color: var(--status-info);
+}
+
+.diff-table {
+  border-collapse: collapse;
+  border-top: var(--line-width-hair) solid var(--line);
+  font: var(--font-xs) / 1.5 ui-monospace, SFMono-Regular, Consolas, monospace;
+  table-layout: fixed;
+  width: 100%;
+}
+
+.diff-table__number-col {
+  width: 4.5ch;
+}
+
+.diff-table__sign-col {
+  width: 2ch;
+}
+
+.diff-table td {
+  padding: 0;
+  vertical-align: top;
+}
+
+.diff-table__number {
+  color: var(--fg-6);
+  padding-inline: 0 1ch;
+  text-align: right;
+  user-select: none;
+}
+
+.diff-table__sign {
+  color: var(--muted);
+  user-select: none;
+}
+
+.diff-table__code {
+  overflow-wrap: anywhere;
+  padding-inline-end: var(--space-xs);
+  white-space: pre-wrap;
+}
+
+.diff-table__line--add {
+  background: var(--bruvbox-addition);
+}
+
+.diff-table__line--add > :is(.diff-table__number, .diff-table__sign) {
+  background: color-mix(in srgb, var(--status-success) 14%, var(--bg-1));
+  color: var(--status-success);
+}
+
+.diff-table__line--del {
+  background: var(--bruvbox-deletion);
+}
+
+.diff-table__line--del > :is(.diff-table__number, .diff-table__sign) {
+  background: color-mix(in srgb, var(--status-error) 14%, var(--bg-1));
+  color: var(--status-error);
+}
+
+.diff-table__line--meta {
+  color: var(--muted);
+}
+
+.diff-table__hunk > td {
+  background: var(--bruvbox-info-bg);
+  color: var(--status-info);
+  padding: var(--space-3xs) var(--space-xs);
+}

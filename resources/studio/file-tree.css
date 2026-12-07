@@ -1,0 +1,88 @@
+/* ui/file_tree.cljs: a Name header over hairline-divided rows, folders
+   first, each level indented 1.5rem (polytope's file tree). */
+.file-tree {
+  background: var(--bg-1);
+  border: var(--line-width-hair) solid var(--line);
+  border-radius: var(--radius-xs);
+  display: grid;
+  font-size: var(--font-xs);
+  overflow: hidden;
+}
+
+.file-tree__header {
+  background: var(--bg-3);
+  border-bottom: var(--line-width-hair) solid var(--line);
+  color: var(--muted);
+  font-weight: 600;
+  padding: var(--space-xxs) var(--space-xs);
+}
+
+.file-tree__row {
+  align-items: center;
+  background: none;
+  border: 0;
+  border-radius: 0;
+  border-top: var(--line-width-hair) solid var(--line);
+  color: var(--text);
+  cursor: pointer;
+  display: flex;
+  font: inherit;
+  gap: var(--space-xxs);
+  min-height: var(--control-h-dense);
+  min-width: 0;
+  padding: var(--space-3xs) var(--space-xs) var(--space-3xs) calc(var(--space-xs) + var(--file-tree-depth, 0) * 1.5rem);
+  text-align: left;
+  transition: background-color var(--duration-fast), color var(--duration-fast);
+  width: 100%;
+}
+
+.file-tree__header + .file-tree__row {
+  border-top: 0;
+}
+
+.file-tree__row:is(:hover, :focus-visible):not(:disabled) {
+  background: var(--status-active-bg-hover);
+  color: var(--status-active);
+}
+
+.file-tree__row[aria-current="true"] {
+  background: var(--status-active-bg-pressed);
+  color: var(--status-active);
+}
+
+.file-tree__row:disabled {
+  color: var(--muted);
+  cursor: default;
+}
+
+.file-tree__dir {
+  font-weight: 500;
+}
+
+.file-tree__row > .icon {
+  color: var(--muted);
+  flex: none;
+}
+
+.file-tree__chevron {
+  font-size: .85em;
+}
+
+.file-tree__name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file-tree__meta {
+  color: var(--muted);
+  font-size: var(--font-xxs);
+}
+
+.file-tree__empty {
+  color: var(--muted);
+  margin: 0;
+  padding: var(--space-s) var(--space-xs);
+}
