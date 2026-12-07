@@ -200,13 +200,23 @@ GitHub-hosted runner and samples `/proc/loadavg` every five seconds, so a
 quiet-host gate (load < 4) can be checked without an attended Mac. With
 `baseline_ref` set, baseline and candidate alternate `repeats` times on the
 same runner, each in a fresh JVM. `profile=jfr` records a JDK Flight
-Recording of each run into the artifact. Dispatch it with, for example:
+Recording of each run into the artifact, with stacks 1,024 frames deep so
+deep lazy-sequence stacks still reach Tolglow and Afterglow frames. The
+recording starts at JVM launch: filter samples by start time to leave out
+namespace loading. Dispatch it with, for example:
 
 ```shell
 gh api -X POST repos/tolgraven/tolglow/actions/workflows/bench.yml/dispatches \
   -f ref=master -f 'inputs[main]=tolglow.bench-reload-takeover' \
   -f 'inputs[args]=20 mixed background bursts' -f 'inputs[repeats]=3'
 ```
+
+To measure an unmerged Afterglow branch pushed to tolgraven/afterglow, set
+`afterglow_ref` to it (a branch, tag or full sha) and
+`baseline_ref` to the same Tolglow revision: the candidate's
+`checkouts/afterglow` pin is swapped for that branch, and the baseline keeps
+the pin. `*-afterglow-commit.txt` records the pinned gitlink, then the
+commit that ran.
 
 The artifact holds each run's report, `runs.tsv` with the load before and after
 each run, and `load.tsv`. Post results on the matching `benchmark` issue. A

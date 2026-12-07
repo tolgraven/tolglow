@@ -1,9 +1,11 @@
 name: Bench on a quiet hosted runner
-run-name: ${{ inputs.main || 'bench self-check' }} ${{ inputs.args }} @ ${{ inputs.tolglow_ref || github.head_ref }}${{ inputs.baseline_ref && format(' vs {0}', inputs.baseline_ref) || '' }}
+run-name: ${{ inputs.main || 'bench self-check' }} ${{ inputs.args }} @ ${{ inputs.tolglow_ref || github.head_ref }}${{ inputs.afterglow_ref && format(' + afterglow {0}', inputs.afterglow_ref) || '' }}${{ inputs.baseline_ref && format(' vs {0}', inputs.baseline_ref) || '' }}
 # Runs one dev/ benchmark main on a dedicated GitHub-hosted runner, nothing
 # else on the box, with the load average sampled throughout. Use it for
 # quiet-host gates (load < 4) and for paired A/B runs: with baseline_ref
 # set, baseline and candidate alternate on the same runner `repeats` times.
+# afterglow_ref swaps the candidate's Afterglow pin, so an unmerged Afterglow
+# branch can run against the same Tolglow revision as baseline_ref.
 # Results belong on the matching `benchmark` issue, not in the repository.
 on:
   workflow_dispatch:
@@ -12,6 +14,10 @@ on:
         description: Candidate Tolglow revision (its checkouts/afterglow pin is used)
         type: string
         default: master
+      afterglow_ref:
+        description: Optional tolgraven/afterglow branch, tag or full 40-character sha replacing the candidate's checkouts/afterglow pin
+        type: string
+        default: ''
       baseline_ref:
         description: Optional baseline Tolglow revision, alternated with the candidate
         type: string
@@ -53,17 +59,25 @@ jobs:
       REPEATS: ${{ inputs.repeats || '1' }}
       HAS_BASELINE: ${{ inputs.baseline_ref != '' }}
       PROFILE: ${{ github.event_name == 'pull_request' && 'jfr' || inputs.profile }}
+      AFTERGLOW_REF: ${{ inputs.afterglow_ref }}
     steps:
       - name: Validate inputs
         run: |
           set -eu
           [[ "$MAIN" =~ ^tolglow\.[a-z0-9.-]+$ ]] || { echo "::error::bad main"; exit 1; }
           [[ "$ARGS" =~ ^[A-Za-z0-9\ ._:,=/-]*$ ]] || { echo "::error::bad args"; exit 1; }
+          [[ "$AFTERGLOW_REF" =~ ^([A-Za-z0-9._][A-Za-z0-9._/-]*)?$ ]] || { echo "::error::bad afterglow_ref"; exit 1; }
       - uses: actions/checkout@v7.0.1
         with:
           ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || inputs.tolglow_ref }}
           path: candidate
           submodules: true
+      - name: Swap the candidate's Afterglow pin
+        if: inputs.afterglow_ref != ''
+        run: |
+          set -eu
+          git -C candidate/checkouts/afterglow fetch --depth 1 origin "$AFTERGLOW_REF"
+          git -C candidate/checkouts/afterglow checkout --detach FETCH_HEAD
       - uses: actions/checkout@v7.0.1
         if: inputs.baseline_ref != ''
         with:
@@ -107,7 +121,8 @@ jobs:
           } > "$out/environment.txt"
           for tree in candidate baseline; do
             [[ -d "$tree" ]] && git -C "$tree" rev-parse HEAD > "$out/$tree-commit.txt" \
-              && git -C "$tree" rev-parse HEAD:checkouts/afterglow > "$out/$tree-afterglow-commit.txt"
+              && { git -C "$tree" rev-parse HEAD:checkouts/afterglow; git -C "$tree/checkouts/afterglow" rev-parse HEAD; } \
+                 > "$out/$tree-afterglow-commit.txt"
           done
           printf 'utc\tload1\tload5\tload15\n' > "$out/load.tsv"
           ( while :; do
@@ -127,7 +142,7 @@ jobs:
               started=$(date -u +%FT%TZ)
               jvm_opts=""
               [[ "$PROFILE" == jfr ]] && \
-                jvm_opts="-XX:StartFlightRecording=filename=$out/$tree-$i.jfr,settings=profile,dumponexit=true"
+                jvm_opts="-XX:FlightRecorderOptions=stackdepth=1024 -XX:StartFlightRecording=filename=$out/$tree-$i.jfr,settings=profile,dumponexit=true"
               set +e
               # Lein adds JVM_OPTS to the project JVM only.
               (cd "$tree" && JVM_OPTS="$jvm_opts" lein with-profile +benchmark run -m "$MAIN" "${argv[@]}") \
