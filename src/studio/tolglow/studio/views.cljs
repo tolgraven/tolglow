@@ -975,8 +975,16 @@
                          [:option {:value "once"} "Once"] [:option {:value "loop"} "Loop"] [:option {:value "ping-pong"} "Back and forth"] [:option {:value "random"} "Random"]]])
    [layers/opacity-control (:opacity composition)]])
 
-(defn- slot-actions [index last?]
+(defn- slot-actions
+  "Move and remove a step; with a sequence step, also mute it (#554)."
+  [index last? step]
   [:div.slot-actions
+   (when step
+     [:button.icon-button.slot-mute {:type "button" :aria-pressed (boolean (:muted? step))
+                                     :aria-label (str (if (:muted? step) "Unmute" "Mute") " step " (inc index))
+                                     :title "A muted step keeps its time and launches no cue. While the sequence plays, this applies at once."
+                                     :on-click #(send! [:studio/slot-muted index (not (:muted? step))])}
+      (if (:muted? step) "🔇" "🔈")])
    (for [[caption title offset] [["↑" "Move earlier" -1] ["↓" "Move later" 1] ["×" "Remove slot" 0]]]
      ^{:key offset} [:button.icon-button {:aria-label (str title ": step " (inc index)) :title title
                                           :disabled (or (and (= offset -1) (zero? index)) (and (= offset 1) last?))
@@ -997,7 +1005,7 @@
      (when-not macro?
        [duration-control (str "slot-duration-" index) (str "Step " (inc index) " duration") duration-value duration-unit
         (fn [value unit] (input! [:studio/slot-duration index value unit]))])
-     [slot-actions index last?]
+     [slot-actions index last? (when-not macro? slot)]
      (when-not (empty-slot? slot)
        [:div.slot-editors [slot-parameter-editor db index slot] [layers/slot-controls index slot]])]))
 
@@ -1018,7 +1026,8 @@
          [:div.form-row.add-slot
           [:select#slot-cue {:aria-label "Cue to add" :value (or selected-cue "") :on-change #(set-ui! [:slot-cue] (input-value %))}
            (for [cue (:cues show)] ^{:key (:id cue)} [:option {:value (:id cue)} (display-name cue)])]
-          [button "add-slot" "Add cue +" [:studio/composition-add]]]]
+          [button "add-slot" "Add cue +" [:studio/composition-add]]
+          (when-not macro? [button "add-empty-step" "Add empty step" [:studio/composition-add-empty] "text-button"])]]
         [:ol#composition-slots.composition-slots
          (if (seq slots)
            (for [[index slot] (map-indexed vector slots)]
