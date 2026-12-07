@@ -362,9 +362,11 @@
         action (str (if state "Edit" "Attach") " source for " title)
         ;; Only a stand-in that is driving the input renames the trigger.
         stand-in (some #(when (driving-source? %) (:stand-in %)) inputs)
+        gate (some #(when (driving-source? %) (:gate %)) inputs)
         status (cond-> (case state :driving "Source is driving this input" :pending "Awaiting a source sample"
                                    :base "Using the manual base value" :error "Source error" nil)
-                 stand-in (str " · Stand-in for " (:track-id stand-in)))]
+                 stand-in (str " · Stand-in for " (:track-id stand-in))
+                 (and gate (not (:open? gate))) (str " · Resting: " (subs (str (:variable gate)) 1) " is low"))]
     [:button.param-source-trigger {:type "button" :class (when (= state :driving) "bound")
                                   :id (trigger-id id owner)
                                   :aria-expanded expanded?

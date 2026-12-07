@@ -153,4 +153,11 @@
     (is (re-find #">Stand-in</button>" markup))
     (is (re-find #"Stand-in for audio/kick-rms" markup))
     (is (re-find #">Source</button>" plain))
-    (is (not (re-find #"Stand-in" plain)))))
+    (is (not (re-find #"Stand-in" plain))))
+    (testing "a closed gate says the stand-in is resting"
+      (let [resting {:sources [{:type :lfo :stand-in {:track-id "audio/kick-rms" :signal :kick-rms}
+                                :gate {:open? false :gain 0.0 :variable :audio/energy}}]}
+            open {:sources [{:type :lfo :gate {:open? true :gain 1.0 :variable :audio/energy}}]}]
+        (is (re-find #"Resting: audio/energy is low"
+                     (renderToStaticMarkup (r/as-element [sources/trigger "0:1" :level "Level" resting]))))
+        (is (not (re-find #"Resting" (renderToStaticMarkup (r/as-element [sources/trigger "0:1" :level "Level" open]))))))))

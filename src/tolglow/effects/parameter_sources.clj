@@ -90,15 +90,35 @@
             "Priority dwell needs positive beats, bars or phrases")
   hysteresis)
 
+(def gate-defaults
+  "A gate on a waveform binding (#886): it reads a 0–1 show variable, opens
+  at :open and closes below :close, and fades the waveform toward its :from
+  endpoint over :fade-beats of transport beats."
+  {:variable :audio/energy :open 0.25 :close 0.15 :fade-beats 1})
+
+(defn- checked-gate [gate]
+  (let [{:keys [variable open close fade-beats]} (merge gate-defaults gate)]
+    (require! (and (map? gate) (every? #{:variable :open :close :fade-beats} (keys gate)))
+              "A waveform gate accepts :variable, :open, :close and :fade-beats")
+    (require! (keyword? variable) "A waveform gate reads a show variable keyword")
+    (require! (and (time/finite-number? open) (time/finite-number? close) (<= 0 close open 1))
+              "A waveform gate needs 0 ≤ :close ≤ :open ≤ 1")
+    (require! (and (time/finite-number? fade-beats) (< 0 fade-beats 65))
+              "A waveform gate fades over more than 0 and at most 64 beats")
+    gate))
+
 (defn- checked-binding
   "Validate a binding for one destination. Only the layer priority destination
   itself (priority? true) accepts :hysteresis, whatever a schema's category."
   [schema waveform binding priority?]
-  (require! (and (map? binding) (every? #{:type :waveform :period :phase :phase-reference :from :to :inputs :hysteresis} (keys binding))
+  (require! (and (map? binding) (every? #{:type :waveform :period :phase :phase-reference :from :to :inputs :hysteresis :gate} (keys binding))
                  (= :lfo (:type binding))) "Expected a waveform parameter binding")
   (require! (or (not (contains? binding :hysteresis)) priority?)
             "Only a layer priority destination accepts hysteresis")
+  (require! (or (not (contains? binding :gate)) (not priority?))
+            "A layer priority destination cannot be gated")
   (when (contains? binding :hysteresis) (checked-hysteresis (:hysteresis binding)))
+  (when (contains? binding :gate) (checked-gate (:gate binding)))
   (let [{:keys [period phase inputs from to] :as binding}
         (merge {:period {:beats 1} :phase 0.0 :inputs {}} binding)]
     (require! (and waveform (= (:id waveform) (:waveform binding))) "Unknown waveform")
@@ -436,6 +456,27 @@
                                               (:timing-meter instance))))
        (catch Exception _ nil)))
 
+(defn gate-step
+  "The gate's next state {:open? :gain :beat} from its previous state (or
+  nil), the variable's value (nil when nothing publishes it, which keeps the
+  gate open) and the transport beat. The gain moves toward 1 or 0 by the
+  transport beats elapsed over :fade-beats, so a stopped transport holds it
+  and play resumes without catching up. The first frame starts at its target."
+  [gate previous value beat]
+  (let [{:keys [open close fade-beats]} (merge gate-defaults gate)
+        was-open? (:open? previous true)
+        open? (cond (not (time/finite-number? value)) true
+                    was-open? (>= value close)
+                    :else (>= value open))
+        target (if open? 1.0 0.0)
+        beat (double (or beat 0.0))
+        elapsed (if previous (max 0.0 (- beat (double (:beat previous beat)))) 0.0)
+        gain (if previous
+               (let [g (double (:gain previous)) step (/ elapsed fade-beats)]
+                 (if (< g target) (min target (+ g step)) (max target (- g step))))
+               target)]
+    {:open? open? :gain gain :beat beat}))
+
 (defn- sample-one [model instance transport-clock private-clock previous result param {:keys [binding] :as entry}]
   (let [id (:id instance)
         definition (modulation/owner-definition model instance)
@@ -461,10 +502,17 @@
                                       (< (get-in model [:transport :beat] (:beat private-clock)) (:until-beat hold)))))
         result (assoc-in result [:plans cache-key] plan)
         period-beats (period-beats binding instance transport-clock)
+        gate (when-let [g (:gate binding)]
+               (gate-step g (get-in previous [:gates id param])
+                          (get-in model [:variables (:variable (merge gate-defaults g))])
+                          (:beat transport-clock)))
+        result (cond-> result gate (assoc-in [:gates id param] gate))
         source (cond-> {:type :lfo :binding binding :held? held? :identity (source-identity entry definition waveform)}
                  (and (nil? (:error plan)) (seq (:shape-axes plan))) (assoc :shape-axes (:shape-axes plan))
                  period-beats (assoc :period-beats period-beats)
                  (and held? (:reason hold)) (assoc :hold-reason (:reason hold))
+                 gate (assoc :gate (assoc (select-keys gate [:open? :gain])
+                                          :variable (:variable (merge gate-defaults (:gate binding)))))
                  ;; A generator standing in for a missing signal (#886) says so wherever the source is shown.
                  (= :stand-in (get-in waveform [:source :type]))
                  (assoc :stand-in (select-keys (:source waveform) [:track-id :signal])))
@@ -483,7 +531,11 @@
             (let [elapsed (when (= :launch (:phase-reference binding :launch))
                             (- (:beat private-clock) (or (:started-at-beat instance) 0.0)))
                   phase (oscillator/phase binding transport-clock elapsed (:timing-meter instance))
-                  value ((:evaluate sampled) phase)]
+                  value ((:evaluate sampled) phase)
+                  ;; A gated waveform rests at its :from endpoint.
+                  value (if (and gate (< (:gain gate) 1.0))
+                          (modulation/interpolate-value schema (:from binding) value (:gain gate))
+                          value)]
               (require! (params/valid-value? schema value) "Waveform produced an invalid parameter value")
               (assoc-in result [:overrides id param] value))
             (catch Exception error (diagnostic result (.getMessage error)))))))))
@@ -502,7 +554,7 @@
                      (reduce-kv (partial sample-one model instance transport-clock private-clock previous)
                                 result bindings))
                    result))
-               {:plans {} :sources {} :overrides {} :priorities {} :priority-overrides {}} (:instances model))))
+               {:plans {} :sources {} :overrides {} :priorities {} :priority-overrides {} :gates {}} (:instances model))))
 
 (defn- append [sources id param entry] (update-in sources [id param] (fnil conj []) entry))
 
