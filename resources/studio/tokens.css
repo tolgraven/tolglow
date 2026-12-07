@@ -77,6 +77,13 @@
    from that scope's colours (a var() resolves where it is declared).
    Rest 5%, hover 20%, pressed 40% into --bg-2 (polytope's steps). */
 :root, #repl-console, .workspace-view, .studio-terminal {
+  /* Old names for text, lines and accents alias the ladder in every scope
+     (surface names --bg --panel --raised alias it on :root in styles.css). */
+  --line: var(--line-color);
+  --text: var(--fg-0);
+  --muted: var(--fg-4);
+  --accent: var(--status-active);
+  --danger: var(--status-error);
   --status-active-bg: color-mix(in srgb, var(--status-active) 5%, var(--bg-2));
   --status-active-bg-hover: color-mix(in srgb, var(--status-active) 20%, var(--bg-2));
   --status-active-bg-pressed: color-mix(in srgb, var(--status-active) 40%, var(--bg-2));

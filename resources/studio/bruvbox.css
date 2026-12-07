@@ -30,14 +30,18 @@
 }
 /* Scope development surfaces; live show controls retain their own palette. */
 #repl-console, .workspace-view, .studio-terminal {
-  --line: var(--bruvbox-bg2);
   --border: var(--bruvbox-bg2);
-  --text: var(--bruvbox-fg);
-  --muted: var(--bruvbox-comment);
-  --accent: var(--bruvbox-green);
-  --danger: var(--bruvbox-red);
-  /* Ladder and status colours for this palette (section 5). Surfaces still
-     come from the panel rules below until they move onto --bg-*. */
+  /* The whole ladder for this palette (section 5); tokens.css derives --text
+     --muted --line --accent --danger and the status tints from it. Panels
+     still paint --bruvbox-bg directly until they move onto --bg-*.
+     Bruvbox has one green, so success and active share it here. */
+  --bg-0: var(--bruvbox-bg-hard);
+  --bg-1: var(--bruvbox-bg-hard2);
+  --bg-2: var(--bruvbox-bg);
+  --bg-3: var(--bruvbox-bg-medium);
+  --bg-4: var(--bruvbox-bg1);
+  --bg-5: var(--bruvbox-bg2);
+  --bg-6: var(--bruvbox-bg3);
   --fg-0: var(--bruvbox-fg);
   --fg-2: var(--bruvbox-identifier);
   --fg-4: var(--bruvbox-comment);
