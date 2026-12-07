@@ -128,6 +128,91 @@ try {
     await page.keyboard.press('Escape');
   }
 
+  // q a records a macro of registry invocations; q stops; @ a replays it in order.
+  await page.goto(origin + '/perform');
+  await page.locator('#blackout').waitFor();
+  await page.keyboard.press('q');
+  await page.keyboard.press('a');
+  await page.locator('#macro-recording').waitFor();
+  await page.keyboard.press('b');
+  await waitFor(blackout, 'b while recording did not toggle blackout');
+  await page.keyboard.press('3');
+  await page.waitForURL(/\/rig$/);
+  await waitFor(async () => /Recording @a · 2 steps/.test(await page.locator('#macro-recording').innerText()),
+                'recording chip did not count 2 steps: ' + await page.locator('#macro-recording').innerText());
+  await page.keyboard.press('q');
+  await page.locator('#macro-recording').waitFor({state: 'detached'});
+  await page.keyboard.press('1');
+  await page.waitForURL(/\/perform$/);
+  await page.keyboard.press('@');
+  await page.keyboard.press('a');
+  await page.waitForURL(/\/rig$/);
+  await waitFor(async () => !(await blackout()), '@a did not toggle blackout back');
+
+  // The macro is in the palette, titled from its steps, and F2 renames it inline.
+  await page.keyboard.press('Control+k');
+  await page.keyboard.type('@a');
+  const macroRow = palette.locator('[role=option]').first();
+  await waitFor(async () => /Toggle blackout, then Go to Rig/.test(await macroRow.innerText()), 'macro not listed');
+  assert.deepEqual(await macroRow.locator('kbd').allInnerTexts(), ['@a']);
+  await page.keyboard.press('F2');
+  const rename = palette.locator('.palette-rename');
+  await rename.waitFor();
+  await rename.fill('Blackout flip to rig');
+  await page.keyboard.press('Enter');
+  await waitFor(async () => (await palette.locator('.palette-title').allInnerTexts()).includes('Blackout flip to rig'), 'rename not applied');
+  await page.screenshot({path: join(directory, 'palette-macro.png')});
+  await page.keyboard.press('Escape');
+  await palette.waitFor({state: 'detached'});
+  // Saved in this browser: a reload keeps it.
+  await page.reload();
+  await page.locator('#blackout').waitFor();
+  await page.keyboard.press('Control+k');
+  await page.keyboard.type('flip');
+  await waitFor(async () => (await palette.locator('.palette-title').allInnerTexts()).includes('Blackout flip to rig'), 'macro lost on reload');
+  // Escape in the rename field cancels it.
+  await page.keyboard.press('F2');
+  await rename.waitFor();
+  await rename.fill('oops');
+  await page.keyboard.press('Escape');
+  await rename.waitFor({state: 'detached'});
+  assert.ok((await palette.locator('.palette-title').allInnerTexts()).includes('Blackout flip to rig'), 'Escape saved the rename');
+  await page.keyboard.press('Escape');
+  await palette.waitFor({state: 'detached'});
+  // And the reloaded macro still runs.
+  await page.keyboard.press('1');
+  await page.waitForURL(/\/perform$/);
+  await page.keyboard.press('@');
+  await page.keyboard.press('a');
+  await page.waitForURL(/\/rig$/);
+  await waitFor(blackout, 'reloaded @a did not toggle blackout');
+  await page.keyboard.press('b');
+  await waitFor(async () => !(await blackout()), 'blackout stuck after reloaded macro');
+
+  // A REPL evaluation while recording is a step; replay evaluates it in the background.
+  const replHistory = async () => (await (await fetch(origin + '/api/repl?session-id=main', {headers: {accept: 'application/json'}})).json()).history || [];
+  const marker = `(str "palette-qa-" ${Date.now()})`;
+  const evaluated = async () => (await replHistory()).filter(e => e.source === marker).length;
+  await page.keyboard.press('q');
+  await page.keyboard.press('c');
+  await page.locator('#macro-recording').waitFor();
+  await page.keyboard.press('Control+`');
+  const source = page.locator('#repl-source');
+  await source.waitFor();
+  await waitFor(async () => await source.isEnabled(), 'REPL editor not ready');
+  await source.fill(marker);
+  await page.keyboard.press('Control+Enter');
+  await waitFor(async () => (await evaluated()) === 1, 'REPL evaluation did not run', 15000);
+  await page.keyboard.press('Control+`');
+  await source.waitFor({state: 'detached'});
+  await waitFor(async () => /· 1 step$/m.test(await page.locator('#macro-recording').innerText()), 'REPL step not recorded');
+  await page.keyboard.press('q');
+  await page.locator('#macro-recording').waitFor({state: 'detached'});
+  await page.keyboard.press('@');
+  await page.keyboard.press('c');
+  await waitFor(async () => (await evaluated()) === 2, '@c did not evaluate the REPL step', 15000);
+  assert.equal(await source.count(), 0, 'replaying a REPL step opened the console');
+
   // The HTTP API lists owner-command actions and runs one through /api/command.
   const catalog = await (await fetch(origin + '/api/actions', {headers: {accept: 'application/json'}})).json();
   const ids = catalog.actions.map(a => a.id);

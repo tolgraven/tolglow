@@ -19,11 +19,16 @@
   pad with a cue lights dim, and one whose cue is in the draft lights white
   (every pad of that cue, when a page shows it more than once).
 
+  The display lists the draft's slots, one per encoder column; touching an
+  encoder shows that slot's parameter values, and the encoders edit nothing
+  while the overlay is open.
+
   Called a macro draft, never an action: \"action macro\" is the separate
   recorded-actions feature (#1326)."
   (:require [taoensso.timbre :as timbre]
             [afterglow.control.pages :as pages]
             [tolglow.composition :as composition]
+            [tolglow.registry :as registry]
             [tolglow.surface.pad-takeover :as takeover]
             [tolglow.surface.push :as push]))
 
@@ -33,9 +38,14 @@
   :capture-button fills it from the running cues."
   #{:button :save-button :cancel-button :capture-button})
 
+(def shown-slots
+  "Slots the display lists, one per encoder column."
+  8)
+
 (def draft-colors {:cue [0.2 0.2 0.2] :member [1 1 1]})
 
-(def initial-state {:open? false :slots [] :saving nil :previewed nil :sent {} :takeover takeover/initial})
+(def initial-state {:open? false :slots [] :saving nil :previewed nil :touched nil :encoders-held #{} :shown nil :sent {}
+                    :takeover takeover/initial})
 
 (def preview-draft-id
   "The Room draft the overlay auditions in. The Room holds one draft at a
@@ -89,6 +99,30 @@
         [left bottom] (:origin controls [0 0])]
     (pages/cue-id-at model (:page-id controls) [(+ left x) (+ bottom y)])))
 
+(defn- param-label [schema param] (or (:name schema) (if (keyword? param) (name param) (str param))))
+
+(defn display-overlay
+  "The display's :pad-overlay for an open draft: up to shown-slots slots (cue
+  name, colour, how many parameter values it carries) and, for the slot under
+  a touched encoder, its parameter values by name."
+  [model {:keys [slots touched previewed]}]
+  (let [cue (fn [id] (get-in model [:registry :cues id]))
+        label (fn [id] (or (:name (cue id)) (if (keyword? id) (name id) (str id))))
+        inspected (when (and (some? touched) (< touched (min shown-slots (count slots)))) (nth slots touched))]
+    (cond-> {:layout :macro-draft :title "Macro draft" :count (count slots) :preview? (some? previewed)
+             :more (max 0 (- (count slots) shown-slots))
+             :slots (vec (map-indexed (fn [i {:keys [cue-id params]}]
+                                        {:index i :name (label cue-id) :color (:color (cue cue-id))
+                                         :param-count (count params) :touched? (= i touched)})
+                                      (take shown-slots slots)))}
+      inspected
+      (assoc :inspect
+             (let [{:keys [cue-id params]} inspected
+                   schemas (:params (registry/cue-effect (:registry model) (cue cue-id)))]
+               {:index touched :name (label cue-id)
+                :params (vec (for [[param value] (sort-by (comp str key) params)]
+                               {:name (param-label (get schemas param) param) :value value}))})))))
+
 (defn toggle
   "Add the cue at the end of the draft, or remove every slot for it."
   [slots cue-id]
@@ -96,9 +130,9 @@
     (filterv #(not= cue-id (:cue-id %)) slots)
     (conj (vec slots) {:cue-id cue-id :params {}})))
 
-(defn- close [state] (update state ::draft assoc :open? false))
+(defn- close [state] (update state ::draft assoc :open? false :touched nil))
 
-(defn- draft-input [{:keys [button save-button cancel-button capture-button]} underlying state event model envelope]
+(defn- draft-input [{:keys [button save-button cancel-button capture-button encoders]} underlying state event model envelope]
   (let [{:keys [type control-id pressed?]} event
         draft (::draft state)
         open? (:open? draft)
@@ -108,9 +142,28 @@
         below (fn [draft]
                 (let [result (or (underlying state event model envelope) {:state state})]
                   ;; Only this overlay writes ::draft; keep it whatever the layers below return.
-                  (cond-> result (contains? result :state) (assoc-in [:state ::draft] draft))))]
+                  (cond-> result (contains? result :state) (assoc-in [:state ::draft] draft))))
+        column (when (#{:encoder :encoder-touch} type) (first (keep-indexed #(when (= %2 control-id) %1) encoders)))]
     (cond
       (and own-button? (not pressed?)) {:state state :commands []}
+
+      ;; Open, the encoders inspect draft slots and never edit the live show. A
+      ;; touch begun before opening releases below; one begun here stays here.
+      (and (some? column) (= :encoder-touch type) (not pressed?)
+           (not (contains? (:encoders-held draft) control-id)))
+      (below draft)
+
+      (and (some? column) (= :encoder-touch type) (not pressed?))
+      {:state (update state ::draft #(-> % (update :encoders-held disj control-id)
+                                         (cond-> (= column (:touched %)) (assoc :touched nil))))
+       :commands []}
+
+      (and open? (some? column) (= :encoder-touch type))
+      {:state (update state ::draft #(-> % (update :encoders-held conj control-id) (assoc :touched column)))
+       :commands []}
+
+      (and (some? column) (or open? (contains? (:encoders-held draft) control-id)))
+      {:state state :commands []}
 
       (and own-button? (= button control-id))
       {:state (if open?
@@ -177,12 +230,19 @@
         current (cond-> current
                   ;; The layers below repaint what this overlay covered.
                   closing? (#(reduce (fn [state k] (if (vector? k) (assoc-in state k {}) (assoc state k {}))) % pad-caches)))
-        kept (if closing? (into {} (remove (comp #{:pad} first key)) (merge sent desired)) (merge sent desired))]
-    (-> base
-        ;; While open the overlay owns every pad LED.
-        (cond-> open? (update :midi #(into [] (remove pad-led?) %)))
-        (assoc :state (assoc current ::draft (assoc draft :sent kept)))
-        (update :midi (fnil into []) messages))))
+        kept (if closing? (into {} (remove (comp #{:pad} first key)) (merge sent desired)) (merge sent desired))
+        ;; The display shows the draft over whatever view the device last drew.
+        view (or (:display base) (get-in current [:controls :last-display]) (:last-display current))
+        shown (:shown draft)
+        decorated (when (and open? view) (assoc view :pad-overlay (display-overlay model draft)))
+        display (cond decorated (when (or (:display base) (not= decorated shown)) decorated)
+                      shown view)]
+    (cond-> (-> base
+                ;; While open the overlay owns every pad LED.
+                (cond-> open? (update :midi #(into [] (remove pad-led?) %)))
+                (assoc :state (assoc current ::draft (assoc draft :sent kept :shown decorated)))
+                (update :midi (fnil into []) messages))
+      display (assoc :display display))))
 
 (defn- draft-stop [{:keys [leds]} state result disconnected?]
   (let [previewed? (some? (get-in state [::draft :previewed]))
@@ -200,7 +260,8 @@
 (defn with-macro-draft
   "Wrap a Push profile with the macro draft overlay. options: the
   :macro-editor keys (option-keys) and :layout, :leds, :pad-message,
-  :button-message from the device namespace, and :pad-caches, the state
+  :button-message and :encoders (encoder IDs in column order, for
+  inspecting slots) from the device namespace, and :pad-caches, the state
   keys (or key paths) of the LED caches below to clear on closing so those
   layers repaint the pads."
   [profile options]
@@ -217,7 +278,7 @@
            :reset-model (fn [state]
                           (assoc (if reset-model (reset-model state) state)
                                  ::draft (merge tolglow.surface.push-macro-draft/initial-state
-                                                (select-keys (::draft state) [:sent :takeover]))))
+                                                (select-keys (::draft state) [:sent :takeover :shown :encoders-held]))))
            :stale-input (fn [state event envelope]
                           (let [state (if (= :pad (:type event)) (update-in state [::draft :takeover] takeover/stale event) state)]
                             (if stale-input (stale-input state event envelope) state)))

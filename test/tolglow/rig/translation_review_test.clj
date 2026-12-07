@@ -115,11 +115,27 @@
            ;; A failed assertion must not leave the shared worker blocked.
            (finally (deliver release true))))))))
 
+(deftest a-plan-takes-the-venue-signals-the-operator-asserts
+  (with-runtime
+    (fn [runtime]
+      (is (= :invalid-signals (:code (review/operate! runtime {:op :translation/plan :target :movers-pars
+                                                               :signals [42]}))))
+      (let [id (:review-id (review/operate! runtime {:op :translation/plan :target :movers-pars
+                                                     :signals ["audio/low-rms" :audio/energy]}))
+            ready (review/await-ready runtime id 20000)
+            record (:record (get @(#'review/held runtime) id))]
+        (is (= :ready (:status ready)))
+        (is (= {"asserted" true "signals" {"audio/energy" "audio" "audio/low-rms" "audio"}}
+               (get-in record ["target" "inventory"])))))))
+
 (deftest stretched-moves-unreachable-aims-and-stand-ins-are-flagged
   (let [flags #'review/flags]
     (is (= #{:stretched} (flags {"rule" "XR13" "reason" "solved-on-target"})))
     (is (= #{:unreachable} (flags {"rule" "XR13" "reason" "aim-path-refused"})))
     (is (= #{:stand-in} (flags {"rule" "XR8" "reason" "stand-in"})))
+    (is (= #{:stand-in} (flags {"kind" "signal" "rule" "XJ10" "reason" "no-signal-of-that-meaning"
+                                "chosen" "stand-in:gated:audio/energy"})))
+    (is (= #{} (flags {"kind" "signal" "rule" "XJ10" "chosen" "substitute:audio/low-rms"})))
     (is (= #{} (flags {"rule" "XR4" "reason" "assigned"})))))
 
 (deftest a-runtime-keeps-its-newest-reviews

@@ -648,7 +648,7 @@
              [(str prefix suffix)
               (available service unavailable-message #(respond (service operation (:json-params %))))])))
 
-(defn- post-routes [{:keys [material-preview! variable-sources! spatial-search! submit! submit-history! submit-staged-action! heartbeat! provider-put! chat! chat-select!
+(defn- post-routes [{:keys [material-preview! variable-sources! spatial-search! submit! submit-history! submit-staged-action! heartbeat! provider-put! chat! chat-select! macro-title!
                              submit-agent-launch-budget!
                              app-agent! checkpoint! cue-variation-preview! block-assignment-query! agent-look-preview!
                              translation-review!
@@ -747,6 +747,9 @@
     "/api/repl/eval" (available repl-eval! "REPL unavailable" #(event-stream repl-eval! (:json-params %) {}))
     "/api/expressive/preview" (available expressive! "Expressive mapping preview unavailable" #(ok (expressive! (:json-params %))))
     "/api/providers" (available provider-put! "Provider service unavailable" #(ok (provider-put! (:json-params %))))
+    ;; A generated title for a Studio action macro (#1326); steps are their titles.
+    "/api/actions/title" (available macro-title! "Provider service unavailable"
+                                    #(ok (macro-title! (get-in % [:json-params :steps]))))
     "/api/chat" (available chat! "Provider service unavailable" #(event-stream chat! (:json-params %)))
     "/api/chat/select" (available chat-select! "Chat history unavailable" #(ok (chat-select! (get-in % [:json-params :conversation-id]))))}))
 

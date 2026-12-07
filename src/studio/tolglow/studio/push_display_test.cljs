@@ -448,6 +448,25 @@
     (is (= 1 (count (re-seq #"class=\"available\"" html))))
     (is (= 5 (count (re-seq #"class=\"empty\"" html))) "the empty slot and four uncaptured pads")))
 
+(deftest a-macro-draft-lists-its-slots-and-inspects-a-touched-one
+  (let [overlay {:layout "macro-draft" :title "Macro draft" :count 10 :more 2 :preview? true :extra 1
+                 :slots (vec (for [i (range 10)] {:index i :name (str "Cue " i) :color [1 0 0] :param-count (if (zero? i) 2 0)
+                                                  :touched? false :x 1}))}
+        shown (display/normalize-view {:pad-overlay overlay})
+        html (renderToStaticMarkup (r/as-element [display/display shown]))
+        inspected (display/normalize-view {:pad-overlay (assoc overlay :inspect {:index 0 :name "Cue 0"
+                                                                                 :params [{:name "Level" :value 0.25}
+                                                                                          {:name "Offset" :value [0.1 0.2]}]})})
+        inspect-html (renderToStaticMarkup (r/as-element [display/display inspected]))]
+    (is (= 8 (count (get-in shown [:pad-overlay :slots]))) "One slot per encoder column")
+    (is (not (contains? (get-in shown [:pad-overlay]) :extra)))
+    (is (str/includes? html "10 cues · 2 more"))
+    (is (str/includes? html "Previewing in the Room"))
+    (is (str/includes? html "2 values"))
+    (is (str/includes? inspect-html "1 · Cue 0"))
+    (is (str/includes? inspect-html "Level"))
+    (is (not (str/includes? inspect-html "Slot 2")) "The touched slot replaces the columns")))
+
 (deftest a-touched-knob-shows-its-value-while-knob-looks-are-open
   (let [view {:pad-overlay {:layout :knob-presets :title "Knob looks"
                             :cells [{:position [0 7] :slot 0 :state :empty :label "Look 1"}]}

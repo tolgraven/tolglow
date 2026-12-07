@@ -103,3 +103,14 @@
       (is (nil? (:detach-armed (terminal/state remounted key))) "Leaving the pane drops a held Ctrl-P")
       (is (= [:terminal/send key] (:dispatch (transition remounted [:terminal/input key finish])))
           "so a later Ctrl-Q goes to the pane instead of detaching"))))
+
+(deftest engine-defaults-to-ghostty-and-a-startup-fallback-is-not-persisted
+  (is (= "ghostty" (terminal/engine {})) "Without a stored choice Ghostty renders")
+  (is (= ["ghostty" "xterm"] (keys terminal/engines)))
+  (let [chosen (transition {} [:terminal/set-engine "xterm"])
+        fallback (transition {} [:terminal/set-engine "xterm" false])]
+    (is (= "xterm" (terminal/engine (:db chosen))))
+    (is (= "xterm" (:terminal/store-engine chosen)) "An operator choice is remembered")
+    (is (= "xterm" (terminal/engine (:db fallback))))
+    (is (not (contains? fallback :terminal/store-engine)) "A failed Ghostty start falls back for this page only")
+    (is (nil? (transition {} [:terminal/set-engine "kitty"])))))

@@ -2169,7 +2169,18 @@ The translation record (#887) is the same pass as reviewable data,
 (:model (xrig/apply-record source :movers-pars-pixels r))       ; the show, from the record alone
 (def translated (xrig/translate-show source :movers-pars-pixels)) ; record saved in the show's extensions
 (xrig/saved-record translated)
+(xrig/record source :movers-pars {:signals ["audio/low-rms" "audio/energy"]}) ; venue signals (XO3)
 ```
+
+Each live signal the show depends on (patch sources, audio/sensor/sync event
+subscribers) is one `signal` decision (`tolglow.rig.signal-plan`, #886): rebind
+when the target has it, else a same-meaning substitute, else a stand-in gated
+by `audio/energy` when present; a signal that launches or ends cues waits for
+the operator with `hold` as default. The plan is in the record's `"signals"`;
+it does not change the translated show yet. A review takes the same
+inventory: `{:op :translation/plan :target :movers-pars :signals […]}`, and
+Studio's panel lists the signal decisions like the others (it cannot assert
+an inventory yet).
 
 A review (#889) runs that pass on a worker beside the running show and keeps
 operator edits as human decisions. Studio's Rig & space page sends the same

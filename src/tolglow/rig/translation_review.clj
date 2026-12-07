@@ -5,10 +5,14 @@
   The REPL and Studio share one entry point, `operate!`, and one read,
   `projection`. Operations are plain maps:
 
-  - `{:op :translation/plan :target <reference rig ID or show model>}` reads
+  - `{:op :translation/plan :target <reference rig ID or show model>
+    :signals [\"audio/low-rms\" …]}` reads
     the committed show and translates it on the review worker, never on the
     frame owner. The reply carries the review ID at once; the review is
     `:planning` until the worker finishes, then `:ready` (or `:failed`).
+    Optional `:signals` asserts which signals the venue will have (XO3);
+    each live signal the show depends on becomes a `signal` decision
+    (tolglow.rig.signal-plan).
   - `{:op :translation/decide :review-id … :decision <id> :edit {…}}`
     records an operator's edit of one decision. An edit is `{:choice :pin}`
     (keep the rule's answer through later plans), `{:choice :lost}` (drop
@@ -79,9 +83,10 @@
 (defn- flags
   "What the review always shows, whatever the class: stand-ins, stretched
   moves and unreachable aims."
-  [{:strs [rule reason]}]
+  [{:strs [rule reason kind chosen]}]
   (cond-> #{}
-    (= "stand-in" reason) (conj :stand-in)
+    (or (= "stand-in" reason)
+        (and (= "signal" kind) (string? chosen) (.startsWith ^String chosen "stand-in"))) (conj :stand-in)
     (and (= "XR13" rule) (= "solved-on-target" reason)) (conj :stretched)
     (#{"aim-path-refused" "unreachable"} reason) (conj :unreachable)))
 
@@ -165,9 +170,24 @@
 (defn- finish! [runtime review-id f]
   (swap! (held runtime) (fn [reviews] (if (contains? reviews review-id) (update reviews review-id f) reviews))))
 
-(defn- plan! [runtime {:keys [target]} now-ms]
-  (if-not (or (keyword? target) (map? target))
+(defn- signal-id? [x] (or (keyword? x) (and (string? x) (<= 1 (count x) 128))))
+
+(defn- valid-signals?
+  "An operator's signal inventory (XO3): nil, or at most 128 signal IDs as a
+  collection or a map of ID to kind (keyword or text, as JSON sends it)."
+  [signals]
+  (or (nil? signals)
+      (and (map? signals) (<= (count signals) 128) (every? signal-id? (keys signals))
+           (every? #(or (nil? %) (keyword? %) (and (string? %) (<= 1 (count %) 32))) (vals signals)))
+      (and (coll? signals) (not (map? signals)) (<= (count signals) 128) (every? signal-id? signals))))
+
+(defn- plan! [runtime {:keys [target signals]} now-ms]
+  (cond
+    (not (or (keyword? target) (map? target)))
     (rejected :invalid-target "A translation needs a reference rig ID or a target show model")
+    (not (valid-signals? signals))
+    (rejected :invalid-signals "Signals are at most 128 signal IDs, or a map of ID to kind" {})
+    :else
     (let [model (:model @(:state runtime))
           review-id (str (UUID/randomUUID))
           review {:review-id review-id :status :planning :requested-at-ms now-ms :order (swap! order inc)
@@ -180,7 +200,7 @@
       (let [future
             (.submit worker ^Runnable
                (fn []
-                 (let [outcome (try {:result (xrig/derive-record model target {})}
+                 (let [outcome (try {:result (xrig/derive-record model target (cond-> {} (some? signals) (assoc :signals signals)))}
                                     (catch Throwable error {:error (or (ex-message error) (str (class error)))}))]
                    (finish! runtime review-id
                             #(if-let [result (:result outcome)]
