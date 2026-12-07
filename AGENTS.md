@@ -44,7 +44,9 @@ musical Live patchbay, dual-host Link/AbleSet, rich device widgets and sharing.
   fork. Frontend changes
   require the configured production build plus fresh browser interaction
   checks; desktop viewport emulation does not prove real iPad Safari behavior.
-  See [testing](docs/testing.md) for exact scope and observed results.
+  See [testing](docs/testing.md) for exact scope and observed results. CI
+  shards the full suite per JVM; `bin/test N/TOTAL` runs one shard locally and
+  every runner mode prints the slowest tests.
 - Characterize behavior before replacing it. Test real public functions and
   dependencies with capture sinks/injected transports at external boundaries.
   Add behavioral transition, validation and concurrency regressions; do not

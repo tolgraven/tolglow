@@ -1,5 +1,9 @@
 (ns tolglow.test-runner
-  (:require [clojure.test :as test]))
+  (:require [clojure.edn :as edn]
+            [clojure.java.io :as io]
+            [clojure.string :as string]
+            [clojure.test :as test])
+  (:import (java.io PushbackReader)))
 
 (def pure-tests
   '[tolglow.visualization.cue-pads-test tolglow.visualization.parameter-views-test tolglow.visualization.musical-grid-test
@@ -97,14 +101,102 @@
    "parity" (into pure-tests '[tolglow.fixtures.patch-parity-test tolglow.fixtures-test tolglow.parity-test
                              tolglow.showcase-parity-test tolglow.venues.gig-2023-parity-test])})
 
+(def docker-tests
+  "Namespaces the `:default` selector in project.clj leaves to `lein test :docker`."
+  '#{tolglow.studio.terminal-docker-test})
+
+(defn- file-namespace [file]
+  (with-open [reader (PushbackReader. (io/reader file))]
+    (let [form (read {:eof nil :read-cond :allow} reader)]
+      (when (and (seq? form) (= 'ns (first form)))
+        (second form)))))
+
+(defn discovered-tests
+  "Every namespace under test/ that plain `lein test` runs."
+  []
+  (->> (file-seq (io/file "test"))
+       (filter #(re-find #"\.cljc?$" (.getName ^java.io.File %)))
+       (keep file-namespace)
+       (remove docker-tests)
+       distinct
+       sort
+       vec))
+
+(defn- recorded-seconds []
+  (let [file (io/file "dev/tolglow/test_timings.edn")]
+    (if (.exists file) (edn/read-string (slurp file)) {})))
+
+(defn shard
+  "Split namespaces into `total` shards by recorded duration, longest first onto
+  the least loaded shard. Unknown namespaces count as two seconds. The split is
+  deterministic, and every namespace lands in exactly one shard."
+  [namespaces index total]
+  (let [seconds (recorded-seconds)
+        weight #(get seconds % 2.0)
+        ordered (sort-by (juxt (comp - weight) str) namespaces)
+        shards (reduce (fn [shards namespace]
+                         (let [lightest (apply min-key (comp :seconds shards) (range total))]
+                           (-> shards
+                               (update-in [lightest :seconds] + (weight namespace))
+                               (update-in [lightest :namespaces] conj namespace))))
+                       (vec (repeat total {:seconds 0.0 :namespaces []}))
+                       ordered)]
+    (get shards (dec index))))
+
+(defn- selection [suite]
+  (if-let [[_ index total] (and suite (re-matches #"(\d+)/(\d+)" suite))]
+    (let [index (parse-long index) total (parse-long total)]
+      (when (<= 1 index total)
+        (let [{:keys [seconds namespaces]} (shard (discovered-tests) index total)]
+          (println (format "Shard %d/%d: %d namespaces, about %.0f s recorded"
+                           index total (count namespaces) seconds))
+          (sort namespaces))))
+    (if (= suite "all") (discovered-tests) (get suites (or suite "pure")))))
+
+(defn- run-timed
+  "Run each namespace like `test/run-tests`, record its wall time, and print the
+  slowest. TOLGLOW_TEST_TIMINGS names an EDN file to write all timings to."
+  [namespaces]
+  (let [timings (atom {})
+        var-timings (atom {})
+        started-vars (atom {})
+        report test/report
+        counts (binding [test/report
+                         (fn [{:keys [type var] :as event}]
+                           (case type
+                             :begin-test-var (swap! started-vars assoc var (System/nanoTime))
+                             :end-test-var (when-let [started (get @started-vars var)]
+                                             (swap! var-timings assoc (symbol var)
+                                                    (/ (- (System/nanoTime) started) 1e9)))
+                             nil)
+                           (report event))]
+                 (doall
+                  (for [namespace namespaces]
+                    (let [started (System/nanoTime)
+                          result (test/test-ns namespace)]
+                      (swap! timings assoc namespace
+                             (/ (Math/round (/ (- (System/nanoTime) started) 1e8)) 10.0))
+                      result))))
+        summary (assoc (apply merge-with + test/*initial-report-counters* counts) :type :summary)]
+    (test/do-report summary)
+    (println "\nSlowest namespaces (s):")
+    (doseq [[namespace seconds] (take 15 (sort-by (comp - val) @timings))]
+      (println (format "%7.1f  %s" seconds namespace)))
+    (println "\nSlowest tests (s):")
+    (doseq [[test-var seconds] (take 25 (sort-by (comp - val) @var-timings))]
+      (println (format "%7.1f  %s" seconds test-var)))
+    (when-let [path (System/getenv "TOLGLOW_TEST_TIMINGS")]
+      (spit path (with-out-str (prn (into (sorted-map) @timings)))))
+    summary))
+
 (defn -main [& [suite & extra]]
-  (let [namespaces (get suites (or suite "pure"))]
+  (let [namespaces (selection suite)]
     (when (or (seq extra) (nil? namespaces))
-      (binding [*out* *err*] (println "Usage: bin/test [pure|parity]"))
+      (binding [*out* *err*] (println "Usage: bin/test [pure|parity|all|N/TOTAL]"))
       (System/exit 2))
     (let [status (try
                    (doseq [namespace namespaces] (require namespace))
-                   (let [{:keys [fail error]} (apply test/run-tests namespaces)]
+                   (let [{:keys [fail error]} (run-timed namespaces)]
                      (if (zero? (+ fail error)) 0 1))
                    (catch Throwable error
                      (.printStackTrace error)

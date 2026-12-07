@@ -2,8 +2,11 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 suite="${1:-pure}"
-if (( $# > 1 )) || [[ "$suite" != pure && "$suite" != parity ]]; then
-  echo 'Usage: bin/test [pure|parity]' >&2
+if (( $# > 1 )) || ! [[ "$suite" =~ ^(pure|parity|all|[0-9]+/[0-9]+)$ ]]; then
+  echo 'Usage: bin/test [pure|parity|all|N/TOTAL]' >&2
   exit 2
 fi
-exec lein "test-$suite"
+case "$suite" in
+  pure|parity) exec lein "test-$suite" ;;
+  *) exec lein run -m tolglow.test-runner "$suite" ;;
+esac

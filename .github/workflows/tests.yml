@@ -7,14 +7,17 @@ concurrency:
   group: architecture-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 jobs:
+  # The full suite (what plain `lein test` runs) on each supported JVM, split
+  # into shards balanced by dev/tolglow/test_timings.edn. `lein test-pure` and
+  # `lein test-parity` select subsets of it, so CI no longer runs them again.
   test:
-    needs: native-changes
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         java: ['17', '21', '25']
-        suite: [pure, parity]
+        shard: ['1/3', '2/3', '3/3']
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -43,26 +46,63 @@ jobs:
             !~/.m2/repository/**/*.lastUpdated
           key: maven-${{ runner.os }}-${{ hashFiles('tolglow/project.clj', 'afterglow/project.clj') }}
           restore-keys: maven-${{ runner.os }}-
-      - name: Run explicit test lane
+      - name: Run test shard ${{ matrix.shard }}
         working-directory: tolglow
-        run: |
-          if [[ "${{ matrix.suite }}" == pure ]]; then lein test-pure; else lein test; fi
+        env:
+          TOLGLOW_TEST_TIMINGS: ${{ runner.temp }}/test-timings.edn
+        run: lein run -m tolglow.test-runner "${{ matrix.shard }}"
+      - name: Save namespace timings
+        if: ${{ !cancelled() && matrix.java == '21' }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: test-timings-java21-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/test-timings.edn
+          if-no-files-found: ignore
+          retention-days: 14
+
+  checks:
+    needs: native-changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          path: tolglow
+      - name: Check out the paired Afterglow implementation
+        uses: actions/checkout@v7.0.1
+        with:
+          repository: tolgraven/afterglow
+          ref: 055ca454ae7e034cc062985022042d9c076dfbac
+          path: afterglow
+      - uses: actions/setup-java@v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install the verified Leiningen release
+        working-directory: tolglow
+        run: .github/scripts/install-lein
+      - name: Cache verified Maven dependencies
+        uses: actions/cache@v6.1.0
+        with:
+          path: |
+            ~/.m2/repository
+            !~/.m2/repository/**/*.lastUpdated
+          key: maven-${{ runner.os }}-${{ hashFiles('tolglow/project.clj', 'afterglow/project.clj') }}
+          restore-keys: maven-${{ runner.os }}-
       - name: Check blank lines between definitions
-        if: matrix.java == '21' && matrix.suite == 'pure'
         working-directory: tolglow
         run: lein check-definition-spacing
       - name: Exercise Linux GATT and the paired OSC receiver
-        if: matrix.java == '21' && matrix.suite == 'pure' && needs.native-changes.outputs.linux_audience == 'true'
+        if: needs.native-changes.outputs.linux_audience == 'true'
         working-directory: tolglow/linux/audience
         run: lein with-profile +paired test
       - name: Verify public model data and offline preparation
-        if: matrix.java == '17' && matrix.suite == 'pure'
         working-directory: tolglow
         run: |
           python3 -m unittest discover -s dev/model-lab
           python3 -m unittest discover -s dev/model-lab/code
       - name: Preserve conversation request IDs from the PR base
-        if: github.event_name == 'pull_request' && matrix.suite == 'pure' && matrix.java == '17'
+        if: github.event_name == 'pull_request'
         working-directory: tolglow
         env:
           BASE_COMMIT: ${{ github.event.pull_request.base.sha }}
@@ -73,7 +113,6 @@ jobs:
             echo "TOLGLOW_PREVIOUS_REQUESTS=$RUNNER_TEMP/previous-requests.md" >> "$GITHUB_ENV"
           fi
       - name: Check archived requests and GitHub Issue links
-        if: matrix.suite == 'pure' && matrix.java == '17'
         working-directory: tolglow
         run: lein check-requests
   studio:
@@ -164,11 +203,10 @@ jobs:
         working-directory: tolglow
         timeout-minutes: 5
         run: lein run -m tolglow.qa.autopilot-browser
-      - name: Test and package the complete Leiningen project
+      - name: Package the complete Leiningen project
+        # The test matrix runs every namespace test-parity selects.
         working-directory: tolglow
-        run: |
-          lein test-parity
-          lein uberjar
+        run: lein uberjar
       - name: Test the Live bridge boundaries
         working-directory: tolglow
         run: node --test test/js/ableton-live/*.test.js
