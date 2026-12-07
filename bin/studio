@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+source bin/lib/env.sh
+ensure lein npm
 if [[ ! -f resources/studio/js/main.js ]]; then
   if [[ ! -d node_modules ]]; then
     npm ci --no-audit --no-fund

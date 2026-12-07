@@ -2,7 +2,9 @@
 
 Both project manifests now pin Clojure **1.12.8**. Java 25 is the one
 supported JVM, the same major version the macOS app bundles; CI uses it with
-Leiningen **2.13.1**. New Tolglow code uses the companion Afterglow
+Leiningen **2.13.1**. `make init` installs the pinned GraalVM Community JDK 25,
+Node and Leiningen into `subsystems/`; `bin/test` uses them (and installs a
+missing one) through `bin/lib/env.sh`. New Tolglow code uses the companion Afterglow
 control/runtime/render modules in both lanes. The pinned Afterglow is the
 `checkouts/afterglow` submodule; `AFTERGLOW_ROOT` overrides the paired
 source/dependency path, and `../afterglow` is the fallback for app-owned

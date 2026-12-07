@@ -11,3 +11,8 @@ node_modules
 resources/studio/js/
 resources/studio/compute/runtime/
 .lein-env
+
+# Repo-local toolchains (subsystems/<tool>/bin/download)
+subsystems/*/.download_cache/
+subsystems/*/current/
+subsystems/*/.unpack.*

@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Install the pinned XcodeGen (macOS only) into subsystems/xcodegen/current.
+here="$(cd "$(dirname "$0")/.." && pwd)"
+source "$here/../../bin/lib/toolchain.sh"
+version=2.49.0
+url="https://github.com/yonaskolb/XcodeGen/releases/download/$version/xcodegen.zip"
+sha=ae5598b33a19ad1e23e775d6648f97375c3529c970905f489358a21055b65e53
+[[ "$(uname -s)" == Darwin ]] || { echo "XcodeGen is macOS only; skipped"; exit 0; }
+installed "$here" "$url" && { echo "XcodeGen $version already installed"; exit 0; }
+install_archive "$here" "$url" "$sha" 0
+"$here/current/xcodegen/bin/xcodegen" --version
