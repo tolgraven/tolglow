@@ -425,19 +425,42 @@
     :delete (sequence-edit/delete-step definition step-id)
     :set-duration (sequence-edit/set-duration definition step-id duration)))
 
+(defn- attempt-edit
+  "The edited definition, or the refusal when the step (or a new step's ID)
+  does not fit this copy; other failures throw."
+  [definition edit]
+  (try {:definition (edit-steps definition edit)}
+       (catch clojure.lang.ExceptionInfo cause
+         (if (#{:unknown-step :duplicate-step-id} (:code (ex-data cause)))
+           {:refusal cause}
+           (throw cause)))))
+
+(defn- retargeted-playback
+  "Playback naming the run's step right after an edit, before the next advance."
+  [playback spec state]
+  (let [vacated? (:vacated? state)
+        step (when (and (:started? playback) (not vacated?))
+               (get-in spec [:steps (:step-index state)]))]
+    (assoc playback :slot-count (count (:steps spec))
+           :index (when-not vacated? (:step-index state))
+           :slot-id (:id step) :cue-id (:cue-id step)
+           :step-kind (when step (:kind step :cue)) :muted? (boolean (:muted? step)))))
+
 (defn edit-step
   "Edit one step of a saved sequence by its stable ID and, when the sequence
   is running, its live run, without a restart (#554). The edit is
   `{:op :set-muted :step-id :muted? bool}`, `{:op :add-empty :after-id id}`
   (nil after-id appends; optional :new-id, else the first free \"step-N\"),
   `{:op :delete :step-id}` or `{:op :set-duration :step-id :duration {...}}`
-  in the sequence's clock domain. Push, Studio and the REPL share it. The
-  saved definition validates like a save. The run takes the same edit on the
-  definition it captured, so other saved but unrestarted edits stay out of
-  playback; when that copy refuses (for instance the step exists only in the
-  saved sequence) the run keeps playing unchanged and the result says
-  :live? false. See `tolglow.composition.sequence/retarget` for timing.
-  Returns {:model :step-id :live?}."
+  in the sequence's clock domain. Push, Studio and the REPL share it.
+
+  The saved definition validates like a save. The run takes the same edit
+  on the definition it captured, so saved but unrestarted edits stay out of
+  playback. A step that only one of the two has is edited there alone:
+  :saved? and :live? say which took it, and :live-refusal says why the run
+  did not. A command neither copy accepts is refused. See
+  `tolglow.composition.sequence/retarget` for timing. Returns
+  {:model :step-id :saved? :live? :live-refusal}."
   [model id edit time-ms]
   (time! time-ms)
   (let [definition (get-in model [:compositions id])
@@ -449,24 +472,28 @@
     (when (and (= :set-muted op) (not (boolean? (:muted? edit))))
       (fail! [:muted?] "Muted is true or false"))
     (let [run (get-in model [:composition-runs id])
-          live? (and (:spec run) (= (:epoch run) (:epoch model)))
+          running? (and (:spec run) (= (:epoch run) (:epoch model)))
           edit (cond-> edit (and (= :add-empty op) (nil? (:new-id edit)))
                  (assoc :new-id (fresh-step-id definition (concat (:slots definition)
-                                                                  (when live? (get-in run [:definition :slots]))))))
-          edited (edit-steps definition edit)
+                                                                  (when running? (get-in run [:definition :slots]))))))
+          saved-edit (attempt-edit definition edit)
+          run-edit (when running? (attempt-edit (:definition run) edit))
+          _ (when (and (:refusal saved-edit) (or (nil? run-edit) (:refusal run-edit)))
+              (throw (:refusal saved-edit)))
+          edited (:definition saved-edit)
           ;; An edit that changes nothing (muting a muted step) leaves the model as it was.
-          saved (if (= edited definition) model (save model edited))
-          live (when live?
-                 (try (let [captured (edit-steps (:definition run) edit)]
-                        (if (= captured (:definition run))
-                          run
-                          (let [;; Validate and normalize the run's copy like a save, keeping only the definition.
-                                next (get-in (save saved captured) [:compositions id])
-                                spec (sequence-spec next)]
-                            (assoc run :definition next :spec spec
-                                   :state (sequence/retarget (:spec run) spec (:state run))
-                                   :playback (assoc (:playback run) :slot-count (count (:slots next)))))))
-                      (catch clojure.lang.ExceptionInfo _ nil)))]
-      {:model (cond-> saved live (assoc-in [:composition-runs id] live))
-       :step-id (if (= :add-empty op) (:new-id edit) (:step-id edit))
-       :live? (some? live)})))
+          saved (if (or (nil? edited) (= edited definition)) model (save model edited))
+          captured (:definition run-edit)
+          live-refusal (cond (not running?) nil
+                             (:refusal run-edit) (.getMessage ^Exception (:refusal run-edit))
+                             (empty? (:slots captured)) "A running sequence keeps at least one step")
+          live (cond (or (not running?) live-refusal) nil
+                     (= captured (:definition run)) run
+                     :else (let [spec (sequence-spec captured)
+                                 state (sequence/retarget (:spec run) spec (:state run))]
+                             (assoc run :definition captured :spec spec :state state
+                                    :playback (retargeted-playback (:playback run) spec state))))]
+      (cond-> {:model (cond-> saved live (assoc-in [:composition-runs id] live))
+               :step-id (if (= :add-empty op) (:new-id edit) (:step-id edit))
+               :saved? (some? edited) :live? (some? live)}
+        live-refusal (assoc :live-refusal live-refusal)))))

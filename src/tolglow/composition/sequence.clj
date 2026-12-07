@@ -264,14 +264,22 @@
             (update :visit inc)))
 
         :else
-        ;; Vacated: resume from the first surviving step after this position
-        ;; in playing order. Stepping back one place lets the next transition
-        ;; select it (or end, wrap or bounce) by the mode's own rule.
-        (let [next (or (first (keep new-index (take-while #(< -1 % (count (:steps old)))
-                                                          (iterate #(+ % direction)
-                                                                   (+ (:step-index state) direction)))))
-                       (if (neg? direction) -1 n))]
-          (assoc state :vacated? true :step-index (- next direction)))))))
+        ;; Vacated: :step-index names the step played just before this
+        ;; window, so the next transition selects what follows it (or ends,
+        ;; wraps or bounces) by the mode's own rule, and a step inserted after
+        ;; it plays next. When that step is gone, resume from the first
+        ;; surviving step after this position in playing order.
+        (let [previous (when (:vacated? state) (new-index (:step-index state)))
+              next (first (keep new-index (take-while #(< -1 % (count (:steps old)))
+                                                      (iterate #(+ % direction)
+                                                               (+ (:step-index state) direction)))))]
+          (assoc state :vacated? true
+                 :step-index (cond previous previous
+                                   next (- next direction)
+                                   ;; Nothing left this way: a ping-pong turns
+                                   ;; at the end, the others end or wrap.
+                                   (= :ping-pong (:mode new)) (if (neg? direction) -1 n)
+                                   :else (if (neg? direction) 0 (dec n)))))))))
 
 (defn stop
   "Release this execution's current token exactly once."

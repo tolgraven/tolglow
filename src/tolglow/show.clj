@@ -2422,9 +2422,10 @@
     :composition-append (apply-composition-append model payload)
     :composition-cards {:model (composition/set-cards model (:id payload) (select-keys payload composition/card-changes))
                         :ack {:status :accepted :id (:id payload)}}
-    :composition-step (let [{:keys [model step-id live?]}
-                            (composition/edit-step model (:id payload) (select-keys payload [:op :step-id :after-id :new-id :muted? :duration]) time-ms)]
-                        {:model model :ack {:status :accepted :id (:id payload) :step-id step-id :live? live?}})
+    :composition-step (let [result (composition/edit-step model (:id payload) (select-keys payload [:op :step-id :after-id :new-id :muted? :duration]) time-ms)]
+                        {:model (:model result)
+                         :ack (merge {:status :accepted :id (:id payload)}
+                                     (select-keys result [:step-id :saved? :live? :live-refusal]))})
     :composition-run {:model (composition/start model (:id payload) time-ms (requester payload)) :ack {:status :accepted}}
     :composition-stop {:model (composition/stop model (:id payload) time-ms) :ack {:status :accepted}}
     ;; Dependent on any held definition, so cleanup admits releases against the latest protection.

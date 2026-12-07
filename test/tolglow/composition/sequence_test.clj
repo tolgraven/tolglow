@@ -160,7 +160,19 @@
     (is (= [nil :a :b] (edited-steps (assoc spec :mode :loop) 250 (without (assoc spec :mode :loop) :c) [250 300 400])))
     (is (= [nil :c :a] (edited-steps ping-pong 150 (without ping-pong :b) [150 200 300])) "Forward: bounce at the end")
     (is (= [nil :a :c] (edited-steps ping-pong 350 (without ping-pong :b) [350 400 500])) "Backward: bounce at the start")
-    (is (= [nil nil :a] (edited-steps ping-pong 350 (without (without ping-pong :b) :c) [350 375 400])))))
+    (is (= [nil nil :a] (edited-steps ping-pong 350 (without (without ping-pong :b) :c) [350 375 400])))
+    (let [four (update ping-pong :steps conj {:id :d :cue-id :red :duration-ms 100})]
+      (is (= [nil :c :b :a] (edited-steps four 350 (without four :d) [350 400 500 600])) "Deleting the far end turns back")
+      (is (= [nil :b :c] (edited-steps four 650 (without four :a) [650 700 800])) "Deleting the near end turns forward"))))
+
+(deftest a-step-inserted-into-a-vacated-window-plays-next
+  (let [loop (assoc spec :mode :loop)
+        deleted (without loop :b)
+        inserted (update deleted :steps #(into [(first %) {:id :x :cue-id :blue :duration-ms 100}] (rest %)))
+        {:keys [state]} (sequence/advance loop (sequence/initial-state loop 0 "owner") 150)
+        state (->> state (sequence/retarget loop deleted) (sequence/retarget deleted inserted))]
+    (is (true? (:vacated? state)))
+    (is (= [:x :c :a] (map #(get-in (sequence/advance inserted state %) [:step :id]) [200 300 400])))))
 
 (deftest a-retargeted-step-keeps-its-start-and-an-unmuted-one-gets-a-fresh-token
   (let [{:keys [state]} (sequence/advance spec (sequence/initial-state spec 0 "owner") 50)

@@ -140,8 +140,9 @@ Studio (`POST /api/composition/step`) and the REPL send the same command.
   followed it in playing order starts on the old boundary.
 - A sequence keeps at least one step, and durations stay in its clock domain.
 - The run edits the definition it captured at start, so saved but unrestarted
-  edits stay out of playback. If the step exists only in the saved sequence,
-  the ack says `:live? false` and playback is unchanged.
+  edits stay out of playback. A step that only the saved sequence or only the
+  run has is edited there alone. The ack's `:saved?` and `:live?` say which
+  took the edit, and `:live-refusal` says why the run did not.
 
 The Push overlay needs a draft session that fences page and pad selections, then
 routes the edits through `:composition-step`. Code-authored steps need declared typed

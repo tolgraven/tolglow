@@ -245,7 +245,7 @@
         (let [state (:state run) clock (:clock run)]
           (check! (and (map? state) (= (:owner-id run) (:owner-id state))
                        ;; A vacated window (its step deleted live) points one place before the next step.
-                       (integer? (:step-index state))
+                       (integer? (:step-index state)) (boolean? (:vacated? state false))
                        (if (:vacated? state)
                          (<= -1 (:step-index state) (count (:steps spec)))
                          (< -1 (:step-index state) (count (:steps spec))))

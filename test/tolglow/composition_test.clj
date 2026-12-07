@@ -385,14 +385,21 @@
 (deftest the-run-takes-the-edit-on-its-own-captured-definition
   (let [started (-> (show) (composition/save live-loop) (composition/start :chase 0) (composition/advance 0))
         diverged (composition/save started (update live-loop :slots conj {:id :d :cue-id :red :duration-ms 100}))
-        result (composition/edit-step diverged :chase {:op :set-muted :step-id :d :muted? true} 10)
-        shared (composition/edit-step diverged :chase {:op :set-muted :step-id :b :muted? true} 10)]
-    (is (false? (:live? result)) "A step only the saved sequence has leaves playback unchanged")
-    (is (= (get-in diverged [:composition-runs :chase]) (get-in result [:model :composition-runs :chase])))
-    (is (true? (get-in result [:model :compositions :chase :slots 3 :muted?])))
-    (is (true? (:live? shared)))
+        saved-only (composition/edit-step diverged :chase {:op :set-muted :step-id :d :muted? true} 10)
+        shared (composition/edit-step diverged :chase {:op :set-muted :step-id :b :muted? true} 10)
+        trimmed (composition/save started (update live-loop :slots (comp vec rest)))
+        run-only (composition/edit-step trimmed :chase {:op :set-muted :step-id :a :muted? true} 10)]
+    (is (= [true false] ((juxt :saved? :live?) saved-only)) "A step only the saved sequence has leaves playback unchanged")
+    (is (string? (:live-refusal saved-only)))
+    (is (= (get-in diverged [:composition-runs :chase]) (get-in saved-only [:model :composition-runs :chase])))
+    (is (true? (get-in saved-only [:model :compositions :chase :slots 3 :muted?])))
+    (is (= [true true] ((juxt :saved? :live?) shared)))
     (is (= [:a :b :c] (mapv :id (get-in shared [:model :composition-runs :chase :definition :slots])))
-        "Saved but unrestarted edits stay out of playback")))
+        "Saved but unrestarted edits stay out of playback")
+    (is (= [false true] ((juxt :saved? :live?) run-only)) "A step only the run still plays is muted there")
+    (is (= (:compositions trimmed) (get-in run-only [:model :compositions])))
+    (is (true? (get-in run-only [:model :composition-runs :chase :playback :muted?]))
+        "Playback names the edited step before the next advance")))
 
 (deftest step-edits-refuse-unknown-sequences-ops-and-steps
   (let [model (-> (show) (composition/save live-loop)
