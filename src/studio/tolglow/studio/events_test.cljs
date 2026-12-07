@@ -1694,6 +1694,20 @@
     (is (= "Saved. Playback unchanged: gone"
            (get-in (transition db [:studio/slot-muted-live true {:live? false :live-refusal "gone"}]) [:dispatch 1])))))
 
+(deftest capturing-running-cues-asks-for-a-name-and-sends-the-shared-command
+  (let [asked (transition base [:studio/capture-macro])
+        named (assoc-in (:db asked) [:ui :prompt :value] "  Opening look ")
+        sent (transition named [:studio/prompt-submit])
+        request (:studio/http sent)]
+    (is (= :capture-macro (get-in asked [:db :ui :prompt :action])))
+    (is (nil? (get-in sent [:db :ui :prompt])))
+    (is (= "/api/composition/capture" (:path request)))
+    (is (= "Opening look" (get-in request [:body :name])))
+    (is (re-matches #"opening-look-.{8}" (get-in request [:body :id])))
+    (is (nil? (get-in sent [:db :ui :page-id])) "Capturing creates no page")
+    (is (= "Saved 2 running cues as a macro. Skipped 1 without a saved cue."
+           (get-in (transition base [:studio/macro-captured {:slot-count 2 :skipped ["0:3"]}]) [:dispatch 1])))))
+
 (deftest saved-cue-defaults-apply-before-slot-overrides-and-component-edits
   (let [db (-> base
                (assoc-in [:show :effects 0 :params] {:level {:default 0.2} :aim {:default [0 0 0]}})

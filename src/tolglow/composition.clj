@@ -2,7 +2,8 @@
   "Pure bridge from reusable slot editors to owned control-model instances.
   The host supplies milliseconds and, for beat sequences, transport :beat/:bpm.
   No clock, transport or output is started by loading this namespace."
-  (:require [tolglow.spatial :as spatial]
+  (:require [afterglow.control.instance-order :as instance-order]
+            [tolglow.spatial :as spatial]
             [afterglow.render.layers :as layers]
             [afterglow.time :as time]
             [clojure.string :as str]
@@ -497,3 +498,38 @@
                :step-id (if (= :add-empty op) (:new-id edit) (:step-id edit))
                :saved? (some? edited) :live? (some? live)}
         live-refusal (assoc :live-refusal live-refusal)))))
+
+(defn capture-macro
+  "Save the running cues as a macro (#546): one slot per running cue
+  instance, in render order, with the instance's current values of the
+  parameters its effect declares. The slots launch persistently; launch
+  mode, targets, transforms, opacity and gain are not captured. :instance-ids narrows the
+  capture to those instances (still in render order). Instances without a
+  registered cue are skipped. An existing composition with this :id is kept
+  unless :replace? is true. Nothing running changes. Returns {:model :id
+  :slot-count :skipped}."
+  [model {:keys [id name instance-ids replace?]}]
+  (when-not (identifier? id)
+    (fail! [:id] "Name the macro to capture into"))
+  (when (and (some? name) (not (string? name)))
+    (fail! [:name] "A macro name is text"))
+  (when (and (some? instance-ids) (not (and (sequential? instance-ids) (every? string? instance-ids))))
+    (fail! [:instance-ids] "Instance IDs are a list of running instance IDs"))
+  (when (and (contains? (:compositions model) id) (not (true? replace?)))
+    (fail! [:id] "A composition already uses this ID; choose another or replace it"))
+  (let [wanted (when instance-ids (set instance-ids))
+        running (->> (vals (:instances model))
+                     (filter #(and (= :running (:phase %)) (or (nil? wanted) (wanted (:id %)))))
+                     (sort instance-order/render-instance-comparator))
+        captured (filter #(get-in model [:registry :cues (:cue-id %)]) running)
+        _ (when-let [missing (seq (remove (set (map :id running)) instance-ids))]
+            (fail! [:instance-ids] (str "Not running: " (str/join ", " missing))))
+        _ (when (empty? captured)
+            (fail! [] "No running cue to capture"))
+        ;; Only parameters the cue's effect still declares: an effect reload may have dropped one.
+        declared (fn [instance] (select-keys (:params instance)
+                                             (keys (:params (registry/cue-effect (:registry model)
+                                                                                 (get-in model [:registry :cues (:cue-id instance)]))))))
+        slots (mapv (fn [instance] {:cue-id (:cue-id instance) :params (declared instance)}) captured)
+        saved (save model (cond-> {:id id :mode :macro :slots slots} name (assoc :name name)))]
+    {:model saved :id id :slot-count (count slots) :skipped (mapv :id (remove (set captured) running))}))

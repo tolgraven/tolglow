@@ -1017,7 +1017,10 @@
      [heading "Macros & sequences"]
      [:div.compose-layout
       [:section.panel.composition-editor
-       [:div.panel-top [:span.section-label "Composition"] [button "new-composition" "New +" [:studio/composition-new] "text-button"]]
+       [:div.panel-top [:span.section-label "Composition"]
+        [:span.panel-actions
+         [button "capture-macro" "Capture running" [:studio/capture-macro] "text-button"]
+         [button "new-composition" "New +" [:studio/composition-new] "text-button"]]]
        [composition-catalog (:compositions show)]
        [:div.form-body
         [composition-settings composition macro?]

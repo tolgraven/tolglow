@@ -750,6 +750,17 @@ The REPL and `POST /api/composition/step` send the same `:composition-step` comm
 @(show/submit! runtime :composition-step {:id :chase :op :set-muted :step-id :wash :muted? true})
 ```
 
+## Capture the running cues as a macro
+
+`:composition-capture` saves the running cues as a macro, one slot per running cue instance, in render order, with each instance's current parameter values; launch mode, targets, transforms and opacity are not captured ([#546](https://github.com/tolgraven/tolglow/issues/546)). Nothing running changes. Launching the macro later starts those cues again with the captured values, persistently. `:instance-ids` narrows the capture, and an existing ID is kept unless `:replace? true`.
+
+```clojure
+@(show/submit! runtime :composition-capture {:id :opening-look :name "Opening look"})
+;; => {:status :accepted :id :opening-look :slot-count 3 :skipped []}
+```
+
+In **Compose**, **Capture running** asks for a name and sends the same command to `POST /api/composition/capture`. The Push draft overlay comes next.
+
 ## Size a macro's cards
 
 A running macro shows its member cards together on the Live board. **Arrange** on its heading shows **S**, **M** and **L** and **‹**/**›** on each card ([#795](https://github.com/tolgraven/tolglow/issues/795)). Studio sends `:composition-cards` with a `:resize` or `:move`, which the show applies to the arrangement it holds when the command arrives. The REPL submits the same command, or replaces the whole arrangement with `:cards`. `nil` returns every card to the default small size in slot order. Other running cards keep their standard sizes, and the macro still launches its slots in slot order.
