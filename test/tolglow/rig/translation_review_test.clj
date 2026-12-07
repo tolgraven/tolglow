@@ -8,7 +8,10 @@
             [tolglow.rig.translate-test :as translate-test]
             [tolglow.rig.translation-review :as review]
             [tolglow.rig.xrig :as xrig]
-            [tolglow.show :as show]))
+            [tolglow.show :as show]
+            [tolglow.studio :as studio]
+            [tolglow.transit :as transit])
+  (:import (java.io ByteArrayInputStream)))
 
 (defn- source-model
   "The translate test show plus a cue on the back pixel strip, a role the
@@ -124,3 +127,34 @@
       (let [ids (mapv #(:review-id (review/operate! runtime {:op :translation/plan :target :pars} %)) (range 6))]
         (is (= (subvec ids 2) (review/reviews-of runtime)))
         (is (nil? (review/projection runtime (first ids))))))))
+
+(defn- post [app data mime]
+  (let [response (app {:request-method :post :uri "/api/translation/review"
+                       :headers {"host" "localhost" "accept" "application/transit+json" "content-type" mime}
+                       :body (ByteArrayInputStream. (.getBytes ^String (transit/encode data) "UTF-8"))})]
+    (assoc response :data (when (= 200 (:status response)) (transit/decode (:body response))))))
+
+(deftest studio-sends-the-same-operations-and-reads-the-same-projection
+  (with-runtime
+    (fn [runtime]
+      (let [app (studio/handler runtime)
+            mime "application/transit+json"
+            planned (:data (post app {:op :translation/plan :target :movers-pars} mime))
+            id (:review-id planned)
+            _ (review/await-ready runtime id 20000)
+            read (:data (post app {:op :translation/projection :review-id id} mime))
+            repl-read (review/projection runtime id)
+            decided (:data (post app {:op :translation/decide :review-id id :decision "d-role-back.pixel"
+                                      :edit {:choice :candidate :value "to:back.beam"}} mime))
+            after (review/projection runtime id)]
+        (is (= [:accepted :planning] ((juxt :status :review-status) planned)))
+        (is (= repl-read read)
+            "the Studio read is the REPL projection, before the edit")
+        (is (= :accepted (:status decided)))
+        (is (= {:type :human :adapter :studio}
+               (:actor (first (filter #(= "d-role-back.pixel" (:key %)) (:items after)))))
+            "a Studio edit is a human decision by the Studio operator")
+        (is (= [id] (mapv :review-id (:reviews (:data (post app {:op :translation/reviews} mime))))))
+        (is (= :unknown-review (:code (:data (post app {:op :translation/projection :review-id "nope"} mime)))))
+        (is (= 415 (:status (post app {:op :translation/plan :target :pars} "application/json")))
+            "the route takes typed Transit only")))))

@@ -63,6 +63,10 @@
 
 (def ^:private block-query-path "/api/translation/blocks/query")
 
+(def ^:private review-path
+  "Translation review operations (#889): typed Transit, as the REPL's maps."
+  "/api/translation/review")
+
 (def ^:private look-preview-path "/api/agent/observation/preview")
 
 (defn- read-body-text [request]
@@ -153,8 +157,8 @@
   (fn [request]
     (let [mime (some-> (get-in request [:headers "content-type"]) (str/split #";" 2) first str/trim str/lower-case)
           transit? (= mime transit-type)
-          _ (when (and (= block-query-path (:uri request)) (not transit?))
-              (throw (ex-info "Block assignments require typed Transit input"
+          _ (when (and (#{block-query-path review-path} (:uri request)) (not transit?))
+              (throw (ex-info "This route requires typed Transit input"
                               {:http/status 415 :code :transit-required})))
           text (read-body-text request)
           decoded (cond transit? (transit/decode-command text)
@@ -165,7 +169,7 @@
                  {:source text}
                  decoded)
           form? (and (or (not transit?) (= "studio-v1" (get-in request [:headers "x-tolglow-form"])))
-                     (not= block-query-path (:uri request))
+                     (not (#{block-query-path review-path} (:uri request)))
                      (not (str/starts-with? (:uri request) "/api/fixtures/"))
                      ;; Tool arguments are validated as sent, against their JSON schemas.
                      (not= access/agent-tool-path (:uri request)))
@@ -613,6 +617,7 @@
 (defn- post-routes [{:keys [material-preview! variable-sources! spatial-search! submit! submit-history! submit-staged-action! heartbeat! provider-put! chat! chat-select!
                              submit-agent-launch-budget!
                              app-agent! checkpoint! cue-variation-preview! block-assignment-query! agent-look-preview!
+                             translation-review!
                              sensor! terminal! workspace! repl! repl-eval! waveform! expressive! fixture! rdm! audio! sync! section-reference!
                              capture! video! live-launcher! live-runs! run-signals! parameter-frames! rehearsal!
                              device!]
@@ -694,6 +699,8 @@
                  "Parameter frames unavailable")
    {block-query-path
     (available block-assignment-query! "Block assignments unavailable" #(ok (block-assignment-query! (:json-params %))))
+    review-path
+    (available translation-review! "Translation review unavailable" #(ok (translation-review! (:json-params %))))
     look-preview-path
     (available agent-look-preview! "Candidate look preview unavailable" #(ok (agent-look-preview! (:json-params %))))
     "/api/cue-variations/preview"

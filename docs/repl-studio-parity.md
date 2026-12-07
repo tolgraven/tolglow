@@ -2139,8 +2139,9 @@ The translation record (#887) is the same pass as reviewable data,
 ```
 
 A review (#889) runs that pass on a worker beside the running show and keeps
-operator edits as human decisions. These operation maps are what Studio's
-review will send (not wired yet, see the gap below):
+operator edits as human decisions. Studio's Rig & space page sends the same
+operation maps (Translation review panel, Transit `POST /api/translation/review`)
+and reads the same projection; its edits are logged as `{:adapter :studio}`:
 
 ```clojure
 (require '[tolglow.rig.translation-review :as review])
@@ -2156,8 +2157,8 @@ review will send (not wired yet, see the gap below):
 candidate. Refusals come back with a `:code` (`:unknown-decision`,
 `:not-a-candidate`, `:review-not-ready`, …).
 
-**Tracked gap.** Studio cannot yet open a review, audition a translation as a
-Room draft or apply it as a new show (#889). Pin, lost and confirm edits are
+**Tracked gap.** Neither side can yet audition a translation as a Room draft or
+apply it as a new show (#889). Pin, lost and confirm edits are
 logged but do not change the translated show yet. A sharing export of the record
 waits for portable packages (#270). Volumes, literal aim points and aim
 paths (including `:sync-arrival?`
