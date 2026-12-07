@@ -50,7 +50,7 @@
     (-> (select-keys view [:title :page :origin :status :master :blackout? :bpm :selected
                           :cue :effect :swatch :category-colors :page-overview :display-mode :scene :room-parameter-overlay?
                           :audio-waveform :instance-id
-                          :parameter-bank :active-effect-navigation :touched-parameter :fine? :musical-timing])
+                          :parameter-bank :active-effect-navigation :category-filter :touched-parameter :fine? :musical-timing])
         (assoc :effect-selection (select-keys (:effect-selection view) [:soloed? :muted? :suppressed-by])
                :touched-parameters (vec (take 8 (:touched-parameters view)))
                :personality (personality (:personality view))
@@ -274,6 +274,14 @@
          (for [[local effect] (map-indexed vector (:active-effects view))]
            ^{:key (:id effect)} [:i {:class (str (when (= (+ (or offset 0) local) index) "selected ") (widgets/label (:phase effect)))
                                      :title (str (widgets/label (:cue-id effect)) " · " (widgets/label (:phase effect)))}])]])
+     ;; Shift + an upper display button shows one category's launches (#471).
+     (when-let [category (:category-filter view)]
+       (let [color (get (:category-colors view) (keyword category))]
+         [:span.push-category-filter {:style (when (string? color) {"--category" color})
+                                      :aria-label (str "Showing " (widgets/label category) " effects only")}
+          (if (pos? (or count 0))
+            (str "Only " (widgets/label category))
+            (str "No " (widgets/label category) " running"))]))
      (when-let [label (bank-label (:parameter-bank view))] [:span.push-bank label])
      (when (:fine? view) [:span.push-fine "Fine"])]))
 

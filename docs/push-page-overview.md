@@ -8,6 +8,23 @@ Configure the start view under `[:settings :controllers :push-display]` in the s
 
 [960×160 capture](https://raw.githubusercontent.com/tolgraven/tolglow/c7f1a2de26d7105b0a9f7b69ec19abc966ce8e3a/pages/pages.png) · [Watch the page and palette changes](https://raw.githubusercontent.com/tolgraven/tolglow/c7f1a2de26d7105b0a9f7b69ec19abc966ce8e3a/pages/select-and-browse.gif)
 
+## Show one kind of effect
+
+On Push 2, hold **Shift** and press an upper display button to page through
+one category of running effects
+([#471](https://github.com/tolgraven/tolglow/issues/471)):
+
+| Button | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+|---|---|---|---|---|---|---|---|---|
+| Shows | All | Color | Intensity | Movement | Beam shape | Strobe | Atmosphere | Modulation |
+
+Page Left and Right then move only through launches whose effect writes that
+category, and the encoders edit one of them. When the selected launch falls
+outside the filter, the latest launch inside it is selected. Press the same
+button again, or button 1, to show every launch. The display names the filter
+beside the effect counter. The buttons don't light for the filter yet, and
+the mapping needs a hardware check.
+
 ## Cue variations
 
 Connect Push 2 with `:cue-variations? true` to use the overlay for the
