@@ -137,6 +137,7 @@ export const entries = [
   manual('video-surfaces', studio('video-surfaces-browser-qa.mjs'), 'host tolglow.qa-video-surfaces is a REPL namespace without -main'),
   manual('room-frame-cost', studio('room-frame-cost.mjs'), 'profiling tool; results go to benchmark issues'),
   manual('panel-render-count', studio('panel-render-count.mjs'), 'profiling tool; results go to benchmark issues'),
+  manual('terminal-bench', studio('terminal-bench.mjs'), 'emulator benchmark (#1334); results go to benchmark issues'),
   manual('bruvbox', 'test/studio/bruvbox_browser.cjs', 'manual Neovim gate (docs/testing.md); needs STUDIO_URL'),
   manual('test-studio-browsers', 'test/studio/connections_stream_browser.cjs',
          'STUDIO_URL scripts without a driver yet',
