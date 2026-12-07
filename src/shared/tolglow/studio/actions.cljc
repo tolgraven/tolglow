@@ -437,14 +437,18 @@
   #{:show/blackout-toggle :show/transport-toggle :show/end-all})
 
 (def vim-mode-keys
-  "Keys that switch vim modes while vim-style keys are on, so they can't be
-  rebound then."
-  #{"i" "escape"})
+  "Keys that switch vim modes or start Leader maps while vim-style keys are
+  on, so they can't be rebound then: i, Escape, Leader (\\) and
+  LocalLeader (,)."
+  #{"i" "escape" "\\" ","})
 
 (defn control-action?
-  "Whether action id plays the show (see `control-actions`)."
+  "Whether action id plays the show (see `control-actions`): also every
+  owner command on the show itself (blackout, master, transport, holds);
+  agent preferences and Push overlays don't change the lights."
   [id]
-  (or (contains? control-actions id) (some? (:command (by-id id)))))
+  (or (contains? control-actions id)
+      (and (some? (:command (by-id id))) (= "show" (namespace id)))))
 
 (def leader
   "The vim-style <Leader> key step (#1424)."
@@ -500,12 +504,17 @@
   adds i for Control, as Insert in Vim (#1424)."
   ([mode base] (vim-bindings mode base nil))
   ([mode base view]
-   (case mode
-     :vim/control (-> (merge (leader-bindings view) base) (assoc "escape" :vim/normal))
-     :vim/normal (-> (into {} (remove (fn [[_ target]] (control-action? (first (binding-target target)))))
-                           (merge (leader-bindings view) base))
-                     (assoc "i" :vim/control))
-     base)))
+   (let [target-ids (fn [bindings] (set (map (comp first binding-target) (vals bindings))))
+         ;; An action the user unbound (a default key, now none) loses its maps too.
+         unbound (remove (target-ids base) (target-ids default-bindings))
+         leaders (into {} (remove (fn [[_ id]] (some #{id} unbound))) (leader-bindings view))
+         ;; A key bound alone to Leader or LocalLeader would end every map at once.
+         with-leaders (merge leaders (apply dissoc base vim-mode-keys))]
+     (case mode
+       :vim/control (assoc with-leaders "escape" :vim/normal)
+       :vim/normal (-> (into {} (remove (fn [[_ target]] (control-action? (first (binding-target target))))) with-leaders)
+                       (assoc "i" :vim/control))
+       base))))
 
 (def global-actions
   "Actions whose Cmd/Ctrl chords also work while typing in a field (mod+k,
@@ -739,11 +748,15 @@
   [binding mac?]
   (str/join " " (map #(step-label % mac?) (str/split binding #" "))))
 
+(defn- leader-sequence? [binding]
+  (or (str/starts-with? binding (str leader " ")) (str/starts-with? binding (str local-leader " "))))
+
 (defn bindings-for
-  "Bindings that reach action id, shortest first."
+  "Bindings that reach action id, shortest first; Leader maps after the
+  others, so hints and the footer prefer a direct key."
   [bindings id]
   (->> bindings (keep (fn [[binding target]] (when (= id (if (vector? target) (first target) target)) binding)))
-       (sort-by (juxt count identity)) vec))
+       (sort-by (juxt leader-sequence? count identity)) vec))
 
 (defn footer-hints
   "The few shortcuts the footer shows, as [[label text] ...]: palette, blackout,

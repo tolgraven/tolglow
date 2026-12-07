@@ -601,7 +601,11 @@
                                     :alt? (.-altKey event) :shift? (.-shiftKey event)})]
         ;; Only a physical keyboard reaches non-text targets; a soft keyboard types into fields.
         (when-not (or editor? (text-target? target)) (rf/dispatch [:actions/keyboard-present true]))
-        (when step
+        ;; Typing in a field holds no prefix: a \ or , typed in text must not
+        ;; start a Leader map that a key outside the field completes. Only
+        ;; Cmd/Ctrl chords go on from there.
+        (when (and step (or editor? typing?) (not (str/starts-with? step "mod+"))) (reset-sequence!))
+        (when (and step (or (not (or editor? typing?)) (str/starts-with? step "mod+")))
           (let [compiled (let [modes @compiled-modes vim @vim-mode]
                            (or (get modes [@key-mode vim (when vim (get-in @rf-db/app-db [:ui :view]))])
                                (get modes [@key-mode vim nil])))

@@ -608,9 +608,10 @@ later phases of #1326.
 `tolglow.vim-style`) turns on two modes (#1424). **Control** plays the show and
 keeps every key; Escape goes to **Normal**, where keys edit and never touch
 the lights: the bindings of `actions/control-actions` (blackout, transport,
-end all) and every owner-command action are dropped, a macro or `@ @` that
+end all) and every owner command on the show (blackout, master, transport,
+holds) are dropped, a macro or `@ @` that
 would run one is refused, and `i` goes back to Control, as Insert in Vim.
-Escape and `i` can't be rebound while vim-style keys are on. Escape into
+Escape, `i`, `\` and `,` can't be rebound while vim-style keys are on. Escape into
 Normal still reaches other Escape handlers, so it also cancels a panel drag. Views, the palette, counts and `q`/`@`
 macros work in both. Turning it on starts in Control, so nothing changes until
 you press Escape. Each mode has its own colour (Normal `--status-info`,
@@ -631,7 +632,10 @@ checkpoints, o operator history); `\ a` the agent (l like, d dislike, k keep);
 `\ p` the Push (c cue grid, s step editor, m macro draft, o Studio, x close);
 `\ d r` the REPL; `\ \` the palette, `\ ?` the shortcut list (which lists
 every map), `\ .` repeat and `\ v` vim-style keys. `, e` toggles cue grid
-editing on Perform. A unit test fails when an action a key can run has no
+editing on Perform. Agent and Push maps work in Normal too; show maps only in
+Control. Unbinding an action's keys removes its maps as well, `\` and `,`
+can't be bound alone while vim-style keys are on, and hints list a direct
+key before a map. A unit test fails when an action a key can run has no
 map. Visual mode on the timeline, `.` and `:` follow in later slices.
 
 ### Controller bindings

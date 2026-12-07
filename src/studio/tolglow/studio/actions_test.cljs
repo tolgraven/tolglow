@@ -277,10 +277,19 @@
     (doseq [action actions/actions :when (actions/leader-mappable? action)]
       (is (contains? mapped (:id action)) (str (:id action) " has no Leader or LocalLeader map"))))
   (testing "maps name real actions, and no map is a prefix of another"
-    (doseq [[steps id] (concat actions/leader-maps (mapcat identity (vals actions/local-leader-maps)))]
+    (doseq [table (cons actions/leader-maps (vals actions/local-leader-maps))
+            [steps id] table]
       (is (actions/by-id id) (str steps " names " id))
-      (is (not-any? #(and (not= % steps) (clojure.string/starts-with? % (str steps " ")))
-                    (keys actions/leader-maps)) (str steps " is a prefix"))))
+      (is (not-any? #(and (not= % steps) (clojure.string/starts-with? % (str steps " "))) (keys table))
+          (str steps " is a prefix"))))
+  (testing "a key bound alone to Leader is dropped, an unbound action loses its maps, hints prefer direct keys"
+    (let [base (actions/effective-bindings {"\\" :show/export "b" nil})
+          control (actions/vim-bindings :vim/control base :perform)]
+      (is (nil? (get control "\\")))
+      (is (= :view/rig (get control "\\ g r")))
+      (is (nil? (get control "\\ s b")) "Toggle blackout was unbound")
+      (is (= "mod+k" (first (actions/bindings-for control :palette/open))))
+      (is (= :agent/like (get (actions/vim-bindings :vim/normal base :rig) "\\ a l")) "Agent maps work in Normal")))
   (testing "Leader maps are in both modes, LocalLeader only in its view"
     (let [base (actions/effective-bindings nil)
           control (actions/vim-bindings :vim/control base :perform)
