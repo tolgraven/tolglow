@@ -75,6 +75,23 @@
     (show/tick! r 2000)
     (is (= [:spot] (mapv :cue-id (:instances (show/snapshot r)))))))
 
+(deftest a-step-edit-mutes-the-running-sequence-without-a-restart
+  (with-runtime [r]
+    (apply-at! r :composition {:id :live :mode :sequence :loop :loop
+                               :slots [{:id :a :cue-id :ember :duration-ms 1000}
+                                       {:id :b :cue-id :ice :duration-ms 1000}]} 0)
+    (apply-at! r :composition-run {:id :live} 0)
+    (let [live #(some (fn [c] (when (= :live (:id c)) c)) (:compositions (show/snapshot r)))
+          layer (:layer-id (live))
+          ack (apply-at! r :composition-step {:id :live :op :set-muted :step-id :a :muted? true} 100)]
+      (is (= {:status :accepted :id :live :step-id :a :live? true} (select-keys ack [:status :id :step-id :live?])))
+      (show/tick! r 400)
+      (is (not-any? #{:ember} (map :cue-id (filter #(= :running (:phase %)) (:instances (show/snapshot r))))))
+      (is (true? (get-in (live) [:playback :muted?])))
+      (is (true? (get-in (live) [:slots 0 :muted?])))
+      (is (= layer (:layer-id (live))) "The run was not restarted")
+      (is (= :rejected (:status (apply-at! r :composition-step {:id :live :op :delete :step-id :zz} 500)))))))
+
 (deftest ring-macro-append-preserves-an-earlier-queued-repl-edit
   (with-runtime [runtime]
     (let [accepted-appends (volatile! [])
