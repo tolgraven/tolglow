@@ -104,16 +104,22 @@ try {
   // A recorded passage: the run record's takes in beats 0-16, translated.
   const passage = panel.getByRole('form', {name: 'Recorded passage'});
   await passage.getByLabel('From beat', {exact: true}).fill('0');
-  await passage.getByLabel('to', {exact: true}).fill('16');
+  await passage.getByLabel('to beat', {exact: true}).fill('16');
   const beforePassage = await sample();
   await passage.getByRole('button', {name: 'Audition passage', exact: true}).click();
   // The run record also holds the take of the cue launched at startup.
   await panel.getByText(/^Auditioning beats 0–16 |The request failed|No take/).first().waitFor({timeout: 15000});
   const passageText = await panel.innerText();
   assert.match(passageText, /Auditioning beats 0–16 of the run record \(\d+ takes?, looping\) on movers pars\. Live output is unchanged\./, passageText);
-  await sleep(2500);
+  await sleep(500);
   const duringPassage = await sample();
-  const passageLook = await lit('target');
+  // The takes light the target rig for part of each 4 s pass: poll for it.
+  let passageLook;
+  for (let i = 0; i < 60; i++) {
+    passageLook = await lit('target');
+    if (passageLook.sum > 0) break;
+    await page.waitForTimeout(100);
+  }
   assert.ok(passageLook.sum > 0, 'the passage lights the target rig: ' + JSON.stringify(passageLook));
   assert.equal(duringPassage.hash, beforePassage.hash, 'live packets unchanged while the passage plays');
   await panel.screenshot({path: join(output, 'passage.png')});

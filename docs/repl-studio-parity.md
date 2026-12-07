@@ -2235,8 +2235,8 @@ translation on the target rig; live output keeps the committed frame. A
 (`show/live-runs-record`), translated with the review's choices, on the
 audition's private timeline from the current beat, looping the range; takes
 of cues the translation lost or dropped are listed under `:lost-takes`. Studio's
-review panel sends the same map from its From beat / to fields (Audition
-passage). The passage follows the show transport: a stopped transport holds it. Apply
+review panel sends the same map from its From beat and to beat fields and
+its Audition passage button. The passage follows the show transport: a stopped transport holds it. Apply
 writes a new show document with the record in its extensions (Studio cannot
 name a path; it downloads `GET /api/translation/review/document`). Opening it
 is the ordinary show restore.

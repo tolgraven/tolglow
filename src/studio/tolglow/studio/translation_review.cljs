@@ -350,26 +350,36 @@
          (if (seq cue-ids) (str/join ", " (map name cue-ids)) "no cues"))
        " on " (words target) ". Live output is unchanged."))
 
+(def passage-beats
+  "How long a passage may be, as the server checks it (tolglow.rig.passage-audition)."
+  [1 1024])
+
 (defn passage-range
   "The {:from-beat :to-beat} two beat fields give, or nil."
   [from to]
-  (let [f (js/parseFloat from) t (js/parseFloat to)]
-    (when (and (js/Number.isFinite f) (js/Number.isFinite t) (< f t))
+  (let [f (js/parseFloat from) t (js/parseFloat to)
+        [shortest longest] passage-beats]
+    (when (and (js/Number.isFinite f) (js/Number.isFinite t) (<= shortest (- t f) longest))
       {:from-beat f :to-beat t})))
 
-(defn- passage-form [busy]
+(defn- passage-form
+  "Kept mounted through an audition so the typed range stays; disabled while one runs."
+  [busy audition]
   (r/with-let [from (r/atom "0") to (r/atom "16")]
-    (let [span (passage-range @from @to)]
+    (let [span (passage-range @from @to)
+          off? (or (some? busy) (some? audition))]
       [:form.translation-review-actions
        {:aria-label "Recorded passage"
         :on-submit (fn [event] (.preventDefault event) (when span (rf/dispatch [::act :audition-passage span])))}
        [:label.small "From beat "
-        [:input {:type "number" :step "any" :input-mode "decimal" :value @from :required true
-                 :on-change #(reset! from (.. % -target -value))}]]
-       [:label.small "to "
-        [:input {:type "number" :step "any" :input-mode "decimal" :value @to :required true
-                 :on-change #(reset! to (.. % -target -value))}]]
-       [:button.button {:type "submit" :disabled (or (some? busy) (nil? span))} "Audition passage"]])))
+        [:input.translation-review__beat {:type "number" :step "any" :input-mode "decimal" :value @from :required true
+                                          :disabled off? :on-change #(reset! from (.. % -target -value))}]]
+       [:label.small "to beat "
+        [:input.translation-review__beat {:type "number" :step "any" :input-mode "decimal" :value @to :required true
+                                          :disabled off? :on-change #(reset! to (.. % -target -value))}]]
+       [:button.button {:type "submit" :disabled (or off? (nil? span))} "Audition passage"]
+       (when-not (or span off?)
+         [:span.small.muted (str "A passage is " (first passage-beats) " to " (second passage-beats) " beats long.")])])))
 
 (defn- outcome [{:keys [projection busy token]}]
   (let [{:keys [review-id audition applied target]} projection]
@@ -387,14 +397,13 @@
          "Download translated show"])]
      (when (and audition (:digest audition) (not= (:digest audition) (:digest projection)))
        [:p.small {:role "alert"} "The audition shows an earlier result. Audition again to hear this one."])
-     (when-not audition
-       [:<>
-        [:p.small.muted "Or replay what you played: the run record's takes launched in a beat range, translated, on the target rig. It plays with the show transport, from the current beat."]
-        [passage-form busy]])
+     [:p.small.muted (str "Or replay what you played: the run record's takes launched in a beat range, translated, on the target rig. "
+                          "It plays with the show transport from the current beat; a stopped transport holds it.")]
+     [passage-form busy audition]
      (when audition
        [:p.small (audition-text audition target)])
      (when-let [lost (seq (get-in audition [:passage :lost-takes]))]
-       [:p.small (str "Left out: " (str/join ", " (map #(str (:id %) " (" (words (:reason %)) ")") lost)))])
+       [:p.small (str "Left out: " (str/join ", " (map #(str "a take of " (some-> (:cue-id %) name) " (" (words (:reason %)) ")") lost)))])
      (when audition ^{:key token} [side-by-side token])
      (when applied
        [:p.small (str "Applied as a new show document (result " (subs (str (:digest applied)) 0 8)

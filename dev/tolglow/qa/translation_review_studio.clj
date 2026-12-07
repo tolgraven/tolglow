@@ -34,7 +34,7 @@
       (update :registry registry/publish :cues {:id :strip :effect-id :wave :selector {:group-id :back.pixel}})))
 
 (defn- passage-takes []
-  {:take-order {1 "qa.1" 2 "qa.2"}
+  {:take-order {1001 "qa.1" 1002 "qa.2"}
    :takes {"qa.1" {:take-id "qa.1" :cue-id :pair :start-beat 2 :release-beat 10 :end-beat 10
                    :launch {:mode :persistent} :params {:level 0.6}
                    :moves [{:beat 6 :param :level :value 1.0}] :effect-id :wave :effect-version 1}
@@ -59,7 +59,10 @@
       (Thread/sleep 300)
       ;; A recorded passage to audition: takes of :pair and :strip (which the
       ;; browser check keeps by moving the back pixel role onto the beams).
-      (swap! (:live-runs runtime) update :record merge (passage-takes))
+      (swap! (:live-runs runtime) update :record
+             (fn [record] (let [{:keys [takes take-order]} (passage-takes)]
+                            (-> record (update :takes merge takes) (update :take-order into take-order)
+                                (update :serial max 1002)))))
       ;; A passage follows the show transport, so it plays (at 240 BPM, so
       ;; the browser check sees its takes within a few seconds).
       (deref (show/submit! runtime {:op :transport/set :transport {:playing? true :bpm 240.0}

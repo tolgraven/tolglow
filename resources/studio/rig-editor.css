@@ -130,7 +130,11 @@
 .translation-review p { margin:0; }
 .translation-review-actions { display:flex; flex-wrap:wrap; align-items:center; gap:0.4rem 0.5rem; }
 .translation-review-actions > .button,.translation-review-actions > select { min-height:2.75rem; font-size:0.85rem; }
-.translation-review-actions input[type=number] { width:5.5em; min-height:2.75rem; margin-left:0.25rem; }
+.translation-review__beat {
+  margin-inline-start: 0.25rem;
+  min-height: 2.75rem;
+  width: 5.5em;
+}
 .translation-review-item .translation-review-actions > .button { padding-inline:0.75rem; }
 .translation-review-group h4 { margin:0.5rem 0 0.25rem; font-size:0.9rem; }
 .translation-review-group ul,.translation-review-lost ul { margin:0; padding-left:1.1rem; display:grid; gap:0.6rem; }
