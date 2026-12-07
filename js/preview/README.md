@@ -222,6 +222,17 @@ textures, shadow maps, render targets and postprocessing resources.
   hardware output. Its evidence JSON retains inputs and field times.
 - Initial complex-shader compilation in software Chromium can take seconds;
   the captured 5077ms first lit draw is **not a steady-state frame benchmark**.
+- Real Apple GPU numbers come from `dev/preview/gpu-bench OUT [BASE_CHECKOUT]`:
+  `room-gpu-profile.mjs` on a fixed matrix, alternating base and head runs with
+  the same page, then `room-look.mjs`, summarised in `OUT/summary.md`. For a
+  same-repository PR that touches `js/preview/` or `dev/preview/`,
+  `.github/workflows/preview-gpu.yml` offers the merge commit to the private
+  tolglow-ci host lane `tolglow-preview-gpu` (enabled by the repository
+  variable `LOCAL_MAC_PREVIEW_GPU`), which runs it in headless Chrome with ANGLE
+  Metal and reports `local-mac/preview-gpu/<run>.<attempt>`; the summary is in
+  that private run's step summary and artifact. Headless numbers are
+  engineering evidence, not foreground cadence; post them on the `benchmark`
+  issue they answer.
 
 `dev/preview/lighting-visual-qa.mjs` records controlled blackout, no-fog surface, narrow
 finite-aperture, crossing-light, dense-plume and dispersed-plume scenes using
