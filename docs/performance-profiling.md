@@ -208,6 +208,11 @@ gh api -X POST repos/tolgraven/tolglow/actions/workflows/bench.yml/dispatches \
   -f 'inputs[args]=20 mixed background bursts' -f 'inputs[repeats]=3'
 ```
 
+To measure an unmerged Afterglow branch, set `afterglow_ref` to it and
+`baseline_ref` to the same Tolglow revision: the candidate's
+`checkouts/afterglow` pin is swapped for that branch, and the baseline keeps
+the pin.
+
 The artifact holds each run's report, `runs.tsv` with the load before and after
 each run, and `load.tsv`. Post results on the matching `benchmark` issue. A
 hosted runner is not Naut: quote its CPU model and do not compare absolute
