@@ -138,6 +138,13 @@ jobs:
             done ) &
           sampler=$!
           trap 'kill $sampler 2>/dev/null || true' EXIT
+          for tree in candidate baseline; do
+            # A revision without the zgc profile would run G1 with only a Lein warning.
+            if [[ -d "$tree" && "$LEIN_PROFILES" == *zgc* ]] && ! grep -q ':zgc {' "$tree/project.clj"; then
+              echo "::error::$tree has no :zgc profile; use gc=g1 or a newer revision"; exit 1
+            fi
+          done
+          echo "lein_profiles=$LEIN_PROFILES" >> "$out/environment.txt"
           read -ra argv <<< "$ARGS"
           order=(candidate)
           [[ "$HAS_BASELINE" == true ]] && order=(baseline candidate)
