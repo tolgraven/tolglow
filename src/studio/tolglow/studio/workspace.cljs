@@ -7,6 +7,8 @@
             [tolglow.studio.events :as events]
             [tolglow.studio.application-agents :as application-agents]
             [tolglow.studio.ui.code-area :as code-area]
+            [tolglow.studio.ui.diff :as diff]
+            [tolglow.studio.ui.file-tree :as file-tree]
             [tolglow.studio.ui.inputs :as inputs]
             [tolglow.studio.terminal :as terminal]))
 
@@ -422,7 +424,6 @@
   (let [id (:selected-id s) repo (:repo s) tree (get-in s [:trees [id repo]])
         term (str/lower-case (:filter s))
         entries (filter #(str/includes? (str/lower-case (:path %)) term) (:entries tree))
-        groups (sort-by key (group-by #(or (not-empty (str/join "/" (butlast (str/split (:path %) #"/")))) ".") entries))
         busy? (boolean (get-in s [:pending [:tree id repo]]))]
     [:aside.workspace-tree {:aria-label "Workspace files"}
      [:div.workspace-tree-top [:strong "Files"]
@@ -432,18 +433,20 @@
                                      :aria-label "Filter loaded workspace files" :on-change #(set-field! [:filter] %)}]
      [error-box s [:tree id repo]]
      [:div.workspace-file-list
-      (for [[directory files] groups]
-        ^{:key directory} [:details.workspace-directory {:open true}
-                           [:summary (str directory "/")]
-                           (for [file files :let [key (file-key id repo (:path file)) draft (get-in s [:files key])]]
-                             ^{:key (:path file)}
-                             [:button.workspace-file {:type "button" :title (:path file) :disabled (not (:editable? file))
-                                                      :aria-current (when (= key (:active-file s)) "true")
-                                                      :on-click #(navigate! [:workspace/open-file (:path file)])}
-                              [:span (last (str/split (:path file) #"/"))]
-                              (when (dirty? draft) [:span.workspace-dirty {:aria-label "Unsaved edits"} "●"])
-                              (when-not (:editable? file) [:span.small.muted (status-label (:type file))])])])
-      (when (and (empty? entries) (not busy?)) [:p.small.muted "No matching files in the loaded page."])]
+      ^{:key (str id "/" (wire repo))}
+      [file-tree/<file-tree>
+       {:entries entries :label "Workspace files" :filtered? (not (str/blank? term))
+        :empty (if busy? "Loading files…" "No matching files in the loaded page.")
+        :file-row (fn [file name style]
+                    (let [key (file-key id repo (:path file)) draft (get-in s [:files key])]
+                      [:button.file-tree__row.workspace-file
+                       {:type "button" :style style :title (:path file) :disabled (not (:editable? file))
+                        :aria-current (when (= key (:active-file s)) "true")
+                        :on-click #(navigate! [:workspace/open-file (:path file)])}
+                       [:span.icon {:data-icon "file" :aria-hidden true}]
+                       [:span.file-tree__name name]
+                       (when (dirty? draft) [:span.workspace-dirty {:aria-label "Unsaved edits"} "●"])
+                       (when-not (:editable? file) [:span.file-tree__meta (status-label (:type file))])]))}]]
      (when-let [offset (:next-offset tree)]
        [:button.button.workspace-more {:data-icon "folder-open" :type "button" :disabled busy? :on-click #(rf/dispatch [:workspace/tree offset])} "Load more files"])
      [:details.workspace-new-file
@@ -518,21 +521,17 @@
      [error-box s [:diff id]]
      [:p.small.muted "Git reports saved worktree changes relative to HEAD. Unsaved editor buffers are not included."]
      (for [[repo changes] (sort-by (comp wire key) (:repositories diff))
-           :let [{:keys [files paths added removed untracked]} (change-summary changes)
-                 lines (str/split-lines (:diff changes ""))]]
+           :let [{:keys [files paths added removed untracked]} (change-summary changes)]]
        ^{:key (wire repo)}
        [:article.workspace-repo-diff
         [:h3 (wire repo)]
         [:p.workspace-diff-summary (str files " changed paths · +" added " / −" removed " tracked lines · " untracked " untracked")]
-        (if (seq paths) [:ul.workspace-changed-paths (for [[index path] (map-indexed vector paths)] ^{:key index} [:li [:code path]])]
-            [:p.small.muted "No saved changes."])
-        (when (seq lines)
-          [:pre.workspace-diff-text {:tab-index 0 :aria-label (str (wire repo) " unified diff")}
-           [:code (for [[index line] (map-indexed vector (take 6000 lines))]
-                    ^{:key index} [:span {:class (cond (str/starts-with? line "@@") "diff-hunk"
-                                                     (str/starts-with? line "+") "diff-added"
-                                                     (str/starts-with? line "-") "diff-removed" :else nil)} (str line "\n")])]])
-        (when (> (count lines) 6000) [:p.small.muted "Showing the first 6,000 diff lines. The full changes remain in the worktree."])])]))
+        (when (empty? paths) [:p.small.muted "No saved changes."])
+        [diff/<diff> (:diff changes "") {:limit 2000 :table-class "workspace-diff-text"}]
+        (when-let [untracked (seq (keep #(when (str/starts-with? % "??") (str/trim (subs % 2))) paths))]
+          [:div.workspace-untracked
+           [:h4 "Untracked"]
+           [:ul.workspace-changed-paths (for [path untracked] ^{:key path} [:li [:span.icon {:data-icon "file-plus" :aria-hidden true}] [:code path]])]])])]))
 
 (defn- checks-panel [s]
   (let [id (:selected-id s) status (get-in s [:statuses id]) running (:running-checks status)

@@ -9,7 +9,7 @@
 }
 
 /* Icon slot. The SVG is a mask, so the icon takes the button's text colour. */
-:is(button, a, label)[data-icon]::before {
+:is(button, a, label, .icon)[data-icon]::before {
   -webkit-mask: var(--icon) center / contain no-repeat;
   background-color: currentColor;
   block-size: 1.15em;
@@ -23,7 +23,7 @@
 }
 
 /* Icon-only buttons (the label is aria-label/title) need no trailing space. */
-:is(button, a, label)[data-icon]:empty::before {
+:is(button, a, label, .icon)[data-icon]:empty::before {
   margin-inline-end: 0;
 }
 
