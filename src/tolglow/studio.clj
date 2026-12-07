@@ -5,6 +5,7 @@
             [clojure.string :as str]
             [ring.adapter.jetty :as jetty]
             [tolglow.agent-observation :as agent-observation]
+            [tolglow.studio.agent-credential :as credential]
             [tolglow.studio.access :as access]
             [tolglow.show :as show]
             [tolglow.show.preview :as preview]
@@ -241,8 +242,10 @@
   tolglow.studio.web/default-agent-limits."
   ([runtime] (handler runtime (bind! runtime :studio)))
   ([runtime bindings] (handler runtime bindings {}))
-  ([runtime bindings {:keys [agent-limits]}]
+  ([runtime bindings {:keys [agent-limits agent-credential]}]
    (web/app {:agent-limits agent-limits
+            ;; The listener's revocable agent credential (#930), when it has one.
+            :agent-credential agent-credential
             :snapshot! #(browser-snapshot runtime % (constantly bindings))
             :airplay-interfaces airplay/interfaces
             :airplay-media (partial airplay/studio-media (:airplay bindings))
@@ -349,11 +352,34 @@
             :chat! (fn [payload emit! done!]
                      (show/start-chat! runtime payload {:emit! emit! :done! done!}))})))
 
+(defn agent-credential
+  "Read the agent credential of a listener returned by `listen!` (#930): whether
+  one is configured, whether it was revoked, and the HTTP agent sessions that
+  called `/api/agent/tool` with it. Studio's Connections → HTTP agent credential
+  shows the same.
+
+    (agent-credential web)
+    ;; => {:configured? true :revoked? false :revoked-at-ms nil
+    ;;     :sessions [{:session-id \"http-agent/claude\" :calls 3 :first-ms … :last-ms …}]}"
+  [listener]
+  (credential/status (:agent-credential listener)))
+
+(defn revoke-agent-credential!
+  "Refuse the listener's agent credential from the next request on, without a
+  restart (#930). Operator sessions keep working. Returns the status. Studio's
+  Revoke button calls the same function through `POST /api/agent/credential/revoke`.
+
+    (revoke-agent-credential! web)"
+  [listener]
+  (credential/revoke! (:agent-credential listener)))
+
 (defn listen!
   "Bind Studio to the selected show, returning the actual port (including port
-  zero) and an idempotent shutdown function."
+  zero), the listener's `:agent-credential` and an idempotent shutdown function."
   [runtime {:keys [host port tls] :or {host "127.0.0.1" port 8500} :as options}]
-  (let [id (Object.)
+  (let [credential (access/listener-agent-credential options)
+        options (assoc options :agent-credential credential)
+        id (Object.)
         bindings (bind! runtime id)]
     (try
       (let [app (access/listener-handler (handler runtime bindings options) options)
@@ -363,6 +389,7 @@
         (.setStopTimeout server 0)
         {:host host :public-origin (:public-origin options) :scheme (if tls :https :http)
          :port (.getLocalPort connector)
+         :agent-credential credential
          :stop! #(try (show/detach-observer! runtime id) (finally (.stop server)))})
       (catch Throwable error
         (show/detach-observer! runtime id)
