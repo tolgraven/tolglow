@@ -130,25 +130,9 @@
   margin:0 0 .4286rem;
 }
 .expressive-badge {
-  display:inline-flex;
-  align-items:center;
   padding:.4286rem .6429rem;
   border-radius:1.4286rem;
-  border:var(--line-width-hair) solid var(--status-success-line);
-  background:var(--status-success-bg-hover);
-  color:var(--status-success);
   font-size:.7858rem;
-  white-space:nowrap;
-}
-.expressive-badge[data-status=off],.expressive-badge[data-status=unmapped] {
-  border-color:var(--line-color);
-  background:var(--bg-4);
-  color:var(--fg-4);
-}
-.expressive-badge[data-status=manual] {
-  border-color:var(--status-warning-line);
-  background:var(--status-warning-bg-hover);
-  color:var(--status-warning);
 }
 .expressive-assignment {
   display:flex;

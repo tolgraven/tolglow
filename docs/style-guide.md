@@ -274,9 +274,13 @@ consistently (polytope). Statuses and their source colour:
 
 Each status defines `--status-<s>` (the colour), `--status-<s>-bg`
 (`color-mix` of the colour into `--bg-2`: 5% at rest, 20% hover, 40% pressed,
-polytope's steps) and `--status-<s>-line`. In CSS a status is a modifier
-(`.button--status-error`) or `[data-status="error"]`; in ClojureScript it is
-a `:status` keyword on the component.
+polytope's steps) and `--status-<s>-line`. In ClojureScript a status is a
+`:status` keyword on the component; `tolglow.studio.ui.status` turns it into
+the class `status--<s>` (`with-status`, `<status-badge>`), and `status.css`
+maps that class to local `--s`, `--s-bg`, `--s-bg-hover`, `--s-bg-pressed`
+and `--s-line`, so the component's rules read those and need no per-status
+rule. Domain states keep their own attribute (`data-status="silent"`) and the
+view maps them to a status.
 
 Each palette must keep the eight statuses distinguishable side by side. In
 the live palette `--accent` is itself a pale green, so `success` there needs

@@ -12,10 +12,40 @@
 (def defaults
   {:open? false :generation 0 :serial 0 :pending {} :errors {} :workspaces [] :statuses {}
    :profiles [] :runner-ready? false :selected-id nil :repo "tolglow" :trees {} :files {}
-   :active-file nil :editor :text :pane :files :filter "" :new-path "" :diffs {}
+   :active-file nil :editor nil :keymap nil :pane :files :filter "" :new-path "" :diffs {}
    :create {:id "" :tolglow "HEAD" :afterglow "HEAD"} :creating? false :notice nil})
 
 (defonce resources (atom {}))
+
+(def ^:private editor-storage-key "tolglow.editor.engine")
+
+(def ^:private keymap-storage-key "tolglow.editor.keymap")
+
+(def keymaps
+  "Neovim key profiles (neovim-engine.js). Easy starts in insert mode with the
+  Ctrl/Cmd keys other editors use; default is stock Neovim."
+  [["easy" "Easy"] ["default" "Neovim defaults"]])
+
+(defn- stored [k] (try (.getItem js/localStorage k) (catch :default _ nil)))
+
+(defn- store-setting! [k v] (try (.setItem js/localStorage k v) (catch :default _ nil)))
+
+(defn neovim-capable?
+  "WASM Neovim needs SharedArrayBuffer, so a cross-origin-isolated secure
+  context: localhost or HTTPS. Plain-HTTP LAN access gets the text editor."
+  []
+  (boolean (try (and (.-crossOriginIsolated js/window) (exists? js/SharedArrayBuffer)) (catch :default _ false))))
+
+(defn editor
+  "The operator's choice, else Neovim wherever it can run."
+  [s]
+  (or (:editor s)
+      (if (and (not= "text" (stored editor-storage-key)) (neovim-capable?)) :neovim :text)))
+
+(defn keymap [s]
+  (or (:keymap s) (some #{(stored keymap-storage-key)} (map first keymaps)) "easy"))
+
+(rf/reg-fx :workspace/store-setting (fn [[k v]] (store-setting! k v)))
 
 (defn state [db] (merge defaults (get-in db [:ui :workspace])))
 
@@ -220,12 +250,12 @@
   (fn [{:keys [db]} _]
     (let [s (state db) key (:active-file s) file (get-in s [:files key])]
       (cond (nil? file) {}
-            (= :neovim (:editor s)) {:workspace/read-editor {:key key :token (token db) :action :save :buffer-version (:buffer-version file)}}
+            (= :neovim (editor s)) {:workspace/read-editor {:key key :token (token db) :action :save :buffer-version (:buffer-version file)}}
             :else {:dispatch [:workspace/save-buffer (token db) key (:source file)]}))))
 (rf/reg-event-fx :workspace/navigate
   (fn [{:keys [db]} [_ action]]
     (let [s (state db) key (:active-file s) file (get-in s [:files key])]
-      (if (and (= :files (:pane s)) file (= :neovim (:editor s)) (:editor-ready? file))
+      (if (and (= :files (:pane s)) file (= :neovim (editor s)) (:editor-ready? file))
         {:workspace/read-editor {:key key :token (token db) :action action :buffer-version (:buffer-version file)}}
         {:dispatch action}))))
 (rf/reg-event-fx :workspace/editor-read
@@ -234,8 +264,15 @@
       (try {:db (store db (set-source (state db) key source))
             :dispatch (if (= action :save) [:workspace/save-buffer t key source] action)}
            (catch :default error (fail db [:file key] error))))))
-(rf/reg-event-db :workspace/editor
-  (fn [db [_ engine]] (store db (assoc (state db) :editor engine))))
+(rf/reg-event-fx :workspace/editor
+  (fn [{:keys [db]} [_ engine]]
+    {:db (store db (assoc (state db) :editor engine))
+     :workspace/store-setting [editor-storage-key (name engine)]}))
+(rf/reg-event-fx :workspace/keymap
+  (fn [{:keys [db]} [_ profile]]
+    (when (some #{profile} (map first keymaps))
+      {:db (store db (assoc (state db) :keymap profile))
+       :workspace/store-setting [keymap-storage-key profile]})))
 (rf/reg-event-db :workspace/editor-status
   (fn [db [_ t key text ready? buffer-version]]
     (if (and (current? db t) (or (nil? buffer-version) (= buffer-version (get-in (state db) [:files key :buffer-version]))))
@@ -299,7 +336,7 @@
    {:display-name "Workspace Neovim"
     :component-did-mount
     (fn [this]
-      (let [[_ key file t] (r/argv this)]
+      (let [[_ key file t profile] (r/argv this)]
         (aset this "alive" true)
         (-> (js-invoke js/globalThis "tolglowLoadEngine" "neovim")
             (.then (fn [module]
@@ -308,20 +345,27 @@
                                                          #js [(aget this "host")
                                                               (js-obj "fileName" (str "/home/user/" (last (str/split (:path file) #"/")))
                                                                       "fileType" (file-type (:path file))
+                                                                      "keymap" profile
+                                                                      "onSave" #(when (aget this "alive") (rf/dispatch [:workspace/save]))
                                                                       "onChange" #(when (aget this "alive") (rf/dispatch [:workspace/edit t key % (:buffer-version file)]))
                                                                       "onStatus" #(when (aget this "alive") (rf/dispatch [:workspace/editor-status t key % false (:buffer-version file)]))
                                                                       "onError" #(when (aget this "alive") (rf/dispatch [:workspace/editor-error t key % (:buffer-version file)])))])]
                          (aset this "engine" engine)
                          (reset! resources {:engine engine :file-key key :editor-token t})
                          (-> (js-invoke engine "start" (:source file ""))
-                             (.then #(when (aget this "alive") (rf/dispatch [:workspace/editor-status t key "Neovim is ready. Save file reads the actual buffer; :w writes only the browser filesystem." true (:buffer-version file)])))
+                             (.then #(when (aget this "alive")
+                                       (rf/dispatch [:workspace/editor-status t key
+                                                     (if (= "easy" profile)
+                                                       "Neovim is ready. Type to edit; Ctrl/Cmd-S saves, Z undoes, C, X and V copy, cut and paste, A selects all. Esc reaches normal mode."
+                                                       "Neovim is ready. Save file reads the actual buffer; :w writes only the browser filesystem.")
+                                                     true (:buffer-version file)])))
                              (.catch #(when (aget this "alive") (rf/dispatch [:workspace/editor-error t key (events/error-message %) (:buffer-version file)]))))))))
             (.catch #(when (aget this "alive") (rf/dispatch [:workspace/editor-error t key (events/error-message %) (:buffer-version file)]))))))
     :component-will-unmount
     (fn [this]
       (aset this "alive" false)
       (when-let [engine (aget this "engine")]
-        (let [[_ key file t] (r/argv this)]
+        (let [[_ key file t _] (r/argv this)]
           (when (identical? engine (:engine @resources)) (reset! resources {}))
           (if (aget engine "ready")
             (-> (read-buffer engine)
@@ -330,7 +374,7 @@
                 (.finally #(js-invoke engine "stop")))
             (js-invoke engine "stop")))))
     :reagent-render
-    (fn [_key _file _token]
+    (fn [_key _file _token _profile]
       (let [this (r/current-component)]
         [:div.workspace-neovim {:ref #(aset this "host" %)}]))}))
 (rf/reg-fx :workspace/editor-input
@@ -417,7 +461,7 @@
 
 (defn- editor-panel [s t]
   (let [key (:active-file s) file (get-in s [:files key]) saving? (boolean (get-in s [:pending [:write key]]))
-        nvim? (= :neovim (:editor s))]
+        engine (editor s) nvim? (and (= :neovim engine) (not (:binary? file))) profile (keymap s)]
     [:section.workspace-editor {:aria-label "Application file editor"}
      [error-box s [:file key]] [error-box s [:write key]]
      (if-not file
@@ -428,9 +472,14 @@
                                       [:span.small.muted (str (if (= "missing" (:hash file)) "New file" (str "SHA " (short-hash (:hash file))))
                                                              (when (dirty? file) " · Unsaved edits"))]]
          [inputs/<field> {:title "Editor"}
-          [:select {:value (name (:editor s)) :disabled (boolean (:binary? file)) :aria-label "Application file editor engine"
+          [:select {:value (name engine) :disabled (boolean (:binary? file)) :aria-label "Application file editor engine"
                     :on-change #(navigate! [:workspace/editor (keyword (.. % -target -value))])}
-           [:option {:value "text"} "Accessible text"] [:option {:value "neovim"} "Neovim · WebAssembly"]]]
+           [:option {:value "neovim" :disabled (not (neovim-capable?))} "Neovim"] [:option {:value "text"} "Plain text"]]]
+         (when nvim?
+           [inputs/<field> {:title "Keys"}
+            [:select {:value profile :aria-label "Neovim key profile"
+                      :on-change #(navigate! [:workspace/keymap (.. % -target -value)])}
+             (for [[value label] keymaps] ^{:key value} [:option {:value value} label])]])
          [:div.workspace-save-bar
           [:button.button.primary {:type "button" :disabled (or saving? (:binary? file) (and nvim? (not (:editor-ready? file))))
                                     :on-click #(rf/dispatch [:workspace/save])} (if saving? "Saving…" "Save file")]
@@ -439,7 +488,7 @@
         (if (:binary? file)
           [:p.workspace-binary "This is a binary file. The workspace can include it, but this text editor cannot change it."]
           (if nvim?
-            ^{:key (pr-str [key (:buffer-version file) t])} [neovim key file t]
+            ^{:key (pr-str [key (:buffer-version file) t profile])} [neovim key file t profile]
             [:textarea#workspace-source {:value (:source file "") :spell-check false :auto-capitalize "off" :auto-correct "off"
                                           :aria-label (str "Source for " (:path file))
                                           :on-change #(rf/dispatch-sync [:workspace/edit t key (.. % -target -value)])
@@ -447,7 +496,10 @@
                                                           (.preventDefault %) (rf/dispatch [:workspace/save]))}]))
         (when nvim?
           [:<> [:div.workspace-nvim-keys
-                (for [[label keys] [["Esc" "<Esc>"] ["Insert" "i"] ["Tab" "<Tab>"] ["Undo" "<Esc>u"]]]
+                ;; Touch keyboards have no Tab or Ctrl/Cmd-Z.
+                (for [[label keys] (if (= "easy" profile)
+                                     [["Tab" "<Tab>"] ["Undo" "<C-z>"]]
+                                     [["Esc" "<Esc>"] ["Insert" "i"] ["Tab" "<Tab>"] ["Undo" "<Esc>u"]])]
                   ^{:key label} [:button.button {:type "button" :on-click #(rf/dispatch [:workspace/editor-input keys])} label])]
            [:p.small.muted (:editor-status file "Starting actual Neovim…")]])
         [disk-review key file]])]))

@@ -150,6 +150,16 @@ host checkout or lighting registry. See
 [`vendor/neovim/README.md`](../resources/studio/vendor/neovim/README.md) for provenance
 and bundled licenses.
 
+In the development workspace's Files pane, Neovim is the default editor wherever
+it can run; "Plain text" is the fallback, and the choice persists per browser
+(`tolglow.editor.engine`). A **Keys** profile (`tolglow.editor.keymap`) picks
+**Easy**, the default: it starts in insert mode, maps Ctrl/Cmd-S to Studio's save,
+Z/Shift-Z to undo/redo, A to select all, C/X to copy and cut through the system
+clipboard (paste stays the browser's), uses select mode so typing replaces a
+selection, and selects with a mouse drag. Esc still reaches normal mode.
+**Neovim defaults** is stock behaviour. Touch buttons offer Tab and Undo under Easy, and Esc, Insert, Tab and Undo otherwise.
+Definitions and the REPL keep stock keys.
+
 A code-cue editor can construct the engine with `pinBuffer: true` (#311; no Studio
 view uses it yet). It pins the buffer current at start and keeps reading, writing
 and diagnosing that buffer when the user opens another file in the window. Each
