@@ -16,7 +16,9 @@
   - `{:op :translation/decide :review-id … :decision <id> :edit {…}}`
     records an operator's edit of one decision. An edit is `{:choice :pin}`
     (keep the rule's answer through later plans), `{:choice :lost}` (drop
-    that cue or effect on purpose), `{:choice :confirm}` (accept an open or
+    that cue, or every cue of that effect, on purpose: an XO2 operator
+    decision in the record, so audition and apply leave them out),
+    `{:choice :confirm}` (accept an open or
     blocked answer) or `{:choice :candidate :value v}` (pick another of the
     decision's candidates, through `tolglow.rig.xrig/choose` and `refresh`,
     so its dependants are derived again). The edit is logged as a decision
@@ -210,6 +212,18 @@
         (finish! runtime review-id #(assoc % :future future)))
       {:status :accepted :review-id review-id :review-status :planning})))
 
+(defn- dropped-cue-ids
+  "The source cues a :lost edit of decision drops: the cue itself, or every
+  cue of an effect. nil when the decision is about neither."
+  [source-model decision]
+  (let [[kind id] (get decision "subject")
+        named (fn [cues] (seq (sort-by str (keep (fn [[cue-id cue]] (when (cues cue-id cue) cue-id))
+                                                 (get-in source-model [:registry :cues])))))]
+    (case kind
+      "cue" (named (fn [cue-id _] (= id (subs (str cue-id) (if (keyword? cue-id) 1 0)))))
+      "effect" (named (fn [_ cue] (= id (subs (str (:effect-id cue)) (if (keyword? (:effect-id cue)) 1 0)))))
+      nil)))
+
 (defn- decide-now
   "Validate and apply one edit against the review as it stands. Runs on the
   review worker, so edits to one review never overlap and a candidate's
@@ -230,17 +244,26 @@
            (not (some #(= (:value edit) (get % "id")) (get current "candidates"))))
       (rejected :not-a-candidate "Pick one of the decision's candidates"
                 {:candidates (mapv #(get % "id") (get current "candidates"))})
+      (and (= :lost (:choice edit)) (not (dropped-cue-ids (:source-model review) current)))
+      (rejected :cannot-drop "Only a cue or an effect's cues can be dropped")
       :else
       (let [actor (merge {:type :human} actor)
             replaced {:class (get current "class") :reason (get current "reason") :choice (get current "chosen")
                       :by (get current "by")}
             entry {:replaces decision :edit edit :actor actor :at-ms now-ms}
-            record (when (= :candidate (:choice edit))
+            record (case (:choice edit)
                      ;; The choice re-derives its dependants and the result.
-                     (try (-> (:record review)
-                              (xrig/choose decision (:value edit))
-                              (xrig/refresh (:source-model review) (:target-spec review)))
-                          (catch Throwable error error)))]
+                     :candidate (try (-> (:record review)
+                                         (xrig/choose decision (:value edit))
+                                         (xrig/refresh (:source-model review) (:target-spec review)))
+                                     (catch Throwable error error))
+                     ;; A drop is an operator decision (XO2) in the record, so
+                     ;; audition, apply and a later refresh leave the cues out.
+                     :lost (try (-> (reduce #(xrig/drop-cue %1 %2) (:record review)
+                                            (dropped-cue-ids (:source-model review) current))
+                                    (xrig/refresh (:source-model review) (:target-spec review)))
+                                (catch Throwable error error))
+                     nil)]
         (if (instance? Throwable record)
           (rejected :refresh-failed (or (ex-message record) (str (class record))))
           (let [after (finish! runtime review-id
