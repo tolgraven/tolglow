@@ -1,6 +1,7 @@
 import {DisplayRefresh, nextDisplayDeadline} from './display-clock.js';
 import {showIdentity} from './presentation.js';
 import {SceneRenderer} from './scene-renderer.js';
+import {LookRenderer} from './look.js';
 
 let engine, canvas, stateId = 0, actionThrough = 0, frameId = 0;
 let state, stopped = false, lastDraw = 0, nextDraw = null, renderOnce = false;
@@ -11,6 +12,8 @@ let pendingLoad = null, lastAck = null, pollTimer = null, yielding = false;
 let surface = null, presenter = null, expectedIdentity = null;
 let observation = null, video = null;
 let proxyHz = null, workerHz = null;
+// Host A look views (#851): one request in flight, drawn after a Room frame.
+let look = null, lookRequest = null, lastRoomFrame = null;
 const frames = [];
 const send = value => postMessage(value);
 const canDraw = () => active && state?.generation === generation && (!state.paused || renderOnce);
@@ -65,6 +68,8 @@ function stop() {
   refresh.setActive(false);
   engine?.displayClock.cancel();
   retireFrames();
+  finishLook('stopped');
+  look?.dispose(); look = null;
   engine?.dispose();
 }
 
@@ -222,6 +227,7 @@ function advance() {
       frame.gpuWait = performance.now() - frame.submitted;
       if (active && frame.metadata.generation === generation && !frame.bitmap) capture(frame);
       frame.duration = performance.now() - frame.started;
+      lastRoomFrame = {duration: frame.duration, budget: engine.frameInterval, showFrame: frame.metadata.showFrame};
       if (engine.softwareRenderer) {
         const nominal = 1000 / engine.targetHz, previous = engine.frameInterval;
         engine.frameInterval = Math.max(nominal, Math.min(frame.duration * 2, previous * 1.5), previous * .5);
@@ -255,9 +261,40 @@ function advance() {
       // Deferred settings may have replaced the request. Otherwise the final
       // fence commits it regardless of how quickly that frame completed.
       if (engine.pendingAutoTier && canDraw()) engine.applyPendingAutoTier(performance.now());
+      if (lookRequest && lastRoomFrame && !frames.length) drawLook();
     }
     schedule();
   } catch (error) {fail(error);}
+}
+
+function finishLook(skipped, result = null) {
+  if (!lookRequest) return;
+  const {requestId} = lookRequest;
+  lookRequest = null;
+  if (!result) {send({type: 'look', requestId, skipped}); return;}
+  const views = Object.fromEntries(Object.entries(result.views).map(([name, bytes]) => [name, bytes.buffer]));
+  postMessage({type: 'look', requestId, ...result, views}, Object.values(views));
+}
+
+// The look yields to the Room: it draws only once every Room frame has
+// completed, and skips when the last one missed its budget. Its own context
+// keeps the Room's GPU resources and settings untouched.
+function drawLook() {
+  if (!active || state?.paused || engine.lost || !engine.snapshot?.rig) return finishLook('hidden');
+  const room = lastRoomFrame; lastRoomFrame = null;
+  if (room.duration > room.budget) return finishLook('room-over-budget');
+  const [width, height] = lookRequest.size;
+  if (look && (look.width !== width || look.height !== height)) {look.dispose(); look = null;}
+  let result;
+  // A look failure must not stop the Room.
+  try {
+    look ||= new LookRenderer({size: [width, height]});
+    result = look.render(engine.snapshot);
+  } catch (error) {
+    look?.dispose(); look = null;
+    return finishLook(`failed: ${error?.message || error}`);
+  }
+  finishLook(null, {...result, roomFrameMs: room.duration, roomBudgetMs: room.budget, roomShowFrame: room.showFrame});
 }
 
 function render(time) {
@@ -357,6 +394,7 @@ self.onmessage = event => {
     const message = event.data;
     if (message.type === 'activity') {
       finishObservation();
+      if (!message.active) finishLook('hidden');
       video = null;
       active = message.active; generation = message.generation;
       refresh.setActive(active && !!state && !state.paused);
@@ -419,6 +457,11 @@ self.onmessage = event => {
       else send({type: 'observation-frame', requestId: message.requestId});
     } else if (message.type === 'observation-cancel') {
       if (observation?.requestId === message.requestId) observation = null;
+    } else if (message.type === 'look-request') {
+      if (lookRequest) finishLook('replaced');
+      lookRequest = message;
+      if (!active || state?.paused) finishLook('hidden');
+      else schedule();
     } else if (message.type === 'dispose') {
       presenter?.transferFromImageBitmap(null); stop();
       if (presenter) afterCommit(() => close()); else close();
