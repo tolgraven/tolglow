@@ -681,3 +681,22 @@
       (doseq [source [{:adapter :agent} {:adapter :brand-new} nil]]
         (is (= :accepted (:status (accept-or-refuse rt (cond-> {:op :cue/launch :cue-id :room}
                                                          source (assoc :source source))))) (pr-str source))))))
+
+(deftest a-bloom-band-can-swing-past-the-edge-of-its-reach
+  ;; #474: :min and :max are fractions of :reach up to 1.5. The strip runs
+  ;; 0–3.75 m along x from the centre, so with a 3 m reach its far end is at
+  ;; 1.25 of the reach: a band at 1.2 shades only pixels past the reach.
+  (let [run (fn [fraction]
+              (with-runtime (model [(wash :under [1.0 0.0 0.0])
+                                    (post/bloom-shade :drain {:defaults {:dim 1.0 :min fraction :max fraction
+                                                                          :center-x 0.0 :center-y 1.0 :reach 3.0
+                                                                          :width 0.1 :halo 0.0}})]
+                                   [(cue :under 0) (cue :drain 30 :selector {:group-id :strip})])
+                true
+                (fn [rt] (launch rt 0 :under) (launch rt 25 :drain) (strip rt))))
+        shaded (fn [pixels] (keep-indexed (fn [i px] (when (not= [255 0 0] px) (* 0.25 i))) pixels))
+        past (shaded (run 1.2))]
+    (is (seq (shaded (run 0.0))) "at the centre the band shades the strip")
+    (is (seq past) "a band past the reach still lands on the heads out there")
+    (is (every? #(> % 3.0) past) "and only on heads beyond the reach")
+    (is (thrown? Exception (post/bloom-shade :beyond {:defaults {:max 1.6}})) "1.5 reaches is the bound")))
