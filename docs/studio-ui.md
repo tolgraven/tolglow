@@ -464,6 +464,36 @@ direction; holds a refused publication while a newer edit
 is typed and checks the follow-up; checks the status after Generate EDN; and
 taps one stage's Remove twice in one task. Headless Chrome only.
 
+## Actions, shortcuts and the command palette
+
+Studio's actions and view changes live in one registry,
+`src/shared/tolglow/studio/actions.cljc` (#1326). Each action names the
+re-frame event that performs it, the view it belongs to, what it needs
+(a connected show) and the surfaces it may be offered from. Keyboard bindings
+are a separate table in the same namespace; the global keydown listener
+(`command_palette.cljs`) resolves keys through it and runs the action through
+`:actions/invoke`, so a shortcut and a palette row do exactly the same thing.
+
+- **Cmd/Ctrl-K** or **Shift Shift** (two Shift taps within 400 ms, no other
+  key between) opens the palette. Type to filter views and actions; arrows
+  and Enter run one, Esc closes. The current view's actions rank first, then
+  recently used ones. An action belonging to another view switches there first.
+  Actions that can't run yet (no show connected) stay listed, dimmed.
+- **?** opens the palette listing only actions that have a shortcut.
+- **@ @** repeats the last action run from any surface.
+- **B**, **Space**, the view numbers and **Cmd/Ctrl-`** (REPL) are unchanged.
+  Text fields and open dialogs keep their keys except Cmd/Ctrl-K and
+  Cmd/Ctrl-`; the Neovim host keeps every key.
+- Key hints (palette rows and the footer) appear only when a physical keyboard
+  is present: a fine hovering pointer, or a keydown outside a text field this
+  session (an iPad with a keyboard attached). A soft keyboard types into fields,
+  so it never turns hints on.
+
+Owner commands keep their own validation and authority rules; an action's
+surfaces only narrow where it is offered. MIDI/Push bindings, server actions,
+the API, agent tools, the scheduler and vim-style action macros follow in the
+later phases of #1326.
+
 ## Windows and tabs
 
 A window is one show; tabs are views of that show (#669).

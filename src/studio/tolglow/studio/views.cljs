@@ -7,6 +7,7 @@
             [tolglow.studio.chat :as chat]
             [tolglow.studio.checkbox :as checkbox]
             [tolglow.studio.checkpoints :as checkpoints]
+            [tolglow.studio.command-palette :as command-palette]
             [tolglow.studio.cue-pad-preview :as pad-preview]
             [tolglow.studio.cue-staging :as cue-staging]
             [tolglow.studio.pad-breath :as pad-breath]
@@ -1394,7 +1395,7 @@
    [:span "TOLGLOW STUDIO " [:span.muted "/"] " "
     [:span#session-meta @(rf/subscribe [::session-meta])]]
    [:span.mobile-file-actions [file-actions true]]
-   [:span#shortcut-hint "B blackout · Space transport · 1–8 views"]])
+   [command-palette/footer-hint]])
 
 (defn- operator-history []
   (let [{:keys [open?] :as inspector} @(rf/subscribe [:operator-history/inspector])]
@@ -1512,6 +1513,6 @@
      [db-slice/view sidebar-paths sidebar]
      [:div.workspace [db-slice/view topbar-paths topbar] [db-slice/view view-tabs-paths view-tabs/strip]
       [db-slice/view main-paths main-area]]
-     [cue-actions-dialog] [prompt-dialog] [checkpoint-panel] [operator-history] [repl/console-view]
+     [cue-actions-dialog] [prompt-dialog] [checkpoint-panel] [operator-history] [repl/console-view] [command-palette/palette]
      (when toast
        [:div#toast.toast {:class (when (:error? toast) "error") :role "status" :aria-live "polite"} (:message toast)])]))
