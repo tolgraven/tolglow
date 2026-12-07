@@ -11,7 +11,10 @@
     and Studio's learn could not see it either.
   - roles are the buttons' default behaviour: :lock toggles blackout, red,
     blinking while blacked out (Joen's pick, #1447); :play starts and pauses
-    the transport, green while playing. :button-roles {id role-or-false} on the
+    the transport, green while playing; :stop-clip ends every running
+    launch, orange while anything runs.
+  - with-default-modes gives Session the cue grid and Browse the Studio
+    mode when the session sets neither and the buttons are free. :button-roles {id role-or-false} on the
     session replaces or turns off a default; a button an action binding
     (#1326) or another part takes is not given its role.
 
@@ -182,33 +185,52 @@
   [layout cc]
   (some (fn [[id address]] (when (= {:channel 0 :controller cc} address) id)) (sort-by key (:buttons layout))))
 
+(defn- taken-buttons
+  "Buttons a session already gives to a part or binding, which the
+  defaults leave alone."
+  [{:keys [capture-button period-button period-buttons velocity-button studio-mode vector-encoders
+           staged-cue-launch pad-overlay action-bindings history-button cue-grid]} stored]
+  (into #{} (filter keyword?)
+        (concat [capture-button period-button velocity-button history-button (:host-button pad-overlay)
+                 (when (map? studio-mode) (:button studio-mode))]
+                (when (map? studio-mode) (:view-buttons studio-mode))
+                (keys period-buttons) (:buttons vector-encoders)
+                (when (map? staged-cue-launch) (vals staged-cue-launch))
+                (keys (:buttons cue-grid)) (keys action-bindings) (keys stored))))
+
 (defn with-default-modes
   "options with the factory mode buttons (#1447) where the session leaves
-  them out and they validate: Session opens the cue grid in Select and
-  Duplicate in Reorder (as Afterglow's Push 2 grid), Page Left/Right page
-  it; Browse opens the Studio mode, the upper display row switching its
-  views when no other part holds those buttons. validate maps :cue-grid and
-  :studio-mode to fns that throw ex-info on options they refuse."
-  [options validate]
-  (if (or (false? (:factory-buttons? options)) (not (map? (:layout options))))
-    options
-    (let [at (partial button-at (:layout options))
-          attempt (fn [opts k v]
-                    (try ((get validate k) (assoc opts k v)) (assoc opts k v)
-                         (catch clojure.lang.ExceptionInfo _ nil)))
-          grid (when-let [select (at 51)]
-                 {:buttons (into {select :cue-grid/select}
-                                 (keep (fn [[cc action]] (when-let [id (at cc)] [id action])))
-                                 [[88 :cue-grid/reorder] [62 :cue-grid/page-up] [63 :cue-grid/page-down]])})
-          ;; Only beside no other pad user: those own the pads (or, staging, their launches) themselves.
-          others? (some #(some? (get options %)) [:macro-editor :step-editor :staged-cue-launch])
-          options (if (or (contains? options :cue-grid) (nil? grid) others? (true? (:cue-variation-pads? options)))
-                    options
-                    (or (attempt options :cue-grid grid) options))
-          browse (at 111)
-          views (into [] (keep at) (range 102 110))]
-      (if (or (contains? options :studio-mode) (nil? browse))
-        options
-        (or (when (= 8 (count views)) (attempt options :studio-mode {:button browse :view-buttons views}))
-            (attempt options :studio-mode {:button browse})
-            options)))))
+  them out and they validate: beside no other pad user, Session opens the
+  cue grid in Select and Duplicate in Reorder (as Afterglow's Push 2 grid),
+  Page Left/Right page it; Browse opens the Studio mode, the upper display
+  row switching its views. A button the session gives to another part, or
+  that the show's stored bindings (stored, {button binding}) take, is left
+  out. validate maps :cue-grid and :studio-mode to fns that throw ex-info
+  on options they refuse."
+  ([options validate] (with-default-modes options validate nil))
+  ([options validate stored]
+   (if (or (false? (:factory-buttons? options)) (not (map? (:layout options))))
+     options
+     (let [enabled? #(let [v (get options %)] (and (some? v) (not (false? v))))
+           at (fn [taken cc] (let [id (button-at (:layout options) cc)] (when-not (contains? taken id) id)))
+           attempt (fn [opts k v]
+                     (try ((get validate k) (assoc opts k v)) (assoc opts k v)
+                          (catch clojure.lang.ExceptionInfo _ nil)))
+           taken (taken-buttons options stored)
+           grid (when-let [select (at taken 51)]
+                  {:buttons (into {select :cue-grid/select}
+                                  (keep (fn [[cc action]] (when-let [id (at taken cc)] [id action])))
+                                  [[88 :cue-grid/reorder] [62 :cue-grid/page-up] [63 :cue-grid/page-down]])})
+           ;; Only beside no other pad user: those own the pads (or, staging, their launches) themselves.
+           others? (or (some enabled? [:macro-editor :step-editor :staged-cue-launch]) (true? (:cue-variation-pads? options)))
+           options (if (or (contains? options :cue-grid) (nil? grid) others?)
+                     options
+                     (or (attempt options :cue-grid grid) options))
+           taken (taken-buttons options stored)
+           browse (at taken 111)
+           views (into [] (keep (partial at taken)) (range 102 110))]
+       (if (or (contains? options :studio-mode) (nil? browse))
+         options
+         (or (when (= 8 (count views)) (attempt options :studio-mode {:button browse :view-buttons views}))
+             (attempt options :studio-mode {:button browse})
+             options))))))

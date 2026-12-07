@@ -126,4 +126,12 @@
                                                                                      (throw (ex-info "taken" {})))})]
       (is (= {:buttons {:select :cue-grid/select}} (:cue-grid with)))
       (is (= {:button :browse} (:studio-mode with)))
-      (is (nil? (:studio-mode (roles/with-default-modes {:layout layout :factory-buttons? false} {})))))))
+      (is (nil? (:studio-mode (roles/with-default-modes {:layout layout :factory-buttons? false} {}))))
+      (let [ok {:cue-grid (constantly nil) :studio-mode (constantly nil)}
+            named (roles/factory-layout layout)]
+        (is (= {:buttons {:session :cue-grid/select :duplicate :cue-grid/reorder :page-right :cue-grid/page-down}}
+               (:cue-grid (roles/with-default-modes {:layout named :period-button :page-left} ok)))
+            "A button another part holds is left out, not the whole grid")
+        (is (nil? (:studio-mode (roles/with-default-modes {:layout named} ok {:browse :show/pause})))
+            "A stored binding keeps its button")
+        (is (:cue-grid (roles/with-default-modes {:layout named :staged-cue-launch false} ok)) "A disabled part is no pad user")))))
