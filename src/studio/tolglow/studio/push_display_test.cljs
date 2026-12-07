@@ -521,3 +521,16 @@
     (is (str/includes? staged-html "Period · Apply"))
     (is (str/includes? fixed-html "Shape fixed"))
     (is (str/includes? fixed-html "Period · Close"))))
+
+(deftest a-stand-in-is-labelled-on-the-push-display
+  (let [render (fn [parameter] (renderToStaticMarkup (r/as-element [display/display (display/normalize-view {:parameters [parameter]})])))
+        stand-in (render {:id :level :name "Level" :value 0.5 :source-state :active :source-types [:lfo]
+                          :source-stand-in {:track-id "audio/kick-rms" :signal :kick-rms}})
+        resting (render {:id :level :name "Level" :value 0.0 :source-state :active :source-types [:lfo]
+                         :source-stand-in {:track-id "audio/kick-rms" :signal :kick-rms} :source-resting? true})
+        plain (render {:id :level :name "Level" :value 0.5 :source-state :active :source-types [:lfo]})]
+    (is (str/includes? stand-in ">Stand-in</span>"))
+    (is (str/includes? stand-in "Stand-in for audio/kick-rms"))
+    (is (str/includes? resting ">Resting</span>"))
+    (is (str/includes? resting "resting: live signal is low"))
+    (is (not (str/includes? plain "Stand-in")))))

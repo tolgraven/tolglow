@@ -55,10 +55,16 @@
               sample (when target (runtime/observe instance [(:path block) (:id target)]))
               state (if (and block (nil? (:result sample))) :pending state)
               diagnostic (or error (some :error sources))
-              period (when (= :active state) (some #(when (driving? %) (:period-beats %)) sources))]
+              period (when (= :active state) (some #(when (driving? %) (:period-beats %)) sources))
+              ;; A generator standing in for a missing signal (#886) says so on the device too.
+              waveform (when (= :active state) (some #(when (and (driving? %) (= :lfo (:type %))) %) sources))
+              stand-in (:stand-in waveform)
+              resting? (some-> (:gate waveform) :open? not)]
           (cond-> {:source-state state
                    :source-types (mapv :type sources)
                    :effective-value (if block (:result sample) effective-value)}
             period (assoc :source-period-beats period)
+            stand-in (assoc :source-stand-in (select-keys stand-in [:track-id :signal]))
+            resting? (assoc :source-resting? true)
             diagnostic (assoc :source-error diagnostic)
             target (assoc :sample-fixture (select-keys target [:id :name]))))))))
