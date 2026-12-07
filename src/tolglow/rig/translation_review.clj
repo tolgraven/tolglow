@@ -15,11 +15,12 @@
     (tolglow.rig.signal-plan).
   - `{:op :translation/decide :review-id … :decision <id> :edit {…}}`
     records an operator's edit of one decision. An edit is `{:choice :pin}`
-    (keep the rule's answer through later plans), `{:choice :lost}` (drop
+    (keep the current answer through later refreshes: a decision with
+    candidates records it as a human choice; others are only logged), `{:choice :lost}` (drop
     that cue, or every cue of that effect, on purpose: an XO2 operator
     decision in the record, so audition and apply leave them out),
     `{:choice :confirm}` (accept an open or
-    blocked answer) or `{:choice :candidate :value v}` (pick another of the
+    blocked answer, recorded the same way as a pin) or `{:choice :candidate :value v}` (pick another of the
     decision's candidates, through `tolglow.rig.xrig/choose` and `refresh`,
     so its dependants are derived again). The edit is logged as a decision
     by a human actor and shown as feedback on the decision it replaced.
@@ -265,6 +266,14 @@
                                             (dropped-cue-ids (:source-model review) current))
                                     (xrig/refresh (:source-model review) (:target-spec review)))
                                 (catch Throwable error error))
+                     ;; Pin and confirm hold the current answer as a human
+                     ;; choice, so a refresh (a moved fixture, say) keeps it
+                     ;; while it stays a candidate.
+                     (:pin :confirm) (when (and (seq (get current "candidates")) (contains? current "chosen"))
+                                       (try (-> (:record review)
+                                                (xrig/choose decision (get current "chosen"))
+                                                (xrig/refresh (:source-model review) (:target-spec review)))
+                                            (catch Throwable error error)))
                      nil)]
         (if (instance? Throwable record)
           (rejected :refresh-failed (or (ex-message record) (str (class record))))

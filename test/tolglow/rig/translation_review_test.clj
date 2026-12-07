@@ -94,6 +94,19 @@
                                                              :decision (xrig/drop-decision-id cue-id)
                                                              :edit {:choice :lost}}))) "a drop is not dropped again")))))
 
+(deftest pin-and-confirm-hold-the-current-answer-as-a-human-choice
+  (with-runtime
+    (fn [runtime]
+      (let [[id _] (planned runtime)
+            decision (fn [] (first (filter #(= "d-role-back.pixel" (get % "id"))
+                                           (get-in @(#'review/held runtime) [id :record "decisions"]))))
+            before (decision)]
+        (is (= "rule" (get before "by")))
+        (is (= :accepted (:status (review/operate! runtime {:op :translation/decide :review-id id
+                                                            :decision "d-role-back.pixel" :edit {:choice :pin}}))))
+        (is (= [(get before "chosen") "human"] [(get (decision) "chosen") (get (decision) "by")])
+            "a refresh now keeps it while it stays a candidate")))))
+
 (deftest picking-another-candidate-derives-its-dependants-again
   (with-runtime
     (fn [runtime]

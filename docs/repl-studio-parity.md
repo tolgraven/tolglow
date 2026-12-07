@@ -2247,7 +2247,9 @@ rig's three cameras.
 audition shows only in the review panel's look, not in the Room (the draft is
 omitted from `:draft-output`) (#889). A lost edit drops the cue (or an
 effect's cues) from audition and apply, as an XO2 operator decision in the
-record; pin and confirm are logged but do not change the translated show. A sharing export of the record
+record. Pin and confirm hold the current answer of a decision with
+candidates as a human choice, so a refresh keeps it; on other decisions they are
+only logged. A sharing export of the record
 waits for portable packages (#270). Volumes, literal aim points and aim
 paths (including `:sync-arrival?`
 moves, published again on the target) are translated; an aim computed from
