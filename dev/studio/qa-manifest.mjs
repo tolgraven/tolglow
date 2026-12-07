@@ -51,8 +51,10 @@ export const entries = [
   studioBrowser('keyframe-ceilings', 'keyframe-browser-qa.mjs'),
   studioBrowser('reactive-effect-authoring', 'reactive-effect-authoring-qa.mjs'),
   studioBrowser('registry-editor-layout', 'registry-editor-layout-qa.mjs'),
-  studioBrowser('room-light-budget', 'room-light-budget-qa.mjs'),
-  studioBrowser('room-readouts', 'room-readout-qa.mjs'),
+  {...studioBrowser('room-light-budget', 'room-light-budget-qa.mjs'), status: 'manual',
+   reason: 'needs a hardware GPU: on software SwiftShader Room picks low quality and caps full lights at 4'},
+  {...studioBrowser('room-readouts', 'room-readout-qa.mjs'), status: 'manual',
+   reason: 'needs a hardware GPU: SwiftShader accepts no Room bitmaps to compare the cadence against'},
 
   // Drivers that start their own show and run their script.
   selfDriven('agent-goals', 'tolglow.qa.agent-goals-browser', ['{out}', '{port}'], {file: 'agent-goals-browser-qa.mjs'}),
@@ -117,7 +119,6 @@ export const entries = [
   onHost('block-builder', 'block-builder-browser-qa.mjs', demoHost),
   onHost('definition-controls', 'definition-controls-qa.mjs', demoHost),
   onHost('group-lighting', 'group-lighting-browser-qa.mjs', demoHost),
-  onHost('subscription', 'subscription-browser-qa.mjs', demoHost),
 
   // Not yet runnable unattended. Each reason is the next step.
   manual('developer-output', studio('developer-output-qa.mjs'), 'needs Docker and the local development image'),
@@ -128,6 +129,7 @@ export const entries = [
   manual('room-frame-lane', studio('room-frame-lane-qa.mjs'), 'measurement on a capture-only host with a running cue; GPU timing'),
   manual('spatial', studio('spatial-browser-qa.mjs'), 'needs a show with patched fixture groups; no driver yet'),
   manual('variable-blocks', studio('variable-blocks-browser-qa.mjs'), 'needs a show with numeric [:variables :weather :density]; no driver yet'),
+  manual('subscription', studio('subscription-browser-qa.mjs'), 'needs a show with an enabled spatial volume; no driver yet'),
   manual('view-tabs', studio('view-tabs-qa.mjs'), 'needs two or three show origins; no driver yet'),
   manual('shader-cues', studio('shader-cues-browser-qa.mjs'), 'host tolglow.qa-shader-studio is a REPL namespace in a +native-gpu JVM'),
   manual('video-editing', studio('video-editing-browser-qa.mjs'), 'host tolglow.qa-video-editing is a REPL namespace without -main'),
