@@ -823,16 +823,16 @@
           [:button.button.primary {:type "submit" :disabled (or blocked? (not wave))}
            (cond destination "Move LFO" lfo "Update LFO" :else "Attach LFO")]
           (when (and cancel! (not destination))
-            [:button.button {:type "button" :disabled (:pending? in-flight) :on-click cancel!} "Cancel"])
+            [:button.button {:data-icon "x" :type "button" :disabled (:pending? in-flight) :on-click cancel!} "Cancel"])
           ;; Kept mounted (disabled) while a change is pending, so a projection
           ;; that briefly lacks the LFO during the round trip does not remove
           ;; the buttons under a press.
           (when (and (or lfo (:pending? in-flight)) (not destination))
             [:<>
-             [:button.button {:type "button" :disabled (or blocked? (not current))
+             [:button.button {:data-icon (if (:held? lfo) "play" "check") :type "button" :disabled (or blocked? (not current))
                               :on-click #(rf/dispatch [(if (:held? lfo) :modulation/resume :modulation/hold) id param])}
               (if (:held? lfo) "Resume LFO" "Use base value")]
-             [:button.button {:type "button" :disabled (or blocked? (not current))
+             [:button.button {:data-icon "square-arrow-out-up-right" :type "button" :disabled (or blocked? (not current))
                               :on-click #(do (when forget! (forget!)) (rf/dispatch [::unbind id param]))} "Detach LFO"]])]]))))
 
 (defn lfo-identity
@@ -911,7 +911,7 @@
     [:section.live-source-editor {:id (editor-id scoped owner) :aria-labelledby (heading-id scoped owner)
                                  :on-key-down #(when (= "Escape" (.-key %)) (.stopPropagation %) (close! scoped params %))}
      [:header [:h4 {:id (heading-id scoped owner) :tab-index -1} (str title " source")]
-      [:button.text-button {:type "button" :aria-label "Close source editor" :on-click #(close! scoped params %)} "Close"]]
+      [:button.text-button {:data-icon "x" :type "button" :aria-label "Close source editor" :on-click #(close! scoped params %)} "Close"]]
      (when (source-of source :blocks) [fixture-selector id])
      (when (seq components)
        [:label.source-field "Axis" [:select {:aria-label "Source axis" :value (events/wire-id param)

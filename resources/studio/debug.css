@@ -6,7 +6,7 @@
 .debug-status[data-state]::before { content:""; display:inline-block; margin-right:.5715rem; width:.5rem; height:.5rem; border-radius:50%; background:var(--status-warning) }
 .debug-status[data-state=connected]::before { background:var(--status-success) }
 .debug-tabs { display:inline-flex; flex-wrap:wrap; padding:.2143rem; gap:.2858rem; border:var(--line-width-hair) solid var(--debug-line); border-radius:.6429rem; margin-bottom:.7143rem }
-.debug-tabs button,.debug-chip { background:transparent; color:var(--muted); border:0; min-height:3.1429rem; padding:.4286rem var(--space-m); border-radius:.4286rem; font:inherit; cursor:pointer }
+.debug-tabs button,.debug-chip { background:transparent; color:var(--muted); border:0; min-height:3.1429rem; padding:.4286rem var(--space-m); border-radius:var(--radius-xs); font:inherit; cursor:pointer }
 .debug-tabs button[aria-pressed=true] { background:#344138; color:var(--text) }
 .debug-view :is(input,select,textarea,.button,summary) { min-height:3.1429rem }
 .debug-view .button { align-self:center }

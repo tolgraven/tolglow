@@ -515,7 +515,7 @@
              [rotary-control schema (get edit i) #(change-component! i %)
               {:name (str text " rotary") :skin skin :base-value (get edit i) :effective-value (get shown i)
                :key-change #(key! i schema %)}]])
-          [:button.text-button {:type "button" :on-click close!} "Done"]])])
+          [:button.text-button {:data-icon "check" :type "button" :on-click close!} "Done"]])])
     (finally (some-> @root .-ownerDocument (.removeEventListener "pointerdown" outside! true)))))
 
 (defn ring-components
@@ -538,7 +538,7 @@
         ^{:key i} [:span [:b (:axis-label schema)] (number-label schema (get values i))])]
      [:div.axis-popover {:id popover-id :popover "auto" :role "dialog" :aria-label (str title " components")}
       [:header [:strong title]
-       [:button.text-button {:type "button" :popoverTarget popover-id :popoverTargetAction "hide"} "Done"]]
+       [:button.text-button {:data-icon "check" :type "button" :popoverTarget popover-id :popoverTargetAction "hide"} "Done"]]
       [:div.axis-dials
        (for [[i schema] (map-indexed vector schemas)
              :let [v (get values i) axis (:axis-label schema) text (str title " " axis)]]

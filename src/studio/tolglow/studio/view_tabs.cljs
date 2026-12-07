@@ -340,9 +340,9 @@
        [:div.panel
         [:p (str title " is open in its own window. Changes there and here are the same show.")]
         [:div.button-row
-         [:button.button {:type "button" :on-click #(panel-window/show-window! (window-id view))} "Show window"]
+         [:button.button {:data-icon "eye" :type "button" :on-click #(panel-window/show-window! (window-id view))} "Show window"]
          (if (= :popped phase)
-           [:button.button {:type "button" :on-click #(do (reset! redocked? true)
+           [:button.button {:data-icon "panel-bottom" :type "button" :on-click #(do (reset! redocked? true)
                                                           (rf/dispatch [:panel-window/redock (window-id view)]))} "Redock"]
            [:span.small.muted {:role "status"} (if (= :redocking phase) "Redocking…" "Opening…")])]]])
     (finally (when @redocked? (focus-docked!)))))

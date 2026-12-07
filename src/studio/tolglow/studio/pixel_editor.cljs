@@ -153,10 +153,10 @@
         anchor (get points index)]
     [:<>
      [:div.rig-editor-actions
-      [:button.button {:disabled (>= (count points) 256)
+      [:button.button {:data-icon "plus" :disabled (>= (count points) 256)
                        :on-click #(emit! :append (if-let [last-point (peek points)] (update last-point 0 inc) [0 0 0]))}
        "Add anchor"]
-      [:button.button {:disabled (nil? anchor) :on-click #(emit! :remove-anchor index)} "Remove anchor"]]
+      [:button.button {:data-icon "trash-2" :disabled (nil? anchor) :on-click #(emit! :remove-anchor index)} "Remove anchor"]]
      (when (seq points)
        [:<>
         (if (> (count points) 256)
@@ -198,7 +198,7 @@
          (for [[axis letter] (map-indexed vector ["X" "Y" "Z"])]
            ^{:key letter} [fields/number-field (str "Pixel " letter " · m") (get point axis)
                           [:rig-editor/pixel-coordinate (:id spec) i axis]])]
-        [:button.button {:disabled (not (contains? (:position-overrides spec) i))
+        [:button.button {:data-icon "rotate-ccw" :disabled (not (contains? (:position-overrides spec) i))
                          :on-click #(emit! :reset-pixel i)} "Reset pixel to shape"]])]))
 
 (defn- address [[universe slot]] (str "U" universe " / " slot))
@@ -244,5 +244,5 @@
                               "Drag the origin to place the layout. Adjust its dimensions below.")]
          [shape-fields spec state]])
       [:div.rig-editor-actions
-       [:button.button.primary {:disabled (or error (nil? patch)) :on-click #(rf/dispatch [:studio/rig-save])} "Save rig layout"]
-       [:button.button {:on-click #(emit! :remove)} "Remove layout"]]])])
+       [:button.button.primary {:data-icon "save" :disabled (or error (nil? patch)) :on-click #(rf/dispatch [:studio/rig-save])} "Save rig layout"]
+       [:button.button {:data-icon "trash-2" :on-click #(emit! :remove)} "Remove layout"]]])])

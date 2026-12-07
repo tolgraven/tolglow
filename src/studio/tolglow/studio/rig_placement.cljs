@@ -169,7 +169,7 @@
    [:span.small (str/join ", " (map #(round % 2) target))]
    [fields/number-field (str "Observation " (inc i) " pan · DMX sent") (some->> pan (placement/dmx-sent (get-in fixture [:channels :pan]))) [:rig-editor/sample-value i :pan] {:min 0 :max 255 :step 1}]
    [fields/number-field (str "Observation " (inc i) " tilt · DMX sent") (some->> tilt (placement/dmx-sent (get-in fixture [:channels :tilt]))) [:rig-editor/sample-value i :tilt] {:min 0 :max 255 :step 1}]
-   [:button.icon-button {:aria-label (str "Delete observation " (inc i)) :on-click #(dispatch! [:rig-editor/delete-sample i])} "×"]])
+   [:button.icon-button {:data-icon "x" :aria-label (str "Delete observation " (inc i)) :on-click #(dispatch! [:rig-editor/delete-sample i])}]])
 
 (defn calibrate-panel
   "Verify and derive a moving head's aim against known points in the room."
@@ -188,8 +188,8 @@
          (for [[i label] (map-indexed vector ["X" "Y" "Z"])]
            ^{:key label} [fields/number-field (str "Target " label " · m") (get target i) [:rig-editor/calibration-target i]])]
         [:div.rig-editor-actions
-         [:button.button.primary {:disabled (boolean (or checking (not target))) :on-click #(rf/dispatch [:rig-editor/aim-check])} "Check aim"]
-         [:button.button {:disabled (boolean (or (:aim-request state) (not target) (get-in db [:ui :rig-dirty?])))
+         [:button.button.primary {:data-icon "list-checks" :disabled (boolean (or checking (not target))) :on-click #(rf/dispatch [:rig-editor/aim-check])} "Check aim"]
+         [:button.button {:data-icon "send" :disabled (boolean (or (:aim-request state) (not target) (get-in db [:ui :rig-dirty?])))
                           :on-click #(rf/dispatch [:rig-editor/test-aim])} "Send test aim"]]
         (when check
           [:p.small {:role "status" :aria-label "Aim check result"}
@@ -199,13 +199,13 @@
         [:div.panel-top [:span.section-label "DERIVE MOUNTING"] [:span.small.muted (str (count samples) " observations")]]
         [:p.small.muted "Jog the head until its beam centre hits the target, then record it. Three or more targets spread around the head let Studio fit its mounting, including hanging versus standing and the home direction."]
         [:div.rig-editor-actions
-         [:button.button {:disabled (not target) :on-click #(dispatch! [:rig-editor/record-sample])} "Record current pan/tilt"]]
+         [:button.button {:data-icon "circle-dot" :disabled (not target) :on-click #(dispatch! [:rig-editor/record-sample])} "Record current pan/tilt"]]
         [:div.rig-path-points (for [[i sample] (map-indexed vector samples)] ^{:key i} [sample-row fixture i sample])]
         [:label.rig-checkbox [checkbox/input {:checked (true? verified?) :on-change #(dispatch! [:rig-editor/set [:calibration :verified?] (.. % -target -checked)])}]
          "Pan/tilt direction and travel match the manual"]
         [:div.rig-editor-actions
-         [:button.button {:disabled (boolean (or fitting (< (count samples) 3))) :on-click #(rf/dispatch [:rig-editor/aim-fit])} "Fit mounting"]
-         [:button.button {:disabled (not (:rotation-deg fit)) :on-click #(dispatch! [:rig-editor/apply-fit])} "Apply fitted rotation"]]
+         [:button.button {:data-icon "scan" :disabled (boolean (or fitting (< (count samples) 3))) :on-click #(rf/dispatch [:rig-editor/aim-fit])} "Fit mounting"]
+         [:button.button {:data-icon "check" :disabled (not (:rotation-deg fit)) :on-click #(dispatch! [:rig-editor/apply-fit])} "Apply fitted rotation"]]
         (when fit
           [:p.small {:role "status" :aria-label "Mounting fit result"}
            (if (:rotation-deg fit)

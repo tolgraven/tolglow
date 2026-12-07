@@ -269,7 +269,7 @@
                              :on-click #(rf/dispatch [:waveform/channel key id])} label])]
      (when-let [error (or (:input-error e) (:error e))]
        [:div.waveform-error {:role "alert"} [:span error]
-        (when-not (:input-error e) [:button.text-button {:type "button" :disabled (boolean updating?) :on-click #(rf/dispatch [:waveform/retry key])} "Retry preview"])])
+        (when-not (:input-error e) [:button.text-button {:data-icon "refresh-cw" :type "button" :disabled (boolean updating?) :on-click #(rf/dispatch [:waveform/retry key])} "Retry preview"])])
      (if (:data e) [svg-chart (:data e) (:channel e)]
          [:div.waveform-placeholder (if updating? "Sampling the registered waveform…" "No preview samples yet.")])
      [:div.waveform-preview-status

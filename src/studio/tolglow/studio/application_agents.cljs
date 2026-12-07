@@ -177,7 +177,7 @@
         [:label "API key" [:input {:type "password" :auto-complete "off" :value @api-key :aria-label "Application agent API key"
                                     :on-change #(reset! api-key (.. % -target -value))}]]
         [:label "Model · optional" [:input {:type "text" :value @model :on-change #(reset! model (.. % -target -value))}]]]
-       [:button.button {:type "button" :disabled (str/blank? @api-key)
+       [:button.button {:data-icon "save" :type "button" :disabled (str/blank? @api-key)
                          :on-click #(do (rf/dispatch [:application-agents/configure
                                                       (cond-> {:provider "codex" :api-key @api-key} (seq @model) (assoc :model @model))])
                                         (reset! api-key ""))} "Save connection"]
@@ -229,7 +229,7 @@
        (when (false? (:preview-available? s)) [:p.small.muted "Preview activation and automatic live reload are not available yet."])
        (for [[key error] (:errors s)] ^{:key (str key)} [:p.connection-error {:role "status"} error])
        [:div.application-agent-task-list
-        [:div.application-agent-list-heading [:h3 "Tasks"] [:button.text-button {:type "button" :on-click #(rf/dispatch [:application-agents/list])} "Refresh"]]
+        [:div.application-agent-list-heading [:h3 "Tasks"] [:button.text-button {:data-icon "refresh-cw" :type "button" :on-click #(rf/dispatch [:application-agents/list])} "Refresh"]]
         (if (seq (:tasks s))
           (for [task (reverse (:tasks s))]
             ^{:key (:id task)} [:button.application-agent-task {:type "button" :aria-pressed (= (:selected s) (:id task))
@@ -241,11 +241,11 @@
          [:<>
           [:div.application-agent-progress-heading [:div [:h3 "Live progress"] [:span.small.muted (:status selected)]]
            (when-not (finished? (:status selected))
-             [:button.button {:type "button" :disabled (contains? (:pending s) :cancel) :on-click #(rf/dispatch [:application-agents/cancel])} "Cancel task"])]
+             [:button.button {:data-icon "x" :type "button" :disabled (contains? (:pending s) :cancel) :on-click #(rf/dispatch [:application-agents/cancel])} "Cancel task"])]
           (when-let [workspace-id (:workspace-id selected)]
             [:div.application-agent-workspace
              [:code workspace-id]
-             [:button.button {:type "button" :on-click #(rf/dispatch [:workspace/navigate [:workspace/review-task workspace-id]])} "Review workspace changes"]])
+             [:button.button {:data-icon "eye" :type "button" :on-click #(rf/dispatch [:workspace/navigate [:workspace/review-task workspace-id]])} "Review workspace changes"]])
           (when-let [summary (:summary selected)]
             [:div.application-agent-observer {:aria-label "Workspace change summary"}
              [:strong (str (:file-count summary 0) " changed files")]

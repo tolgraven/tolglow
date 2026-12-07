@@ -161,7 +161,7 @@
 .surface-box-layout select { font-size: .8572rem; padding: .1429rem .2858rem; max-width: 8em; }
 span.surface-box-layout { font-size: .8572rem; overflow-wrap: anywhere; }
 .surface-box-buttons { display: inline-flex; gap: .2858rem; margin-inline-start: auto; }
-.surface-box-button { min-width: 2.2858rem; min-height: 2.2858rem; border: var(--line-width-hair) solid var(--line); border-radius: .2858rem;
+.surface-box-button { min-width: 2.2858rem; min-height: 2.2858rem; border: var(--line-width-hair) solid var(--line); border-radius: var(--radius-xs);
   background: transparent; color: inherit; cursor: pointer; }
 .surface-box-button:disabled { opacity: 0.4; cursor: default; }
 .surface-box-button:focus-visible, .surface-unlink:focus-visible { outline: var(--line-width) solid var(--accent); outline-offset: .0715rem; }

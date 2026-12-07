@@ -791,7 +791,7 @@
          [:label (str "Brightness · " (js/Math.round (* 100 level)) "%")
           [:input#pause-level {:type "range" :min 0 :max 100 :step 1 :value (* 100 level) :disabled pending?
                                :on-change #(edit! [:pause-form :level] (/ (js/Number (text %)) 100))}]]])
-      [:button#pause-save.button {:type "button" :disabled pending? :on-click #(rf/dispatch [:connections/save-pause])}
+      [:button#pause-save.button {:data-icon "check" :type "button" :disabled pending? :on-click #(rf/dispatch [:connections/save-pause])}
        "Apply pause lighting"]]]))
 
 (rf/reg-sub ::output-clock-display
@@ -838,7 +838,7 @@
            [:label "Buffer latency · ms" [:input#output-latency {:type "number" :min 0 :max (* 2 (:period-ms form 25)) :step 1
                                                                 :value (:latency-ms form) :disabled pending?
                                                                 :on-change #(edit! [:output-form :latency-ms] (text %))}]])])
-      [:button#output-save.button {:type "button" :disabled pending? :on-click #(rf/dispatch [:connections/save-output])} "Apply output mode"]
+      [:button#output-save.button {:data-icon "check" :type "button" :disabled pending? :on-click #(rf/dispatch [:connections/save-output])} "Apply output mode"]
       [:p.small.muted "These are physical output deadlines. Cue, envelope and sequence timing remains musical."]
       [output-clock-message]
       [:label "Push display view"
@@ -976,10 +976,10 @@
                            (for [[key label] [[:low "Minimum"] [:high "Maximum"]]]
                              ^{:key key} [:input {:type "text" :input-mode "decimal" :value (get row key) :aria-label label :disabled disabled?
                                                   :on-change #(rf/dispatch-sync [:connections/mapping-edit kind index key (text %)])}])]]])
-      [:button.icon-button {:type "button" :aria-label (str "Remove mapping " (inc index)) :disabled disabled?
-                            :on-click #(rf/dispatch [:connections/mapping-remove kind index])} "×"]])
-   [:button.text-button {:type "button" :disabled disabled? :on-click #(rf/dispatch [:connections/mapping-add kind])}
-    (if (= kind :notes) "Add pad mapping +" "Add parameter mapping +")]])
+      [:button.icon-button {:data-icon "x" :type "button" :aria-label (str "Remove mapping " (inc index)) :disabled disabled?
+                            :on-click #(rf/dispatch [:connections/mapping-remove kind index])}]])
+   [:button.text-button {:data-icon "plus" :type "button" :disabled disabled? :on-click #(rf/dispatch [:connections/mapping-add kind])}
+    (if (= kind :notes) "Add pad mapping" "Add parameter mapping")]])
 
 (defn- midi-panel [s disabled?]
   [:section.panel
@@ -1081,7 +1081,7 @@
       (when (and active? (:destination-id recording))
         [:div.form-row
          [field s [:arrangement-beat] "Arrangement start · song beats" {:id "live-arrangement-beat" :input-mode "decimal"}]
-         [:button.button {:type "button" :disabled (or (:recording? recording) (str/blank? (:arrangement-beat s)))
+         [:button.button {:data-icon "map-pin" :type "button" :disabled (or (:recording? recording) (str/blank? (:arrangement-beat s)))
                           :on-click #(rf/dispatch [:connections/action :arrange (:arrangement-beat s)])} "Place clip in Arrangement"]])
       (when execution [:p.small.muted (str "Last write: " (:status execution) (when (:clip-write-confirmed? execution) " · clip write confirmed"))])
       (when active?
@@ -1090,7 +1090,7 @@
          [:p.small.muted "Select a knob, mixer fader or send in Live, name the source, then map it in the patchbay."]
          [:div.form-row
           [field s [:parameter-source-name] "Source name" {:placeholder "filter-cutoff" :max-length 64}]
-          [:button.button {:type "button" :disabled (not (re-matches #"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}" (:parameter-source-name s "")))
+          [:button.button {:data-icon "ear" :type "button" :disabled (not (re-matches #"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}" (:parameter-source-name s "")))
                            :on-click #(rf/dispatch [:connections/action :learn-parameter (:parameter-source-name s)])}
            "Learn selected parameter"]]
          (for [{:keys [id reason]} (get-in s [:sync :parameter-watch :skipped])]
@@ -1098,7 +1098,7 @@
          (for [[id spec] (sort-by (comp str key) (get-in s [:sync :config :live :observed-parameters]))]
            ^{:key id} [:div.form-row
                        [:span (str (events/wire-id id) " · " (:track-name spec) " / " (:device-name spec) " / " (:name spec))]
-                       [:button.text-button {:type "button" :on-click #(rf/dispatch [:connections/action :forget-parameter (events/wire-id id)])}
+                       [:button.text-button {:data-icon "x" :type "button" :on-click #(rf/dispatch [:connections/action :forget-parameter (events/wire-id id)])}
                         "Forget"]])])
       (when (seq (:unmapped s))
         [:details.connection-mappings [:summary (str "Unassigned cue and parameter mappings · " (count (:unmapped s)))]
@@ -1193,11 +1193,11 @@
                                                [field s [:audio-form :block-frames] "Frames per block" {:input-mode "numeric" :disabled (or running? pending?)}]
                                                [field s [:audio-form :buffer-blocks] "Buffer blocks" {:input-mode "numeric" :disabled (or running? pending?)}]]]
       [:div.button-row
-       [:button#audio-start.button.primary (show-window/device-control
+       [:button#audio-start.button.primary {:data-icon "play"} (show-window/device-control
                                             {:type "button" :disabled (or (nil? audio) running? pending? (str/blank? (get-in s [:audio-form :input])))
                                              :on-click #(rf/dispatch [:connections/audio-start])}
                                             @(rf/subscribe [:show-window/preview-only])) "Start capture"]
-       [:button#audio-stop.button {:type "button" :disabled (or (not running?) pending?)
+       [:button#audio-stop.button {:data-icon "square" :type "button" :disabled (or (not running?) pending?)
                                   :on-click #(rf/dispatch [:connections/action :audio-stop])} "Stop capture"]]
       [audio-level]
       [audio-scope/panel]
@@ -1226,7 +1226,7 @@
       (when last [:p.small {:role "status"} (capture-text (assoc last :status :captured))])
       (when attempt [:p.small {:role "status"} (capture-text attempt)])
       [:div.button-row
-       [:button#capture-send-take.button {:type "button" :disabled (or unavailable? (nil? download-id))
+       [:button#capture-send-take.button {:data-icon "send" :type "button" :disabled (or unavailable? (nil? download-id))
                                           :on-click (when download-id
                                                       #(rf/dispatch [:connections/capture-live :send
                                                                      {:capture? false :download-id download-id}]))}
@@ -1234,9 +1234,9 @@
        [:button#capture-send.button {:type "button" :disabled unavailable?
                                      :on-click #(rf/dispatch [:connections/capture-live :send {:capture? true}])}
         "Capture and send"]
-       [:button#capture-setup.button {:type "button" :disabled unavailable?
+       [:button#capture-setup.button {:data-icon "check" :type "button" :disabled unavailable?
                                       :on-click #(rf/dispatch [:connections/capture-live :setup])} "Set up capture tracks"]
-       [:button#capture-focus.button {:type "button" :disabled (or unavailable? (empty? (get-in live [:sent :clips])))
+       [:button#capture-focus.button {:data-icon "external-link" :type "button" :disabled (or unavailable? (empty? (get-in live [:sent :clips])))
                                       :on-click #(rf/dispatch [:connections/capture-live :focus])} "Open clip in Live"]]
       [:p.small {:role "status" :id "capture-live-status"} (capture-live-text live)]
       (for [line (launcher-problems (get-in live [:setup :problems]))]
@@ -1252,11 +1252,11 @@
      [:div.form-body
       [:p.small.muted "The selected cue page on one Drum Rack track in Live: the track of the companion the Live bridge talks to. Each pad is the cell its cue sits in, as Push's 64 Pads layout shows it. Hitting a pad launches its cue; a clip of pad hits replays them without recording them again. Hits played while a clip plays on that track count as playback."]
       [:div.button-row
-       [:button#launcher-refresh.button {:type "button" :disabled (contains? (:pending s) :launcher)
+       [:button#launcher-refresh.button {:data-icon "eye" :type "button" :disabled (contains? (:pending s) :launcher)
                                          :on-click #(rf/dispatch [:connections/launcher-refresh])} "Show pads"]
-       [:button#launcher-setup.button {:type "button" :disabled (or (contains? (:pending s) :launcher) (not (get-in s [:sync :active?])))
+       [:button#launcher-setup.button {:data-icon "check" :type "button" :disabled (or (contains? (:pending s) :launcher) (not (get-in s [:sync :active?])))
                                        :on-click #(rf/dispatch [:connections/launcher-action :setup])} "Set up in Live"]
-       [:button#launcher-write.button {:type "button" :disabled (or (contains? (:pending s) :launcher) (not (:ready? setup)))
+       [:button#launcher-write.button {:data-icon "pencil-line" :type "button" :disabled (or (contains? (:pending s) :launcher) (not (:ready? setup)))
                                        :on-click #(rf/dispatch [:connections/launcher-action :write-clip])} "Write pad clip"]]
       (when launcher
         [:<>
@@ -1360,7 +1360,7 @@
   (let [{:keys [channels counts sends] :as devices} (:parameter-devices s)]
     [:div.parameter-devices
      [:div.button-row
-      [:button#parameter-devices-refresh.button {:type "button" :disabled (contains? (:pending s) :parameter-devices)
+      [:button#parameter-devices-refresh.button {:data-icon "eye" :type "button" :disabled (contains? (:pending s) :parameter-devices)
                                                  :on-click #(rf/dispatch [:connections/parameter-devices-refresh])} "Show parameter devices"]]
      (when devices
        [:<>
@@ -1389,7 +1389,7 @@
      [:div.form-body
       [:p.small.muted "What actually ran: one channel per launched cue, one take per run, a lane for each overlapping run, grouped as the effect groups are. Each take becomes one clip on its cue's run track in Live."]
       [:div.button-row
-       [:button#live-runs-refresh.button {:type "button" :disabled (contains? (:pending s) :live-runs)
+       [:button#live-runs-refresh.button {:data-icon "eye" :type "button" :disabled (contains? (:pending s) :live-runs)
                                           :on-click #(rf/dispatch [:connections/live-runs-refresh])} "Show what ran"]
        [:button#live-runs-sync.button {:type "button" :disabled (or (contains? (:pending s) :live-runs-sync) (not (get-in s [:sync :active?])))
                                        :on-click #(rf/dispatch [:connections/live-runs-sync])} "Sync to Live"]]
@@ -1416,7 +1416,7 @@
   (let [active? (boolean (get-in s [:sync :active?])) pending? (boolean (seq (:pending s))) disabled? (or (nil? (:sync s)) active? pending?)]
     [:section#view-connections.view
      [:div.view-heading [:h1 "Connections"]
-      [:button.button {:type "button" :on-click #(rf/dispatch [:connections/refresh-devices])} "Refresh device lists"]]
+      [:button.button {:data-icon "refresh-cw" :type "button" :on-click #(rf/dispatch [:connections/refresh-devices])} "Refresh device lists"]]
      (for [[key message] (:errors s)]
        ^{:key key} [:p.connection-error {:role "status"} message])
      [audience/panel]
@@ -1429,8 +1429,8 @@
        [:p.small.muted "Save pairings without opening devices, or connect the enabled adapters explicitly."]]
       [show-window/device-note @(rf/subscribe [:show-window/preview-only])]
       [:div.button-row
-       [:button#sync-save.button {:type "button" :disabled disabled? :on-click #(rf/dispatch [:connections/configure false])} "Save configuration"]
-       [:button#sync-start.button.primary (show-window/device-control
+       [:button#sync-save.button {:data-icon "save" :type "button" :disabled disabled? :on-click #(rf/dispatch [:connections/configure false])} "Save configuration"]
+       [:button#sync-start.button.primary {:data-icon "plug"} (show-window/device-control
                                           {:type "button" :disabled (or disabled? (not-any? #(get-in s [:sync-form % :enabled?]) [:midi :beat-link :link :live]))
                                            :on-click #(rf/dispatch [:connections/configure true])}
                                           @(rf/subscribe [:show-window/preview-only])) "Connect enabled adapters"]

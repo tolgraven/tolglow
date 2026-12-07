@@ -303,9 +303,9 @@
         registry @(rf/subscribe [:subscribers/registry]) registered @(rf/subscribe [:subscribers/list])
         events (:events catalog) match (:match form)]
     [:section.debug-subscribers
-     [:div.debug-feed-tools [:h2 "Event subscribers"] [:button.button.primary {:disabled (or saving? (nil? catalog) (nil? (:runtime-id registry)))
+     [:div.debug-feed-tools [:h2 "Event subscribers"] [:button.button.primary {:data-icon "plus" :disabled (or saving? (nil? catalog) (nil? (:runtime-id registry)))
                                                                              :on-click #(dispatch [:subscribers/edit nil])} "New subscriber"]]
-     (when catalog-error [:div.debug-gap {:role "alert"} catalog-error " " [:button.button {:on-click #(dispatch [:subscribers/load])} "Reload catalog"]])
+     (when catalog-error [:div.debug-gap {:role "alert"} catalog-error " " [:button.button {:data-icon "refresh-cw" :on-click #(dispatch [:subscribers/load])} "Reload catalog"]])
      (when saved [:p.debug-status {:role "status"} saved])
      (if (seq registered)
        [:div.debug-registrations
@@ -335,10 +335,10 @@
          (for [[i action] (map-indexed vector (:actions form))]
            ^{:key i} [action-view i action registry (count (:actions form)) catalog])
          [:div.debug-form-actions
-          [:button.button {:type "button" :on-click #(dispatch [:subscribers/append])} "Add step"]
+          [:button.button {:data-icon "plus" :type "button" :on-click #(dispatch [:subscribers/append])} "Add step"]
           [:button.button.primary {:type "submit"} (if saving? "Saving…" "Save subscriber")]
-          [:button.button {:type "button" :on-click #(dispatch [:subscribers/cancel])} "Cancel"]
-          (when original [:button.button {:type "button" :on-click #(dispatch [:subscribers/submit :remove])} "Remove subscriber"])]]])
+          [:button.button {:data-icon "x" :type "button" :on-click #(dispatch [:subscribers/cancel])} "Cancel"]
+          (when original [:button.button {:data-icon "trash-2" :type "button" :on-click #(dispatch [:subscribers/submit :remove])} "Remove subscriber"])]]])
      [:details.debug-catalog [:summary "Registered event types"]
       (if (seq events) [:ul (for [{:keys [type category]} events] ^{:key type} [:li [:code (title type)] [:small (title category)]])]
         [:p.debug-empty "Event catalog unavailable."])]]))

@@ -334,7 +334,7 @@
         [:label "Bars ahead"
          [:input {:type "number" :min 0 :step "any" :value @bars :required true
                   :on-change #(reset! bars (.. % -target -value))}]]
-        [:button.button {:type "submit" :disabled (not ready?)} "Preview cue"]]
+        [:button.button {:data-icon "eye" :type "submit" :disabled (not ready?)} "Preview cue"]]
        [candidate-look/comparison measured notice]])))
 
 (defn- watch-page! [session]

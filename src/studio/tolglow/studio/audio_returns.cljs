@@ -112,7 +112,7 @@
      [:summary "Live audio sends & returns"]
      [:p.small.muted "Send a cue parameter as pitch. Route the processed audio back from a Live track or Drum Rack chain to play a separate return cue."]
      [:div.patch-toolbar
-      [:button.button {:disabled busy? :on-click #(request! :mixers)} "List audio mixers"]
+      [:button.button {:data-icon "list" :disabled busy? :on-click #(request! :mixers)} "List audio mixers"]
       [mixer-field "Carrier output" :output-mixer config (:mixers local) true]
       [mixer-field "Processed input" :input-mixer config (:mixers local) false]
       [numeric "Device channels" (:channels config) 1 64 [:channels]]
@@ -133,10 +133,10 @@
            [:<> [numeric-input "Tail duration" value 0.001 120000 #(edit path {unit %})]
             [select-field "Tail unit" unit [[:beats "Beats"] [:bars "Bars"] [:phrases "Phrases"] [:ms "Milliseconds"]]
              #(edit path {% value})]])]
-        [:button.text-button {:on-click #(rf/dispatch [:audio-returns/lanes :remove i])} "Remove lane"]])
+        [:button.text-button {:data-icon "trash-2" :on-click #(rf/dispatch [:audio-returns/lanes :remove i])} "Remove lane"]])
      [:div.patch-actions
-      [:button.text-button {:disabled (>= (count lanes) (min 32 (:channels config))) :on-click #(rf/dispatch [:audio-returns/lanes :add])} "+ Add audio lane"]
-      [:button.button {:disabled (or busy? (nil? (:draft local))) :on-click #(request! :configure)} "Save audio routing"]
+      [:button.text-button {:data-icon "plus" :disabled (>= (count lanes) (min 32 (:channels config))) :on-click #(rf/dispatch [:audio-returns/lanes :add])} "+ Add audio lane"]
+      [:button.button {:data-icon "save" :disabled (or busy? (nil? (:draft local))) :on-click #(request! :configure)} "Save audio routing"]
       [:button.button {:disabled (or busy? (and (not running?) (or (:draft local) (empty? lanes) (not saved?))))
                        :on-click #(request! (if running? :stop :start))}
        (if running? "Disconnect audio" "Connect audio")]]

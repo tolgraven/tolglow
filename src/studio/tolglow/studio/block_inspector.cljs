@@ -49,7 +49,7 @@
     (let [paths (vec (sort-by trace/path-label (keys blocks)))
           path (selected paths @chosen)]
       [:section.block-inspector
-       [:button.text-button {:type "button" :aria-expanded @open?
+       [:button.text-button {:data-icon "ban" :type "button" :aria-expanded @open?
                              :on-click #(swap! open? not)}
         "Block trace"]
        (when (and @open? path)

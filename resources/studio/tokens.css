@@ -33,6 +33,10 @@
   --radius-l: 1rem;
   --radius-xl: 1.5rem;
   --radius-xxl: 2rem;
+  /* Popover surface: rectangular, a light lift rather than a heavy drop shadow.
+     The liquid-glass module will replace --popover-bg. */
+  --popover-radius: var(--radius-xs);
+  --popover-shadow: 0 .3rem 1.2rem rgb(0 0 0 / 30%);
   --space-3xs: .125rem;
   --space-xxs: .25rem;
   --space-xs: .5rem;

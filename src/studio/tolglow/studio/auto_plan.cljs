@@ -205,9 +205,9 @@
                :on-change #(rf/dispatch-sync [::edit (conj path i :hex) (.. % -target -value)])}]
       [:input {:type "number" :min 0 :step "any" :value weight :aria-label (str prefix " colour " (inc i) " weight")
                :on-change #(rf/dispatch-sync [::edit (conj path i :weight) (.. % -target -value)])}]
-      [:button.text-button {:type "button" :aria-label (str "Remove " prefix " colour " (inc i))
+      [:button.text-button {:data-icon "trash-2" :type "button" :aria-label (str "Remove " prefix " colour " (inc i))
                             :on-click #(rf/dispatch [::remove-colour path i])} "Remove"]])
-   [:button.text-button {:type "button" :on-click #(rf/dispatch [::add-colour path])} "+ Colour"]])
+   [:button.text-button {:data-icon "plus" :type "button" :on-click #(rf/dispatch [::add-colour path])} "+ Colour"]])
 
 (defn- section-card [i row cue-options]
   (let [path [:sections i]
@@ -244,7 +244,7 @@
       [:label.policy-toggle [:input {:type "checkbox" :checked (boolean (:own-palette? row)) :aria-label (str label " has its own palette")
                                      :on-change #(rf/dispatch-sync [::edit (conj path :own-palette?) (.. % -target -checked)])}]
        "Own palette"]
-      [:button.text-button {:type "button" :aria-label (str "Remove " label) :on-click #(rf/dispatch [::remove-section i])} "Remove section"]]
+      [:button.text-button {:data-icon "trash-2" :type "button" :aria-label (str "Remove " label) :on-click #(rf/dispatch [::remove-section i])} "Remove section"]]
      (when (:own-palette? row) [palette-editor label (conj path :palette) (:palette row)])
      (when (seq (:extra row))
        [:p.small.muted (str "Kept as saved: " (str/join ", " (map wire (keys (:extra row)))))])]))
@@ -273,16 +273,16 @@
       [:div [:span.small.muted "Palette"] [palette-editor "Palette" [:palette] (:palette d)]]
       [:ol.auto-plan-sections {:aria-label "Sections"}
        (for [[i row] (map-indexed vector sections)] ^{:key i} [section-card i row cue-options])]
-      [:button#auto-plan-add-section.text-button {:type "button" :on-click #(rf/dispatch [::add-section])} "+ Section"]
+      [:button#auto-plan-add-section.text-button {:data-icon "plus" :type "button" :on-click #(rf/dispatch [::add-section])} "+ Section"]
       (when running?
         [:label "Apply" [:select#auto-plan-applies {:value (or applies "now") :on-change #(rf/dispatch-sync [::set-applies (.. % -target -value)])}
                          (for [[value label] events/auto-lines]
                            ^{:key value} [:option {:value value :disabled (and (= "next-section" value)
                                                                                (nil? (get-in db [:show :auto :section-end-beat])))} label])]])
       [:div.button-row
-       [:button#auto-plan-save.button.primary {:type "button" :disabled (not (get-in db [:connection :connected?]))
+       [:button#auto-plan-save.button.primary {:data-icon "save" :type "button" :disabled (not (get-in db [:connection :connected?]))
                                                :on-click #(rf/dispatch [::save])} "Save plan"]
-       [:button#auto-plan-reload.button {:type "button" :disabled (not dirty?) :on-click #(rf/dispatch [::reload])} "Reload from show"]]
+       [:button#auto-plan-reload.button {:data-icon "refresh-cw" :type "button" :disabled (not dirty?) :on-click #(rf/dispatch [::reload])} "Reload from show"]]
       (cond error [:p#auto-plan-error.small {:role "alert" :style {:color "var(--danger)"}} error]
             saved [:p#auto-plan-saved.small {:role "status"} saved])
       [:p.small.muted (if running?

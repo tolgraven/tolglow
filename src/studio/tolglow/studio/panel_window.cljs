@@ -242,9 +242,9 @@
      [:div.panel-top
       [:span.section-label (str title " · own window")]
       [:div.preview-size-controls
-       [:button.text-button {:type "button" :on-click #(show-window! id)} "Show window"]
+       [:button.text-button {:data-icon "eye" :type "button" :on-click #(show-window! id)} "Show window"]
        (if (= :popped phase)
-         [:button.text-button {:type "button" :on-click #(rf/dispatch [:panel-window/redock id])} "Redock"]
+         [:button.text-button {:data-icon "panel-bottom" :type "button" :on-click #(rf/dispatch [:panel-window/redock id])} "Redock"]
          [:span.small.muted {:role "status"} (if (= :redocking phase) "Redocking…" "Opening…")])]]
      [:p.small.muted.panel-window-note
       (str "Changes here and in the " title " window are the same show. Close that window or press Redock to bring it back.")]]))

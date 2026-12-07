@@ -212,7 +212,7 @@
          [:div.rdm-fields [field s :universe "RDM universe" "number"]
           [:div.rdm-actions
            [:button.button {:disabled discovery-disabled? :on-click #(action! :discover {:universe (parse-long (:universe s)) :full? false})} "Read device list"]
-           [:button.button {:disabled discovery-disabled? :on-click #(action! :discover {:universe (parse-long (:universe s)) :full? true})} "Discover"]]]
+           [:button.button {:data-icon "radar" :disabled discovery-disabled? :on-click #(action! :discover {:universe (parse-long (:universe s)) :full? true})} "Discover"]]]
          (when status-text [:p.small.muted {:role "status"} status-text])
          (when (seq uids)
            [:label "Discovered device"
@@ -222,9 +222,9 @@
          [:div.rdm-fields [field s :uid "Device UID" "text"] [field s :sub-device "Subdevice" "number"]]
          [:div.rdm-actions
           [:button.button {:disabled (or disabled? (str/blank? (:uid s))) :on-click #(action! :read (device s))} "Read device"]
-          [:button.button {:disabled (or (:busy? s) (empty? (key-text (:fixture-id s))) (str/blank? (:uid s)))
+          [:button.button {:data-icon "link" :disabled (or (:busy? s) (empty? (key-text (:fixture-id s))) (str/blank? (:uid s)))
                            :on-click #(action! :associate {:fixture-id (:fixture-id s) :device (device s)})} "Link selected fixture"]
-          [:button.text-button {:disabled (or (:busy? s) (empty? (key-text (:fixture-id s))))
+          [:button.text-button {:data-icon "unlink" :disabled (or (:busy? s) (empty? (key-text (:fixture-id s))))
                                 :on-click #(action! :unassociate {:fixture-id (:fixture-id s)})} "Unlink"]]
          (when observation
            [:div.rdm-readback
@@ -238,7 +238,7 @@
              [:div [:dt "Physical address / personality"] [:dd (str (:address info "—") " / " (:personality info "—"))]]]
             [:div.rdm-fields
              [field (assoc s :address (or (:address s) (str (:address info "")))) :address "New DMX address" "number"]
-             [:button.button {:disabled disabled? :on-click #(command! s :address (parse-long (str (or (:address s) (:address info)))))} "Set device address"]]
+             [:button.button {:data-icon "check" :disabled disabled? :on-click #(command! s :address (parse-long (str (or (:address s) (:address info)))))} "Set device address"]]
             [:div.rdm-fields
              [:label "Device personality"
               [:select {:aria-label "Device personality" :value (or (:personality s) (str (:personality info "")))
@@ -247,14 +247,14 @@
                  ^{:key (str number)} [:option {:value (key-text number)}
                                       (str (key-text number) " · " (get-in entry [:value :name] "Unavailable")
                                            " · " (get-in entry [:value :footprint] "?") " slots")])]]
-             [:button.button {:disabled disabled? :on-click #(command! s :personality (parse-long (str (or (:personality s) (:personality info)))))} "Set personality"]]
+             [:button.button {:data-icon "check" :disabled disabled? :on-click #(command! s :personality (parse-long (str (or (:personality s) (:personality info)))))} "Set personality"]]
             [:div.rdm-fields
              [field (assoc s :label (or (:label s) (get-in observation [:fields :device-label :value] ""))) :label "New device label" "text"]
-             [:button.button {:disabled disabled? :on-click #(command! s :device-label (or (:label s) (get-in observation [:fields :device-label :value] "")))} "Set label"]]
+             [:button.button {:data-icon "check" :disabled disabled? :on-click #(command! s :device-label (or (:label s) (get-in observation [:fields :device-label :value] "")))} "Set label"]]
             [:div.rdm-actions
-             [:button.button {:disabled disabled? :on-click #(command! s :identify true)} "Identify on"]
-             [:button.button {:disabled disabled? :on-click #(command! s :identify false)} "Identify off"]
-             [:button.button {:disabled (or (:busy? s) (empty? (key-text (:fixture-id s))))
+             [:button.button {:data-icon "locate" :disabled disabled? :on-click #(command! s :identify true)} "Identify on"]
+             [:button.button {:data-icon "locate" :disabled disabled? :on-click #(command! s :identify false)} "Identify off"]
+             [:button.button {:data-icon "check" :disabled (or (:busy? s) (empty? (key-text (:fixture-id s))))
                               :on-click #(action! :adopt {:fixture-id (:fixture-id s) :device (device s)
                                                          :observed-at-ms (:observed-at-ms observation)})} "Adopt observed address"]]
             [:p.small.muted "Device writes are read back. Adopting updates the show patch separately and checks for overlap. A personality's channel meanings still come from your fixture definition."]
@@ -270,7 +270,7 @@
            [:label "Command class" [:select {:aria-label "Command class" :value (:command s) :on-change #(input! :command %)}
                                      [:option {:value "get"} "GET"] [:option {:value "set"} "SET"]]]]
           [field s :bytes "Parameter bytes (hex)" "text"]
-          [:button.button {:disabled disabled? :on-click #(try (action! :command (merge (device s) {:pid (pid-number (:pid s))
+          [:button.button {:data-icon "send" :disabled disabled? :on-click #(try (action! :command (merge (device s) {:pid (pid-number (:pid s))
                                                                                                    :command (keyword (:command s)) :data (hex-bytes (:bytes s))}))
                                                               (catch :default e (rf/dispatch [:rdm/error (.-message e)])))} "Send command"]]]]
        [:div.rdm-jobs [:h3 "Device activity"]
@@ -279,7 +279,7 @@
             ^{:key (:id job)} [:div.rdm-job
              [:span (str (name (:operation job)) " · " (name (:status job)))]
              (when (#{:queued :running} (:status job))
-               [:button.text-button {:on-click #(action! :cancel {:job-id (:id job)})} "Cancel"])
+               [:button.text-button {:data-icon "x" :on-click #(action! :cancel {:job-id (:id job)})} "Cancel"])
              (when-let [error (:error job)] [:p.rdm-error (:message error)])
              (when-let [reason (get-in job [:result :reason])] [:p.rdm-error (str "Device response: " (name reason))])
              (when-let [verification (get-in job [:result :verification :status])]

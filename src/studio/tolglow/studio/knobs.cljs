@@ -610,7 +610,7 @@
         [:button.button {:type "submit" :disabled (or disabled? (empty? (:draft editor)))}
          (if pending? "Saving envelope…" "Save envelope")]
         (when stale?
-          [:button.text-button {:type "button" :on-click #(rf/dispatch [::use-current-envelope row])}
+          [:button.text-button {:data-icon "check" :type "button" :on-click #(rf/dispatch [::use-current-envelope row])}
            "Use current envelope"])]])))
 
 (defn- link-row [db knob typed-link connected?]
@@ -648,7 +648,7 @@
          (for [[curve title] curves] ^{:key curve} [:option {:value (name curve)} title])])
       [:button.text-button {:type "button" :aria-expanded open?
                             :on-click #(rf/dispatch [::toggle-envelope row])} "Envelope"]
-      [:button.text-button {:type "button" :disabled (not connected?) :aria-label (str "Remove link " (:label link))
+      [:button.text-button {:data-icon "trash-2" :type "button" :disabled (not connected?) :aria-label (str "Remove link " (:label link))
                             :on-click #(rf/dispatch [::unlink knob-id link-id])} "Remove"]]
      (when open? [saved-envelope-form row typed-link editor connected?])]))
 
@@ -704,7 +704,7 @@
       [envelope-fields form nil (accelerate-offered? schema form) false edit!]
       [:label "Knob start" [:input {:type "text" :inputMode "decimal" :aria-label "Knob start" :value (:input-low form) :on-change (edit! :input-low)}]]
       [:label "Knob end" [:input {:type "text" :inputMode "decimal" :aria-label "Knob end" :value (:input-high form) :on-change (edit! :input-high)}]]]
-     [:button.button {:type "button" :disabled (or (not connected?) (str/blank? (str choice-key)))
+     [:button.button {:data-icon "link" :type "button" :disabled (or (not connected?) (str/blank? (str choice-key)))
                       :on-click #(do (when-not (get-in db (into ui-path [:forms form-key :form]))
                                        (rf/dispatch-sync [::edit [:forms form-key :form] form]))
                                      (rf/dispatch [::add-link target]))}
@@ -717,7 +717,7 @@
      [:div.knob-head
       [:strong (:name knob)]
       [:output.knob-value {:aria-label (str (:name knob) " value")} (.toFixed (js/Number value) 3)]
-      [:button.text-button {:type "button" :disabled (not connected?) :aria-label (str "Remove knob " (:name knob))
+      [:button.text-button {:data-icon "trash-2" :type "button" :disabled (not connected?) :aria-label (str "Remove knob " (:name knob))
                             :on-click #(rf/dispatch [::remove (:id knob)])} "Remove"]]
      [:input.knob-slider {:type "range" :min 0 :max 1 :step 0.001 :value value :disabled (not connected?)
                           :aria-label (str (:name knob) " knob")
@@ -755,5 +755,5 @@
                 :value (or (get-in db (conj ui-path :new-name)) "")
                 :on-change #(rf/dispatch [::edit [:new-name] (input-value %)])
                 :on-key-down #(when (= "Enter" (.-key %)) (rf/dispatch [::create]))}]
-       [:button.button {:type "button" :disabled (not connected?) :on-click #(rf/dispatch [::create])} "Create knob"]]
+       [:button.button {:data-icon "plus" :type "button" :disabled (not connected?) :on-click #(rf/dispatch [::create])} "Create knob"]]
       (when error [:p.knob-error {:role "alert"} error])]]))

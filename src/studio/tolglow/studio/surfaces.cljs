@@ -239,7 +239,7 @@
         [:option {:value "mirror"} "mirrored by"] [:option {:value "follow"} "followed one page right by"]]
        [:select {:name "second" :aria-label "Second surface" :default-value (second choices)}
         (for [id choices] ^{:key id} [:option {:value id} id])]
-       [:button.button {:type "submit" :disabled disabled?} "Link"]])))
+       [:button.button {:data-icon "link" :type "submit" :disabled disabled?} "Link"]])))
 
 (defn panel
   "Session boxes for every logical surface, links, and the follow setting."
@@ -261,6 +261,6 @@
          [:div.surface-panel-row
           [session-box logical disabled?]
           (when (:link? logical)
-            [:button.surface-unlink {:type "button" :disabled disabled?
+            [:button.surface-unlink {:data-icon "unlink" :type "button" :disabled disabled?
                                      :on-click #(rf/dispatch [:surfaces/unlink (:id logical)])} "Unlink"])])
        [link-form surfaces disabled?]])))

@@ -377,7 +377,7 @@
        [:label.small "to beat "
         [:input.translation-review__beat {:type "number" :step "any" :input-mode "decimal" :value @to :required true
                                           :disabled off? :on-change #(reset! to (.. % -target -value))}]]
-       [:button.button {:type "submit" :disabled (or off? (nil? span))} "Audition passage"]
+       [:button.button {:data-icon "headphones" :type "submit" :disabled (or off? (nil? span))} "Audition passage"]
        (when-not (or span off?)
          [:span.small.muted (str "A passage is " (first passage-beats) " to " (second passage-beats) " beats long.")])])))
 
@@ -386,11 +386,11 @@
     [:div.translation-review-outcome
      [:div.translation-review-actions
       (if audition
-        [:button.button {:type "button" :disabled (some? busy) :on-click #(rf/dispatch [::act :end-audition])}
+        [:button.button {:data-icon "square" :type "button" :disabled (some? busy) :on-click #(rf/dispatch [::act :end-audition])}
          "End audition"]
-        [:button.button {:type "button" :disabled (some? busy) :on-click #(rf/dispatch [::act :audition])}
+        [:button.button {:data-icon "headphones" :type "button" :disabled (some? busy) :on-click #(rf/dispatch [::act :audition])}
          "Audition"])
-      [:button.button {:type "button" :disabled (some? busy) :on-click #(rf/dispatch [::act :apply])}
+      [:button.button {:data-icon "check" :type "button" :disabled (some? busy) :on-click #(rf/dispatch [::act :apply])}
        "Apply as new show"]
       (when applied
         [:a.button {:href (document-href review-id) :download "tolglow-translated-show.transit"}

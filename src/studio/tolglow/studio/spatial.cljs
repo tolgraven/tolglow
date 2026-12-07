@@ -91,7 +91,7 @@
      [:label [:span title]
       [:textarea {:aria-label title :value (or @draft (pretty/edn spec)) :spell-check false
                   :on-change #(reset! draft (.. % -target -value))}]]
-     [:button.button {:type "button" :disabled (nil? @draft)
+     [:button.button {:data-icon "check" :type "button" :disabled (nil? @draft)
                       :on-click #(try (let [v (reader/read-string @draft)]
                                         (when-not (map? v) (throw (js/Error. "Enter an EDN map.")))
                                         (apply-value v) (reset! draft nil) (reset! error nil))
@@ -107,7 +107,7 @@
                                       (for [[k text] shapes] ^{:key k} [:option {:value (picker/label k)} text])]]
        [:label [:span "Identifier"] [:input {:aria-label "New volume ID" :value @name :placeholder id
                                              :on-change #(reset! name (.. % -target -value))}]]
-       [:button.button {:disabled (or disabled? (contains? volumes id) (> (count id) 120))
+       [:button.button {:data-icon "plus" :disabled (or disabled? (contains? volumes id) (> (count id) 120))
                         :on-click #(rf/dispatch [::save {:enabled? true :volumes {id (default-spec @shape)}} "Volume added." nil id])} "Add volume"]])))
 
 (rf/reg-sub ::signals (fn [db _] (get-in (view db) [:settings :autopilot :signals])))
@@ -170,7 +170,7 @@
        (for [[key binding] matches]
          ^{:key (pr-str key)}
          [:div.spatial-binding-row [:span (binding-label binding)] [:small (if (= :contact (:duration binding :contact)) "Until exit" (pr-str (:duration binding)))]
-          [:button.text-button {:disabled disabled? :aria-label (str "Remove binding " (picker/label key))
+          [:button.text-button {:data-icon "trash-2" :disabled disabled? :aria-label (str "Remove binding " (picker/label key))
                                 :on-click #(rf/dispatch [::save {:bindings {key nil}} "Binding removed."])} "Remove"]])
        [:div.spatial-bind-fields
         [:label [:span "On entry"] [:select {:aria-label "Contact action" :value (name @kind)
@@ -188,8 +188,8 @@
         (when-not (= :contact @length-unit) [number-input "Action length" @length #(reset! length %) {:min 0.001}])]
        [picker/picker {:kinds [:group :fixture :volume] :title "Limit contact to" :selected (or (:label @filter-to) "All members")
                        :on-select #(reset! filter-to %)}]
-       (when @filter-to [:button.text-button {:on-click #(reset! filter-to nil)} "Use all members"])
-       [:button.button {:disabled (or disabled? (nil? action))
+       (when @filter-to [:button.text-button {:data-icon "check" :on-click #(reset! filter-to nil)} "Use all members"])
+       [:button.button {:data-icon "link" :disabled (or disabled? (nil? action))
                         :on-click #(rf/dispatch [::save {:bindings {(fresh-id (str (picker/label id) "-contact") (keys bindings)) rule}}
                                                  "Contact action added."])} "Bind action"]])))
 
@@ -212,7 +212,7 @@
      [xyz "Room minimum · m" (get-in draft [:bounds :min] [-5 0 -5]) #(edit :bounds (assoc (:bounds draft {:max [5 5 5]}) :min %))]
      [xyz "Room maximum · m" (get-in draft [:bounds :max] [5 5 5]) #(edit :bounds (assoc (:bounds draft {:min [-5 0 -5]}) :max %))]
      [xyz "Gravity · m/s²" (:gravity draft [0 -9.81 0]) #(edit :gravity %)]
-     [:button.button {:disabled (or disabled? (nil? (get-in s [:world :draft])))
+     [:button.button {:data-icon "check" :disabled (or disabled? (nil? (get-in s [:world :draft])))
                       :on-click #(rf/dispatch [::save draft "Room updated." [:world :draft]])} "Apply room"]]))
 
 (defn- body-editor [id stored settings ui disabled?]
@@ -221,20 +221,20 @@
         edit! #(rf/dispatch-sync [::volume-field id %1 %2])]
     [:div.spatial-body
      [:div.spatial-body-header [:strong (picker/label id)] [:small (picker/label (:shape draft))]
-      [:button.text-button {:disabled disabled? :on-click #(let [bound (into {} (keep (fn [[k b]] (when (= id (:volume-id b)) [k nil]))) (:bindings settings))]
+      [:button.text-button {:data-icon "trash-2" :disabled disabled? :on-click #(let [bound (into {} (keep (fn [[k b]] (when (= id (:volume-id b)) [k nil]))) (:bindings settings))]
                                                             (rf/dispatch [::save {:volumes {id nil} :bindings bound} "Volume removed." draft-key]))} "Remove volume"]]
      [watch-visibility (fn [visible?] (when (and visible? (:enabled? settings)) [telemetry id]))]
      (when (not= :hdr (:shape draft))
-       [:button.button {:on-click #(rf/dispatch [::sculpt/open id draft])} "Sculpt in 3D"])
+       [:button.button {:data-icon "shapes" :on-click #(rf/dispatch [::sculpt/open id draft])} "Sculpt in 3D"])
      [volume-fields id draft edit!]
      [edn-input "Volume definition (EDN)" draft update!]
      [:div.spatial-actions
-      [:button.button.primary {:disabled (or disabled? (= stored draft))
+      [:button.button.primary {:data-icon "check" :disabled (or disabled? (= stored draft))
                                :on-click #(rf/dispatch [::save {:volumes {id draft}} "Volume saved." draft-key id])} "Apply volume"]
       (when (= :ball (:shape draft))
-        [:<> [:button.button {:disabled disabled? :on-click #(rf/dispatch [::save {:enabled? true :volumes {id (assoc draft :throw-id (str (random-uuid)))}}
+        [:<> [:button.button {:data-icon "send" :disabled disabled? :on-click #(rf/dispatch [::save {:enabled? true :volumes {id (assoc draft :throw-id (str (random-uuid)))}}
                                                                             "Ball thrown." draft-key id])} "Throw ball"]
-         [:button.button {:disabled disabled?
+         [:button.button {:data-icon "send" :disabled disabled?
                           :on-click #(do (rf/dispatch-sync [:rig-editor/open])
                                          (rf/dispatch-sync [:rig-editor/set [:tool] "throw"])
                                          (rf/dispatch [:rig-editor/set [:plane-value] (or (get (:position draft) 1) 1)] )

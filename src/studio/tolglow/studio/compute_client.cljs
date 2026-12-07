@@ -57,7 +57,7 @@
         (when replies
           [:p (str replies " results sent · " rows " fixture rows")])
         (if joined?
-          [:button.button {:type "button" :on-click #(stop! "stopped" "Disconnected")} "Leave pool"]
+          [:button.button {:data-icon "log-out" :type "button" :on-click #(stop! "stopped" "Disconnected")} "Leave pool"]
           [:form {:on-submit (fn [e]
                                (.preventDefault e)
                                (let [input @field token (.-value input)]
@@ -66,4 +66,4 @@
            [:label "Compute token"
             [:input {:type "password" :required true :min-length 24 :max-length 1024
                      :ref #(reset! field %) :auto-complete "off"}]]
-           [:button.button {:type "submit"} "Contribute this GPU"]])]])))
+           [:button.button {:data-icon "cloud-upload" :type "submit"} "Contribute this GPU"]])]])))

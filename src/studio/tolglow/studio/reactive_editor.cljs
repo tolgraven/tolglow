@@ -105,9 +105,9 @@
           ^{:key id} [:div.reactive-target
            [fixtures/choose (str "Target fixture " (inc index)) "Choose fixture" fixture-id
             #(edit! (partial set-row :targets id {:fixture-id %}))]
-           [:button.button {:type "button" :aria-label (str "Remove target " (inc index))
+           [:button.button {:data-icon "trash-2" :type "button" :aria-label (str "Remove target " (inc index))
                             :on-click #(edit! (partial remove-row :targets id))} "Remove"]])
-        [:button.button {:type "button"
+        [:button.button {:data-icon "plus" :type "button"
                          :on-click (fn [] (let [row (target-row nil)] (edit! #(update % :targets conj row))))} "Add target"]
         [:h3 "Input bindings"]
         (for [[index {:keys [id alias kind address]}] (map-indexed vector bindings)
@@ -124,9 +124,9 @@
               [:input {:aria-label (str "Input " number " " label) :value address :spell-check false
                        :placeholder (if (= :source kind) ":wash/level" "[:wash/gain]")
                        :on-change #(update! {:address (text-value %)})}]])
-           [:button.button {:type "button" :aria-label (str "Remove input " number)
+           [:button.button {:data-icon "trash-2" :type "button" :aria-label (str "Remove input " number)
                             :on-click #(edit! (partial remove-row :bindings id))} "Remove"]])
-        [:button.button {:type "button" :disabled (>= (count bindings) 64)
+        [:button.button {:data-icon "plus" :type "button" :disabled (>= (count bindings) 64)
                          :on-click (fn []
                                      (let [row (binding-row "" :subscription "")]
                                        (edit! #(update % :bindings conj row))))} "Add input"]
