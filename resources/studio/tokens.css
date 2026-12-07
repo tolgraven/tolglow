@@ -48,6 +48,74 @@
   --z-sidebar: 20;
   --z-overlay: 50;
   --z-toast: 100;
+
+  /* Live palette (section 5): surfaces, text and status source colours.
+     The old names (--bg --panel --text --muted --line --accent --danger)
+     alias these in styles.css. */
+  --bg-0: #111412;
+  --bg-1: #141815;
+  --bg-2: #1a1e1b;
+  --bg-3: #222823;
+  --bg-4: #2a3228;
+  --bg-5: #35412e;
+  --bg-6: #3c4837;
+  --fg-0: #e8ece4;
+  --fg-2: #bbc6b5;
+  --fg-4: #929c91;
+  --fg-6: #697564;
+  --line-color: #30372f;
+  --status-active: #c2d5b1;
+  --status-running: #8fc9bd;
+  --status-success: #9ccf7a;
+  --status-info: #86a9c9;
+  --status-warning: #e2bd78;
+  --status-error: #e88976;
+  --status-closed: #b39ac8;
+  --status-faint: var(--fg-6);
+}
+/* Derived status tints, declared on every palette scope so they recompute
+   from that scope's colours (a var() resolves where it is declared).
+   Rest 5%, hover 20%, pressed 40% into --bg-2 (polytope's steps). */
+:root, #repl-console, .workspace-view, .studio-terminal {
+  /* Old names for text, lines and accents alias the ladder in every scope
+     (surface names --bg --panel --raised alias it on :root in styles.css). */
+  --line: var(--line-color);
+  --text: var(--fg-0);
+  --muted: var(--fg-4);
+  --accent: var(--status-active);
+  --danger: var(--status-error);
+  --status-active-bg: color-mix(in srgb, var(--status-active) 5%, var(--bg-2));
+  --status-active-bg-hover: color-mix(in srgb, var(--status-active) 20%, var(--bg-2));
+  --status-active-bg-pressed: color-mix(in srgb, var(--status-active) 40%, var(--bg-2));
+  --status-active-line: color-mix(in srgb, var(--status-active) 45%, var(--bg-2));
+  --status-running-bg: color-mix(in srgb, var(--status-running) 5%, var(--bg-2));
+  --status-running-bg-hover: color-mix(in srgb, var(--status-running) 20%, var(--bg-2));
+  --status-running-bg-pressed: color-mix(in srgb, var(--status-running) 40%, var(--bg-2));
+  --status-running-line: color-mix(in srgb, var(--status-running) 45%, var(--bg-2));
+  --status-success-bg: color-mix(in srgb, var(--status-success) 5%, var(--bg-2));
+  --status-success-bg-hover: color-mix(in srgb, var(--status-success) 20%, var(--bg-2));
+  --status-success-bg-pressed: color-mix(in srgb, var(--status-success) 40%, var(--bg-2));
+  --status-success-line: color-mix(in srgb, var(--status-success) 45%, var(--bg-2));
+  --status-info-bg: color-mix(in srgb, var(--status-info) 5%, var(--bg-2));
+  --status-info-bg-hover: color-mix(in srgb, var(--status-info) 20%, var(--bg-2));
+  --status-info-bg-pressed: color-mix(in srgb, var(--status-info) 40%, var(--bg-2));
+  --status-info-line: color-mix(in srgb, var(--status-info) 45%, var(--bg-2));
+  --status-warning-bg: color-mix(in srgb, var(--status-warning) 5%, var(--bg-2));
+  --status-warning-bg-hover: color-mix(in srgb, var(--status-warning) 20%, var(--bg-2));
+  --status-warning-bg-pressed: color-mix(in srgb, var(--status-warning) 40%, var(--bg-2));
+  --status-warning-line: color-mix(in srgb, var(--status-warning) 45%, var(--bg-2));
+  --status-error-bg: color-mix(in srgb, var(--status-error) 5%, var(--bg-2));
+  --status-error-bg-hover: color-mix(in srgb, var(--status-error) 20%, var(--bg-2));
+  --status-error-bg-pressed: color-mix(in srgb, var(--status-error) 40%, var(--bg-2));
+  --status-error-line: color-mix(in srgb, var(--status-error) 45%, var(--bg-2));
+  --status-closed-bg: color-mix(in srgb, var(--status-closed) 5%, var(--bg-2));
+  --status-closed-bg-hover: color-mix(in srgb, var(--status-closed) 20%, var(--bg-2));
+  --status-closed-bg-pressed: color-mix(in srgb, var(--status-closed) 40%, var(--bg-2));
+  --status-closed-line: color-mix(in srgb, var(--status-closed) 45%, var(--bg-2));
+  --status-faint-bg: color-mix(in srgb, var(--status-faint) 5%, var(--bg-2));
+  --status-faint-bg-hover: color-mix(in srgb, var(--status-faint) 20%, var(--bg-2));
+  --status-faint-bg-pressed: color-mix(in srgb, var(--status-faint) 40%, var(--bg-2));
+  --status-faint-line: color-mix(in srgb, var(--status-faint) 45%, var(--bg-2));
 }
 
 /* Any touch pointer (iPad, phone, touch-screen laptop) keeps the ~44px
