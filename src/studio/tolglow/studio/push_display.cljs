@@ -102,6 +102,11 @@
                                   (assoc :inspect (assoc (select-keys (:inspect overlay) [:index :name])
                                                          :params (mapv #(select-keys % [:name :value])
                                                                        (take 16 (:params (:inspect overlay)))))))
+                                ;; The Push Studio mode (#1415): views over the view buttons, the top pad row's actions.
+                                (#{:studio "studio"} (:layout overlay))
+                                (assoc (select-keys overlay [:layout :title :claimed? :count])
+                                       :views (mapv #(select-keys % [:id :label :current?]) (take 8 (:views overlay)))
+                                       :actions (mapv #(select-keys % [:id :title :color :available?]) (take 8 (:actions overlay))))
                                 ;; Knob looks (#547): the top pad row's eight saved knob positions.
                                 (#{:knob-presets "knob-presets"} (:layout overlay))
                                 (assoc (select-keys overlay [:layout :title])
@@ -634,6 +639,27 @@
          [:strong (or name "—")]
          (when (and slot (pos? param-count)) [:span (str param-count (if (= 1 param-count) " value" " values"))])])])])
 
+(defn- studio-overlay
+  "The Push Studio mode (#1415): Studio's views over the view buttons, the
+  current one marked, and the top pad row's actions under them."
+  [{:keys [title claimed? count views actions]}]
+  [:section.push-targets.push-studio {:aria-label "Studio" :class (when-not claimed? "unclaimed")}
+   [:div.push-targets-heading
+    [:strong title]
+    [:span (str count (if (= 1 count) " action" " actions"))]
+    [:small (if claimed? "Pads follow the Studio tab you used last" "No Studio tab: show actions only")]]
+   [:div.push-target-columns.push-studio-views
+    (for [i (range 8) :let [{:keys [label current?] :as v} (get views i)]]
+      ^{:key (str "v" i)}
+      [:article {:class (cond (nil? v) "empty" current? "selected" :else "available")}
+       [:strong (or label "—")]])]
+   [:div.push-target-columns.push-studio-actions
+    (for [i (range 8) :let [{:keys [title color available?] :as a} (get actions i)]]
+      ^{:key (str "a" i)}
+      [:article {:class (cond (nil? a) "empty" (false? available?) "empty" :else "available")
+                 :style (when color {"--cell-color" (widgets/color-css color)})}
+       [:span (or title "—")]])]])
+
 (defn- step-editor-overlay
   "The Push step editor (#554): which sequence and page the pads show, and
   the step a plain tap picked."
@@ -694,6 +720,7 @@
        (= :knob (:kind (knob-model view))) [knob-display (knob-model view)]
        (#{:knob-presets "knob-presets"} (get-in view [:pad-overlay :layout])) [knob-preset-overlay (:pad-overlay view)]
        (#{:macro-draft "macro-draft"} (get-in view [:pad-overlay :layout])) [macro-draft-overlay (:pad-overlay view)]
+       (#{:studio "studio"} (get-in view [:pad-overlay :layout])) [studio-overlay (:pad-overlay view)]
        (#{:step-editor "step-editor"} (get-in view [:pad-overlay :layout])) [step-editor-overlay (:pad-overlay view)]
        (and (:pad-overlay view) (not (#{:cue-grid "cue-grid"} (get-in view [:pad-overlay :layout]))))
        [variation-overlay (:pad-overlay view)]
