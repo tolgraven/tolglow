@@ -719,7 +719,7 @@ bound MIDI or Push controls can run them; agents and the scheduler can't.
 
 #### Push Studio mode
 
-On Push 3, `:studio-mode {:button id}` adds a mode, `:push/studio`, in which
+On Push 3 (and Push 2, below), `:studio-mode {:button id}` adds a mode, `:push/studio`, in which
 the pads run registry actions ([#1415](https://github.com/tolgraven/tolglow/issues/1415)).
 The button must be a captured User Mode button that no other part uses.
 "Open Studio on the Push" (`:push/open-studio`) opens the mode too.
@@ -748,9 +748,8 @@ showing is lit.
 
 Studio-only actions, such as views, tabs and macros, run in a browser tab.
 The tab the operator used last claims Push intents, and the Push sends it the
-action. This is the server side. Studio's side (claim, renew, report, run and
-ack) is being built in the palette code (#1415), and until it lands the view
-buttons and Studio-action pads are refused with `:no-studio`.
+action. Without a claiming tab, the view buttons and Studio-action pads are
+refused with `:no-studio`.
 
 | Call | Body | What it does |
 |---|---|---|
@@ -770,8 +769,26 @@ owner-command actions only, as described above.
 
 While the mode is open, the display shows the views over the view buttons,
 with the current one marked, and the top pad row's actions in their category
-colours. Later slices add flashing a pad when its action is refused, Push 2
-support, and per-view pad arranging.
+colours. When the tab refuses an action (its ack's status isn't
+`"accepted"`), the pads showing that action turn red for 0.8 s
+(`push-studio/flash-ms`) and the display shows the tab's message.
+`show/studio-refusal` returns that refusal while it is still the latest intent.
+Per-view pad arranging comes later.
+
+On Push 2, `:studio-mode {:button cc :view-buttons [cc ...]}` takes button
+CCs that no other Push 2 control uses. Setup (CC 30) suits the button, and the
+upper display row (CC 102-109) suits the view buttons when `:vector-encoders`
+is off. The mode is the Afterglow profile's pad overlay, so the pad LEDs use
+its acknowledged palette writes, and a press runs the action the Push
+acknowledged showing. Opening it closes an open cue grid. It doesn't open
+while cue variations or the Period picker hold the pads. The current view's
+button is lit white, and the other view buttons are dark grey.
+
+```clojure
+(show/connect-device! runtime :push-2
+  {:session-id "push2" :vector-encoders false
+   :studio-mode {:button 30 :view-buttons [102 103 104 105 106 107 108 109]}})
+```
 
 Studio's end of the relay is `tolglow.studio.studio-intent`. A pointer or key
 press in a Studio tab posts `POST /api/studio/claim {:tab-id}` (at most once a

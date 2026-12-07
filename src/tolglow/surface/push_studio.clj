@@ -1,5 +1,6 @@
 (ns tolglow.surface.push-studio
-  "Push 3 Studio mode (#1415): the pads and view buttons drive Studio.
+  "Push Studio mode (#1415), on Push 3 and Push 2: the pads and view
+  buttons drive Studio.
   Open it with :button (or the registry action :push/open-studio). While
   open:
 
@@ -15,7 +16,9 @@
     action bindings do; a Studio action becomes {:op :studio/intent} for
     the claiming tab to run.
 
-  Pads light in their category's colour; unavailable ones are dark.
+  Pads light in their category's colour; unavailable ones are dark. When
+  the tab refuses a pad's action (its ack), the pads showing that action
+  flash red for flash-ms and the display shows why.
   Closing gives the pads back to the layers below. Every other control
   passes through while the mode is open."
   (:require [clojure.string]
@@ -27,8 +30,15 @@
 (def option-keys
   "The keys of :studio-mode: :button opens and closes it, and the optional
   :view-buttons switch views. The show adds :report, a fn returning the
-  claiming tab's report."
-  #{:button :view-buttons :report})
+  claiming tab's report, and :refusal, a fn returning the last intent the
+  tab refused, {:seq :action :message}, or nil."
+  #{:button :view-buttons :report :refusal})
+
+(def flash-ms
+  "How long pads flash after Studio refuses their action."
+  800)
+
+(def ^:private refused-color [1 0 0])
 
 (def view-actions
   "The view actions the view buttons run, in Studio's navigation order."
@@ -92,18 +102,21 @@
 (defn display-overlay
   "The display's :pad-overlay while the mode is open: the views over the
   view buttons (the current one marked), and the first 8 pad actions, the
-  top pad row, by title and category colour."
-  [report shown]
-  (let [current (some->> (:view report) name (keyword "view"))
-        titles (into {} (map (juxt :id :title)) (filter #(= :view (:category %)) actions/actions))]
-    {:layout :studio :title "Studio" :claimed? (some? report) :count (count shown)
-     :views (mapv (fn [id] {:id id :label (some-> (get titles id) (clojure.string/replace #"^Go to " ""))
-                           :current? (= id current)})
-                  view-actions)
-     :actions (mapv (fn [{:keys [id title category available?]}]
-                      {:id id :title (or title (:title (actions/by-id id)) (name id))
-                       :color (get category-colors category) :available? (not (false? available?))})
-                    (take 8 shown))}))
+  top pad row, by title and category colour. refused is the message of an
+  action Studio just refused, shown while its pads flash."
+  ([report shown] (display-overlay report shown nil))
+  ([report shown refused]
+   (let [current (some->> (:view report) name (keyword "view"))
+         titles (into {} (map (juxt :id :title)) (filter #(= :view (:category %)) actions/actions))]
+     (cond-> {:layout :studio :title "Studio" :claimed? (some? report) :count (count shown)
+              :views (mapv (fn [id] {:id id :label (some-> (get titles id) (clojure.string/replace #"^Go to " ""))
+                                    :current? (= id current)})
+                           view-actions)
+              :actions (mapv (fn [{:keys [id title category available?]}]
+                               {:id id :title (or title (:title (actions/by-id id)) (name id))
+                                :color (get category-colors category) :available? (not (false? available?))})
+                             (take 8 shown))}
+       (some? refused) (assoc :refused refused)))))
 
 (defn- run-command
   "The command a Push press of action id sends: its owner command, or a
@@ -116,6 +129,21 @@
           ;; A Push overlay pad switches this Push only.
           (cond-> command (and session-id (= :push/mode-set (:op command))) (assoc :session-id session-id))))
       {:op :studio/intent :action id})))
+
+(defn track-refusal
+  "studio after this frame's refusal (the :refusal option's value): a new
+  one, seen while open, flashes its action until flash-ms after time. The
+  first frame only records what was refused before."
+  [studio refusal open? time]
+  (let [seq (:seq refusal)
+        new? (and (contains? studio :refusal-seq) (some? seq) (not= seq (:refusal-seq studio)))
+        expired? (or (not open?) (and time (>= time (get-in studio [:flash :until] 0))))]
+    (cond-> (assoc studio :refusal-seq seq)
+      expired? (dissoc :flash)
+      (and new? open? time) (assoc :flash {:action (:action refusal) :until (+ time flash-ms)
+                                           :message (or (:message refusal) "Studio refused it")}))))
+
+(defn- flashing? [studio id] (and id (= id (get-in studio [:flash :action]))))
 
 (defn- studio-input [{:keys [button view-buttons session-id report]} underlying state event model envelope]
   (let [{:keys [type control-id pressed?]} event
@@ -158,20 +186,21 @@
 
       :else (below studio))))
 
-(defn- studio-feedback [{:keys [layout leds button view-buttons report pad-message button-message pad-caches]}
+(defn- studio-feedback [{:keys [layout leds button view-buttons report refusal pad-message button-message pad-caches]}
                         underlying state model envelope]
   (let [base (if underlying (or (underlying state model envelope) {:state state}) {:state state})
         current (:state base state)
-        studio (::studio state)
-        open? (:open? studio)
+        open? (get-in state [::studio :open?])
+        studio (cond-> (::studio state) refusal (track-refusal (refusal) open? (:time-ms envelope)))
         sent (:sent studio {})
         report (when (and open? report) (report))
         shown (when open? (shown-actions report))
         current-view (some->> (:view report) name (keyword "view"))
         intent (fn [xy]
                  (when-let [action (get shown (pad-index xy))]
-                   (when (:available? action true)
-                     {:color (get category-colors (:category action) [0.3 0.3 0.3]) :animation :static})))
+                   (cond (flashing? studio (:id action)) {:color refused-color :animation :static}
+                         (:available? action true)
+                         {:color (get category-colors (:category action) [0.3 0.3 0.3]) :animation :static})))
         desired (into {}
                       (concat
                        (keep (fn [[xy {:keys [note]}]]
@@ -196,7 +225,8 @@
         ;; The display shows the mode over whatever view the device last drew.
         view (or (:display base) (get-in current [:controls :last-display]) (:last-display current))
         drawn (:drawn studio)
-        decorated (when (and open? view) (assoc view :pad-overlay (display-overlay report shown)))
+        decorated (when (and open? view)
+                    (assoc view :pad-overlay (display-overlay report shown (get-in studio [:flash :message]))))
         display (cond decorated (when (or (:display base) (not= decorated drawn)) decorated)
                       drawn view)]
     (cond-> (-> base
@@ -233,7 +263,155 @@
            :reset-model (fn [state]
                           (assoc (if reset-model (reset-model state) state)
                                  ::studio (merge tolglow.surface.push-studio/initial-state
-                                                 (select-keys (::studio state) [:open? :sent :takeover]))))
+                                                 (select-keys (::studio state) [:open? :sent :takeover :refusal-seq]))))
            :stale-input (fn [state event envelope]
                           (let [state (if (= :pad (:type event)) (update-in state [::studio :takeover] takeover/stale event) state)]
+                            (if stale-input (stale-input state event envelope) state))))))
+
+;; ---------------------------------------------------------------------------
+;; Push 2
+
+;; Push 2 pad LEDs go through the Afterglow profile's acknowledged palette
+;; writes, fed by its :pad-overlay hook, so the mode is an overlay there: the
+;; device namespace's hook projects (:pad-overlay state) {::overlay o} with
+;; push-2-projection, and a press is admitted only against the actions the
+;; Push acknowledged showing (:pad-overlay-presented).
+
+(def push-2-leds
+  "Button values: the own :button (a white Push 2 button) lit or dark, and
+  the view buttons in the device palette (the upper display row is RGB):
+  factory white for the current view, dark grey for the others."
+  {:button-on 127 :button-off 0 :view-current 122 :view-other 124})
+
+(defn- rgb8 [color] (mapv #(int (Math/round (* 255.0 (max 0.0 (min 1.0 (double %)))))) color))
+
+(defn push-2-projection
+  "The profile pad overlay for ::overlay o, or nil (closing): :colors by
+  Push pad [x y] from the bottom left, :view (what a press is admitted
+  against) and :display."
+  [o]
+  (when-let [{:keys [shown report flash]} o]
+    {:colors (into {} (for [y (range 8) x (range 8)
+                            :let [action (get shown (pad-index [x y]))]
+                            :when (and action (or (flashing? {:flash flash} (:id action)) (:available? action true)))]
+                        [[x y] (rgb8 (if (flashing? {:flash flash} (:id action))
+                                       refused-color
+                                       (get category-colors (:category action) [0.3 0.3 0.3])))]))
+     :view {::shown shown}
+     :display (display-overlay report shown (:message flash))}))
+
+(defn push-2-overlay?
+  "Whether a profile :pad-overlay state is this mode's."
+  [overlay]
+  (contains? overlay ::overlay))
+
+(defn- push-2-input [{:keys [button view-buttons session-id pad-coordinates grid-overlay?]} underlying state event model envelope]
+  (let [{:keys [type channel controller raw-value note]} event
+        studio (::studio state)
+        open? (:open? studio)
+        cc? (and (= :control-change type) (= 0 (or channel 0)))
+        down? (pos? (or raw-value 0))
+        view-index (when (and open? cc?) (first (keep-indexed #(when (= %2 controller) %1) view-buttons)))
+        xy (when (and note (#{:note-on :note-off :poly-pressure} type)) (pad-coordinates note))
+        overlay (:pad-overlay state)
+        below #(let [result (or (underlying state event model envelope) {:state state})]
+                 (cond-> result (contains? result :state) (assoc-in [:state ::studio] studio)))]
+    (cond
+      (not (:ready? state)) (below)
+
+      (and cc? (= button controller))
+      (cond
+        (not down?) {:state state :commands []}
+        open? {:state (-> state (assoc-in [::studio :open?] false) (assoc :pad-overlay {::overlay nil}))
+               :commands []}
+        ;; Another overlay (cue variations, the Period picker) keeps the pads, as the cue grid does.
+        (or (and (some? overlay) (not (push-2-overlay? overlay)) (not (grid-overlay? overlay)))
+            (:pad-overlay-clearing? state) (:target-picker state))
+        {:state state :commands []}
+        ;; Opening replaces the cue grid, which shares the one profile overlay.
+        :else {:state (-> state (assoc-in [::studio :open?] true)
+                          (update ::push/grid #(when % (assoc % :mode nil :source nil)))
+                          (assoc :pad-overlay {::overlay {}})
+                          (dissoc :pad-overlay-presented))
+               :commands []})
+
+      (some? view-index)
+      {:state state
+       :commands (if-let [view (and down? (get view-actions view-index))]
+                   (push/fence model [{:op :studio/intent :action view}])
+                   [])}
+
+      ;; A pad pressed in the mode keeps its release and pressure, even after it closes.
+      (and xy (contains? (:pads studio) note))
+      {:state (cond-> state (= :note-off type) (update-in [::studio :pads] disj note)) :commands []}
+
+      (and xy open? (= :note-on type) (not (contains? (:pad-overlay-pressed state) note)))
+      (let [shown (get-in state [:pad-overlay-presented ::shown])
+            action (get shown (pad-index xy))
+            command (when (and action (:available? action true)) (run-command (:id action) session-id))]
+        {:state (update-in state [::studio :pads] (fnil conj #{}) note)
+         :commands (if command (push/fence model [command]) [])})
+
+      :else (below))))
+
+(defn- push-2-feedback [{:keys [button view-buttons report refusal leds]} underlying state model envelope]
+  (let [open? (get-in state [::studio :open?])
+        studio (cond-> (::studio state) refusal (track-refusal (refusal) open? (:time-ms envelope)))
+        overlay (:pad-overlay state)
+        report (when (and open? report) (report))
+        shown (when open? (shown-actions report))
+        state (cond-> (assoc state ::studio studio)
+                (and open? (or (nil? overlay) (push-2-overlay? overlay)))
+                (assoc :pad-overlay {::overlay {:shown shown :report report :flash (:flash studio)}}))
+        base (or (underlying state model envelope) {:state state})
+        current (:state base state)
+        sent (:sent studio {})
+        current-view (some->> (:view report) name (keyword "view"))
+        desired (into (if button {button [0xb0 button (if open? (:button-on leds) (:button-off leds))]} {})
+                      (for [[i cc] (map-indexed vector view-buttons)
+                            :when (or open? (contains? sent cc))]
+                        [cc [0xb0 cc (cond (not open?) (:button-off leds)
+                                           (= current-view (get view-actions i)) (:view-current leds)
+                                           :else (:view-other leds))]]))
+        ready? (and (:ready? current) (nil? (:fault current)))
+        messages (when ready? (mapv val (filter (fn [[cc message]] (not= message (get sent cc))) (sort-by key desired))))
+        closing? (and (not open?) (some #(contains? sent %) view-buttons))
+        ;; No other part lights the view buttons (validated), so closing only turns them off.
+        kept (cond-> (if ready? (merge sent desired) sent)
+               (and closing? ready?) (#(apply dissoc % view-buttons)))]
+    (-> base
+        (assoc :state (assoc current ::studio (assoc studio :sent kept)))
+        ;; Before the profile's own messages, which end with its LED acknowledgement query.
+        (update :midi #(into (vec messages) %)))))
+
+(defn- push-2-stop [{:keys [leds]} state result disconnected?]
+  (let [lit (keep (fn [[cc [status _ value]]] (when-not (= value (:button-off leds)) [status cc (:button-off leds)]))
+                  (sort-by key (get-in state [::studio :sent])))]
+    (cond-> (update result :state assoc ::studio initial-state)
+      (not disconnected?) (update :midi (fnil into []) lit))))
+
+(defn with-push-2-studio-mode
+  "Wrap an isolated Afterglow Push 2 profile, built with a :pad-overlay hook
+  that projects this mode's overlay (push-2-overlay?, push-2-projection),
+  with the Studio mode. options: :button and :view-buttons CCs, :report,
+  :refusal, :session-id, :pad-coordinates (note -> [x y] or nil),
+  :grid-overlay? (whether a profile overlay state is the cue grid's) and
+  :leds (push-2-leds)."
+  [profile options]
+  (let [options (update options :leds #(merge push-2-leds %))
+        {:keys [input feedback stop reset-model stale-input initial-state]} profile]
+    (assoc profile
+           :initial-state (assoc (or initial-state {}) ::studio tolglow.surface.push-studio/initial-state)
+           :input (partial push-2-input options input)
+           :feedback (partial push-2-feedback options feedback)
+           :stop (push/guarded-stop stop (partial push-2-stop options)
+                                    #(assoc % ::studio tolglow.surface.push-studio/initial-state))
+           :reset-model (fn [state]
+                          (assoc (if reset-model (reset-model state) state)
+                                 ::studio (merge tolglow.surface.push-studio/initial-state
+                                                 (select-keys (::studio state) [:open? :sent :pads :refusal-seq]))))
+           :stale-input (fn [state {:keys [type note] :as event} envelope]
+                          (let [state (if (and (= :note-off type) (contains? (get-in state [::studio :pads]) note))
+                                        (update-in state [::studio :pads] disj note)
+                                        state)]
                             (if stale-input (stale-input state event envelope) state))))))

@@ -104,7 +104,7 @@
                                                                        (take 16 (:params (:inspect overlay)))))))
                                 ;; The Push Studio mode (#1415): views over the view buttons, the top pad row's actions.
                                 (#{:studio "studio"} (:layout overlay))
-                                (assoc (select-keys overlay [:layout :title :claimed? :count])
+                                (assoc (select-keys overlay [:layout :title :claimed? :count :refused])
                                        :views (mapv #(select-keys % [:id :label :current?]) (take 8 (:views overlay)))
                                        :actions (mapv #(select-keys % [:id :title :color :available?]) (take 8 (:actions overlay))))
                                 ;; Knob looks (#547): the top pad row's eight saved knob positions.
@@ -642,12 +642,14 @@
 (defn- studio-overlay
   "The Push Studio mode (#1415): Studio's views over the view buttons, the
   current one marked, and the top pad row's actions under them."
-  [{:keys [title claimed? count views actions]}]
+  [{:keys [title claimed? count views actions refused]}]
   [:section.push-targets.push-studio {:aria-label "Studio" :class (when-not claimed? "unclaimed")}
    [:div.push-targets-heading
     [:strong title]
     [:span (str count (if (= 1 count) " action" " actions"))]
-    [:small (if claimed? "Pads follow the Studio tab you used last" "No Studio tab: show actions only")]]
+    (cond refused [:small.push-studio-refused (str "Refused: " refused)]
+          claimed? [:small "Pads follow the Studio tab you used last"]
+          :else [:small "No Studio tab: show actions only"])]
    [:div.push-target-columns.push-studio-views
     (for [i (range 8) :let [{:keys [label current?] :as v} (get views i)]]
       ^{:key (str "v" i)}

@@ -7071,6 +7071,16 @@
   [runtime]
   (:ack (some-> (:studio-link runtime) deref)))
 
+(defn studio-refusal
+  "The last intent the claiming tab refused, {:seq :action :message}, while
+  it is still the latest intent; nil otherwise. The Push Studio mode flashes
+  that action's pads."
+  [runtime]
+  (let [{:keys [ack intent]} (some-> (:studio-link runtime) deref)]
+    (when (and ack (not= :accepted (:status ack)) (= (:seq ack) (:seq intent)))
+      (cond-> {:seq (:seq ack) :action (:action intent)}
+        (:message ack) (assoc :message (:message ack))))))
+
 (defn push-mode-set!
   "Move connected Push sessions to a mode of tolglow.studio.actions/modes
   (#1326) by pressing their overlay buttons, as a player would: the open
@@ -7325,8 +7335,8 @@
             _ (when (and (some? (:step-editor options)) (not= :push-3 kind))
                 (throw (ex-info "The step editor is available on Push 3 only" {:kind kind :code :invalid-step-editor})))
             _ (when (= :push-3 kind) (push-3-surface/validate-step-editor! options))
-            _ (when (and (some? (:studio-mode options)) (not= :push-3 kind))
-                (throw (ex-info "The Studio mode is available on Push 3 only, for now" {:kind kind :code :invalid-studio-mode})))
+            _ (when (and (some? (:studio-mode options)) (not (#{:push-2 :push-3} kind)))
+                (throw (ex-info "The Studio mode is available on Push 2 and Push 3 only" {:kind kind :code :invalid-studio-mode})))
             _ (when (and (some? (:macro-editor options)) (not= :push-3 kind))
                 (throw (ex-info "The macro editor is available on Push 3 only" {:kind kind :code :invalid-macro-editor})))
             _ (when (= :push-3 kind) (push-3-surface/validate-macro-editor! options))
@@ -7377,8 +7387,8 @@
                       surface-grid? (assoc :surface-id id :publish! #(surface-command! runtime epoch id %))
                       ;; Studio's learn (#1326): the next free button press names a control.
                       ;; The Push Studio mode reads the claiming tab's report (#1415).
-                      (and (= :push-3 kind) (some? (:studio-mode options)))
-                      (assoc-in [:studio-mode :report] #(studio-report runtime))
+                      (and (#{:push-2 :push-3} kind) (map? (:studio-mode options)))
+                      (update :studio-mode assoc :report #(studio-report runtime) :refusal #(studio-refusal runtime))
                       (or push-2-surface? push-3-surface? (= :midi kind))
                       (assoc action-bindings/learning-key (fn [time-ms] (controller-learning? runtime time-ms)))
                       ;; Capture runs outside the session lock, after the press (#671).
