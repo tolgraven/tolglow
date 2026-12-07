@@ -134,21 +134,21 @@
   align-items:center;
   padding:.4286rem .6429rem;
   border-radius:1.4286rem;
-  border:var(--line-width-hair) solid #4d5e47;
-  background:#293725;
-  color:#cadfb7;
+  border:var(--line-width-hair) solid var(--status-success-line);
+  background:var(--status-success-bg-hover);
+  color:var(--status-success);
   font-size:.7858rem;
   white-space:nowrap;
 }
 .expressive-badge[data-status=off],.expressive-badge[data-status=unmapped] {
-  border-color:#484c46;
-  background:#292d28;
-  color:#a9b0a6;
+  border-color:var(--line-color);
+  background:var(--bg-4);
+  color:var(--fg-4);
 }
 .expressive-badge[data-status=manual] {
-  border-color:#665d43;
-  background:#383322;
-  color:#dbcaa3;
+  border-color:var(--status-warning-line);
+  background:var(--status-warning-bg-hover);
+  color:var(--status-warning);
 }
 .expressive-assignment {
   display:flex;
