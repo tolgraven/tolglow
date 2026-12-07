@@ -5,11 +5,12 @@
   The iPhone app loads `/walkthrough` in the window it puts on XR glasses and
   dispatches `tolglow:head-pose` CustomEvents on `window` from ARKit. The
   detail is `{position [x y z], orientation [x y z w], diagonal-fov degrees,
-  view "venue"|"field"}` in rig metres (Y up, room floor centre at the
+  view venue|field}` in rig metres (Y up, room floor centre at the
   origin), or null to end tracking. Venue view draws the room as depth-only
   occluders on black, for the real venue seen through the glasses; field view
-  draws the room closed, for rehearsing anywhere else. Poses go straight to the preview engine, not through app-db, so
-  60 Hz head motion re-renders nothing in Reagent."
+  draws the room closed, for rehearsing anywhere else. Poses go straight to
+  the preview engine, not through app-db, so 60 Hz head motion re-renders
+  nothing in Reagent."
   (:require [reagent.core :as r]
             [tolglow.studio.interop :as interop]
             [tolglow.studio.views :as views]))
