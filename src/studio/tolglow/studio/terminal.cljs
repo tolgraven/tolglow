@@ -93,14 +93,23 @@
 (rf/reg-sub :terminal/state (fn [db [_ key]] (state db key)))
 (rf/reg-fx :terminal/write
   (fn [{:keys [key data dropped?]}]
-    (when-let [terminal (:terminal (get @resources key))]
+    (when-let [^js terminal (:terminal (get @resources key))]
       (when dropped? (.write terminal "\r\n\u001b[33m[Earlier terminal output expired]\u001b[0m\r\n"))
       (when (seq data) (.write terminal (decode data))))))
-(rf/reg-fx :terminal/focus (fn [key] (when-let [term (:terminal (get @resources key))] (.focus term))))
-(rf/reg-fx :terminal/reset (fn [_] (doseq [[_ {:keys [terminal]}] @resources] (.reset terminal))))
+(defn- focus! [{:keys [^js terminal ^js node]}]
+  ;; Ghostty's own focus() targets its container div, which receives no
+  ;; beforeinput or composition events, so IME, dead-key, emoji-picker and
+  ;; inserted text would be dropped. Its hidden textarea receives them, and
+  ;; keydown still bubbles to the container's handler.
+  (if-let [^js input (some-> node (.querySelector "textarea[aria-label='Terminal input']"))]
+    (.focus input)
+    (.focus terminal)))
+
+(rf/reg-fx :terminal/focus (fn [key] (some-> (get @resources key) focus!)))
+(rf/reg-fx :terminal/reset (fn [_] (doseq [[_ {:keys [^js terminal]}] @resources] (.reset terminal))))
 (rf/reg-fx :terminal/fit
   (fn [key]
-    (when-let [{:keys [terminal fit]} (get @resources key)]
+    (when-let [{:keys [^js terminal fit]} (get @resources key)]
       (js-invoke fit "fit")
       (rf/dispatch [:terminal/resize key (.-rows terminal) (.-cols terminal)]))))
 (rf/reg-event-db :terminal/mount
@@ -267,7 +276,9 @@
         {Terminal :terminal FitAddon :fit} (get engines engine-id)
         create!
         (fn []
-          (let [terminal (Terminal. #js {:cursorBlink true :fontSize 13 :scrollback 3000
+          ;; Hinted: the classes come from the engines map, so without ^js
+          ;; advanced compilation renames .loadAddon and friends.
+          (let [^js terminal (Terminal. #js {:cursorBlink true :fontSize 13 :scrollback 3000
                                          :fontFamily font-family
                                          ;; Exact Bruvbox dark terminal_color_0..15 mapping;
                                          ;; native source/provenance lives in vendor/neovim/bruvbox.
@@ -278,13 +289,13 @@
                                                      :brightBlack "#46494c" :brightRed "#cca687" :brightGreen "#8b8c63"
                                                      :brightYellow "#d0af80" :brightBlue "#80a0b3" :brightMagenta "#af8589"
                                                      :brightCyan "#9ab499" :brightWhite "#f0e3ba"}})
-                fit (FitAddon.)
+                ^js fit (FitAddon.)
                 ;; Built from the window that owns the terminal, which may be a
                 ;; detached view's: another window's observer can miss its resizes.
                 observer (let [^js host (or (some-> @node .-ownerDocument .-defaultView) js/window)]
                            (js/Reflect.construct (aget host "ResizeObserver") #js [#(rf/dispatch [:terminal/fit key])]))]
             (.loadAddon terminal fit) (.open terminal @node)
-            (swap! resources assoc key {:terminal terminal :fit fit :observer observer
+            (swap! resources assoc key {:terminal terminal :fit fit :observer observer :node @node
                                         :input (.onData terminal #(rf/dispatch [:terminal/input key %]))})
             (.observe observer @node)
             (rf/dispatch [:terminal/mount key])))]
@@ -302,7 +313,7 @@
       :component-will-unmount
       (fn [_]
         (reset! disposed? true)
-        (when-let [{:keys [terminal input observer]} (get @resources key)]
+        (when-let [{:keys [^js terminal ^js input ^js observer]} (get @resources key)]
           (.disconnect observer) (.dispose input) (.dispose terminal) (swap! resources dissoc key))
         (rf/dispatch [:terminal/unmount key]))
       :reagent-render (fn [_ _] [:div.studio-terminal-screen {:ref #(reset! node %) :aria-label "Shell terminal"
