@@ -59,7 +59,8 @@
             [tolglow.surface.push-staging :as staging]
             [tolglow.surface.push-macro-draft :as macro-draft]
             [tolglow.surface.push-steps :as steps]
-            [tolglow.surface.vector-encoders :as vectors]))
+            [tolglow.surface.vector-encoders :as vectors]
+            [tolglow.surface.velocity-target :as velocity-target]))
 
 (def viewport :grid)
 
@@ -87,9 +88,10 @@
   vector takeover ::push/vector, its button LEDs ::vector-sent and the
   display view it last decorated ::vector-shown, and the period buttons'
   LEDs ::period-sent, the step overlay its ::steps/steps and the macro draft
-  its ::macro-draft/draft."
+  its ::macro-draft/draft, and the velocity button ::velocity-held and its
+  LED ::velocity-sent."
   [::push/grid ::sent ::overlay-sent ::push/capture ::push/vector ::vector-sent ::vector-shown ::period-sent
-   ::steps/steps ::macro-draft/draft])
+   ::steps/steps ::macro-draft/draft ::velocity-held ::velocity-sent])
 
 ;; ---------------------------------------------------------------------------
 ;; Addresses
@@ -853,16 +855,28 @@
                                  (:cancel-button staging-config) (:undo-button staging-config) period-button)
                        (concat (keys buttons) (:buttons vector-encoders) (keys period-buttons)
                                (step-editor-buttons step-editor) (vals macro-editor)))
+        velocity-button (let [b (:velocity-button options)]
+                          (when (some? b)
+                            ;; Velocity follows the expressive policy only through cue gestures.
+                            (when-not (and (keyword? b) (true? (:cue-gestures? options))
+                                           (free-button? options b) (not (contains? reserved b))
+                                           (not= b (history-button! options)) (not= b (:host-button (:pad-overlay options))))
+                              (throw (ex-info "Push 3 :velocity-button needs :cue-gestures? true and a free captured button no other part owns"
+                                              {:push-3/error :invalid-velocity-button :velocity-button b})))
+                            b))
         action-bindings (action-bindings/validate! (:action-bindings options)
                                                    #(and (free-button? (dissoc options :action-bindings) %)
                                                          (not (contains? reserved %))
+                                                         (not= % velocity-button)
                                                          ;; Undo keeps history and the overlay host its overlay, as on Push 2.
                                                          (not= % (history-button! (dissoc options :action-bindings)))
                                                          (not= % (:host-button (:pad-overlay options))))
                                                    :push-3/error)
         afterglow-options (cond-> (-> (dissoc options :vector-encoders :staged-cue-launch :history-button :timeline-zoom-encoder
-                                             :period-button :period-buttons :step-editor :macro-editor :action-bindings)
-                                      (assoc :effect-selection-reserved-buttons (into reserved (keys action-bindings))))
+                                             :period-button :period-buttons :step-editor :macro-editor :action-bindings
+                                             :velocity-button)
+                                      (assoc :effect-selection-reserved-buttons
+                                             (cond-> (into reserved (keys action-bindings)) velocity-button (conj velocity-button))))
                             host (assoc :pad-overlay host)
                             timeline-encoder (bind-timeline-encoder timeline-encoder))]
     (cond-> (push/isolate own-keys (push-3/profile afterglow-options))
@@ -913,6 +927,23 @@
       (history/with-navigation (partial history-event options history-button)
                                (partial button-message default-leds (get-in options [:layout :buttons history-button]))
                                (= history-button (:undo-button staging-config)))
+      ;; Hold it and touch a parameter encoder: pad velocity drives that parameter (#470).
+      velocity-button
+      (velocity-target/wrap {:own-key ::velocity-held :sent-key ::velocity-sent
+                             :device-id (or (:mapping-id options) (:session-id options))
+                             :defaults (select-keys options [:mapping-policy :param-mappings :cue-mappings])
+                             :legacy-velocity? (:legacy-velocity? options)
+                             :button (fn [{:keys [type control-id pressed?]}]
+                                       (when (and (= :button type) (= velocity-button control-id)) (if pressed? :down :up)))
+                             :touched (fn [before after {:keys [type control-id pressed?]} model]
+                                        (when (and (= :encoder-touch type) pressed?
+                                                   (contains? (set (:touches after)) control-id)
+                                                   (not (contains? (set (:touches before)) control-id)))
+                                          (when-let [param (get-in options [:encoder-bindings control-id :param])]
+                                            ;; The launch the encoders edit: the selected one.
+                                            (when-let [instance-id (:selected-instance after)]
+                                              {:instance-id instance-id :param param}))))
+                             :led (partial button-message default-leds (get-in options [:layout :buttons velocity-button]))})
       ;; Outermost: a bound button runs its registry action and nothing else.
       action-bindings
       (action-bindings/wrap {:bindings action-bindings
