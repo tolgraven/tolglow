@@ -11,6 +11,9 @@ import TolglowSensorCore
     @Published private(set) var status = "Motion stopped"
     @Published private(set) var values: [String: Double] = [:]
     @Published private(set) var sessionID = "Not armed"
+    /// Shake and wrist-twist pulses, chosen before arming. Off by default so
+    /// ordinary movement never launches a cue the operator did not ask for.
+    @Published var motionGestures = false
     let deviceID: String
     var onObservation: ((Observation) -> Void)?
     private let manager = CMMotionManager()
@@ -20,6 +23,7 @@ import TolglowSensorCore
     private var sampleID: Int64 = 0
     private var timestampMS: Double = 0
     private var generation = UUID()
+    private var gestureDetector: MotionGestureDetector?
 
     init(deviceID: String) { self.deviceID = deviceID }
 
@@ -44,7 +48,9 @@ import TolglowSensorCore
                 values.merge(["accel-x": a.x * 9.80665, "accel-y": a.y * 9.80665, "accel-z": a.z * 9.80665,
                               "rotation-x": r.x, "rotation-y": r.y, "rotation-z": r.z]) { _, new in new }
                 self.values = values
-                if self.armed { self.emit() }
+                guard self.armed else { return }
+                let gestures = self.gestureDetector?.observe(timeMS: self.timestampMS, values: values) ?? []
+                self.emit(gestures: gestures)
             } catch { self.stop(); self.status = "Invalid motion sample" }
         }
         status = "Previewing at 20 Hz — hold neutral pose, then calibrate"
@@ -58,9 +64,17 @@ import TolglowSensorCore
 
     func arm() {
         guard calibrated, manager.isDeviceMotionActive else { status = "Preview and calibrate first"; return }
-        sampleID = 0; sessionID = UUID().uuidString; armed = true; status = "Armed — sending observations"
+        sampleID = 0; sessionID = UUID().uuidString
+        #if os(watchOS)
+        let thresholds = MotionGestureThresholds.watch
+        #else
+        let thresholds = MotionGestureThresholds.phone
+        #endif
+        gestureDetector = motionGestures ? try? MotionGestureDetector(sessionID: sessionID, thresholds: thresholds) : nil
+        armed = true
+        status = gestureDetector == nil ? "Armed — sending observations" : "Armed — sending observations, shake and twist"
     }
-    func disarm() { armed = false; status = "Disarmed" }
+    func disarm() { armed = false; gestureDetector = nil; status = "Disarmed" }
     func stop() {
         generation = UUID(); disarm(); manager.stopDeviceMotionUpdates()
         current = nil; neutral = nil; calibrated = false; calibrationID = nil

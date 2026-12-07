@@ -1,5 +1,5 @@
 (ns tolglow.sensors.osc-test
-  (:require [clojure.test :refer [deftest is]] [tolglow.sensors.osc :as osc])
+  (:require [clojure.string] [clojure.test :refer [deftest is]] [tolglow.sensors.osc :as osc])
   (:import [java.net DatagramSocket DatagramPacket InetAddress]))
 (def observation {:version 1 :device-id "phone-å" :session-id "one" :sample-id 2 :time-ms 13.5
                   :values {:accel-x 1.25 :rotation-z -0.25} :gestures [{:id "tap" :type :primary-action :phase :pulse}]
@@ -27,6 +27,19 @@
                (assoc observation :values {:bad/name 1})
                (assoc observation :gestures [{:id "finger" :type :raw-finger :phase :begin}])]]
     (is (thrown? clojure.lang.ExceptionInfo (osc/encode bad)))))
+
+(deftest native-motion-gestures-decode-with-confidence
+  ;; Byte-for-byte what Swift's MotionGestureDetector + Observation.json() emit.
+  (let [json (str "{\"device-id\":\"watch-a\",\"gestures\":[{\"confidence\":0.8333333333333334,"
+                  "\"id\":\"s1/shake/1\",\"phase\":\"pulse\",\"type\":\"shake\"},"
+                  "{\"id\":\"s1/twist-negative/2\",\"phase\":\"pulse\",\"type\":\"twist-negative\"}],"
+                  "\"sample-id\":3,\"session-id\":\"s1\",\"time-ms\":40,\"values\":{\"rotation-x\":-8},\"version\":1}")
+        decoded (osc/decode-json json)]
+    (is (= [{:id "s1/shake/1" :type :shake :phase :pulse :confidence 0.8333333333333334}
+            {:id "s1/twist-negative/2" :type :twist-negative :phase :pulse}]
+           (:gestures decoded)))
+    (is (thrown? clojure.lang.ExceptionInfo
+                 (osc/decode-json (clojure.string/replace json "0.8333333333333334" "1.5"))))))
 
 (deftest owned-loopback-receiver-accepts-valid-packet-after-invalid-and-closes
   (let [received (promise), receiver (osc/open! {:host "127.0.0.1" :port 0 :receive! #(deliver received %)})]
