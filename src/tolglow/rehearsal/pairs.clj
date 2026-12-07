@@ -10,8 +10,9 @@
 
   A session shows one rater the session's pairs in a seeded order, each with
   a seeded left/right side, followed by hidden repeats of some of them with
-  the sides swapped. Each choice becomes one preference event in an
-  append-only local ledger of EDN lines. A rater's reliability weight is
+  the sides swapped. Each choice becomes one tolglow-preference/1 event
+  (signal :blind-ab) in the same local ledger the show writes operator
+  presses to (#838), by default preference/default-path. A rater's reliability weight is
   their agreement with themselves on hidden repeats, smoothed toward 1/2:
   (consistent + 1) / (repeats + 2).
 
@@ -26,8 +27,10 @@
   (:require [clojure.data.json :as json]
             [clojure.edn :as edn]
             [clojure.java.io :as io]
-            [clojure.walk :as walk]
+            [clojure.string :as str]
+            [tolglow.agent-log.writer :as writer]
             [tolglow.automation.random :as random]
+            [tolglow.preference :as preference]
             [tolglow.rehearsal :as rehearsal]
             [tolglow.rehearsal.passage :as passage]
             [tolglow.show :as show]
@@ -143,7 +146,11 @@
         {:keys [passage takes]} (pairs pair-id)
         winner (if (= :left picked) (first order) (second order))
         loser (if (= winner :a) :b :a)]
-    (cond-> {:type :preference/pair :event-id (str session-id "/" trial-id)
+    (cond-> {:schema preference/schema-id :type :preference/pair :event-id (str "pref/pair/" session-id "/" trial-id)
+             :signal {:type :blind-ab :polarity 1 :comparison :preferred-over-other :derived? false}
+             :decision {:pair-id pair-id :preferred (get-in takes [winner :sequence]) :over (get-in takes [loser :sequence])}
+             :actor {:role role :surface :rehearsal-pairs}
+             :attention {:attended? true :evidence :rating} :weight 1.0 :propensity nil :scope {:consent :local}
              :session-id session-id :trial-id trial-id :pair-id pair-id :passage passage
              :preferred (get-in takes [winner :sequence]) :over (get-in takes [loser :sequence])
              :winner winner :takes takes
@@ -173,59 +180,71 @@
   (let [done (set (keep #(when (= session-id (:session-id %)) (:trial-id %)) events))]
     (filterv #(not (done (:trial-id %))) trials)))
 
+(def ^:private pair-keywords
+  "Fields of a blind choice that are keywords in memory and names in the ledger."
+  [:type :role :viewpoint :picked :winner])
+
+(defn- pair-event
+  "A ledger record read back with a blind choice's enum fields as keywords,
+  as choice-event made them (its :takes and :passage stay JSON data); any
+  other kind of event unchanged."
+  [record]
+  (if (= "preference/pair" (:type record))
+    (-> (reduce (fn [r k] (cond-> r (string? (get r k)) (update k keyword))) record pair-keywords)
+        (update :order #(mapv keyword %))
+        (update :signal #(-> % (update :type keyword) (update :comparison keyword)))
+        (update :actor #(-> % (update :role keyword) (update :surface keyword)))
+        (update :attention #(cond-> % (string? (:evidence %)) (update :evidence keyword)))
+        (update :scope #(cond-> % (string? (:consent %)) (update :consent keyword))))
+    record))
+
+(defn- read-line*
+  "One ledger line: JSON, or an EDN line a ledger from before #838 holds."
+  [line]
+  (if (str/starts-with? (str/triml line) "{:")
+    (edn/read-string line)
+    (pair-event (json/read-str line :key-fn keyword))))
+
 (defn read-ledger
-  "Every event in the ledger file at path, oldest first; [] when it does not
-  exist. A last line that does not read, as a write cut short leaves it, is
-  left out; any other unreadable line throws."
-  [path]
-  (let [file (io/file path)]
-    (if-not (.exists file)
-      []
-      (let [lines (with-open [reader (io/reader file)]
-                    (into [] (remove #(re-matches #"\s*" %)) (line-seq reader)))
-            last-index (dec (count lines))]
-        (into [] (keep-indexed (fn [i line]
-                                 (try (edn/read-string line)
-                                      (catch Exception error
-                                        (when (< i last-index)
-                                          (throw (ex-info "Unreadable preference ledger line"
-                                                          {:path (str path) :line (inc i)} error)))))))
-              lines)))))
+  "Every event in the preference ledger file at path (default
+  preference/default-path), oldest first; [] when it does not exist. Blind
+  choices come back with their enum fields as keywords; lines an earlier
+  EDN ledger holds still read. A line that does not read, as a write cut
+  short leaves it, is left out and its line number listed in the result's
+  metadata under :torn."
+  ([] (read-ledger (preference/default-path)))
+  ([path]
+   (if-not (.exists (io/file path))
+     []
+     (with-open [reader (io/reader path)]
+       (let [parsed (into [] (keep-indexed (fn [i line]
+                                             (when-not (str/blank? line)
+                                               (try [:event (read-line* line)]
+                                                    (catch Exception _ [:torn (inc i)])))))
+                          (line-seq reader))]
+         (with-meta (into [] (keep (fn [[kind v]] (when (= :event kind) v))) parsed)
+           {:torn (into [] (keep (fn [[kind v]] (when (= :torn kind) v))) parsed)}))))))
 
 (def ^:private ledger-lock (Object.))
 
 (defn append!
-  "Append event to the ledger file at path as one EDN line. Events are never
-  rewritten; a partial last line, which only a write cut short leaves, is
-  dropped first. Returns event."
+  "Append event to the ledger file at path as one JSON line, after a partial
+  last line if a write was cut short; never rewrites. Returns event."
   [path event]
-  (let [file (io/file path)
-        line (binding [*print-length* nil *print-level* nil *print-meta* false
-                       *print-dup* false *print-readably* true *print-namespace-maps* false]
-               (pr-str event))]
-    (locking ledger-lock
-      (io/make-parents file)
-      ;; A write cut short leaves a partial line, never a whole event: drop it.
-      (when (.exists file)
-        (with-open [f (java.io.RandomAccessFile. file "rw")]
-          (let [end (loop [i (.length f)]
-                      (if (zero? i) 0
-                          (do (.seek f (dec i))
-                              (if (= 10 (.read f)) i (recur (dec i))))))]
-            (when (< end (.length f)) (.setLength f end)))))
-      (spit file (str line "\n") :append true))
-    event))
+  (writer/append-line! path (str (json/write-str (preference/json-record event)) "\n"))
+  event)
 
 (defn choose!
   "Record picking :left or :right in a pending trial of session to the
-  ledger at path, the REPL operation. Refuses a trial already answered in
-  this process's view of the ledger (the lock is per JVM: one writer per
-  ledger file)."
-  [session path trial-id picked]
-  (locking ledger-lock
-    (when (some #(and (= (:session-id session) (:session-id %)) (= trial-id (:trial-id %))) (read-ledger path))
-      (throw (ex-info "Trial already answered" {:trial-id trial-id})))
-    (append! path (choice-event session trial-id picked (str (java.time.Instant/now))))))
+  preference ledger at path (default preference/default-path), the REPL
+  operation. Refuses a trial already answered in this process's view of the
+  ledger (the check is per JVM)."
+  ([session trial-id picked] (choose! session (preference/default-path) trial-id picked))
+  ([session path trial-id picked]
+   (locking ledger-lock
+     (when (some #(and (= (:session-id session) (:session-id %)) (= trial-id (:trial-id %))) (read-ledger path))
+       (throw (ex-info "Trial already answered" {:trial-id trial-id})))
+     (append! path (choice-event session trial-id picked (str (java.time.Instant/now)))))))
 
 (defn- clip-frame
   "One committed frame as room-clip/1 reads it: its beat, the snapshot fields
@@ -281,18 +300,6 @@
                   (seq frames) (into [(assoc (first frames) :beat (double start) :held-from-beat (:beat (first frames)))] frames)
                   :else frames))})))
 
-(defn- json-data
-  "data as JSON-ready values: keywords as their names (with namespace),
-  records as maps, sets as vectors and non-finite numbers as null."
-  [data]
-  (walk/prewalk (fn [x] (cond (record? x) (into {} x)
-                             (keyword? x) (subs (str x) 1)
-                             (set? x) (vec x)
-                             (and (double? x) (not (Double/isFinite x))) nil
-                             (and (float? x) (not (Float/isFinite x))) nil
-                             :else x))
-                data))
-
 (defn write-clip-passage!
   "Write a clip-passage result as the JSON passage file room-clip.mjs reads
   (--passage), with the pair, take and sequence beside the frames. Returns
@@ -301,5 +308,5 @@
   (let [file (io/file path)]
     (io/make-parents file)
     (with-open [writer (io/writer file)]
-      (json/write (json-data clip) writer))
+      (json/write (preference/json-record clip) writer))
     (str path)))

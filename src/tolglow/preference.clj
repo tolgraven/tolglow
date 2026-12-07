@@ -325,10 +325,17 @@
                 :bound (when-let [d (:decision e)] (select-keys d [:decision-id :command-id :op :bar :beat]))}})))
 
 (defn json-record
-  "event as JSON-shaped data: keywords as their names, so a reader in any
-  language sees the same strings."
-  [event]
-  (walk/postwalk #(if (keyword? %) (if-let [n (namespace %)] (str n "/" (name %)) (name %)) %) event))
+  "data as JSON-ready values, the one encoding of the ledger and of clip
+  passage files: keywords as their names (with namespace), records as maps,
+  sets as vectors and non-finite numbers as null."
+  [data]
+  (walk/prewalk (fn [x] (cond (record? x) (into {} x)
+                             (keyword? x) (subs (str x) 1)
+                             (set? x) (vec x)
+                             (and (double? x) (not (Double/isFinite x))) nil
+                             (and (float? x) (not (Float/isFinite x))) nil
+                             :else x))
+                data))
 
 (defn take-pending
   "[model events]: the events recorded this cycle, and the model without them."
