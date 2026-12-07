@@ -47,7 +47,7 @@ public struct QualificationRecorder: Sendable {
         // Each arm restarts sample IDs, so one source per arm session.
         samples.append(Sample(source: "\(source) \(observation.sessionID.prefix(8))", sampleID: observation.sampleID,
                               deviceTimeMS: observation.timeMS, receivedMS: receivedMS, gestures: types))
-        for type in types where !isFull { gestures.append((type, receivedMS)) }
+        for type in types { if isFull { dropped += 1 } else { gestures.append((type, receivedMS)) } }
     }
 
     public mutating func mark(_ kind: String, atMS: Double) {
