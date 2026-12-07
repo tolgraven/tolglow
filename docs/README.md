@@ -62,7 +62,7 @@ cleanup and connection resumption occur outside the frame-owner lock.
 | [Compatibility repairs](compatibility-progress.md) | Actual namespace and legacy API repairs |
 | [V1 implementation contract](implementation-contract-v1.md) | Shared model/command/runtime boundaries |
 | [Paired repository review, November 2026](https://github.com/tolgraven/tolglow/issues/1262) | Review history, security boundaries, source findings and compositor timings (record issue; all reviews are labelled [`record`](https://github.com/tolgraven/tolglow/issues?q=label%3Arecord)) |
-| [Testing](testing.md) | Commands, observed checkpoints and verification limits |
+| [Testing](testing.md) | Commands, CI lanes, coverage and verification limits |
 | [Functional runtime](architecture/functional-runtime.md) | State, concurrency, lifecycle, reload and migration |
 | [Effect error recovery](effect-fault-isolation.md) | Per-effect isolation, last-good reloads, Retry, reactive events and asynchronous logs |
 | [Musical effect keyframes](effect-keyframes.md) | Project effect output, shape transitions and inspect a head while a cue runs |

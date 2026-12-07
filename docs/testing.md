@@ -1,8 +1,7 @@
 # Testing and compatibility gates
 
 Both project manifests now pin Clojure **1.12.7**. CI is configured for Java
-17/21/25 and Leiningen **2.13.1**; local observed evidence below names the
-JVM actually used. New Tolglow code uses the companion Afterglow
+17/21/25 and Leiningen **2.13.1**. New Tolglow code uses the companion Afterglow
 control/runtime/render modules in both lanes. The pinned Afterglow is the
 `checkouts/afterglow` submodule; `AFTERGLOW_ROOT` overrides the paired
 source/dependency path, and `../afterglow` is the fallback for app-owned
@@ -14,12 +13,6 @@ The `:cljs` Lein profile isolates frontend dependencies and source paths; the
 `:benchmark` profile also exposes the paired fork's developer references and
 fixes the heap at 768 MiB. Shadow-cljs consumes `:cljs` directly.
 
-The waveform/display gate after the source-layout migration passed **17 tests /
-118 assertions** on the local Java 21/Clojure 1.12.7 runtime. It covers real Ring
-parameter edits, compiler-equivalent signal samples, measured injected PCM,
-bounded caches/history and off-deadline Push refresh without a new model view.
-Actual browser fixture capture and physical-device checks remain separate.
-
 ```sh
 cd /path/to/tolglow/checkouts/afterglow   # or an Afterglow worktree
 ./bin/test pure
@@ -30,6 +23,9 @@ cd /path/to/tolglow
 ./bin/test parity
 lein check-requests
 ```
+
+`lein check-requests` checks the archived request IDs and the format of their
+issue links offline.
 
 `bin/test` fails on invalid suite names, dependency/loading errors and test
 failures. It never silently downgrades parity to pure. `lein test-pure` runs the
@@ -45,79 +41,9 @@ directory never reads or rewrites the operator's own recovery files. QA
 harnesses under `dev/` start their shows with `:recovery false` or a temporary
 directory.
 
-## Observed checkpoints
-
-On 2026-11-21, OpenJDK 21.0.13 on Linux. Results below are successive or focused
-checkpoints, not disjoint totals. Current parity lanes include pure tests; earlier runs called this lane legacy. Do not add
-the columns or add a focused result to an integrated run containing it.
-
-| Checkpoint | Tests | Assertions | Scope |
-| --- | ---: | ---: | --- |
-| Original Afterglow pure | 13 | 51 | Initial context/kernel baseline |
-| Original Afterglow legacy | 47 | 379 | Initial default-master baseline, includes pure |
-| Original Tolglow pure | 10 | 57 | Iterator baseline |
-| Original Tolglow legacy | 20 | 103 | Initial fixtures/iterators against default master |
-| Tolglow compatibility checkpoint | 32 | 184 | Merged fork and repaired legacy namespaces; includes pure then selected |
-| Controls and codecs checkpoint | 36 | 1234 | Shared model/bindings/views/MIDI/OSC/Push 2 codecs |
-| Latest model-only follow-up | 15 | 130 | Includes captured source identity regression |
-| Device sessions | 20 | 90 | Fake MIDI/display lifecycle, threads, cleanup, real headless image rendering |
-| Engine and executor | 19 | 76 | Shared-model lifecycle/reload and worker failure/deadline behavior |
-| Removed bridge experiment (historical) | 12 | 52 | Withdrawn per explicit no-compatibility-layer direction |
-| Authoring aggregate | 40 | 232 | Registry/compiler/composition/automation before final response assertion |
-| Authoring response follow-up | 5 | 25 | Subsequent targeted response regression |
-| CPU render/frame IR | 21 | 128 | Resolution, packing, patch checks, expression CPU/GLSL support |
-| Integration primitives | 30 | 188 | Fixture/Live/audio/provider/agent; includes real loopback HttpClient |
-| Full schema2 persistence | 19 | 165 | Active model/output, settings, agent/cache/reactive validation; no IO activation |
-| Audio analysis + capture checkpoint | 26 | 214 | Block features, JavaSound boundary with injected PCM streams; no physical audio |
-| Fixture manager + import | 20 | 191 | Bounded catalog/cache/GDTF subset, including public OFL provider verification |
-| Integrated Afterglow legacy checkpoint | 158 | 1969 | Includes device sessions and legacy bridge |
-| Earlier integrated Tolglow pure | 88 | 513 | Before Ring streaming and beat/response host tests |
-| Root Afterglow pure checkpoint | 158 | 2030 | Current functional lane, before later sync/replay follow-ups |
-| Root Tolglow pure checkpoint | 244 | 1780 | Before final two host/device construction regressions and sync follow-up |
-| Connections with sync ownership | 16 | 158 | Inert construction, staged restore, injected capture/MIDI and guarded callbacks |
-| Studio resource host | 12 | 80 | Exact state/output/time restoration, pending/stale imports, device races, Unicode files |
-| Existing studio suite | 13 | 65 | Actual runtime/commands/Ring/output behavior at host checkpoint |
-| Reactive registry/graph | 20 | 99 | Durable definitions/cells/actions/watcher state and transaction failures |
-| Agent history and local credentials | 21 | 161 | Manager 16 / 130 + credential store 5 / 31; fake keys only |
-| Fixture/registry focused | 31 | 288 | Import/service/registry, public OFL HTTP and supported GDTF subset |
-| Rig + persistence | 24 | 217 | Full patch footprints, portable room/truss validation and existing show files |
-| Fixture host | 3 | 59 | Actual Ring/runtime fixture publication/patch flow |
-| Frontend source | 28 | 124 | re-frame/Reagent source tests; optimized build 129 files / 0 warnings |
-| System/category controls and existing core gates | 81 | 612 | Reflection-checked reducer, engine, views, ordinary/typed opacity and pause |
-| Actual compiler/system integration | 2 | 33 | Real scalar/batch compiler, private clock, AR and DMX |
-| X-Touch adapter | 10 | 138 | Verified-reference bytes and injected multi-unit lifecycle |
-| Typed modulation | 16 | 122 | Musical RNG/holds/categories, real published cue/compiler/engine |
-| Effect recipes | 8 | 153 | Scalar/typed musical/spatial recipes and hot reload |
-| Registered signals | 8 | 105 | Waveform versions, selectors/bindings, derivatives and DMX parity |
-| Typed patch kernel | 16 | 118 | Saved progress, exact ownership, musical seek and routing |
-| Latest frontend source checkpoint | 100 | 538 | Optimized release142 files /0 warnings; subsequent source remains separately tested |
-| Afterglow parity checkpoint | 247 | 2808 | Root verified at3b7528008191f6c479b6cc2422b27237460ae600, includes system/X-Touch/replay |
-| Tolglow parity checkpoint | 411 | 3294 | Restart owner final integrated run accepted by root; later sensor/publisher work separate |
-| Latest Afterglow parity | 269 | 2943 | Root gate includes pure sensor and deadline policy; host publisher gate separate |
-| Sensor core | 11 | 71 | Pure calibration, filters, musical hysteresis, holds and middleware |
-| Sensor service/OSC/connections | 31 | 239 | Real wire/owned loopback, token lifecycle, staged restoration and bounded queue |
-| Output presentation policy | 11 | 64 | Actual renderer, delayed/reversed completions, coarse/fine and emission-only fallback |
-| Workspace/terminal | 19 | 139 | Actual Git10/77, pure terminal3/17, explicit real Docker6/45 |
-| Native protocol fixture | 4 | 10 | Actual Clojure decoder/owned UDP; Swift/Xcode build unavailable |
-
-All listed checkpoints passed with zero failures/errors. Focused agent results
-were reported by the module owner; the integrated checkpoints were run by the
-root integrator. The old 67 tests / 482 assertions combined baseline is
-historical and no longer describes the current suites.
-
-### Final integrated verification
-
-The integrator owns final combined counts and source revisions. The checkpoint
-results below are observed, but later system controls, replay schema, routing and
-workspace changes still need their selected runs; pending results must not be inferred from older gates.
-
-| Gate | Current final-run state |
-| --- | --- |
-| Afterglow pure and parity | Root parity269 /2943 passed including sensor/presentation; publisher host has separate gate |
-| Tolglow pure and parity | Parity411 /3294 passed after restart; subsequent host/sensor/deadline changes require final combined gate |
-| Frontend production build | Re-frame release142 files /0 warnings and source100 /538 passed; newer sensor/scene widgets have separate gates |
-| Browser interaction | Actual9 session+6 authoring,6 Connections,6 modulation,9 REPL,4 patchbay,3 waveform flows passed; physical Safari remains separate |
-| Historical request index | `lein check-requests` checks the archived request IDs and the format of their issue links offline. |
+Dated checkpoint counts from November 2026 (per-module test totals, the
+final integrated gates and the system-control replay transition) are in
+[record #1275](https://github.com/tolgraven/tolglow/issues/1275). Current totals come from CI.
 
 ## CI lanes
 
@@ -239,12 +165,3 @@ Keep known defects visible and add behavioral regressions before fixes. Test
 against independently specified outputs rather than mirrored implementation.
 Device and visual acceptance still require physical Push captures, real iPad
 Safari/phone interaction and measured performance under preview/output load.
-
-### System-control replay transition
-
-The earlier expanded run reached209 tests/2460 assertions with one replay
-metadata mismatch. The replay owner independently compared all36 input steps:
-output digests, selected instance behavior, acknowledgements/intents and fixed
-DMX bytes were unchanged. Only after that comparison was the recording refreshed.
-The later root parity247 tests/2808 assertions passed at3b752800. This resolves
-the earlier checkpoint; it does not authorize blind golden-output replacement.
