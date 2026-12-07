@@ -95,7 +95,7 @@ try {
   await desktop.getByRole('button', {name: 'Add input', exact: true}).click();
   await desktop.getByLabel('Input 2 alias').fill('level');
   await desktop.getByLabel('Input 2 Subscription query').fill('[:studio-qa/gain]');
-  await desktop.getByLabel('Transition (beats)').fill('1/3');
+  await desktop.getByLabel('Transition value').fill('1/3');
   await desktop.getByRole('button', {name: 'Validate & publish'}).click();
   assert.match(await validationError(desktop), /use each alias once/);
   await capture(desktop, '01-duplicate-alias');
@@ -121,7 +121,7 @@ try {
                             {:kind :effects :definition revised :expected-version 1}) 2000 :timeout))`);
   await selectedEffect(desktop, 2).waitFor();
   const ownerSource = await registrySource();
-  await desktop.getByLabel('Transition (beats)').fill('1/2');
+  await desktop.getByLabel('Transition value').fill('1/2');
   assert.equal((await publish(desktop)).ok(), false);
   assert.match(await validationError(desktop), /Definition changed/);
   assert.equal(await registrySource(), ownerSource);
@@ -153,7 +153,7 @@ try {
   await desktop.keyboard.press('Escape');
   const checkpoint = await downloadPending;
   await loadEffect(desktop, 3);
-  await desktop.getByLabel('Transition (beats)').fill('1/2');
+  await desktop.getByLabel('Transition value').fill('1/2');
   await repl(`(deref (show/submit! runtime {:op :master/set :value 0.8}) 2000 :timeout)`);
   await desktop.locator('#master-value').filter({hasText: '80%'}).waitFor();
   const importPending = desktop.waitForResponse(response =>
@@ -183,8 +183,8 @@ try {
   await waitForIntensity(desktop, 0.375);
 
   await loadEffect(desktop, 3);
-  assert.equal(await desktop.getByLabel('Transition (beats)').inputValue(), '1/3');
-  await desktop.getByLabel('Transition (beats)').fill('1/4');
+  assert.equal(await desktop.getByLabel('Transition value').inputValue(), '1/3');
+  await desktop.getByLabel('Transition value').fill('1/4');
   assert.ok((await publish(desktop)).ok());
   await selectedEffect(desktop, 4).waitFor();
   await desktop.locator('#definition-status').filter({hasText: /^Published$/}).waitFor();
@@ -198,7 +198,7 @@ try {
     assert.equal(await optIn(page).isChecked(), true);
     await page.locator('.reactive-effect-editor').scrollIntoViewIfNeeded();
     geometry[name] = await page.evaluate(() => ({overflow: document.documentElement.scrollWidth - innerWidth,
-      minControlHeight: Math.min(...Array.from(document.querySelectorAll('.reactive-fields input, .reactive-fields select, .reactive-fields button'),
+      minControlHeight: Math.min(...Array.from(document.querySelectorAll('.reactive-fields input:not(.step-knob__entry), .reactive-fields select, .reactive-fields button, .reactive-fields .step-knob__control'),
         element => element.getBoundingClientRect().height))}));
     assert.deepEqual(geometry[name], {overflow: 0, minControlHeight: 44});
     await capture(page, name);
