@@ -329,8 +329,29 @@ try {
   await page.keyboard.press('b');
   await page.waitForTimeout(300);
   assert.equal(await blackout(), false, 'b in Normal mode toggled blackout');
+  // Leader maps: \ g c goes to Compose, \ g p back to Perform.
+  await page.keyboard.press('Backslash');
+  await page.keyboard.press('g');
+  await page.keyboard.press('c');
+  await page.waitForURL(/\/compose$/);
+  await page.keyboard.press('Backslash');
+  await page.keyboard.press('g');
+  await page.keyboard.press('p');
+  await page.waitForURL(/\/perform$/);
+  await page.keyboard.press('Backslash');
+  await page.keyboard.press('s');
+  await page.keyboard.press('b');
+  await page.waitForTimeout(300);
+  assert.equal(await blackout(), false, 'Leader s b in Normal mode toggled blackout');
   await page.keyboard.press('i');
   await waitFor(async () => (await modeLine.innerText()) === 'CONTROL', 'i did not enter Control');
+  await page.keyboard.press('Backslash');
+  await page.keyboard.press('s');
+  await page.keyboard.press('b');
+  await waitFor(blackout, 'Leader s b in Control mode did not toggle blackout');
+  await page.keyboard.press('b');
+  await waitFor(async () => !(await blackout()), 'blackout stuck after Leader s b');
+  await page.waitForTimeout(1600);  // past the toggle intent window
   await page.keyboard.press('b');
   await waitFor(blackout, 'b in Control mode did not toggle blackout');
   await page.keyboard.press('b');

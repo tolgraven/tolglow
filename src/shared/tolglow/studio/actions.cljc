@@ -446,17 +446,66 @@
   [id]
   (or (contains? control-actions id) (some? (:command (by-id id)))))
 
+(def leader
+  "The vim-style <Leader> key step (#1424)."
+  "\\")
+
+(def local-leader
+  "The vim-style <LocalLeader> key step: maps for the current view."
+  ",")
+
+(def ^:private view-letters
+  "The letter after <Leader> g that goes to each view."
+  {:perform "p" :compose "c" :rig "r" :library "d" :assistant "a" :connections "n" :develop "e" :debug "b"})
+
+(def leader-maps
+  "Mnemonic <Leader> maps (key steps after Leader) -> action id (#1424):
+  g go to a view, s show, a agent, m macro, t tab, p Push, d develop;
+  Leader Leader opens the palette, as in many Vim setups."
+  (into {"\\" :palette/open "?" :palette/shortcuts "." :action/repeat-last "v" :vim/style
+         "s b" :show/blackout-toggle "s t" :show/transport-toggle "s p" :show/play "s s" :show/pause
+         "s e" :show/end-all "s h" :show/clear-holds "s x" :show/export "s c" :show/checkpoints
+         "s o" :show/operator-history
+         "a l" :agent/like "a d" :agent/dislike "a k" :agent/keep
+         "m r" :action-macro/record "m s" :action-macro/stop
+         "t n" :tabs/next "t p" :tabs/previous "t u" :tabs/reopen
+         "p c" :push/open-cue-grid "p s" :push/open-step-editor "p m" :push/open-macro-draft
+         "p o" :push/open-studio "p x" :push/close-overlay
+         "d r" :repl/toggle}
+        (for [{:keys [route]} pages/navigation :let [letter (view-letters route)] :when letter]
+          [(str "g " letter) (keyword "view" (name route))])))
+
+(def local-leader-maps
+  "Mnemonic <LocalLeader> maps per view: view -> {key steps -> action id}."
+  {:perform {"e" :perform/toggle-edit}})
+
+(defn leader-bindings
+  "Keyboard bindings of the Leader maps, plus view's LocalLeader maps."
+  [view]
+  (merge (into {} (map (fn [[keys id]] [(str leader " " keys) id])) leader-maps)
+         (into {} (map (fn [[keys id]] [(str local-leader " " keys) id])) (get local-leader-maps view))))
+
+(defn leader-mappable?
+  "Whether action should have a Leader or LocalLeader map: offered on the
+  keyboard, needing no arguments, and not a mode switch (i, Escape)."
+  [action]
+  (and (allowed? action :keyboard) (not (false? (:palette? action))) (empty? (:required action))
+       (not (#{:vim/normal :vim/control} (:id action)))))
+
 (defn vim-bindings
-  "base (keyboard bindings, binding -> target) for vim-style mode, or base
-  itself when vim-style keys are off (mode nil). Control mode keeps every
-  binding and adds Escape for Normal; Normal mode drops the bindings that
-  play the show and adds i for Control, as Insert in Vim (#1424)."
-  [mode base]
-  (case mode
-    :vim/control (assoc base "escape" :vim/normal)
-    :vim/normal (-> (into {} (remove (fn [[_ target]] (control-action? (first (binding-target target))))) base)
-                    (assoc "i" :vim/control))
-    base))
+  "base (keyboard bindings, binding -> target) for vim-style mode in view,
+  or base itself when vim-style keys are off (mode nil). Both modes add the
+  Leader maps and view's LocalLeader maps. Control keeps every binding and
+  adds Escape for Normal; Normal drops the bindings that play the show and
+  adds i for Control, as Insert in Vim (#1424)."
+  ([mode base] (vim-bindings mode base nil))
+  ([mode base view]
+   (case mode
+     :vim/control (-> (merge (leader-bindings view) base) (assoc "escape" :vim/normal))
+     :vim/normal (-> (into {} (remove (fn [[_ target]] (control-action? (first (binding-target target)))))
+                           (merge (leader-bindings view) base))
+                     (assoc "i" :vim/control))
+     base)))
 
 (def global-actions
   "Actions whose Cmd/Ctrl chords also work while typing in a field (mod+k,

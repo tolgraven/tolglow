@@ -6,26 +6,30 @@
             [clojure.string :as str]
             [re-frame.core :as rf]
             [reagent.core :as r]
+            [re-frame.db :as rf-db]
             [tolglow.studio.actions :as actions]
-            [tolglow.studio.events :as events]))
+            [tolglow.studio.events :as events]
+            [tolglow.studio.page-routes :as pages]))
 
 (def ^:private vim-modes
   "Keyboard tables by vim-style mode; nil is vim-style keys off (#1424)."
   [nil :vim/normal :vim/control])
 
 (defn- compile-modes
-  "Compiled binding tables keyed by [recording-mode vim-mode]."
+  "Compiled binding tables keyed by [recording-mode vim-mode view]; view is
+  nil with vim-style keys off (only LocalLeader maps depend on it)."
   [overrides]
   (let [base (actions/effective-bindings overrides)]
-    (into {} (for [mode [:normal :recording] vim vim-modes]
-               [[mode vim] (actions/compile-bindings (actions/mode-bindings mode (actions/vim-bindings vim base)))]))))
+    (into {} (for [mode [:normal :recording] vim vim-modes view (if vim (cons nil pages/views) [nil])]
+               [[mode vim view] (actions/compile-bindings (actions/mode-bindings mode (actions/vim-bindings vim base view)))]))))
 
 (defn key-bindings
   "The keyboard bindings db's current vim-style mode offers (for hints and the
   palette), outside recording."
   [db]
   (actions/mode-bindings :normal (actions/vim-bindings (get-in db [:actions :vim-mode])
-                                                       (actions/effective-bindings (get-in db [:actions :key-overrides])))))
+                                                       (actions/effective-bindings (get-in db [:actions :key-overrides]))
+                                                       (get-in db [:ui :view]))))
 
 (defonce ^:private compiled-modes
   ;; The binding tables the listener resolves against, recompiled by the
@@ -598,7 +602,9 @@
         ;; Only a physical keyboard reaches non-text targets; a soft keyboard types into fields.
         (when-not (or editor? (text-target? target)) (rf/dispatch [:actions/keyboard-present true]))
         (when step
-          (let [compiled (get @compiled-modes [@key-mode @vim-mode])
+          (let [compiled (let [modes @compiled-modes vim @vim-mode]
+                           (or (get modes [@key-mode vim (when vim (get-in @rf-db/app-db [:ui :view]))])
+                               (get modes [@key-mode vim nil])))
                 now (.now js/Date)
                 counting (when-not (or editor? typing? (actions/held-prefix @sequence-state now))
                            (actions/count-digit compiled @count-state step now))]
@@ -639,8 +645,10 @@
 
 (rf/reg-sub ::vim-mode (fn [db _] (get-in db [:actions :vim-mode])))
 
-(rf/reg-sub ::bindings :<- [::overrides] :<- [::vim-mode]
-  (fn [[overrides mode] _] (actions/mode-bindings :normal (actions/vim-bindings mode (actions/effective-bindings overrides)))))
+(rf/reg-sub ::current-view (fn [db _] (get-in db [:ui :view])))
+
+(rf/reg-sub ::bindings :<- [::overrides] :<- [::vim-mode] :<- [::current-view]
+  (fn [[overrides mode view] _] (actions/mode-bindings :normal (actions/vim-bindings mode (actions/effective-bindings overrides) view))))
 
 (rf/reg-sub ::push-modes (fn [db _] (get-in (view db) [:status :push-modes])))
 (rf/reg-sub ::controller-connected? (fn [db _] (boolean (controller-connected? db))))

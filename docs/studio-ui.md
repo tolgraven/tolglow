@@ -618,8 +618,21 @@ Control `--status-success`), set as `--accent` from the root's
 `data-vim-mode`, so focus rings, accent borders, the header underline and the
 mode line in the bottom-right corner all follow the mode; pressing the mode
 line switches modes. `actions/vim-bindings` derives each mode's table from
-the user's bindings. Leader maps, Visual mode on the timeline, `.` and `:`
-follow in later slices.
+the user's bindings.
+
+Both modes add mnemonic **Leader** maps (`actions/leader-maps`, Leader is
+`\`) and the current view's **LocalLeader** maps (`actions/local-leader-maps`,
+LocalLeader is `,`); Normal still drops the ones that play the show. `\ g`
+plus a letter goes to a view (p Perform, c Compose, r Rig, d Definitions, a
+Assistant, n Connections, e Develop, b Debug); `\ s` is the show (b blackout,
+t transport, p play, s pause, e end all, h clear holds, x export, c
+checkpoints, o operator history); `\ a` the agent (l like, d dislike, k keep);
+`\ m` macros (r record, s stop); `\ t` tabs (n next, p previous, u reopen);
+`\ p` the Push (c cue grid, s step editor, m macro draft, o Studio, x close);
+`\ d r` the REPL; `\ \` the palette, `\ ?` the shortcut list (which lists
+every map), `\ .` repeat and `\ v` vim-style keys. `, e` toggles cue grid
+editing on Perform. A unit test fails when an action a key can run has no
+map. Visual mode on the timeline, `.` and `:` follow in later slices.
 
 ### Controller bindings
 

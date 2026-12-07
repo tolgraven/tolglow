@@ -1,5 +1,6 @@
 (ns tolglow.studio.actions-test
   (:require [cljs.test :refer [deftest is testing]]
+            [clojure.string]
             [tolglow.studio.actions :as actions]
             [tolglow.studio.page-routes :as pages]))
 
@@ -269,4 +270,33 @@
     (testing "mode actions only with vim-style keys on"
       (is (not (actions/available? (actions/by-id :vim/normal) {})))
       (is (actions/available? (actions/by-id :vim/normal) {:vim? true})))))
+
+(deftest every-action-has-a-leader-map
+  ;; #1424: CI fails when an action a key can run has no mnemonic map.
+  (let [mapped (set (concat (vals actions/leader-maps) (mapcat vals (vals actions/local-leader-maps))))]
+    (doseq [action actions/actions :when (actions/leader-mappable? action)]
+      (is (contains? mapped (:id action)) (str (:id action) " has no Leader or LocalLeader map"))))
+  (testing "maps name real actions, and no map is a prefix of another"
+    (doseq [[steps id] (concat actions/leader-maps (mapcat identity (vals actions/local-leader-maps)))]
+      (is (actions/by-id id) (str steps " names " id))
+      (is (not-any? #(and (not= % steps) (clojure.string/starts-with? % (str steps " ")))
+                    (keys actions/leader-maps)) (str steps " is a prefix"))))
+  (testing "Leader maps are in both modes, LocalLeader only in its view"
+    (let [base (actions/effective-bindings nil)
+          control (actions/vim-bindings :vim/control base :perform)
+          normal (actions/vim-bindings :vim/normal base :rig)]
+      (is (= :view/rig (get control "\\ g r")))
+      (is (= :perform/toggle-edit (get control ", e")))
+      (is (nil? (get normal ", e")))
+      (is (= :view/rig (get normal "\\ g r")))
+      (is (nil? (get normal "\\ s b")) "Normal still never plays the show")
+      (is (= :show/blackout-toggle (get control "\\ s b")))
+      (is (= :palette/open (get normal "\\ \\")))))
+  (testing "the resolver walks a Leader sequence"
+    (let [compiled (actions/compile-bindings (actions/vim-bindings :vim/normal (actions/effective-bindings nil) :rig))
+          s1 (actions/resolve-key compiled nil "\\" 0)
+          s2 (actions/resolve-key compiled (:state s1) "g" 10)
+          s3 (actions/resolve-key compiled (:state s2) "c" 20)]
+      (is (nil? (:action s1)))
+      (is (= :view/compose (:action s3))))))
 
