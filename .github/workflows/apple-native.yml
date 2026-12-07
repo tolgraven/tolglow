@@ -28,6 +28,7 @@ on:
       - '.github/workflows/apple-native.yml'
       - '.github/scripts/choose-mac-runner'
       - 'native/Packaging/qualify-compiled-mac'
+      - 'subsystems/graalvm/**'
 permissions: {contents: read, actions: read, statuses: read}
 concurrency:
   group: apple-native-${{ github.head_ref || github.ref_name }}

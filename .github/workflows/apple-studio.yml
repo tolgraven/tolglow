@@ -6,6 +6,7 @@ on:
       - 'native/**'
       - 'src/tolglow/desktop.clj'
       - '.github/workflows/apple-studio.yml'
+      - 'subsystems/graalvm/**'
 permissions:
   contents: read
 concurrency:
