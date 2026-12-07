@@ -6824,7 +6824,11 @@
   On Push 3, :period-buttons {captured-button-id beats} jumps the touched
   encoder's LFO straight to a period in one press, e.g. the scene buttons
   with tolglow.surface.push-3/note-value-beats (\"1/4\" is one beat).
-  They light while a period can be set, full on the current one."
+  They light while a period can be set, full on the current one.
+  On Push 3, :step-editor {:button id :mute-button id :page-buttons [prev
+  next] :sequence-id id} shows a running sequence's steps on the pads while
+  :button is on; hold :mute-button and tap a step to mute or unmute it live
+  (tolglow.surface.push-steps). Not with :cue-grid or :cue-variation-pads?."
   [runtime kind {:keys [session-id ::restore-lease ::reconnect-lease] :as options}]
   (require-devices! runtime [:connect-device kind])
   (let [id session-id epoch (get-in @(:state runtime) [:model :epoch])
@@ -6880,13 +6884,16 @@
             push-period? (or (some? period-button) (and (= :push-3 kind) (some? (:period-buttons options))))
             _ (when (and (some? (:period-buttons options)) (not= :push-3 kind))
                 (throw (ex-info "Period buttons are available on Push 3 only" {:kind kind :code :invalid-period-buttons})))
+            _ (when (and (some? (:step-editor options)) (not= :push-3 kind))
+                (throw (ex-info "The step editor is available on Push 3 only" {:kind kind :code :invalid-step-editor})))
+            _ (when (= :push-3 kind) (push-3-surface/validate-step-editor! options))
             _ (when push-2-surface? (push-2-surface/validate-options! options))
             _ (when (and (= :push-3 kind) (some? (:capture-button options)))
                 (push-3-surface/validate-capture! options))
             push-3-surface? (and (= :push-3 kind)
                                  (or push-3-grid? push-period? (some? (:capture-button options)) (true? (:cue-variation-pads? options))
                                      (some? (:vector-encoders options)) (some? (:staged-cue-launch options))
-                                     (some? (:period-buttons options))
+                                     (some? (:period-buttons options)) (some? (:step-editor options))
                                      (push-3-surface/timeline-encoder! options)))
             push-3-history? (and (= :push-3 kind) (push-3-surface/history-button! options))
             surface-grid? (or push-2-grid? push-3-grid?)
@@ -6969,7 +6976,15 @@
                                                                            (#{:history/undo :history/redo} (:op command)))
                                                              staged-action? (and push-source (= push-source (:source command))
                                                                                  (push-staging/stage-operations (:op command)))
+                                                             step-edit? (= :composition/step (:op command))
                                                              reply (cond
+                                                                     step-edit?
+                                                                     ;; The step overlay (#554) edits through the shared owner command.
+                                                                     (submit! runtime :composition-step
+                                                                              (assoc (select-keys payload [:id :step-id :muted? :after-id :new-id
+                                                                                                           :duration :expected-epoch])
+                                                                                     :op (:step-op payload)))
+
                                                                      period-edit?
                                                                      ;; Surface picks may change its period and one supported shape axis.
                                                                      (submit! runtime :modulation-bind

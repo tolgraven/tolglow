@@ -144,8 +144,32 @@ Studio (`POST /api/composition/step`) and the REPL send the same command.
   run has is edited there alone. The ack's `:saved?` and `:live?` say which
   took the edit, and `:live-refusal` says why the run did not.
 
-The Push overlay needs a draft session that fences page and pad selections, then
-routes the edits through `:composition-step`. Code-authored steps need declared typed
+### Mute steps from Push 3
+
+With `:step-editor`, a Push 3 shows a sequence's steps on its captured pads:
+
+```clojure
+(show/connect-device! runtime :push-3
+  {:session-id "push" :layout my-capture :expression-mode :poly-aftertouch
+   :step-editor {:button :note :mute-button :mute :page-buttons [:page-left :page-right]}})
+```
+
+- `:button` turns the overlay on and off. It shows the most recently started
+  running sequence, or the one `:sequence-id` names.
+- Steps fill the captured pads in reading order, top-left first, one page at a
+  time. `:page-buttons` page through them and stop at either end.
+- A cue step lights grey, an empty step dim and a muted step red. The step
+  playing now pulses.
+- Hold `:mute-button` and tap a step to mute or unmute it through
+  `:composition-step`. While Mute is held, the pads keep the steps they show.
+  A step deleted in Studio meanwhile goes dark, and tapping it does nothing.
+- While the overlay is on, pads never launch or audition a cue. It cannot be
+  combined with `:cue-grid` or `:cue-variation-pads?`, which also own the pads.
+
+The LED bytes follow the unverified Push 2 scheme, like the cue grid
+([#545](https://github.com/tolgraven/tolglow/issues/545)), and need a hardware check.
+Step parameters on the display, and copy, paste and extend from Push, are still
+to come. Code-authored steps need declared typed
 bindings with source provenance validated through the cue publication path before
 the overlay exposes those values to performance controls.
 
