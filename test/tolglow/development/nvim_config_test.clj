@@ -1,11 +1,18 @@
 (ns tolglow.development.nvim-config-test
   (:require [clojure.java.io :as io]
-            [clojure.test :refer [deftest is]]
+            [clojure.test :refer [deftest is use-fixtures]]
             [tolglow.development.nvim-config :as nvim-config]))
+
+(def ^:private homes (atom []))
 
 (defn- temp-home []
   (let [dir (.toFile (java.nio.file.Files/createTempDirectory "nvim-home" (make-array java.nio.file.attribute.FileAttribute 0)))]
-    (.deleteOnExit dir) dir))
+    (swap! homes conj dir) dir))
+
+(use-fixtures :each (fn [test]
+                      (try (test)
+                           (finally (doseq [dir @homes file (reverse (file-seq dir))] (io/delete-file file true))
+                                    (reset! homes [])))))
 
 (deftest finds-init-lua-before-init-vim-like-neovim
   (let [home (temp-home) dir (io/file home ".config" "nvim")]

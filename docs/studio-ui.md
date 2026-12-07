@@ -162,7 +162,11 @@ selection, and selects with a mouse drag. Esc still reaches normal mode.
 `$XDG_CONFIG_HOME/nvim`, else `~/.config/nvim`; `GET /api/editor/nvim-config`,
 `tolglow.development.nvim-config`, 256 KiB cap) inside the WASM Neovim. Plugins and
 plugin managers can't load there, so the file runs up to its first error, the
-status line names it, keys stay stock, and Bruvbox is reapplied afterwards.
+status line names it, and Bruvbox is reapplied afterwards. Like Neovim, it runs
+before the file loads, so its options and FileType autocmds apply; the engine's
+own change autocmd lives in its own group, so `autocmd!` can't drop it, and the
+edited file is made current again if the config opened another buffer. A config
+that waits for input (`getchar()`) stops the editor after 10 seconds with a message.
 Definitions and the REPL keep stock keys.
 
 A code-cue editor can construct the engine with `pinBuffer: true` (#311; no Studio

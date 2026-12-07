@@ -637,7 +637,7 @@
     "/api/editor/nvim-config" (fn [_]
                                 (if-let [config (nvim-config/read-config)]
                                   (ok config)
-                                  (data-response 404 {:message "No ~/.config/nvim/init.lua or init.vim"})))
+                                  (data-response 404 {:message "No init.lua or init.vim in $XDG_CONFIG_HOME/nvim or ~/.config/nvim"})))
     "/api/terminal" (available terminal! "Studio terminal unavailable"
                                (fn [request]
                                  (let [args (query-fields request {:session-id nil :cursor nil})]
