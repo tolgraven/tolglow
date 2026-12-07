@@ -97,4 +97,9 @@
     (is (= prefix (sent-text (transition (:db released) (:dispatch released)))) "A lone Ctrl-P is released after the wait")
     (is (nil? (:dispatch stale)) "A release from an earlier press does nothing")
     (is (= prefix (sent-text (transition (:db shell) (:dispatch shell)))) "A login shell gets Ctrl-P at once")
-    (is (= [:terminal/send key] (:dispatch (transition tmux [:terminal/input key "\u0003"]))) "Ctrl-C goes to the pane")))
+    (is (= [:terminal/send key] (:dispatch (transition tmux [:terminal/input key "\u0003"]))) "Ctrl-C goes to the pane")
+    (let [remounted (:db (transition (:db (transition (:db armed) [:terminal/unmount key])) [:terminal/mount key]))
+          remounted (assoc-in remounted [:terminals key :status] "running")]
+      (is (nil? (:detach-armed (terminal/state remounted key))) "Leaving the pane drops a held Ctrl-P")
+      (is (= [:terminal/send key] (:dispatch (transition remounted [:terminal/input key finish])))
+          "so a later Ctrl-Q goes to the pane instead of detaching"))))

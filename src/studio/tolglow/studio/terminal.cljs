@@ -57,16 +57,28 @@
       (when (seq data) (.write terminal (decode data))))))
 (rf/reg-fx :terminal/focus (fn [key] (when-let [term (:terminal (get @resources key))] (.focus term))))
 (rf/reg-fx :terminal/reset (fn [_] (doseq [[_ {:keys [terminal]}] @resources] (.reset terminal))))
+(defn- place-screen!
+  "Record where the screen starts on the page as `--terminal-top` (rem), so CSS
+  can size a full-pane terminal down to the viewport bottom whatever notes or
+  wrapped bars sit above it. Only the owned screen node is touched."
+  [^js node]
+  (let [^js doc (.-ownerDocument node) ^js win (.-defaultView doc)
+        root-px (js/parseFloat (.-fontSize (.getComputedStyle win (.-documentElement doc))))
+        top-px (+ (.-top (.getBoundingClientRect node)) (.-scrollY win))]
+    (when (pos? root-px)
+      (.setProperty (.-style node) "--terminal-top" (str (.toFixed (/ top-px root-px) 3) "rem")))))
+
 (rf/reg-fx :terminal/fit
   (fn [key]
-    (when-let [{:keys [terminal fit]} (get @resources key)]
+    (when-let [{:keys [terminal fit node]} (get @resources key)]
+      (when node (place-screen! node))
       (js-invoke fit "fit")
       (rf/dispatch [:terminal/resize key (.-rows terminal) (.-cols terminal)]))))
 (rf/reg-event-db :terminal/mount
   (fn [db [_ key]]
-    (assoc-in db [:terminals key] (-> (state db key) (assoc :mounted? true :cursor 0 :draining? true) (update :generation inc)))))
+    (assoc-in db [:terminals key] (-> (state db key) (assoc :mounted? true :cursor 0 :draining? true :detach-armed nil) (update :generation inc)))))
 (rf/reg-event-db :terminal/unmount
-  (fn [db [_ key]] (update-in db [:terminals key] #(-> (merge defaults %) (assoc :mounted? false :input "" :sending? false) (update :generation inc)))))
+  (fn [db [_ key]] (update-in db [:terminals key] #(-> (merge defaults %) (assoc :mounted? false :input "" :sending? false :detach-armed nil) (update :generation inc)))))
 (rf/reg-event-fx :terminal/runtime-change
   (fn [{:keys [db]} _]
     {:db (update db :terminals #(into {} (map (fn [[key s]]
@@ -130,7 +142,7 @@
   Ctrl-C belongs to the program in the pane, so it never detaches."
   ["\u0010" "\u0011"])
 
-(def ^:private detach-wait-ms 800)
+(def ^:private detach-wait-ms 500)
 
 (defn tmux? [s] (= "tmux" (some-> (:launch s) :kind name)))
 
@@ -241,9 +253,12 @@
               observer (let [^js host (or (some-> @node .-ownerDocument .-defaultView) js/window)]
                          (js/Reflect.construct (aget host "ResizeObserver") #js [#(rf/dispatch [:terminal/fit key])]))]
           (.loadAddon terminal fit) (.open terminal @node)
-          (swap! resources assoc key {:terminal terminal :fit fit :observer observer
+          (swap! resources assoc key {:terminal terminal :fit fit :observer observer :node @node
                                       :input (.onData terminal #(rf/dispatch [:terminal/input key %]))})
           (.observe observer @node)
+          ;; A note or error appearing above the screen moves it without
+          ;; resizing it; the section around it does resize.
+          (some->> (.-parentElement @node) (.observe observer))
           (rf/dispatch [:terminal/mount key])))
       :component-will-unmount
       (fn [_]
@@ -270,8 +285,8 @@
       "running" (if tmux "attached" "running")
       "opening" (if tmux "attaching" "starting")
       "closing" (if tmux "detaching" "ending")
-      (cond (and tmux (:session-id s)) "detached"
-            (some? (:exit-code s)) "exited"
+      (cond (some? (:exit-code s)) "exited"
+            (and tmux (:session-id s)) "detached"
             :else "not started"))))
 
 (defn- launch-controls [key launch disabled?]
@@ -313,7 +328,8 @@
         s @(rf/subscribe [:terminal/state key])
         launch @(rf/subscribe [:terminal/launch key])
         active? (#{"opening" "running" "closing"} (:status s))
-        shown (or (:launch s) (launch-request launch) launch)
+        ;; The live session's target while it runs; the selection otherwise.
+        shown (or (when active? (:launch s)) (launch-request launch) launch)
         popover (options-id key)]
     [:div.studio-terminal__toolbar {:role "group" :aria-label "Terminal session"}
      [:span.studio-terminal__title

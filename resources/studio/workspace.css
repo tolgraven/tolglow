@@ -167,8 +167,9 @@
 }
 
 .workspace-view[data-pane=terminal] .studio-terminal__screen {
-  block-size: max(17rem, calc(100vh - var(--terminal-top, 18rem)));
-  block-size: max(17rem, calc(100dvh - var(--terminal-top, 18rem)));
+  /* --terminal-top is the screen's measured page offset (terminal.cljs). */
+  block-size: max(17rem, calc(100vh - var(--terminal-top, 18rem) - var(--space-xxs)));
+  block-size: max(17rem, calc(100dvh - var(--terminal-top, 18rem) - var(--space-xxs)));
   resize: none;
 }
 

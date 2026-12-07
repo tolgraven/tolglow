@@ -62,6 +62,12 @@ select:not([multiple]):not([size]) {
   z-index: var(--z-raised);
 }
 
+/* The value sits below the title band so a long value never runs under it. */
+[data-field-label=inside] .field > input {
+  padding-bottom: calc(var(--control-pad-y) - .2rem);
+  padding-top: calc(var(--control-pad-y) + .45rem);
+}
+
 [data-field-label=inside] .field > select {
   background-position: right var(--control-pad-x) bottom calc(var(--control-h) / 2 - .55rem);
 }

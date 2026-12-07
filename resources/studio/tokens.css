@@ -54,7 +54,7 @@
    target; dense controls exist only for a fine pointer with no touch. */
 @media (any-pointer: coarse) {
   :root {
-    --control-h: 3.125rem;
+    --control-h: 3.15rem;
     --control-pad-y: .65rem;
   }
 }
