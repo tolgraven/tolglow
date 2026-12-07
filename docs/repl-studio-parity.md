@@ -1900,6 +1900,13 @@ stale basis (`agent-wire/check-basis` against the request record).
 ;; => {:status :accepted :cancelled ["a"] :moved [{:event-id "b" :due-beat 32}] :event-ids ["lift"] ...}
 ```
 
+Each event the decision posts keeps its decision ID, and its outcome in the
+recent list carries it as `:decision-id`. The session's next observation
+lists its own recent outcomes under `feedback`, each with its `decision`,
+`event`, `status`, `reason` and `at_beat`
+(`(tolglow.agent-observation/feedback-section model {:session "chat-1" :salt salt})`);
+other sessions' outcomes and session IDs stay out.
+
 Studio shows the outcome as ordinary schedule changes (who posted each event
 and its fate in the recent list). **Tracked gap.** Studio has no list of a
 session's decisions yet, and no agent tool sends a decision; both stay on

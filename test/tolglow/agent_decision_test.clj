@@ -5,6 +5,7 @@
   (:require [afterglow.control.model :as control]
             [clojure.test :refer [deftest is testing]]
             [tolglow.agent-decision :as decision]
+            [tolglow.agent-observation :as observation]
             [tolglow.integrations.agent-wire :as wire]
             [tolglow.show :as show]))
 
@@ -86,6 +87,29 @@
                                                                           :variable :mood :value 1}]}
                                               {:session "chat" :scopes control})))
             "a musical :delay is timing"))
+      (finally (show/stop! rt)))))
+
+(deftest the-next-observation-joins-outcomes-to-decisions
+  (let [rt (runtime)
+        feedback (fn [session] (observation/feedback-section (:model @(:state rt)) {:session session :salt "salt"}))]
+    (try
+      (is (= :accepted (:status (decide-at! rt 10 {:id "d1" :events [{:op :variable/set :id "now" :variable :mood :value 1}
+                                                                      (set-mood "later" 8 2)]}
+                                            {:session "chat" :scopes #{:control :immediate}}))))
+      (is (= :accepted (:status (decide-at! rt 300 {:id "d2" :cancel [{:event-ids ["later"]}]} {:session "chat" :scopes control}))))
+      (is (= [{"decision" "d1" "event" "now" "status" "fired"} {"decision" "d1" "event" "later" "status" "cancelled"}]
+             (mapv #(dissoc % "at_beat" "reason") (feedback "chat"))))
+      (is (= [] (feedback "other")) "another session sees none of them")
+      (testing "a ramp's own outcome keeps the decision too"
+        (is (= :accepted (:status (decide-at! rt 600 {:id "d3" :events [{:op :variable/set :id "seed" :variable :energy :value 0.0 :at {:bar 1}}
+                                                                       {:op :param/ramp :id "fade" :target :variable :variable :energy
+                                                                        :to 1.0 :over {:beats 1} :at {:bar 1}}]}
+                                              {:session "chat" :scopes control}))))
+        (doseq [t (range 700 4000 100)] (show/tick! rt t))
+        (is (= [["seed" "fired"] ["fade" "fired"] ["fade" "completed"]]
+               (for [e (feedback "chat") :when (= "d3" (get e "decision"))] [(get e "event") (get e "status")]))
+            (pr-str (filter #(= "fade" (:event-id %)) (:recent (show/schedule rt))))))
+      (is (not (re-find #"chat" (pr-str (feedback "chat")))) "no session ID is projected")
       (finally (show/stop! rt)))))
 
 (deftest host-checks-refuse-before-the-owner

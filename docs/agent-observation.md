@@ -165,7 +165,8 @@ prefix. Tables are `{legend, rows}` with rows keyed by the show's own IDs.
 | `look` | L0 meters and L1 group rows, below |
 | `budgets` | Frame deadline, instance count, schedule capacity, scheduled agent launch limit, lighting budget when set, and the scheduled launch forecast in `compact` and `full` |
 | `humans` | Master (0…1), blackout and [active performer holds](#performer-holds) |
-| `signals`, `agents`, `feedback` | Present and empty |
+| `feedback` | This session's recent outcomes, newest last (at most 8, the newest that fit the budget): `event`, `status`, `reason`, `at_beat`, and `decision` when an agent decision posted the event (#853). `decision` names the posting decision even when a later one moved or cancelled it. Other sessions' outcomes are not listed |
+| `signals`, `agents` | Present and empty |
 
 `owner` is the adapter that launched or posted something (`push`, `studio`,
 `agent`, `auto`, …). A source whose session is the consumer's own `session`
