@@ -7,6 +7,7 @@
             [re-frame.core :as rf]
             [reagent.core :as r]
             [tolglow.studio.db-slice :as db-slice]
+            [tolglow.studio.interop :as interop]
             [tolglow.studio.projection :as projection]))
 
 (def ^:private path "/api/translation/review")
@@ -132,6 +133,138 @@
 (defn document-href [review-id]
   (str path "/document?review-id=" (js/encodeURIComponent review-id)))
 
+(def ^:private look-ms 1500)
+
+(def look-size [160 90])
+
+(def look-cameras ["foh" "top" "side"])
+
+(defn look
+  "Read the live frame and the audition's newest frame on the target rig for
+  the side-by-side look. The reply is drawn, never stored in app-db."
+  [db token]
+  (when (current? db token)
+    (when-let [review-id (:review-id (review db))]
+      {:studio/http (assoc (request token {:op :translation/look :review-id review-id} [::looked])
+                           :on-failure [::look-failed token])})))
+
+(defn snapshot->js
+  "A look snapshot as the Room engine takes a show: the rig as the Room
+  presents it and fixture values as the frame lane converts them."
+  [{:keys [rig output] :as snapshot}]
+  (doto (interop/preview-data (select-keys snapshot [:show-id :epoch :revision :frame-number]))
+    (unchecked-set "rig" (interop/preview-rig rig))
+    (unchecked-set "output" #js {:values (interop/values->js (:values output) nil nil)})))
+
+(defn- paint! [side ^js result]
+  (let [[w h] look-size
+        status (js/document.querySelector (str "[data-look-status=\"" side "\"]"))]
+    (if-let [views (some-> result (unchecked-get "views"))]
+      (do (doseq [camera look-cameras]
+            (when-let [^js canvas (js/document.querySelector (str "canvas[data-look=\"" side "-" camera "\"]"))]
+              (when-let [bytes (unchecked-get views camera)]
+                (.putImageData (.getContext canvas "2d")
+                               (js/ImageData. (js/Uint8ClampedArray. (.-buffer bytes)) w h) 0 0))))
+          (some-> status (unchecked-set "textContent" (str "frame " (unchecked-get result "frame")))))
+      (some-> status (unchecked-set "textContent" (str "not drawn: " (or (some-> result (unchecked-get "skipped")) "no frame")))))))
+
+;; One fixed-camera renderer per side, each with its own graphics context, so
+;; switching rigs never rebuilds the other side's meshes. Created on first use
+;; and dropped when the look closes.
+(defonce ^:private renderers (atom nil))
+
+(defn- renderer [module side]
+  (or (get @renderers side)
+      (let [created (js/Reflect.construct (unchecked-get module "LookRenderer") #js [#js {:size (clj->js look-size)}])]
+        (swap! renderers assoc side created)
+        created)))
+
+(defn close-renderers! []
+  (doseq [[_ r] (first (reset-vals! renderers nil))] (js-invoke r "dispose")))
+
+(defonce ^:private look-generation
+  ;; Bumped when a look opens or closes: a reply or engine load that resolves
+  ;; for an older generation draws nothing and creates no renderer.
+  (atom 0))
+
+(defn- same-room? [source target]
+  (= (get-in source [:rig :room]) (get-in target [:rig :room])))
+
+(defn- schedule-look! [generation token]
+  (js/setTimeout #(when (= generation @look-generation) (rf/dispatch [::look token generation])) look-ms))
+
+(defn- paint-note! [side note]
+  (when-let [status (js/document.querySelector (str "[data-look-status=\"" side "\"]"))]
+    (unchecked-set status "textContent" (str (unchecked-get status "textContent") " · " note))))
+
+(defn- draw-look!
+  "Draw the live show and the audition on the target rig. When both rigs
+  share a room they are seen from the source rig's three cameras, so the
+  same places are compared; otherwise each from its own. Then schedule the
+  next look: one is in flight at a time."
+  [{:keys [look generation token]}]
+  (let [{:keys [source target]} look
+        live? #(= generation @look-generation)
+        next! #(when (live?) (schedule-look! generation token))]
+    (if-let [load (unchecked-get js/globalThis "tolglowLoadEngine")]
+      (-> (load "preview")
+          (.then (fn [module]
+                   (when (live?)
+                     (if-not (and source target)
+                       (doseq [side ["source" "target"]] (paint! side #js {:skipped "no audition frame yet"}))
+                       (let [source-js (snapshot->js source)
+                             rig (unchecked-get source-js "rig")
+                             shared? (same-room? source target)
+                             cameras (when shared?
+                                       (js-invoke module "lookCameras" (unchecked-get rig "room") (unchecked-get rig "fixtures")))]
+                         (paint! "source" (js-invoke (renderer module "source") "render" source-js cameras))
+                         (paint! "target" (js-invoke (renderer module "target") "render" (snapshot->js target) cameras))
+                         (when-not shared?
+                           (paint-note! "target" "from the target rig's own cameras: the rooms differ")))))
+                   (next!)))
+          (.catch (fn [error]
+                    (close-renderers!)
+                    (paint! "target" #js {:skipped (str (or (unchecked-get error "message") error))})
+                    (next!))))
+      (paint! "target" #js {:skipped "the preview engine is not loaded"}))))
+
+(rf/reg-fx ::draw-look draw-look!)
+
+(rf/reg-event-fx ::look (fn [{:keys [db]} [_ token generation]]
+                          (cond
+                            (not= generation @look-generation) nil
+                            ;; A hidden page draws nothing; it keeps its place in the cadence.
+                            (.-hidden js/document) {::look-retry [generation token]}
+                            :else
+                            (some-> (look db token)
+                                    (update :studio/http #(assoc % :on-success [::looked token generation]
+                                                                   :on-failure [::look-failed token generation]))))))
+
+(rf/reg-event-fx ::looked (fn [{:keys [db]} [_ token generation response]]
+                            (when (current? db token) {::draw-look {:look (:look response) :generation generation :token token}})))
+
+(rf/reg-fx ::look-retry (fn [[generation token]] (when (= generation @look-generation) (schedule-look! generation token))))
+
+(rf/reg-event-fx ::look-failed (fn [_ [_ token generation message]]
+                                 (paint! "target" #js {:skipped (or message "the look could not be read")})
+                                 {::look-retry [generation token]}))
+
+(defn- side-by-side [token]
+  (r/with-let [generation (swap! look-generation inc)
+               _ (rf/dispatch [::look token generation])]
+    (let [[w h] look-size]
+      [:section.translation-review-look {:aria-label "Source and target look"}
+       [:p.small.muted "The live show beside the audition on the target rig, from the same three cameras when the rooms match."]
+       [:div.translation-review-look-grid
+        [:span.small "Source (live)"] [:span.small "Target (audition)"]
+        (for [camera look-cameras]
+          ^{:key camera}
+          [:<>
+           [:canvas {:data-look (str "source-" camera) :width w :height h :aria-label (str "Source look, " camera " camera")}]
+           [:canvas {:data-look (str "target-" camera) :width w :height h :aria-label (str "Target look, " camera " camera")}]])
+        [:span.small.muted {:data-look-status "source"}] [:span.small.muted {:data-look-status "target"}]]])
+    (finally (swap! look-generation inc) (close-renderers!))))
+
 (rf/reg-event-fx ::act (fn [{:keys [db]} [_ op]] (act db op)))
 
 (rf/reg-event-fx ::acted (fn [{:keys [db]} [_ token response]] (acted db token response)))
@@ -204,7 +337,7 @@
          [:option {:value ""} "Another candidate…"]
          (for [a alternatives] ^{:key a} [:option {:value a} a])])]]))
 
-(defn- outcome [{:keys [projection busy]}]
+(defn- outcome [{:keys [projection busy token]}]
   (let [{:keys [review-id audition applied target]} projection]
     [:div.translation-review-outcome
      [:div.translation-review-actions
@@ -223,6 +356,7 @@
      (when audition
        [:p.small (str "Auditioning " (if (seq (:cue-ids audition)) (str/join ", " (map name (:cue-ids audition))) "no cues")
                       " on " (words target) ". Live output is unchanged.")])
+     (when audition ^{:key token} [side-by-side token])
      (when applied
        [:p.small (str "Applied as a new show document (result " (subs (str (:digest applied)) 0 8)
                       "). Open it to replace the running show.")])]))

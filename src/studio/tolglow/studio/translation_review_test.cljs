@@ -95,3 +95,14 @@
     (is (re-find #"Auditioning wave on movers pars. Live output is unchanged." markup))
     (is (re-find #"Download translated show" markup))
     (is (re-find #"result 01234567" markup))))
+
+(deftest a-look-snapshot-reaches-the-renderer-as-the-room-takes-a-show
+  (let [js-snapshot (review/snapshot->js {:show-id :s :frame-number 4
+                                          :rig {:room {:width 8 :height 4 :depth 6}
+                                                :fixtures [{:id :back-mover-1 :position [0 3 0]}]}
+                                          :output {:values {:back-mover-1 {:intensity 0.5 :mode :beam}}}})]
+    (is (= "s" (unchecked-get js-snapshot "show-id")))
+    (is (= 4 (unchecked-get js-snapshot "frame-number")))
+    (is (= "back-mover-1" (unchecked-get (aget (unchecked-get (unchecked-get js-snapshot "rig") "fixtures") 0) "id")))
+    (is (= 8 (unchecked-get (unchecked-get (unchecked-get js-snapshot "rig") "room") "width")))
+    (is (= 0.5 (unchecked-get (unchecked-get (.. js-snapshot -output -values) "back-mover-1") "intensity")))))
