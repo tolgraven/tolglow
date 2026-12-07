@@ -577,9 +577,10 @@ press went. The modes are in `actions/modes`, with `:source :push`:
                         {:target :show/play}]}
 ```
 
-Palette hints name the mode: "Push 3: New (Push: step editor)". Publishing
-each session's mode to Studio, storing bindings per show, generic MIDI
-devices and Push overlays as actions follow in later slices.
+Palette hints name the mode: "Push 3: New (Push: step editor)". The
+snapshot publishes each connected Push session's mode at
+`[:status :push-modes]`, as `{session-id mode}`. Storing bindings per show,
+generic MIDI devices and Push overlays as actions follow in later slices.
 
 ## Windows and tabs
 
