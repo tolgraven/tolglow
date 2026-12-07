@@ -10,6 +10,7 @@
             ["@xterm/addon-fit" :as xterm-fit]
             ["ghostty-web" :as ghostty]
             [tolglow.studio.events :as events]
+            [tolglow.studio.ui.glass :as glass]
             [tolglow.studio.ui.inputs :as inputs]
             [tolglow.studio.output-reader :as output]))
 
@@ -443,7 +444,7 @@
      [:button.button.studio-terminal__options {:data-icon "settings-2" :type "button" :popover-target popover
                                                :aria-label "Terminal launch options" :title "Launch options"}
       "Options"]
-     [:div.studio-terminal__popover {:id popover :popover "auto" :role "group" :aria-label "Launch settings"}
+     [glass/<glass> {:class "studio-terminal__popover" :props {:id popover :popover "auto" :role "group" :aria-label "Launch settings"}}
       [launch-controls key launch (boolean active?)]
       [engine-control key]
       [:p.studio-terminal__about (description s launch repo)]

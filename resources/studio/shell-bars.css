@@ -124,13 +124,9 @@
   width: 100%;
 }
 
-/* Top-layer popover; opens beside the button where anchor positioning exists. */
+/* Top-layer glass popover; opens beside the button where anchor positioning
+   exists. Surface, rim and shadow come from .glass. */
 .show-files {
-  background: var(--raised);
-  border: var(--line-width-hair) solid var(--line);
-  border-radius: var(--popover-radius);
-  box-shadow: var(--popover-shadow);
-  color: var(--text);
   inline-size: min(20rem, calc(100vw - 2 * var(--space-m)));
   padding: var(--space-s);
 }

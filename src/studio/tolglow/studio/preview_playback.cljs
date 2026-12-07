@@ -8,6 +8,12 @@
 (defn- button [text title action]
   [:button.text-button {:data-icon (icons/label-icon text) :type "button" :title title :aria-label title :on-click action} text])
 
+(defn- icon-button
+  "Icon-only: the standard picture-in-picture glyph needs no words; title and
+  aria-label carry them."
+  [icon title action & [pressed?]]
+  [:button.text-button {:data-icon icon :type "button" :title title :aria-label title :aria-pressed pressed? :on-click action}])
+
 (defn control [canvas-id]
   (let [state (r/atom "unavailable")
         capture (atom nil)
@@ -40,9 +46,9 @@
           [:video {:muted true :plays-inline true :ref mount! :aria-hidden true
                    :style {:position "absolute" :width "1px" :height "1px" :opacity 0 :pointer-events "none"}}]
           (case @state
-            "idle" [button "PiP" "Prepare live preview for Picture in Picture" #(invoke! "prepare")]
-            "preparing" [button "Cancel PiP" "Cancel preview capture" #(invoke! "close")]
-            "ready" [:<> [button "Open PiP" "Open Picture in Picture" #(invoke! "present")]
-                         [button "Cancel" "Cancel preview capture" #(invoke! "close")]]
-            "active" [button "Close PiP" "Close Picture in Picture" #(invoke! "close")]
+            "idle" [icon-button "picture-in-picture-2" "Prepare live preview for Picture in Picture" #(invoke! "prepare")]
+            "preparing" [icon-button "x" "Cancel preview capture" #(invoke! "close")]
+            "ready" [:<> [icon-button "picture-in-picture-2" "Open Picture in Picture" #(invoke! "present")]
+                         [icon-button "x" "Cancel preview capture" #(invoke! "close")]]
+            "active" [icon-button "picture-in-picture-2" "Close Picture in Picture" #(invoke! "close") true]
             nil)])})))

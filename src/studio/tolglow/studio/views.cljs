@@ -23,6 +23,7 @@
             [tolglow.studio.panel-tiles :as panel-tiles]
             [tolglow.studio.block-builder :as block-builder]
             [tolglow.studio.ui.code-area :as code-area]
+            [tolglow.studio.ui.glass :as glass]
             [tolglow.studio.ui.icons :as icons]
             [tolglow.studio.ui.knob :as knob]
             [tolglow.studio.material-designer :as materials]
@@ -116,7 +117,7 @@
   [:<>
    [button (if mobile? "mobile-export" "export-show") "Export show" [:studio/export] "text-button"]
    [button (if mobile? "mobile-restore-show" "restore-show") "Restore show" [:checkpoints/open] "text-button"]
-   [:label.text-button.file-label {:id (when mobile? "mobile-import")} "Import show"
+   [:label.text-button.file-label {:data-icon "upload" :id (when mobile? "mobile-import")} "Import show"
     [:input.studio-file-input {:id (if mobile? "mobile-import-show" "import-show") :type "file"
                                :accept ".transit,.edn,application/transit+json" :on-change import-selection!}]]])
 
@@ -128,7 +129,7 @@
   [:<>
    [:button.text-button.show-files__open {:data-icon "folder" :type "button" :popover-target "show-files"}
     "Show files"]
-   [:div#show-files.show-files {:popover "auto" :role "group" :aria-label "Show files"}
+   [glass/<glass> {:class "show-files" :props {:id "show-files" :popover "auto" :role "group" :aria-label "Show files"}}
     [file-actions false]
     [:p.show-files__about "Studio saves this show automatically and keeps recent checkpoints. "
      "Export downloads a portable copy to open on another host; Restore show opens a checkpoint."]]])
@@ -702,10 +703,10 @@
       {:data-icon "sliders-horizontal" :type "button" :aria-pressed (boolean (get-in db [:ui :fullscreen-preview-controls?]))
        :on-click #(set-ui! [:fullscreen-preview-controls?] (not (get-in db [:ui :fullscreen-preview-controls?])))} "Controls"]
      (when-not (or (room-window/popped? db) (panel-layout/active-layout db))
-       [:button.text-button.preview-expand-control {:data-icon (if (get-in db [:ui :preview-expanded?]) "minimize-2" "maximize")
+       [:button.text-button.preview-expand-control {:data-icon (if (get-in db [:ui :preview-expanded?]) "shrink" "expand")
                                                     :type "button" :aria-pressed (boolean (get-in db [:ui :preview-expanded?]))
                               :on-click #(send! [:studio/preview-expand])} (if (get-in db [:ui :preview-expanded?]) "Compact" "Expand")])
-     [:button.icon-button {:data-icon "maximize-2" :type "button" :aria-label "Fullscreen preview" :title "Fullscreen preview"
+     [:button.icon-button {:data-icon "maximize" :type "button" :aria-label "Fullscreen preview" :title "Fullscreen preview"
                             :on-click #(input! [:studio/preview-fullscreen])}]]]
    [scene-draft-banner db]
    [room-scene]

@@ -388,8 +388,11 @@
 ;; ---------------------------------------------------------------------------
 ;; Views
 
-(defn- action [label title on-click]
-  [:button.text-button {:data-icon (icons/label-icon label) :type "button" :title title :aria-label title :on-click on-click} label])
+(defn- action [label title on-click & [icon]]
+  ;; With an icon of its own the button is icon-only: the glyph is the
+  ;; universally known one, the title and aria-label carry the words.
+  [:button.text-button {:data-icon (or icon (icons/label-icon label)) :type "button" :title title :aria-label title :on-click on-click}
+   (when-not icon label)])
 
 (defn controls
   "Pop out or Redock, and Move to display, beside the PiP and sharing actions."
@@ -403,7 +406,7 @@
        :redocking [:span.small.muted {:role "status"} "Redocking…"]
        nil)
      (when (#{:docked :popped} phase)
-       [action "Move to display" "Send the Room window to another display" #(rf/dispatch-sync [:room-window/move-to-display])])]))
+       [action "Move to display" "Send the Room window to another display" #(rf/dispatch-sync [:room-window/move-to-display]) "screen-share"])]))
 
 (defn- notice-line [db]
   (when-let [text (notice (state db))]

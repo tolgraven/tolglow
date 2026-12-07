@@ -4,6 +4,10 @@
   --icon: url("/studio/icons/lucide/activity.svg");
 }
 
+[data-icon="airplay"] {
+  --icon: url("/studio/icons/lucide/airplay.svg");
+}
+
 [data-icon="archive"] {
   --icon: url("/studio/icons/lucide/archive.svg");
 }
@@ -98,6 +102,10 @@
 
 [data-icon="eraser"] {
   --icon: url("/studio/icons/lucide/eraser.svg");
+}
+
+[data-icon="expand"] {
+  --icon: url("/studio/icons/lucide/expand.svg");
 }
 
 [data-icon="external-link"] {
@@ -360,6 +368,10 @@
   --icon: url("/studio/icons/lucide/scan-search.svg");
 }
 
+[data-icon="screen-share"] {
+  --icon: url("/studio/icons/lucide/screen-share.svg");
+}
+
 [data-icon="search"] {
   --icon: url("/studio/icons/lucide/search.svg");
 }
@@ -378,6 +390,10 @@
 
 [data-icon="share-2"] {
   --icon: url("/studio/icons/lucide/share-2.svg");
+}
+
+[data-icon="shrink"] {
+  --icon: url("/studio/icons/lucide/shrink.svg");
 }
 
 [data-icon="shuffle"] {
