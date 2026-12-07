@@ -1900,6 +1900,12 @@ stale basis (`agent-wire/check-basis` against the request record).
 ;; => {:status :accepted :cancelled ["a"] :moved [{:event-id "b" :due-beat 32}] :event-ids ["lift"] ...}
 ```
 
+A master or blackout write (`master/set`, `blackout/set`, a ramp on the
+master) is refused as `:human-authority`, and an event on a scene or
+show-control instance as `:operator-protected`; the code is on the ack and on
+the event's error. Agent quotas are the #831 limits ("Limit what agents
+schedule").
+
 Each event the decision posts keeps its decision ID, and its outcome in the
 recent list carries it as `:decision-id`. The session's next observation
 lists its own recent outcomes under `feedback`, each with its `decision`,

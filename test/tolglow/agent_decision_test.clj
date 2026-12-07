@@ -127,6 +127,12 @@
              (codes (decide-at! rt 40 {:id "s4" :events [{:op :param/ramp :id "r" :at {:bar 4} :cue-id :wash :param :level
                                                           :to 1.0 :over {:ms 500}}]}
                                 {:session "s" :scopes control}))))
+      (testing "master and blackout writes are refused by name"
+        (doseq [[id event] [["m1" {:op :master/set :id "m" :value 0.2 :at {:bar 4}}]
+                            ["m2" {:op :blackout/set :id "b" :value true :at {:bar 4}}]
+                            ["m3" {:op :param/ramp :id "r" :target :master :to 0.0 :over {:beats 4} :at {:bar 4}}]]]
+          (let [ack (decide-at! rt 45 {:id id :events [event]} {:session "s" :scopes control})]
+            (is (= [:rejected :human-authority] [(:status ack) (:code ack)]) (pr-str ack)))))
       (is (= #{:invalid-decision} (codes (decide-at! rt 50 {:id "bad id!" :events [(set-mood "x" 4 1)]} {:session "s" :scopes control}))))
       (testing "a basis that no longer holds is refused as stale"
         (is (= :accepted (:status (decide-at! rt 60 {:id "s5" :events [(set-mood "y" 6 1)]} {:session "s" :scopes control}))))
