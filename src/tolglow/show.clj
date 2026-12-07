@@ -7034,9 +7034,8 @@
             _ (when (and (some? (:period-buttons options)) (not (#{:push-2 :push-3} kind)))
                 (throw (ex-info "Period buttons are available on Push 2 and Push 3 only" {:kind kind :code :invalid-period-buttons})))
             ;; Buttons bound to registry actions (#1326).
-            ;; Push 2 launches read velocity from schema flags, not the expressive policy.
-            _ (when (and (some? (:velocity-button options)) (not= :push-3 kind))
-                (throw (ex-info "The velocity button is available on Push 3 only" {:kind kind :code :invalid-velocity-button})))
+            _ (when (and (some? (:velocity-button options)) (not (#{:push-2 :push-3} kind)))
+                (throw (ex-info "The velocity button is available on Push 2 and Push 3 only" {:kind kind :code :invalid-velocity-button})))
             _ (when (and (some? (:action-bindings options)) (not (#{:push-2 :push-3} kind)))
                 (throw (ex-info "Action bindings are available on Push 2 and Push 3 only" {:kind kind :code :invalid-action-bindings})))
             _ (when (and (some? (:step-editor options)) (not= :push-3 kind))
