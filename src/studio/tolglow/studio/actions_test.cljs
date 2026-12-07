@@ -220,3 +220,10 @@
   (testing "Studio-only and unknown actions say why"
     (is (re-find #"only in Studio" (:error (actions/surface-command :palette/open nil :agent))))
     (is (re-find #"Unknown action" (:error (actions/surface-command :show/nope nil :agent))))))
+
+(deftest preference-toasts-name-the-credited-change
+  (is (= "Liked the agent's cue/launch at bar 12." (actions/preference-toast "Liked" {:bound {:op "cue/launch" :bar 12} :weight 1})))
+  (is (= "Disliked the agent's auto/configure at bar 0 (no operator input in the last 4 bars, so it weighs 0)."
+         (actions/preference-toast "Disliked" {:bound {:op :auto/configure :bar 0} :weight 0})))
+  (is (= "Kept with no recent agent change to credit." (actions/preference-toast "Kept" {:weight 1.0})))
+  (is (= [:preference/confirmed "Liked"] (:on-ack (actions/by-id :agent/like)))))

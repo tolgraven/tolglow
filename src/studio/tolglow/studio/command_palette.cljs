@@ -100,7 +100,8 @@
         step (if (:run action)
                [:dispatch (cond-> (:run action) (seq args) (conj args) (and then (:continues? action)) (conj then))]
                (let [{:keys [op] :as command} (actions/command-for action args)]
-                 (events/command db (subs (str op) 1) (dissoc command :op) then)))]
+                 ;; An action's :on-ack shows what the owner answered (a preference's credit, #838).
+                 (events/command db (subs (str op) 1) (dissoc command :op) (or then (:on-ack action)))))]
     {:db (cond-> db
            ;; Palette, shortcut list and repeat are how you reach actions, not actions to suggest.
            (and (not= :macro surface) (not (false? (:recordable? action))))
@@ -131,6 +132,9 @@
                                                (if (get-in db [:actions :recording]) ": a macro is already recording." ": nothing is recording.")
                                                :else ": wait for the studio to connect."))]}
         :else (run-fx db action surface args then)))))
+
+(rf/reg-event-fx :preference/confirmed
+  (fn [_ [_ verb ack]] {:dispatch [:studio/toast (actions/preference-toast verb ack)]}))
 
 (rf/reg-event-db :actions/note
   ;; Record an invocation that happened outside the registry (an evaluation

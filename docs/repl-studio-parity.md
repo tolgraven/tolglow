@@ -1185,9 +1185,13 @@ A quantised launch is credited from the beat it starts. A seek or loop back
 clears the earlier changes. While the transport is stopped the beat stands
 still, so the last change and the last input stay current until it plays.
 
-Gaps: Studio has no confirmation of which change a press bound to. The receipt
-carries `:bound`, but no view shows it yet. Survival events are a later slice
-of #838. Real Push qualification is open.
+A press from Studio's command palette or keyboard shows a toast naming the
+change it counted for and its zero-based bar, for example "Liked the agent's
+cue/launch at bar 12.", and says when it weighs 0. The REPL gets the same
+`:bound` and `:weight` in the receipt.
+
+Gaps: a Push or MIDI button gets no confirmation on the device yet. Survival
+events are a later slice of #838. Real Push qualification is open.
 
 ## Play the showcase timeline
 

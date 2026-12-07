@@ -121,19 +121,37 @@
    {:id :agent/like :title "Like the last agent change" :category :show
     :keywords ["agent" "good" "thumbs up" "preference"]
     :command {:op :preference/signal :fields {:signal :like}} :requires #{:connected}
+    :on-ack [:preference/confirmed "Liked"]
     :params {:decision-id {:type "string"}}
     :surfaces #{:palette :keyboard :midi :push :api :macro}}
    {:id :agent/dislike :title "Dislike the last agent change" :category :show
     :keywords ["agent" "bad" "thumbs down" "preference"]
     :command {:op :preference/signal :fields {:signal :dislike}} :requires #{:connected}
+    :on-ack [:preference/confirmed "Disliked"]
     ;; The owner checks the reason against tolglow.preference/reasons.
     :params {:reason {:type "string"} :decision-id {:type "string"}}
     :surfaces #{:palette :keyboard :midi :push :api :macro}}
    {:id :agent/keep :title "Keep the last agent change" :category :show
     :keywords ["agent" "keep" "pin" "preference"]
     :command {:op :preference/signal :fields {:signal :keep}} :requires #{:connected}
+    :on-ack [:preference/confirmed "Kept"]
     :params {:decision-id {:type "string"}}
     :surfaces #{:palette :keyboard :midi :push :api :macro}}])
+
+(defn- label [x] (cond (keyword? x) (subs (str x) 1) (nil? x) nil :else (str x)))
+
+(defn preference-toast
+  "What a surface shows once the owner accepts a preference press (#838):
+  which agent change it counted for, at which zero-based bar (as Studio's
+  timeline and the scheduler count), and whether it weighs
+  anything. verb is \"Liked\", \"Disliked\" or \"Kept\"."
+  [verb {:keys [bound weight]}]
+  (str verb " "
+       (if bound
+         (str "the agent's " (label (:op bound)) " at bar " (long (or (:bar bound) 0)))
+         "with no recent agent change to credit")
+       (when (and (number? weight) (zero? weight)) " (no operator input in the last 4 bars, so it weighs 0)")
+       "."))
 
 (def actions
   "Every action: client actions, then owner-command actions."
