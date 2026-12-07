@@ -42,7 +42,8 @@ Use **Release** on the card or submit the form below. The release envelope can k
 A cue whose `:reload-policy` is `:migrate` transforms its private state when a
 newer effect revision is published. Studio and the REPL publish through the
 same `:definition` operation and read the same instance projection. The
-running card's effect inspector header shows `v2 · migrate`. From the
+running card's effect inspector header shows `v2` and an **On new revision**
+selector with the instance's policy. From the
 REPL, publish a revision with a portable `:state-migration`
 ([declaration](effect-recipes.md#migrate-running-effect-state)):
 
@@ -62,7 +63,7 @@ The `:launch` option opts this one instance in; a cue's own `:reload-policy`
 sets the default for its launches. The snapshot shows `:effect-version` and
 `:reload-policy` for the instance. A failing migration leaves the instance on its last good
 revision with a `:reload-fault` whose `:stage` is `:migrate`. Studio lists it
-in that inspector's diagnostics as `migrate · <message>`, with each cause's
+in that inspector's diagnostics as `migrate · v1 → v2 · <message>`, with each cause's
 location, such as `{:path ["state-migration" "from" 2 0 "path"]}`.
 The REPL reads the identical map from the snapshot or the durable subscription:
 
@@ -98,9 +99,19 @@ Gap: the Studio interval field checks only that the value is positive. The
 server's request error is the only range feedback Studio gives. The panel's
 rendering of the refusal has not had a browser review.
 
-Gaps: Studio has no control that sets a cue's reload policy; author it in cue
-EDN or the REPL. The diagnostics summary does not print `:from-version`, which
-is present in the projected fault data. The automated check compares the REPL
+Change a running instance's policy from either surface with the same
+command. The Studio selector sends it; it applies to the instance's whole
+native layer, and a changed policy clears the `:reload-fault` so the new policy
+retries the current revision, for example `:preserve-state` after a failing
+`:migrate`:
+
+```clojure
+@(show/submit! runtime :command {:op :instance/set-reload-policy
+                                 :instance-id instance-id :reload-policy :preserve-state})
+```
+
+Gaps: a cue's default policy for new launches is still authored in cue EDN or
+the REPL. The automated check compares the REPL
 subscription with Studio's Ring `/api/state` projection
 ([test](../test/tolglow/effects/state_migration_test.clj)); the rendered
 inspector has not had a browser review for this policy.

@@ -506,6 +506,16 @@ When Studio's move is refused, the editor shows the refusal with its destination
 
 Attach and move validate against the definition the last frame sampled, which is also what the projected source `:identity` shows: `tolglow.modulation/owner-definition` read through that frame's program view (`tolglow.show.programs/frame-view`). That is the revision of a pending hot reload once its programs are compiled, or the captured definition while they are still compiling ([#774](https://github.com/tolgraven/tolglow/issues/774)), while the activation is paused or pinned, or when there is no newer revision. A move shown during a deferred compile is therefore accepted against the revision the frame is running. When the revision is adopted later, or refused by the engine, the waveform is sampled against that frame's schema; endpoints that do not fit it show as that input's diagnostic. `:modulation-bind` is an independent message: it does not wait behind a publication that is still held for its check ([#784](https://github.com/tolgraven/tolglow/issues/784)), and validates against the definitions in place before that publication lands.
 
+### Clipped endpoints
+
+A binding on a bounded `:number` or `:integer` parameter may set `:clip? true`
+(#474). Its `:from` and `:to` may then lie beyond the parameter's bounds, and
+each sample is clamped to them. `{:waveform :saw :from -1.0 :to 1.0 :clip? true}`
+on a `[0 1]` level rests at 0 for the first half of every cycle and rises
+twice as fast in the second, which stacking a second oscillator cannot do.
+Without `:clip?` both endpoints must still satisfy the schema. The layer
+priority destination does not accept it, and a move onto it drops it.
+
 ### Layer priority as a destination
 
 A waveform can also drive the launch's render layer priority through the
