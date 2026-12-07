@@ -61,7 +61,7 @@
 (def max-rows 80)
 
 (def media-queries
-  {:phone "(max-width: 600px)" :tablet "(max-width: 1199px)"})
+  {:phone "(max-width: 37.5rem)" :tablet "(max-width: 74.9375rem)"})
 
 (defn size-class
   "Size class from the two media query results (or a width in CSS pixels)."

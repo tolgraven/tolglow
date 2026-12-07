@@ -425,9 +425,11 @@
   #view-perform .cue-panel :is(.panel-top, .grid-toolbar, .cue-grid, .grid-footer) { --cue-inset: .4286rem; }
   #view-perform .cue-grid { min-width: 26.5rem; gap: .0715rem; grid-template-columns: repeat(8,minmax(3.1429rem,1fr)); }
   #view-perform .cue-cell:not(.empty) { padding: .2858rem .0715rem; }
-  /* Cells are ~44px here: 11px set "Breathe" one glyph too wide and broke it
-     mid-word. Scale with the panel, never below 10px. */
-  #view-perform .cue-name { font-size: clamp(.7143rem, 2.9cqi, .7858rem); font-weight: 500; }
+  /* Size names to the cell so a one-word name (~3.8em, e.g. "Breathe") fits
+     its text box: cell = max(44px, (panel - 19px insets/gaps) / 8), text box =
+     cell - 4px, font = box / 3.8, kept within 10-11px. At a 390px phone 11px
+     broke "Breathe" mid-word; wider panels keep 11px. */
+  #view-perform .cue-name { font-size: clamp(.7143rem, (max(3.1429rem, (100cqi - 1.3572rem) / 8) - .2858rem) / 3.8, .7858rem); font-weight: 500; }
 }
 
 /* Pad preview and response-sample lease faults (#533), under the cue grid. */

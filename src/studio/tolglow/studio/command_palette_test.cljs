@@ -134,3 +134,28 @@
         ;; Long after, the projection is believed again.
         [third-value _] (tolglow.studio.events/toggled db :blackout? true 5000)]
     (is (= [true false false] [first-value second-value third-value]))))
+
+(defn- key-event [key & {:keys [prevented?]}]
+  #js {:key key :shiftKey true :ctrlKey false :metaKey false :altKey false :repeat false
+       :defaultPrevented (boolean prevented?) :target #js {:closest (fn [_] nil)} :preventDefault (fn [])})
+
+(deftest shift-shift-is-not-two-shift-arrows
+  (let [sent (atom [])
+        had-document? (exists? js/document)]
+    ;; The node test runner has no DOM; the listener only asks it for an open dialog.
+    (when-not had-document? (set! (.-document js/globalThis) #js {:querySelector (fn [_] nil)}))
+    (with-redefs [rf/dispatch #(swap! sent conj %) rf/dispatch-sync #(swap! sent conj %)]
+      (let [opened? #(some #{[:palette/open]} @sent)]
+        (tolglow.studio.command-palette/reset-sequence!)
+        (testing "Shift Shift opens the palette"
+          (tolglow.studio.command-palette/handle-keydown! (key-event "Shift"))
+          (tolglow.studio.command-palette/handle-keydown! (key-event "Shift"))
+          (is (opened?)))
+        (reset! sent [])
+        (testing "a Shift+Arrow another handler consumed (tile resize) ends the held Shift"
+          (tolglow.studio.command-palette/handle-keydown! (key-event "Shift"))
+          (tolglow.studio.command-palette/handle-keydown! (key-event "ArrowLeft" :prevented? true))
+          (tolglow.studio.command-palette/handle-keydown! (key-event "Shift"))
+          (is (not (opened?))))
+        (tolglow.studio.command-palette/reset-sequence!)))
+    (when-not had-document? (js-delete js/globalThis "document"))))

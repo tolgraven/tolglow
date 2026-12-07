@@ -106,6 +106,12 @@ it from. In a `@container` condition, `rem` uses the root font size and `em`
 the container's own. Both sources assumed a 16px root; dividing properties by
 16 shrinks Studio by 12.5%.
 
+Keep every breakpoint in the same unit, including `matchMedia` strings in
+ClojureScript. A rem breakpoint moves with the browser's text-size setting
+and a px one doesn't, so between them both halves of a paired rule (the
+sidebar and the bottom nav, for example) apply at once. `px-to-rem.mjs
+--preludes` converts breakpoints alone, and `--check` fails on a px one.
+
 ## 2. Tokens
 
 All design values are CSS custom properties in one file,
