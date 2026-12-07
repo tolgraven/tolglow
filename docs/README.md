@@ -142,5 +142,5 @@ its exact product and SDK are still unconfirmed.
 
 Contributors read repository and folder `AGENTS.md`, link their issue and coordinate changes to shared files before editing them.
 Record verification in the issue and keep implemented, proposed and
-research behavior distinct. [Testing](testing.md) separates focused agent results
-from integrated runs so overlapping suites are never added twice.
+research behavior distinct. Dated results go on issues: `benchmark` for
+measurements, `record` for reviews and checkpoints.
