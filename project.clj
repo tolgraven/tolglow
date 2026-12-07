@@ -4,7 +4,7 @@
   :description "Functional, live-programmable lighting with a re-frame performance studio."
   :url "https://github.com/tolgraven/tolglow"
   :dependencies ~(tolglow.build-manifest/dependencies
-                  '[[org.clojure/clojure "1.12.7"]
+                  '[[org.clojure/clojure "1.12.8"]
                     [org.clojure/data.json "2.5.2"]
                     [com.cognitect/transit-clj "1.2.372"]
                     [metosin/reitit-ring "0.11.0"]
@@ -38,7 +38,7 @@
                          :jvm-opts ["-Xms768m" "-Xmx768m" "-XX:-UseZGC"]}
              :cljs {:source-paths ^:replace ["src/studio" "src/shared" ~(tolglow.build-manifest/fork-source "src")]
                     :jvm-opts ["-XX:-UseZGC"]
-                    :dependencies ^:replace [[org.clojure/clojure "1.12.7"]
+                    :dependencies ^:replace [[org.clojure/clojure "1.12.8"]
                                    [org.clojure/clojurescript "1.12.145"]
                                    [com.fasterxml.jackson.core/jackson-core "2.22.3"]
                                    [thi.ng/color "1.5.1" :exclusions [org.clojure/clojurescript]]

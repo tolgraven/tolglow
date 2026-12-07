@@ -1387,3 +1387,43 @@
     (is (= [0.0 1.0 0.5 0.5 0.25] (mapv #(/ (Math/round (* 1e6 (double (level %)))) 1e6) [0 1/4 1/2 3/4 7/8])))
     (is (thrown-with-msg? clojure.lang.ExceptionInfo #"registered scalar parameters"
                           (bind-to (fixture/model) :level (assoc-in binding [:inputs :attack] 2))))))
+
+(deftest captured-artdmx-random-priority-raises-a-layer-and-a-waveform-wins
+  (let [packet (volatile! nil)
+        sink {:send! (fn [universes _] (vreset! packet (vec (artnet/artdmx-packet 1 1 (get universes 1)))))}
+        rt (show/create-runtime {:model (live-model) :sink sink})
+        now (atom 0)
+        submit! (fn [op body] (let [ack (show/submit! rt op body)] (show/tick! rt @now) @ack))
+        launch (fn [level] (:instance-id (submit! :command {:op :cue/launch :cue-id :wash :launch {:params {:level level}}})))
+        dimmer (fn [] (bit-and 255 (nth @packet 18)))
+        tick! (fn [t] (reset! now t) (show/tick! rt t) (dimmer))]
+    (try
+      (let [low (launch 0.2) high (launch 0.8)
+            reading (fn [] (get-in (some #(when (= low (:id %)) %) (:instances (show/snapshot rt)))
+                                   [:parameter-sources :layer/priority]))]
+        (is (= 204 (tick! 25)) "the later equal-priority launch is on top")
+        (is (= :accepted (:status (submit! :modulation-start
+                                           {:id :rank :seed 3 :select {:instance-ids [low]}
+                                            :params [:layer/priority] :ranges {:layer/priority [1 1]}}))))
+        (testing "the drawn tier puts the earlier layer on top for this frame only"
+          (is (every? #(= 51 %) (map tick! (range 50 1001 50))))
+          (is (= [high low] (:effective-instance-order (show/snapshot rt))))
+          (is (= [low high] (:active-instance-order (show/snapshot rt))))
+          (is (= 0 (get-in @(:state rt) [:model :instances low :priority])))
+          (is (= {:base-value 0 :effective-value 1} (select-keys (reading) [:base-value :effective-value]))
+              "Studio and Push read the drawn tier"))
+        (testing "a waveform bound to the same instance's priority wins over the random tier"
+          (is (= :accepted (:status (submit! :modulation-bind
+                                             {:instance-id low :param :layer/priority
+                                              :binding {:type :lfo :waveform :saw :period {:beats 1}
+                                                        :from -3 :to -2}}))))
+          (is (every? #(= 204 %) (map tick! (range 1050 2001 50))))
+          (is (= [low high] (:effective-instance-order (show/snapshot rt))))
+          (is (#{-3 -2} (:effective-value (reading))) "the reading follows the waveform tier that renders"))
+        (testing "a manual priority holds the destination against the random tier too"
+          (is (= :accepted (:status (submit! :modulation-unbind {:instance-id low :param :layer/priority}))))
+          (is (= 51 (tick! 2050)) "the random tier is back on top")
+          (is (= :accepted (:status (submit! :command {:op :instance/set-priority :instance-id low :priority -1}))))
+          (is (every? #(= 204 %) (map tick! (range 2100 3001 50))))
+          (is (= [low high] (:effective-instance-order (show/snapshot rt))))))
+      (finally (show/stop! rt)))))

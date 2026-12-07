@@ -137,7 +137,12 @@
         inputs (cond-> inputs
                  look? (assoc :compile-effect (look-compiler (:fixtures patch) (vals (:instances initial)))))
         launch (prediction-inputs/launch-modulation initial clock inputs (seq cues))
-        first-frame (assoc (evaluate (:model launch) clock (assoc inputs :params (:params launch)))
+        ;; Launch-beat random tiers join the captured ones; waveform tiers
+        ;; (the instances with hysteresis state) still win.
+        priorities (merge (:priorities inputs)
+                          (apply dissoc (:random-priorities launch) (keys priority-state)))
+        first-frame (assoc (evaluate (:model launch) clock (assoc inputs :params (:params launch)
+                                                                  :priorities priorities))
                            :samples {:priorities priority-state})]
     (:frame (reduce (fn [{:keys [model frame samples]} time-ms]
                       (let [clock (prediction-inputs/next-clock (:transport model) time-ms)

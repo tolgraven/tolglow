@@ -93,7 +93,8 @@ export class SurfaceReflections {
     }
     const [hit] = this.ray.intersectObjects(this.targets, false, this.hits);
     if (hit?.object.userData.receiver !== patch.surface || Math.abs(hit.distance - distance) > .04) return;
-    return hit.object.material;
+    // A venue walkthrough swaps surfaces for depth-only occluders; bounce light keeps their albedo.
+    return hit.object.userData.surfaceMaterial ?? hit.object.material;
   }
   resolve(candidates) {
     this.patches.length = 0;

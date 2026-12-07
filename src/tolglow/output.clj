@@ -1,12 +1,14 @@
 (ns tolglow.output
   "Select physical sinks from a Tolglow show's startup options."
   (:require [afterglow.output.artnet :as artnet]
-            [afterglow.output.ola :as ola]))
+            [afterglow.output.ola :as ola]
+            [afterglow.output.sacn :as sacn]
+            [taoensso.timbre :as log]))
 
 (def output-keys
   "Show option keys that open physical output. Callers that must start a show
   preview-only remove all of them."
-  [:ola :artnet :outputs])
+  [:ola :artnet :sacn :outputs])
 
 (defn without-output
   "Show options with every physical output choice removed."
@@ -14,12 +16,12 @@
   (apply dissoc show-options output-keys))
 
 (def ^:private device-universe-range
-  {:ola [0 65535] :artnet [1 32768]})
+  {:ola [0 65535] :artnet [1 32768] :sacn [1 63999]})
 
 (defn- driver [route]
-  (let [drivers (filter #(get route %) [:ola :artnet])]
+  (let [drivers (filter #(get route %) [:ola :artnet :sacn])]
     (when-not (= 1 (count drivers))
-      (throw (ex-info "Each output route needs exactly one of :ola or :artnet" {:route route})))
+      (throw (ex-info "Each output route needs exactly one of :ola, :artnet or :sacn" {:route route})))
     (first drivers)))
 
 (defn- universe-map
@@ -55,7 +57,30 @@
         routes))
 
 (defn- open-driver! [kind options]
-  (case kind :ola (ola/open-ola! options) :artnet (artnet/open-artnet! options)))
+  (case kind
+    :ola (ola/open-ola! options)
+    :artnet (artnet/open-artnet! options)
+    :sacn (sacn/open-sacn! (merge {:source-name "Tolglow"} options))))
+
+(defn- sacn-universes-only
+  "A plain :sacn sink sends rig universes 1..63999 and skips the others (such
+  as universe 0, valid for OLA), warning once for each, so one unaddressable
+  universe cannot stop the rest. Use an :outputs route to renumber them."
+  [sink]
+  (let [warned (atom #{})
+        [low high] (device-universe-range :sacn)]
+    (assoc sink :send!
+           (fn [universes frame-number]
+             (let [sendable (if (map? universes)
+                              (into {} (filter (fn [[u]] (and (integer? u) (<= low u high)))) universes)
+                              universes)]
+               (when (map? universes)
+                 (doseq [u (keys universes) :when (not (contains? sendable u))]
+                   (when-not (contains? @warned u)
+                     (swap! warned conj u)
+                     (log/warn "sACN cannot address rig universe" u "- it is not sent; renumber it with an :outputs route"))))
+               (when (seq sendable)
+                 ((:send! sink) sendable frame-number)))))))
 
 (defn- add-failure [error failure]
   (if error (doto ^Throwable error (.addSuppressed failure)) failure))
@@ -77,7 +102,7 @@
 
 (defn open-routes!
   "Open one sink per route and return a single owned sink that fans each frame
-  out by universe. A route is {:ola {...}} or {:artnet {...}} with :universes,
+  out by universe. A route is {:ola {...}}, {:artnet {...}} or {:sacn {...}} with :universes,
   a collection of show universes sent unchanged or a map that renumbers show
   universes to the device's universes. A show universe may appear in several
   routes (mirroring); one that appears in none is not sent. All routes are
@@ -125,15 +150,17 @@
 
 (defn open-sink!
   "Open the explicitly configured physical output; nil means preview. Choose
-  one of {:ola {...}}, {:artnet {...}} or {:outputs [route ...]} (see
-  `open-routes!`). Conflicting choices are refused before anything opens."
-  [{:keys [ola artnet outputs] :as options}]
-  (when (< 1 (count (filter #(get options %) output-keys)))
-    (throw (ex-info "Choose one of :ola, :artnet or :outputs" {})))
-  (cond
-    outputs (open-routes! outputs)
-    (or ola artnet)
-    (let [options (or ola artnet)]
-      (when-not (map? options)
-        (throw (ex-info "Output configuration must be a map" {})))
-      (if ola (ola/open-ola! options) (artnet/open-artnet! options)))))
+  one of {:ola {...}}, {:artnet {...}}, {:sacn {...}} or {:outputs [route ...]}
+  (see `open-routes!`). Conflicting choices are refused before anything opens."
+  [{:keys [outputs] :as options}]
+  (let [chosen (filter #(get options %) output-keys)]
+    (when (< 1 (count chosen))
+      (throw (ex-info "Choose one of :ola, :artnet, :sacn or :outputs" {})))
+    (cond
+      outputs (open-routes! outputs)
+      (seq chosen)
+      (let [kind (first chosen) driver-options (get options kind)]
+        (when-not (map? driver-options)
+          (throw (ex-info "Output configuration must be a map" {})))
+        (cond-> (open-driver! kind driver-options)
+          (= :sacn kind) sacn-universes-only)))))

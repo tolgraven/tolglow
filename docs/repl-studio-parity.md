@@ -1813,6 +1813,53 @@ Studio's scheduled list labels each entry `by agent http-agent/<session>`,
 and both surfaces list the HTTP agents using the credential and revoke it
 live; see [Who issued a command](#who-issued-a-command) (#930).
 
+## Ask a proposer backend what it would schedule
+
+Every agent backend answers the same request (#826,
+`tolglow.integrations.proposer`). From the REPL, build one request from the
+committed show, send it to a backend and read the admitted proposals or the
+refusal code. Nothing is posted; post a chosen proposal with
+`tolglow.integrations.agent-wire/post-proposal!` and the returned `:revision`.
+
+```clojure
+(require '[tolglow.integrations.proposer :as proposer])
+(def model #(:model @(:state runtime)))
+(def obs (show/agent-observation runtime {:profile :compact :session "local"}))
+(def exchange (proposer/request (model) {:request-id "w-1/local" :source {:adapter :agent :session-id "local"}
+                                         :obs (get obs "token") :context obs
+                                         :deadline-beat (+ 8 (get-in (model) [:transport :beat]))}))
+(proposer/propose! (proposer/http :local "http://127.0.0.1:8765/propose") exchange model)
+;; => {:ok? true :proposals [...] :revision 412 :ms 640} or {:ok? false :code :late ...}
+```
+
+Studio has no proposer view yet. Reviewing proposals, refusals and their
+sources in Studio belongs to the operator controls in
+[issue #835](https://github.com/tolgraven/tolglow/issues/835).
+
+## Apply one agent decision
+
+An agent's decision (#853) cancels, moves and posts in one owner command,
+`:schedule/decide`: the parts apply in that order or, if any fails, not at
+all, with the failing part named (`move 0: …`). The command ID is
+`<session>/<decision id>`, so a repeated delivery gets its first receipt and
+the same ID with other parts is refused as `:command-id-conflict`. The host
+refuses first, without reaching the owner, a session lacking the `:control`
+scope, an untimed event without `:immediate`, a millisecond duration and a
+stale basis (`agent-wire/check-basis` against the request record).
+
+```clojure
+(require '[tolglow.agent-decision :as decision])
+(decision/decide! runtime {:id "d2" :cancel [{:event-ids ["a"]}] :move [{:event-id "b" :at {:bar 8}}]
+                           :events [{:op :cue/launch :id "lift" :cue-id :wash :at {:bar 4}}]}
+                  {:session "chat-1" :scopes #{:control}})
+;; => {:status :accepted :cancelled ["a"] :moved [{:event-id "b" :due-beat 32}] :event-ids ["lift"] ...}
+```
+
+Studio shows the outcome as ordinary schedule changes (who posted each event
+and its fate in the recent list). **Tracked gap.** Studio has no list of a
+session's decisions yet, and no agent tool sends a decision; both stay on
+[issue #853](https://github.com/tolgraven/tolglow/issues/853).
+
 ## Rehearse a passage with the agent
 
 A rehearsal uses no command of its own: the recorded agent sends
@@ -1993,6 +2040,23 @@ in `tolglow.rig.roles` and `tolglow.rig.retarget`. Close this when an operator
 can confirm a proposal and see each fixture's role in the rig editor
 ([issue #858](https://github.com/tolgraven/tolglow/issues/858); review in
 #889 for translation).
+
+## Translate a show onto another rig
+
+The deterministic pass (#883) is a REPL operation. It writes a new show
+document and a record of every decision; it does not touch the running show.
+
+```clojure
+(require '[tolglow.rig.translate :as translate]
+         '[tolglow.rig.reference :as reference])
+(def result (translate/translate (show/model runtime) :pars-strip)) ; or a target show model
+(println (translate/summary result))   ; open, blocked and lost items
+(get-in result [:record :digest])      ; same inputs, same digest
+```
+
+**Tracked gap.** Studio cannot run, audition or review a translation; that is
+#889. Volumes, literal aim points and `:sync-arrival?` republication are still
+reported rather than translated (#883).
 
 ## Inspect a saved cue on another rig
 

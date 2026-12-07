@@ -77,6 +77,7 @@
             [tolglow.knob-presets :as knob-presets]
             [tolglow.agent-goals :as agent-goals]
             [tolglow.agent-launch-budget :as launch-budget]
+            [tolglow.agent-event-limits :as event-limits]
             [tolglow.agent-retargets :as retargets]
             [tolglow.lighting-capacity :as capacity]
             [tolglow.lighting-scenes :as lighting-scenes]
@@ -395,6 +396,7 @@
             :knob-presets (knob-presets/projection model) ; knob looks (#547)
             :agent-goals (agent-goals/projection model) ; operator goals for the agent (#857)
             :agent-rate-limits (retargets/projection model)
+            :agent-event-limits (event-limits/projection model) ; per-bar events, pending, cancels (#831)
             :agent-launches-per-beat (launch-budget/setting-value model)
             :operator-history (operator-history/project (:id runtime) model)
             :staged-cues (cue-staging/projection model) ; staged cue launches (#477)
@@ -1147,6 +1149,7 @@
     (cond-> (-> model
                 subscribers/restart
                 retargets/clear
+                event-limits/clear
                 spatial/clear-session
                 ;; A candidate (#667) was drafted from launches the restart ends.
                 knob-candidates/restart
@@ -1176,11 +1179,13 @@
 
 (defn- hold-manual-priority
   "A manual priority or reorder command takes precedence over a waveform bound
-  to that launch's layer priority, as a parameter edit does over its source.
+  to, or a random controller drawing, that launch's layer priority, as a
+  parameter edit does over its source.
   The hold records why, and the operator resumes the waveform explicitly."
   [model result {:keys [op instance-id]}]
   (if (and (manual-priority-ops op)
-           (get-in model [:instances instance-id :parameter-bindings parameter-sources/priority-param]))
+           (or (get-in model [:instances instance-id :parameter-bindings parameter-sources/priority-param])
+               (modulation/priority-targeted? model instance-id)))
     (update-in result [:model :modulation] (fnil modulation/hold (modulation/new-state))
                {:instance-id instance-id :params [parameter-sources/priority-param] :until-beat nil
                 :reason :manual-priority})
@@ -2126,6 +2131,11 @@
     (= :schedule/post (:op payload))
     (command model (prepare-auto-events model payload) time-ms authority)
 
+    ;; One agent decision (#853): its post part gets the same auto preparation.
+    (= :schedule/decide (:op payload))
+    (command model (assoc (prepare-auto-events model (assoc payload :op :schedule/post)) :op :schedule/decide)
+             time-ms authority)
+
     (= :cue/cancel-launch (:op payload))
     (cue-timing/cancel-owned model (cue-clock-identity runtime model) time-ms payload command)
 
@@ -2588,6 +2598,16 @@
                   (human-holds/validate-settings! settings))
               _ (when (= scope retargets/settings-scope) (retargets/validate-settings! settings))
               _ (when (= scope launch-budget/settings-scope) (launch-budget/validate-settings! settings))
+              _ (when (= scope event-limits/settings-scope)
+                  (when (human-holds/agent-source? (:source payload))
+                    (throw (ex-info "Agent rate limits are operator settings" {:code :operator-required})))
+                  ;; A Studio edit names the values it was made against (#831).
+                  (when-let [expected (:expected-event-limits payload)]
+                    (let [current (event-limits/settings model)]
+                      (when-not (and (map? expected) (= expected (select-keys current (keys expected))))
+                        (throw (ex-info "Another operator changed this limit. Review the current value before applying."
+                                        {:code :stale-agent-event-limits :current current})))))
+                  (event-limits/validate-settings! settings))
               _ (when (= scope :audio-returns) (audio-return/validate-config model settings))
               settings (if (= scope :expressive) (expressive-mapping/normalize-config settings) settings)
               model (cond-> model
@@ -4323,6 +4343,17 @@
                                    options (or (pause-look/blackout? model) (zero? (:master model)))
                                    (assoc slot :timeline-id clock-id :output-context @(:patch runtime)))))
 
+(defn- with-random-priorities
+  "Add the layer tiers random modulation controllers drew this frame to the
+  waveform samples' frame-local priority overrides. A waveform binding on the
+  same instance's priority wins. Hysteresis state (:priorities) is untouched."
+  [samples modulation-result]
+  (if-let [drawn (not-empty (:priority-overrides modulation-result))]
+    (-> samples
+        (update :priority-overrides #(merge drawn %))
+        (assoc :random-priority-overrides drawn))
+    samples))
+
 (defn- last-good-inputs
   "Sample modulation for the frame that rejects a pending hot reload, from the
   same prior controller state as the candidate samples. Return the engine's
@@ -4339,9 +4370,11 @@
         sampled #(select-keys % [:overrides :priorities :priority-overrides])
         modulation-differs? (and result
                                  (or (not= (:state result) (:state candidate)) (not= (:overrides result) (:overrides candidate))
+                                     (not= (:priority-overrides result) (:priority-overrides candidate))
                                      (not= (sampled samples) (sampled candidate-samples))))]
     (when (or modulation-differs? spatial-differs?)
       (let [[result samples] (if modulation-differs? [result samples] [candidate candidate-samples])
+            samples (with-random-priorities samples result)
             overrides (merge-with merge ramp-params (:overrides result) (:overrides samples) spatial-overrides)]
         {:modulation result :parameter-samples samples :overrides overrides
          :frame (assoc modulation/last-good-frame
@@ -4696,6 +4729,20 @@
   (let [spatial (when (and group-levels groups) (not-empty (select-keys group-levels (keys groups))))]
     {:spatial spatial :engine (if spatial (not-empty (apply dissoc group-levels (keys spatial))) group-levels)}))
 
+(defn composition
+  "How Afterglow composed a frame's native layers: :typed (typed colour
+  columns), the general-path fallback reason (such as :member-writes or
+  :fault-replay), or :none when nothing was recorded: no native layers,
+  only direct groups, or `:typed-layers? false`. Reported in
+  `[:status :composition]` so profiling and Studio can see which shows pay
+  for the general path."
+  [output]
+  (let [m (meta output)]
+    (cond
+      (:afterglow.render.typed-layers/typed m) :typed
+      (:afterglow.render.typed-layers/fallback m) (:afterglow.render.typed-layers/fallback m)
+      :else :none)))
+
 (defn- render-frame
   "Render one lighting frame from a model whose inputs this cycle already owns.
   The live owner and a private Room audition call this same path. Callers
@@ -4801,6 +4848,9 @@
                     (last-good-inputs model modulation-result parameter-samples last-good-samples
                                       (:params ramp-frame) (:overrides committed-fields) (some? candidate-fields) time-ms))
         model (assoc model :modulation (:state modulation-result))
+        ;; Random controllers can draw layer tiers too; a waveform bound to
+        ;; the same instance's priority wins.
+        parameter-samples (with-random-priorities parameter-samples modulation-result)
         ;; Active modulation and waveform bindings take precedence over a ramp overlay.
         ;; A ramp does not follow a pending reload: its candidate reads only
         ;; the ramped parameters its schemas still accept.
@@ -5039,7 +5089,8 @@
      :modulation-view (select-keys modulation-result [:overrides :diagnostics])
      :status (let [failures (programs/repeated-failures @(:compiler-context runtime))
                    rig-edit (rig-edit-status runtime model)]
-               (cond-> {:frame-ms (/ (- (System/nanoTime) started) 1.0e6) :last-intents (:intents result)}
+               (cond-> {:frame-ms (/ (- (System/nanoTime) started) 1.0e6) :last-intents (:intents result)
+                        :composition (composition (:output resolved))}
                  ;; A rig edit waiting for the worker's compiles (#811).
                  rig-edit (assoc :rig-edit-pending rig-edit)
                  ;; A program that keeps failing transiently is still retried; this says so.
@@ -5611,7 +5662,8 @@
                  started (System/nanoTime)
                  next-state
                  (if restored?
-                   (let [params (parameter-sources/sample model {:time-ms time-ms :transport (:transport model)} {})
+                   (let [params (-> (parameter-sources/sample model {:time-ms time-ms :transport (:transport model)} {})
+                                    (with-random-priorities {:priority-overrides (modulation/captured-priority-overrides model)}))
                          random (modulation/captured-overrides model)]
                      {:parameter-samples params :modulation-view {:overrides random}
                       :resolved-param-overrides (merge-with merge random (:overrides params))
@@ -8584,7 +8636,7 @@
   (tick! runtime nil slot))
 
 (defn start!
-  "Start the scheduled show in preview or with :ola, :artnet or :outputs. An embedded
+  "Start the scheduled show in preview or with :ola, :artnet, :sacn or :outputs. An embedded
   host may supply its own sink opener. Set :recovery false to disable the
   automatic working checkpoint, or supply :interval-ms and :directory. An opt-in
   :timeline map under :recovery independently defines its :interval-ms and :retain."

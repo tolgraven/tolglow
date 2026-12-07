@@ -11,7 +11,7 @@ import {UnrealBloomPass} from 'three/addons/postprocessing/UnrealBloomPass.js';
 import {displayTransform, EdgePass, FilmPass} from './film.js';
 import {TIERS, rasterBudget, rasterSizes, supportedSamples, sceneSamples, presentationHz, adjacentQuality, hdrDisplayAvailable, configureDisplayRange, GpuTimer, lightBudget, MAX_FULL_LIGHTS} from './render-quality.js';
 import {createMaterials, disposeMaterials} from './materials.js';
-import {createRoom} from './room.js';
+import {createRoom, walkthroughRoom} from './room.js';
 import {createDiffuserTubes} from './diffuser-tubes.js';
 import {diffusedPixel} from './pixel-frame.js';
 import {createMovingHead, createTruss, disposeGeometry} from './geometry.js';
@@ -173,7 +173,20 @@ export class SceneRenderer {
     this.renderer.toneMappingExposure = this.filmSettings.exposure;
     this.bloom.strength = this.filmSettings.bloom;
     this.bloom.enabled = this.bloom.strength > 0;
-    this.film.uniforms.grain.value = this.filmSettings.grain;
+    this.film.uniforms.grain.value = this.walkthroughView === 'venue' ? 0 : this.filmSettings.grain;
+  }
+  /** Glasses walkthrough (#1256): see walkthroughRoom in room.js. Venue mode
+   * also renders on pure black without grain, which see-through glasses show as clear. */
+  setWalkthroughView(view = null) {
+    if (![null, 'venue', 'field'].includes(view)) throw new Error('Walkthrough view must be venue, field or null');
+    if (view === (this.walkthroughView ?? null)) return;
+    this.walkthroughView = view; this.applyWalkthroughView();
+  }
+  applyWalkthroughView() {
+    const room = this.content?.getObjectByName('venue-context'), view = this.walkthroughView ?? null;
+    if (room) walkthroughRoom(room, view, this.room, this.materials);
+    this.scene.background.setRGB(...(view === 'venue' ? [0, 0, 0] : [.0015, .002, .003]));
+    if (this.film) this.film.uniforms.grain.value = view === 'venue' ? 0 : this.filmSettings.grain;
   }
   setWorkLight(value) {
     this.workLight = clamp(Number(value) || 0, 0, 1);
@@ -545,6 +558,7 @@ export class SceneRenderer {
         {detail: {budget: this.builtLightBudget, quality: this.quality}}));
     }
     this.footprints?.setRoom(this.room);
+    this.applyWalkthroughView();
     this.fixtureSamples = this.fixtures.concat(this.diffuserTubes.flatMap(tube => tube.rows));
     this.lightingFixtures = this.fixtureSamples; this.beamOnly = [];
     const optedIn = fixtures.filter(f => f['pseudo-fixture']).length;

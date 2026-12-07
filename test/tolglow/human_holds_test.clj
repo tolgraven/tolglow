@@ -47,6 +47,13 @@
      {:rt (show/create-runtime (merge {:model (live-model) :sink sink :workspace-options nil} options))
       :packets packets})))
 
+(defn- dense-agent-model
+  "These tests fill one beat past the owner's per-tick command limit; the #831
+  agent allowances would refuse that schedule first."
+  []
+  (assoc-in (live-model) [:settings :agent-event-limits]
+            {:events-per-bar 4096 :events-per-bar-per-source 4096 :looks-per-bar 4096 :pending-events 256}))
+
 (defn- dimmer [packets] (bit-and 255 (nth (peek @packets) 18)))
 
 (defn- at!
@@ -418,7 +425,7 @@
     (testing label
       ;; Allow more time for the real effect workers in this fixture. The
       ;; assertions exercise the scheduler's 128-command limit per owner tick.
-      (let [{:keys [rt packets]} (harness {:worker-timeout-ms 10000})]
+      (let [{:keys [rt packets]} (harness {:worker-timeout-ms 10000 :model (dense-agent-model)})]
         (try
           (let [id (when-not scheduled-launch? (launch! rt))
                 fillers (mapv (fn [i] {:id (str "filler-" i) :op :variable/set :variable :filler
@@ -838,7 +845,7 @@
       (finally (show/stop! rt)))))
 
 (deftest an-overdue-event-still-yields-to-the-hold-on-its-due-beat
-  (let [{:keys [rt packets]} (harness)]
+  (let [{:keys [rt packets]} (harness {:model (dense-agent-model)})]
     (try
       (let [id (launch! rt)]
         (doseq [offset [0 64]]

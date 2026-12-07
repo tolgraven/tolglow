@@ -292,7 +292,7 @@ the engine's single pass. Spatial cue fields are the other input that can
 differ between the outcomes, and readers that commit before the engine
 (spatial cues, autopilot) take the last-good samples while a reload is
 pending ([effect failure isolation](effect-fault-isolation.md)). See Afterglow's
-[effect failure isolation](../../afterglow/doc/architecture/effect-fault-isolation.md#frame-inputs-that-follow-a-candidate).
+[effect failure isolation](https://github.com/tolgraven/afterglow/blob/master/doc/architecture/effect-fault-isolation.md#frame-inputs-that-follow-a-candidate).
 
 Beat-clock [ramp overlays](scheduler.md#ramp-semantics) do not follow a
 candidate. Both outcomes rest on the same ramp overlays, under the modulation
@@ -571,6 +571,19 @@ does not. A waveform cannot target a member of a
 compound native layer, because its members share one priority. A move between
 `:layer/priority` and an effect parameter drops the hysteresis on the way out
 and uses the default band on the way in.
+
+A random controller can draw layer tiers too (#480). Name `:layer/priority`
+explicitly in its `:params`; `:all` never selects it. Give it a range, for
+example `{:params [:layer/priority] :ranges {:layer/priority [-2 2]}}`, or it
+draws across the whole −1000 to 1000 schema. Sample-hold changes the tier only
+at the controller's boundaries, so it needs no hysteresis; glide rounds to the
+nearest tier. `modulation/advance` returns the tiers under
+`:priority-overrides`, never in the effect parameter `:overrides`, and the
+frame adds them to the same `::engine/priority-overrides` as waveform tiers.
+A waveform bound to the same launch's priority wins over the random tier.
+Members of a compound native layer are skipped, as for waveforms. Holds,
+saved controller cells (`modulation/captured-priority-overrides`), the
+rejected-reload fallback and forecasts follow the same rule.
 
 Registered waveform values are normalized from their declared range, clamped to 0–1, and interpolated between the two typed endpoints. Colors, coordinates and ranges interpolate component-wise. Integers round to the nearest value and boolean or enum inputs select the second endpoint at halfway. Live revisions of the selected waveform recompile its plan. A composite authored with `signals/sample` captures the nested expression at publication. Republishing the composite picks up a new constituent waveform. An incompatible destination or waveform input is reported on that source while the underlying parameter remains usable. Show files retain bindings, original schema, waveform registry and manual holds across instance-ID changes.
 

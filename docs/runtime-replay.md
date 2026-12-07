@@ -181,7 +181,7 @@ reversed completion. Its small injected compiler is an explicit seeded test
 program, not a replacement for testing Tolglow's authoring compiler.
 
 The checked-in
-[`replay_fixture.edn`](../../afterglow/test/afterglow/runtime/replay_fixture.edn)
+[`replay_fixture.edn`](https://github.com/tolgraven/afterglow/blob/master/test/afterglow/runtime/replay_fixture.edn)
 contains 36 ordered inputs with a fixed initial model, seeded state, all three
 reload policies, priority/launch order, parameter edits, rejected/duplicate
 commands, release, show restart, a stale release, and one-shot expiry. Recorded
