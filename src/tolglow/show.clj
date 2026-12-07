@@ -4711,6 +4711,20 @@
   (let [spatial (when (and group-levels groups) (not-empty (select-keys group-levels (keys groups))))]
     {:spatial spatial :engine (if spatial (not-empty (apply dissoc group-levels (keys spatial))) group-levels)}))
 
+(defn composition
+  "How Afterglow composed a frame's native layers: :typed (typed colour
+  columns), the general-path fallback reason (such as :member-writes or
+  :fault-replay), or :none when nothing was recorded: no native layers,
+  only direct groups, or `:typed-layers? false`. Reported in
+  `[:status :composition]` so profiling and Studio can see which shows pay
+  for the general path."
+  [output]
+  (let [m (meta output)]
+    (cond
+      (:afterglow.render.typed-layers/typed m) :typed
+      (:afterglow.render.typed-layers/fallback m) (:afterglow.render.typed-layers/fallback m)
+      :else :none)))
+
 (defn- render-frame
   "Render one lighting frame from a model whose inputs this cycle already owns.
   The live owner and a private Room audition call this same path. Callers
@@ -5057,7 +5071,8 @@
      :modulation-view (select-keys modulation-result [:overrides :diagnostics])
      :status (let [failures (programs/repeated-failures @(:compiler-context runtime))
                    rig-edit (rig-edit-status runtime model)]
-               (cond-> {:frame-ms (/ (- (System/nanoTime) started) 1.0e6) :last-intents (:intents result)}
+               (cond-> {:frame-ms (/ (- (System/nanoTime) started) 1.0e6) :last-intents (:intents result)
+                        :composition (composition (:output resolved))}
                  ;; A rig edit waiting for the worker's compiles (#811).
                  rig-edit (assoc :rig-edit-pending rig-edit)
                  ;; A program that keeps failing transiently is still retried; this says so.
