@@ -62,7 +62,7 @@ musical Live patchbay, dual-host Link/AbleSet, rich device widgets and sharing.
   fork. Frontend changes
   require the configured production build plus fresh browser interaction
   checks; desktop viewport emulation does not prove real iPad Safari behavior.
-  See [testing](docs/testing.md) for exact scope and observed results. CI
+  See [testing](docs/testing.md) for exact scope and limits. CI
   shards the full suite per JVM; `bin/test N/TOTAL` runs one shard locally and
   every runner mode prints the slowest tests.
 - Characterize behavior before replacing it. Test real public functions and
@@ -102,6 +102,11 @@ musical Live patchbay, dual-host Link/AbleSet, rich device widgets and sharing.
   included: `gh issue list -R tolgraven/tolglow -l benchmark -s all -S '<terms>'`. Post a new run as a comment on the matching issue, or
   open one, with commits, machine, command and raw reports attached or linked.
   Docs keep only how to reproduce a measurement and link the issue.
+- Dated records (work logs, review dispositions, handover notes, progress
+  diaries) also live in issues, labelled `record`, not in `docs/`. Docs describe
+  how things work now; put what happened on the matching issue, or open a
+  closed `record` issue for a standalone review. Search them with
+  `gh issue list -R tolgraven/tolglow -l record -s all -S '<terms>'`.
 
 ## Parallel work and completion
 

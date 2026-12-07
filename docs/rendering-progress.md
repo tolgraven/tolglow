@@ -134,30 +134,7 @@ intent and packet byte is checked against the scalar compiler pipeline outside
 the timed interval. Published preview values use absolute tolerance `1e-9`.
 Allocations include the owner and warmed runtime worker threads.
 
-The following 10,000-head results use Java 21, Clojure 1.11.4, a 768 MiB heap,
-60 warmups and 200 measured samples in this workspace. The output contains 79
-universes and 41,870 encoded packet bytes per frame.
-
-| Measured path | p50 ms | p95 ms | p99 ms | Maximum ms | Median allocation MB/frame |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Scalar compiler, packet copy | 88.07 | 142.15 | 159.58 | 168.93 | 119.71 |
-| Batch, serial, packet copy | 13.57 | 18.46 | 25.54 | 30.59 | 11.89 |
-| Batch, two workers, packet copy | 11.95 | 15.90 | 18.66 | 26.80 | 11.89 |
-| Batch, two workers, prior packet loop | 16.06 | 19.55 | 21.72 | 22.09 | 20.20 |
-
-Raw reports are retained as [pipeline before packet copy](https://github.com/tolgraven/tolglow/blob/72284ace9c217dcec0c7e29d70b2cfe8816d46aa/docs/benchmarks/2026-11-21-runtime-pipeline.edn)
-and [pipeline with packet copy](https://github.com/tolgraven/tolglow/blob/72284ace9c217dcec0c7e29d70b2cfe8816d46aa/docs/benchmarks/2026-11-21-runtime-pipeline-byte-copy.edn).
-The prior report also contains its scalar and serial results. Timing differences
-between runs include host/JIT/GC variation; the lower maximum in the prior run
-has not been hidden. The packet change materially reduces measured allocations.
-
-The two-worker measured path fits the 25 ms budget at p99 in these runs, while a
-maximum still exceeded it. This is not a guaranteed 40 Hz complete-show result.
-The benchmark replays the same captured frame. It excludes command admission,
-clock advancement, auto/sequence planning, hot reload compilation, the full
-studio tick lock/queue, HTTP serialization, browser/simulator contention, network
-and physical devices. The real studio is wired to these APIs, but its complete
-steady-state and stressed workloads require separate measurement.
+Results, raw reports and the run's exclusions are in [benchmark #1272](https://github.com/tolgraven/tolglow/issues/1272). The benchmark replays one captured frame; it is not a complete-show deadline result.
 
 Earlier isolated rendering and GPU reports remain in the
 [benchmark index](https://github.com/tolgraven/tolglow/issues/1232). They measure different workloads and
@@ -166,15 +143,6 @@ The WebGL experiment ran on software SwiftShader; it provides no hardware GPU
 acceleration evidence.
 
 ## Verification
-
-Focused timing, runtime, engine, IR and frame suites passed 66 tests / 534 assertions.
-The compiler batch integration suite passed 5 tests / 48 assertions. ArtDMX output
-passed 4 tests / 30 assertions, including an owned localhost sender/receiver
-closed after the test. These cover mixed ordering, reversed worker completion,
-responses, release, hot reload, exact-number fallback, byte parity, compact
-history across rig reordering, portable save data, fractional quarter-note meters
-(including a 7/8 bar as 3.5 beats), footprint collisions, packet
-layout, buffer ownership and transport sequence behavior.
 
 Physical Art-Net destinations, fixtures, moving-head calibration, hardware GPU,
 iPad Safari performance and longer-running full-show deadlines remain separate
