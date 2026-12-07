@@ -6,6 +6,7 @@
             [tolglow.studio.navigation :as nav]
             [tolglow.studio.panel-layout :as panel-layout]
             [tolglow.studio.command-palette :as palette]
+            [tolglow.studio.studio-intent :as studio-intent]
             [tolglow.studio.subs]
             [tolglow.studio.interop]
             [tolglow.studio.views :as views]
@@ -47,6 +48,10 @@
                                  (rf/dispatch [:studio/gesture-cancel "keyboard"]))))
   (listen! js/document "keydown" palette/handle-keydown!)
   (listen! js/document "pointerdown" palette/reset-sequence!)
+  ;; The tab touched last runs a Push's Studio-mode intents (#1415).
+  (listen! js/document "pointerdown" studio-intent/claim!)
+  (listen! js/document "keydown" studio-intent/claim!)
+  (studio-intent/install!)
   (palette/install!))
 
 (defn ^:export init! []
