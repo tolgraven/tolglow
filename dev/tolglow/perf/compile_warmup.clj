@@ -69,7 +69,9 @@
         {:timeline (:id source) :threads threads
          :tasks (count ds)
          :task-ms {:total (Math/round (double (reduce + 0.0 ds))) :p50 (quantile ds 0.5) :max (when (seq ds) (apply max ds))}
-         :drained-ms (when (pos? (.get last-finish)) (Math/round (/ (- (.get last-finish) started) 1.0e6)))
+         :unfinished (- (.get submitted) (.get finished))
+         :drained-ms (when (and (pos? (.get last-finish)) (= (.get submitted) (.get finished)))
+                       (Math/round (/ (- (.get last-finish) started) 1.0e6)))
          :first-2s-frame-ms (let [f (take 80 frames)] {:p50 (quantile f 0.5) :p95 (quantile f 0.95) :max (when (seq f) (apply max f))})})
       (finally
         (show/stop! runtime)
