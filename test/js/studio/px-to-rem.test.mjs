@@ -36,3 +36,8 @@ test('--preludes converts breakpoints only', () => {
   assert.equal(convert('@media (max-width:600px){.a{top:14px}}', {preludesOnly: true}),
                '@media (max-width:37.5rem){.a{top:14px}}');
 });
+
+test('the root font size becomes a percentage of the browser size, not rem', () => {
+  assert.equal(convert(':root{--r:16px;font:14px/1.5 Inter}.a{font:14px/1.5 Inter}'),
+               ':root{--r:1.1429rem;font:87.5%/1.5 Inter}.a{font:1rem/1.5 Inter}');
+});

@@ -117,7 +117,12 @@ export function convert(css, {preludesOnly = false} = {}) {
     // buf holds "prop: value" text (possibly with leading whitespace).
     const m = buf.match(/^((?:\s|\/\*[\s\S]*?\*\/)*)(-?-?[a-zA-Z_][-\w]*)(\s*:)([\s\S]*)$/);
     readProps ??= scriptReadProps();
-    if (m && !preludesOnly && !(m[2].startsWith('--') && readProps.has(m[2]))) out += m[1] + m[2] + m[3] + convertValue(m[2].toLowerCase(), m[4]);
+    const prop = m && m[2].toLowerCase();
+    // The root's own size can't be rem (that is the browser's 16px): it
+    // becomes a percentage of the browser size, 14px -> 87.5%.
+    if (m && !preludesOnly && /^(font|font-size)$/.test(prop) && /^\s*(:root|html)\s*$/.test(stack.at(-1)?.selector ?? ''))
+      out += m[1] + m[2] + m[3] + m[4].replace(pxRe, (w, pre, n) => pre + num(Number(n) / 16 * 100) + '%');
+    else if (m && !preludesOnly && !(m[2].startsWith('--') && readProps.has(m[2]))) out += m[1] + m[2] + m[3] + convertValue(prop, m[4]);
     else out += buf;
     buf = '';
   };
@@ -136,15 +141,16 @@ export function convert(css, {preludesOnly = false} = {}) {
     if (c === '{') {
       // buf is a selector or an at-rule prelude.
       out += convertPrelude(buf) + '{';
-      stack.push(['media', 'container', 'supports', 'layer', 'starting-style'].includes(atName(buf)) ? 'group' : 'rule');
+      stack.push(['media', 'container', 'supports', 'layer', 'starting-style'].includes(atName(buf))
+        ? {kind: 'group'} : {kind: 'rule', selector: buf.replace(leadingTrivia, '')});
       buf = ''; i++; continue;
     }
     if (c === ';') {
-      if (stack.at(-1) === 'rule') flushDecl(); else { out += buf; buf = ''; }
+      if (stack.at(-1)?.kind === 'rule') flushDecl(); else { out += buf; buf = ''; }
       out += ';'; i++; continue;
     }
     if (c === '}') {
-      if (stack.at(-1) === 'rule' && buf.trim()) flushDecl(); else { out += buf; buf = ''; }
+      if (stack.at(-1)?.kind === 'rule' && buf.trim()) flushDecl(); else { out += buf; buf = ''; }
       stack.pop(); out += '}'; i++; continue;
     }
     buf += c; i++;
