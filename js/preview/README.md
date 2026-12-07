@@ -294,16 +294,20 @@ beat into a mean and a mean-absolute-difference image per camera,
 `contactSheet` tiles them (a row per camera), and `lookDigest` addresses
 thumbnails as `sha256:`. It never evaluates an effect.
 
-Host A is the Room worker: `WorkerRoomPreview.requestLook({size})` asks it to
-draw the look cameras into a second context once every submitted Room frame
-has completed, and resolves with the views (RGBA `Uint8Array`s), the Room
-frame's time and budget, and `waitedMs`. One request is in flight; a newer one
-resolves the older with `{skipped: 'replaced'}`. It resolves `{skipped}` with
-`hidden` while the Room is hidden or paused (Studio hidden means no views from
-host A), `room-over-budget` when the last Room frame missed its budget,
-`main-thread` on the main-thread fallback, or `failed: …`; a look failure never
-stops the Room. Host A draws the Studio's projected frame (at most 128 targets),
-so on a larger rig it can differ from host B fed the full committed output.
+Host A is the Room worker: `WorkerRoomPreview.requestLook({size, timeoutMs})`
+asks it to draw the look cameras into a second context once every submitted
+Room frame has completed, and resolves with the views (RGBA `Uint8Array`s),
+the Room's last frame latency and budget, and `waitedMs`. One request is
+in flight; a newer one resolves the older with `{skipped: 'replaced'}`. Other
+`skipped` reasons: `hidden` (Room hidden or paused; Studio hidden means no
+views from host A), `room-over-budget` (the last Room frame took longer than two
+frame intervals, its render-ahead depth), `context-lost`, `no-rig`, `timeout` (5 s default),
+`main-thread` (the main-thread engine draws no looks) and `failed: …`. A look
+failure never stops the Room, but its draw runs on the Room's thread and can
+delay the next Room frame, so request a beat or a bar apart. Host A draws the
+newest applied snapshot, which is the Studio's projection (at most 128
+targets), so on a larger rig it can differ from host B fed the full
+committed output.
 
 `dev/preview/room-look.mjs` is the host B harness (a headless page the
 application owns): per-sample render and readback cost at each view size and

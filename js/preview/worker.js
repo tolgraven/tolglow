@@ -54,6 +54,7 @@ function closeFrame(frame) {
 
 function retireFrames() {
   finishObservation();
+  lastRoomFrame = null;
   engine?.cancelPendingAutoTier();
   clearTimeout(pollTimer); pollTimer = null;
   for (const frame of frames) closeFrame(frame);
@@ -114,6 +115,10 @@ function pollAgain(frame) {
 function completed(frame, now) {
   if (active && frame.metadata.generation === generation) {
     engine.lastReadyMs = now - frame.time;
+    // The look judges the Room by this frame's latency from its display
+    // callback: with two frames in flight a Room that keeps up can take two
+    // refreshes; software pacing keeps one frame and a wider interval.
+    lastRoomFrame = {readyMs: engine.lastReadyMs, budget: engine.frameInterval, showFrame: frame.metadata.showFrame};
     // With render-ahead, completed frames can arrive every refresh even
     // when their individual latency spans two refreshes.
     pendingLoad = {elapsed: Math.min(engine.lastReadyMs, lastAck === null ? Infinity : now - lastAck), now};
@@ -227,7 +232,6 @@ function advance() {
       frame.gpuWait = performance.now() - frame.submitted;
       if (active && frame.metadata.generation === generation && !frame.bitmap) capture(frame);
       frame.duration = performance.now() - frame.started;
-      lastRoomFrame = {duration: frame.duration, budget: engine.frameInterval, showFrame: frame.metadata.showFrame};
       if (engine.softwareRenderer) {
         const nominal = 1000 / engine.targetHz, previous = engine.frameInterval;
         engine.frameInterval = Math.max(nominal, Math.min(frame.duration * 2, previous * 1.5), previous * .5);
@@ -273,28 +277,34 @@ function finishLook(skipped, result = null) {
   lookRequest = null;
   if (!result) {send({type: 'look', requestId, skipped}); return;}
   const views = Object.fromEntries(Object.entries(result.views).map(([name, bytes]) => [name, bytes.buffer]));
-  postMessage({type: 'look', requestId, ...result, views}, Object.values(views));
+  try {postMessage({type: 'look', requestId, ...result, views}, Object.values(views));}
+  catch (error) {send({type: 'look', requestId, skipped: `failed: ${error?.message || error}`});}
 }
 
-// The look yields to the Room: it draws only once every Room frame has
-// completed, and skips when the last one missed its budget. Its own context
-// keeps the Room's GPU resources and settings untouched.
+// The look yields to the Room: it draws only once every submitted Room frame
+// has completed, and skips when the Room's last frame took longer than its
+// two-frame render-ahead allows. Its own context keeps the Room's GPU resources and settings
+// untouched. Its draw runs on this thread, so it can delay the next Room
+// frame; callers pace requests (a beat or a bar apart). It renders the
+// newest applied snapshot, which can be newer than `roomShowFrame`.
 function drawLook() {
-  if (!active || state?.paused || engine.lost || !engine.snapshot?.rig) return finishLook('hidden');
+  if (!active || state?.paused) return finishLook('hidden');
+  if (engine.lost) return finishLook('context-lost');
+  if (!engine.snapshot?.rig) return finishLook('no-rig');
   const room = lastRoomFrame; lastRoomFrame = null;
-  if (room.duration > room.budget) return finishLook('room-over-budget');
-  const [width, height] = lookRequest.size;
-  if (look && (look.width !== width || look.height !== height)) {look.dispose(); look = null;}
+  if (room.readyMs > room.budget * 2) return finishLook('room-over-budget');
   let result;
   // A look failure must not stop the Room.
   try {
+    const [width, height] = lookRequest.size;
+    if (look && (look.width !== width || look.height !== height)) {look.dispose(); look = null;}
     look ||= new LookRenderer({size: [width, height]});
     result = look.render(engine.snapshot);
   } catch (error) {
     look?.dispose(); look = null;
     return finishLook(`failed: ${error?.message || error}`);
   }
-  finishLook(null, {...result, roomFrameMs: room.duration, roomBudgetMs: room.budget, roomShowFrame: room.showFrame});
+  finishLook(null, {...result, roomReadyMs: room.readyMs, roomBudgetMs: room.budget, roomShowFrame: room.showFrame});
 }
 
 function render(time) {
@@ -346,6 +356,7 @@ function applyState(message, outputOnly = false) {
     if (engine.error) throw new Error(engine.error);
     const signal = engine.abort.signal;
     canvas.addEventListener('webglcontextlost', () => {
+      finishLook('context-lost');
       engine.displayClock.cancel();
       retireFrames();
     }, {signal});
@@ -382,6 +393,7 @@ function applyState(message, outputOnly = false) {
   send({type: 'state-ack', id: stateId, actionThrough});
   if (state.paused) {
     finishObservation();
+    finishLook('hidden');
     engine.cancelPendingAutoTier();
     lastDraw = 0; nextDraw = null; lastAck = null;
     engine.lighting.previous = null; engine.displayClock.cancel();
@@ -395,6 +407,7 @@ self.onmessage = event => {
     if (message.type === 'activity') {
       finishObservation();
       if (!message.active) finishLook('hidden');
+      lastRoomFrame = null;
       video = null;
       active = message.active; generation = message.generation;
       refresh.setActive(active && !!state && !state.paused);
@@ -457,6 +470,8 @@ self.onmessage = event => {
       else send({type: 'observation-frame', requestId: message.requestId});
     } else if (message.type === 'observation-cancel') {
       if (observation?.requestId === message.requestId) observation = null;
+    } else if (message.type === 'look-cancel') {
+      if (lookRequest?.requestId === message.requestId) lookRequest = null;
     } else if (message.type === 'look-request') {
       if (lookRequest) finishLook('replaced');
       lookRequest = message;

@@ -44,23 +44,30 @@ test('the Room worker returns look views, replaces stale requests and skips whil
       const digest = async result => result.views ? Promise.all(result.cameras.map(name => lookDigest(result.views[name]))) : null;
       engine.pause(); await new Promise(resolve => setTimeout(resolve, 500));
       const hidden = await withTimeout(engine.requestLook());
+      // Pausing settles a pending request at once.
+      engine.resume(); await new Promise(resolve => setTimeout(resolve, 300));
+      const pending = engine.requestLook(); engine.pause();
+      const pausedWhilePending = (await withTimeout(pending)).skipped;
+      let badSize = null; try { await engine.requestLook({size: 96}); } catch (error) { badSize = error.name; }
+      const main = await (await import('/preview.js')).SceneRenderer.prototype.requestLook();
       const thread = engine.getTelemetry().thread;
       engine.dispose();
-      return {thread, replaced, hidden: hidden.skipped, skipped: views.skipped ?? null, cameras: views.cameras, size: views.size,
+      return {thread, replaced, hidden: hidden.skipped, pausedWhilePending, badSize, main: main.skipped, skipped: views.skipped ?? null, cameras: views.cameras, size: views.size,
         bytes: views.views && Object.values(views.views).map(v => v.length), frame: views.frame,
-        roomFrameMs: views.roomFrameMs, roomBudgetMs: views.roomBudgetMs, timing: views.timing,
+        roomReadyMs: views.roomReadyMs, roomBudgetMs: views.roomBudgetMs, timing: views.timing,
         hostA: await digest(views), hostB: await digest(reference)};
     });
-    t.diagnostic(JSON.stringify({timing: r.timing, roomFrameMs: r.roomFrameMs, roomBudgetMs: r.roomBudgetMs}));
+    t.diagnostic(JSON.stringify({timing: r.timing, roomReadyMs: r.roomReadyMs, roomBudgetMs: r.roomBudgetMs}));
     assert.deepEqual(errors, []);
     assert.equal(r.thread, 'worker');
     assert.deepEqual(r.replaced, {skipped: 'replaced'});
     assert.equal(r.skipped, null);
     assert.deepEqual(r.cameras, ['foh', 'top', 'side']); assert.deepEqual(r.size, [96, 54]);
     assert.deepEqual(r.bytes, [96 * 54 * 4, 96 * 54 * 4, 96 * 54 * 4]); assert.equal(r.frame, 5);
-    assert.ok(r.roomFrameMs <= r.roomBudgetMs);
+    assert.ok(r.roomReadyMs <= r.roomBudgetMs * 2);
     // Hosts A and B render the same committed frame to the same bytes here.
     assert.deepEqual(r.hostA, r.hostB);
-    assert.equal(r.hidden, 'hidden');
+    assert.equal(r.hidden, 'hidden'); assert.equal(r.pausedWhilePending, 'hidden');
+    assert.equal(r.badSize, 'RangeError'); assert.equal(r.main, 'main-thread');
   } finally { await browser?.close(); server.close(); }
 });
