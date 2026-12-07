@@ -700,10 +700,10 @@
       {:data-icon "sliders-horizontal" :type "button" :aria-pressed (boolean (get-in db [:ui :fullscreen-preview-controls?]))
        :on-click #(set-ui! [:fullscreen-preview-controls?] (not (get-in db [:ui :fullscreen-preview-controls?])))} "Controls"]
      (when-not (or (room-window/popped? db) (panel-layout/active-layout db))
-       [:button.text-button.preview-expand-control {:data-icon (if (get-in db [:ui :preview-expanded?]) "minimize-2" "maximize")
+       [:button.text-button.preview-expand-control {:data-icon (if (get-in db [:ui :preview-expanded?]) "shrink" "expand")
                                                     :type "button" :aria-pressed (boolean (get-in db [:ui :preview-expanded?]))
                               :on-click #(send! [:studio/preview-expand])} (if (get-in db [:ui :preview-expanded?]) "Compact" "Expand")])
-     [:button.icon-button {:data-icon "maximize-2" :type "button" :aria-label "Fullscreen preview" :title "Fullscreen preview"
+     [:button.icon-button {:data-icon "maximize" :type "button" :aria-label "Fullscreen preview" :title "Fullscreen preview"
                             :on-click #(input! [:studio/preview-fullscreen])}]]]
    [scene-draft-banner db]
    [room-scene]

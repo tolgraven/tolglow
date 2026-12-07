@@ -108,8 +108,8 @@
                      :style {:position "absolute" :width 1 :height 1 :opacity 0 :pointer-events "none"}}]
             (case phase
               :idle (if-let [reason @(rf/subscribe [:show-window/preview-only])]
-                      [:button#airplay-share.text-button (show-window/device-control {:data-icon "share-2" :type "button"} reason) "Share video"]
-                      (button "Share video" configure!))
+                      [:button#airplay-share.text-button (show-window/device-control {:data-icon "airplay" :type "button" :aria-label "Share video" :title "Share video (AirPlay)"} reason)]
+                      [:button.text-button {:data-icon "airplay" :type "button" :aria-label "Share video" :title "Share video (AirPlay)" :on-click configure!}])
               :looking [:span {:role "status"} "Finding interfaces…"]
               :choose [:<>
                        [:select {:aria-label "Network for the preview receiver" :value address
