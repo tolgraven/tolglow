@@ -485,7 +485,14 @@
                                                 {:pad-overlay (assoc overlay :delete? true :duration? true
                                                                      :selected {:index 0 :name "Wash"})})]))]
       (is (str/includes? full "Delete + tap deletes"))
-      (is (str/includes? full "length encoder")))))
+      (is (str/includes? full "length encoder")))
+    (let [editing (renderToStaticMarkup
+                   (r/as-element [display/display (display/normalize-view
+                                                   {:pad-overlay (assoc overlay :selected {:index 0 :name "Wash"
+                                                                                           :params [{:name "Level" :value 0.7 :set? true :editing? true}
+                                                                                                    {:name "Speed" :value 0.5 :set? false}]})})]))]
+      (is (str/includes? editing "class=\"editing\"") "The value an encoder is turning is marked")
+      (is (str/includes? editing "class=\"unset\"") "A cue default is marked"))))
 
 (deftest a-touched-knob-shows-its-value-while-knob-looks-are-open
   (let [view {:pad-overlay {:layout :knob-presets :title "Knob looks"

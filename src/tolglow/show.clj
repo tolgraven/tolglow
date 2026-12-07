@@ -2496,7 +2496,7 @@
                             :ack (merge {:status :accepted} (select-keys result [:id :slot-count :skipped]))})
     :composition-draft (let [result (composition/save-draft model (select-keys payload [:slots]))]
                          {:model (:model result) :ack (merge {:status :accepted} (dissoc result :model))})
-    :composition-step (let [result (composition/edit-step model (:id payload) (select-keys payload [:op :step-id :after-id :new-id :muted? :duration]) time-ms)]
+    :composition-step (let [result (composition/edit-step model (:id payload) (select-keys payload [:op :step-id :after-id :new-id :muted? :duration :param :value]) time-ms)]
                         {:model (:model result)
                          :ack (merge {:status :accepted :id (:id payload)}
                                      (select-keys result [:step-id :saved? :live? :live-refusal]))})
@@ -7101,7 +7101,7 @@
                                                                      ;; The step overlay (#554) edits through the shared owner command.
                                                                      (submit! runtime :composition-step
                                                                               (assoc (select-keys payload [:id :step-id :muted? :after-id :new-id
-                                                                                                           :duration :expected-epoch])
+                                                                                                           :duration :param :value :expected-epoch])
                                                                                      :op (:step-op payload)))
 
                                                                      period-edit?

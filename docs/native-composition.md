@@ -179,6 +179,13 @@ With `:step-editor`, a Push 3 shows a sequence's steps on its captured pads:
   direction. The new length is saved in beats. Bars and phrases count as
   4/4. Sequences that count milliseconds ignore it, and without a picked
   step it does nothing.
+- With a cue step picked, the bound parameter encoders edit its parameters,
+  left to right in the effect's parameter order, as the display lists them.
+  The display shows the new value while you turn. It is saved, on the saved
+  sequence and the running copy, through the `:composition-step` `:set-param`
+  op when you let go of the encoder (at once on an encoder without touch).
+  A playing step takes the value the next time it starts. While the overlay
+  is open the encoders never edit the live show.
 - A plain tap picks a step, and the display shows it: cue, duration, mute,
   whether it is playing, and its parameter values by name. A second tap clears
   it. The display also names the sequence, its step count and the page.
@@ -186,8 +193,7 @@ With `:step-editor`, a Push 3 shows a sequence's steps on its captured pads:
   combined with `:cue-grid` or `:cue-variation-pads?`, which also own the pads.
 
 The LED bytes follow the unverified Push 2 scheme, like the cue grid
-([#545](https://github.com/tolgraven/tolglow/issues/545)), and need a hardware check.
-Editing step parameters from Push is still to come. Code-authored steps need declared typed
+([#545](https://github.com/tolgraven/tolglow/issues/545)), and need a hardware check. Code-authored steps need declared typed
 bindings with source provenance validated through the cue publication path before
 the overlay exposes those values to performance controls.
 

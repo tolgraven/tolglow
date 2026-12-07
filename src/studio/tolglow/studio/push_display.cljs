@@ -91,7 +91,7 @@
                                 (cond-> (select-keys overlay [:layout :title :page :pages :count :copy? :delete? :duration?])
                                   (map? (:selected overlay))
                                   (assoc :selected (assoc (select-keys (:selected overlay) [:index :name :duration :muted? :playing?])
-                                                          :params (mapv #(select-keys % [:name :value])
+                                                          :params (mapv #(select-keys % [:name :value :set? :editing?])
                                                                         (take 16 (:params (:selected overlay)))))))
                                 ;; A macro draft (#546): its slots and the touched slot's values.
                                 (#{:macro-draft "macro-draft"} (:layout overlay))
@@ -643,8 +643,10 @@
                     (when (:muted? selected) " · muted") (when (:playing? selected) " · playing"))]
       (when duration? [:small "Turn the length encoder to change its length"])
       (if (seq (:params selected))
-        [:dl (for [[i {:keys [name value]}] (map-indexed vector (:params selected))]
-               ^{:key i} [:<> [:dt name] [:dd (draft-value value)]])]
+        [:dl (for [[i {:keys [name value set? editing?]}] (map-indexed vector (:params selected))]
+               ;; Values the step does not set itself are the cue's: dimmer.
+               ^{:key i} [:<> [:dt name] [:dd {:class [(when (false? set?) "unset") (when editing? "editing")]}
+                                         (draft-value value)]])]
         [:span "Cue defaults"])]
      [:div.push-macro-draft-inspect [:span "No step picked"]])])
 
