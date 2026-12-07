@@ -8,6 +8,7 @@
             [clojure.test :refer [deftest is testing]]
             [tolglow.integrations.providers :as providers]
             [tolglow.json-schema :as schema]
+            [tolglow.persistence :as persistence]
             [tolglow.registry :as registry]
             [tolglow.rig.reference :as reference]
             [tolglow.rig.roles :as roles]
@@ -154,3 +155,20 @@
     (is (= 0.8 (get-in (:model (xrig/apply-record s target record)) [:registry :effects :wave :params :level :default])))
     (is (= 1.6 (get-in model [:registry :effects :wave :params :level :default])))
     (is (= "human" (get-in (by-id chosen) [id "by"])))))
+
+(deftest the-record-is-saved-with-the-translated-show
+  (let [s (source)
+        model (xrig/translate-show s :movers-pars {:policy {:seed 887}})
+        record (xrig/saved-record model)]
+    (is (empty? (errors record)))
+    (is (= (get-in record ["result" "digest"]) (xrig/result-digest model)) "saving it beside the show leaves the digest alone")
+    (is (some? (persistence/validate-model model)))
+    (testing "it survives a save and load and still applies to the same show"
+      (let [loaded (:model (persistence/read-string (persistence/write-string model)))]
+        (is (= record (xrig/saved-record loaded)))
+        (is (= (get-in record ["result" "digest"]) (:digest (xrig/apply-record s :movers-pars (xrig/saved-record loaded)))))))
+    (testing "a broken record is refused on save"
+      (is (thrown? clojure.lang.ExceptionInfo
+                   (persistence/validate-model (assoc-in model [:extensions translate/record-key "decisions"] "none")))))
+    (testing "translating a translated show does not carry the old record"
+      (is (nil? (xrig/saved-record (:model (translate/translate model :pars))))))))

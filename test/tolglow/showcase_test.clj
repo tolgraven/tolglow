@@ -223,9 +223,13 @@
         (is (< 0.75 (mean :tubes)))
         (is (< 0.6 (mean :ribbon)))))
     (testing "a different seed changes the seeded looks"
-      (let [bars {:from-bar 2 :to-bar 6}]
-        (is (not= (digest (:dmx (showcase/replay (assoc bars :seed 7))))
-                  (digest (:dmx (showcase/replay bars)))))))))
+      ;; Compare bars 2-6 under seed 7 with the same frames of the default-seed
+      ;; run above (one frame per 25 ms tick, 75 per bar), rather than
+      ;; replaying the default seed a third time.
+      (let [seven (:dmx (showcase/replay {:from-bar 2 :to-bar 6 :seed 7}))
+            from (* 2 75)]
+        (is (< 290 (count seven) 310) "about four bars of frames")
+        (is (not= (digest seven) (digest (subvec frames from (+ from (count seven))))))))))
 
 (deftest a-looping-player-posts-each-pass-ahead-and-stop-withdraws-the-rest
   (let [short {:id :loop-probe :bpm 128 :meter showcase/meter :length {:bar 2}
