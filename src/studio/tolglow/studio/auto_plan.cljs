@@ -219,7 +219,7 @@
       [:label "Weight" [:input {:type "number" :min 0 :step "any" :value (:weight row) :aria-label (str label " weight")
                                 :on-change #(rf/dispatch-sync [::edit (conj path :weight) (.. % -target -value)])}]]
       [:label "Length" [:span.auto-plan-duration
-                        [knob/<step-knob> {:value (js/Number (:length-value row)) :unit (:length-unit row) :min 0
+                        [knob/<step-knob> {:value (js/Number (:length-value row)) :unit (:length-unit row) :min 0.001
                                            :label (str label " length") :entry-label (str label " length value")
                                            :on-change #(rf/dispatch-sync [::edit (conj path :length-value) %])}]
                         [:select {:value (:length-unit row) :aria-label (str label " length unit")

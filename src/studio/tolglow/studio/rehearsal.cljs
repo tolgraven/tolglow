@@ -226,7 +226,7 @@
                                              :on-change #(rf/dispatch-sync [::edit :seed (.. % -target -value)])}]]]
      [:div.form-row
       [:label "Agent reply time (beats)" [knob/<step-knob> {:id "rehearsal-latency" :value (js/Number (:latency-beats f)) :unit "beats"
-                                                            :steps (cons 0 (get knob/musical-steps "beats")) :min 0 :max 64
+                                                            :steps (concat [0] (get knob/musical-steps "beats") [48 64]) :min 0 :max 64
                                                             :label "Agent reply time" :entry-label "Agent reply time (beats)"
                                                             :on-change #(rf/dispatch-sync [::edit :latency-beats %])}]]
       [:label "Agent" [:select#rehearsal-outage {:value (:outage f) :on-change #(rf/dispatch-sync [::edit :outage (.. % -target -value)])}
