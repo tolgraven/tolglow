@@ -269,7 +269,7 @@
    :response :dependent :response-release :dependent :response-delete :dependent
    :page-generate :dependent :modulation-start :dependent :waveform :dependent :modulation-stop :dependent
    :aim-path :dependent :modulation-cue :dependent :variable-block :dependent :audio-return-configure :dependent
-   :settings :dependent :auto :dependent :auto-plan :dependent :import :dependent :agent-goal :dependent
+   :settings :dependent :expressive-velocity-target :dependent :auto :dependent :auto-plan :dependent :import :dependent :agent-goal :dependent
    :translation-audition :dependent})
 
 (def ^:private independent-ops
