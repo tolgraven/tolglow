@@ -29,10 +29,6 @@ on:
         type: choice
         options: ['1', '2', '3', '4', '5']
         default: '1'
-      java:
-        type: choice
-        options: ['21', '25', '17']
-        default: '21'
       profile:
         description: none, or jfr to record a JDK Flight Recording (profile settings) per run
         type: choice
@@ -77,7 +73,7 @@ jobs:
       - uses: actions/setup-java@v6.3.0
         with:
           distribution: temurin
-          java-version: ${{ inputs.java || '21' }}
+          java-version: '25'
       - name: Install the verified Leiningen release
         working-directory: candidate
         run: .github/scripts/install-lein
