@@ -171,11 +171,11 @@
     (is (= #{} (flags {"rule" "XR4" "reason" "assigned"})))))
 
 (defn- rated
-  "model with calibrated motor rates on the movers in ids."
-  [model ids]
+  "model with calibrated motor rates (degrees per second) on the movers in ids."
+  [model ids pan tilt]
   (update-in model [:rig :fixtures]
              (fn [fs] (mapv #(cond-> % (contains? ids (:id %))
-                               (assoc-in [:calibration :motor-rate-deg-per-sec] {:pan 180 :tilt 120}))
+                               (assoc-in [:calibration :motor-rate-deg-per-sec] {:pan pan :tilt tilt}))
                             fs))))
 
 (defn- busy-show
@@ -183,12 +183,12 @@
   and a MIDI fader driving a cue parameter."
   []
   (let [movers #{:back-mover-1 :back-mover-2 :back-mover-3 :back-mover-4}
-        model (rated (reference/model :movers-pars) movers)
+        model (rated (reference/model :movers-pars) movers 180 120)
         path (fn [id targets] (aim-paths/definition model {:id id :points [[-2.0 0.0 1.0] [2.0 0.0 1.0]]
                                                            :targets targets :sync-arrival? true
                                                            :duration {:beats 3}}))
         spec {:sources {"midi/fader-1" {:kind :midi :range [0 127]}}
-              :destinations {:fader {:cue-id :near :param :level :range [0.0 1.0]}}
+              :destinations {:fader {:cue-id :glow :param :level :range [0.0 1.0]}}
               :routes [{:id :fader-route :source "midi/fader-1" :destination :fader}]}]
     (-> model
         (update :registry registry/publish :effects (path :near [:back-mover-1 :back-mover-2]))
@@ -203,10 +203,11 @@
 
 (deftest one-review-shows-a-stand-in-a-lost-cue-a-stretched-move-and-an-unreachable-aim
   (let [runtime (show/create-runtime {:model (busy-show) :workspace-options nil})
-        ;; The venue's movers 3-4 have no calibrated rates, so the far sweep
-        ;; cannot be solved there, and the venue has no MIDI controller.
+        ;; The venue's movers 1-2 are slower, its movers 3-4 have no
+        ;; calibrated rates, so the far sweep cannot be solved there, and
+        ;; the venue has no MIDI controller.
         target (-> (reference/model :movers-pars) (update :rig #'translate-test/scale-rig [1.5 1.0 1.5])
-                   (rated #{:back-mover-1 :back-mover-2}))]
+                   (rated #{:back-mover-1 :back-mover-2} 60 40))]
     (try
       (let [id (:review-id (review/operate! runtime {:op :translation/plan :target target :signals ["audio/energy"]}))
             ready (review/await-ready runtime id 20000)
@@ -215,14 +216,22 @@
         (is (= #{["signal" "midi/fader-1"]} (set (map #(vec (take 2 %)) (flagged :stand-in))))
             "the fader with no venue controller gets a stand-in")
         (is (= #{["effect" "near"]} (set (map #(vec (take 2 %)) (flagged :stretched))))
-            "the sweep the venue's movers can do is solved again on their slower rates")
-        (is (= #{["effect" "far"]} (set (map #(vec (take 2 %)) (flagged :unreachable)))))
-        (is (some #(and (= "effect" (get % "kind")) (= "far" (get % "id")) (= "aim-path-refused" (get % "reason")))
+            "the sweep the venue's movers can do is solved again on the target")
+        (let [travel (fn [m] (get-in m [:registry :effects :near :editor :minimum-travel-ms]))
+              record (:record (get @(#'review/held runtime) id))
+              translated (:model (xrig/apply-record (busy-show) target record))]
+          (is (< (travel (busy-show)) (travel translated)) "on the venue's slower rates the move takes longer"))
+        (is (= #{["effect" "far"]} (set (map #(vec (take 2 %)) (flagged :unreachable))))
+            "the sweep the venue's uncalibrated movers cannot do is flagged")
+        (is (some #(and (= "effect" (get % "kind")) (= "far" (get % "id")) (= "aim-path-refused" (get % "reason"))
+                        (re-find #"calibrated pan and tilt rates" (get % "message" "")))
                   (:lost ready))
             "the sweep the venue cannot do is lost with its reason")
+        (is (some #(= {"kind" "cue" "id" "far" "reason" "effect-lost"} (select-keys % ["kind" "id" "reason"])) (:lost ready))
+            "and so is its cue")
         (is (= {:stand-in 1 :stretched 1 :unreachable 1}
                (select-keys (:counts ready) [:stand-in :stretched :unreachable])))
-        (is (pos? (get-in ready [:counts :lost]))))
+        (is (= 2 (get-in ready [:counts :lost]))))
       (finally (show/stop! runtime)))))
 
 (deftest a-runtime-keeps-its-newest-reviews
