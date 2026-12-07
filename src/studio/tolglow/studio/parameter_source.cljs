@@ -403,7 +403,9 @@
      :period (if (transit/fraction? count) (pr-str count) (str count))
      :phase-reference (:phase-reference binding :launch) :phase (str (:phase binding 0))
      :from (get binding :from lo) :to (get binding :to hi)
-     :inputs (or (:inputs binding) {})}))
+     :inputs (or (:inputs binding) {})
+     ;; Studio does not edit a gate yet; a full edit sends it back unchanged.
+     :gate (:gate binding)}))
 
 (defn- priority-schema? [schema] (= :priority (keyword (:category schema))))
 
@@ -427,6 +429,7 @@
              :phase-reference (:phase-reference form) :phase (motion/number-value (:phase form) "Phase")
              :from (:from form) :to (:to form)
              :inputs (:inputs form)}
+      (:gate form) (assoc :gate (:gate form))
       (contains? form :band)
       (assoc :hysteresis
              (let [band (motion/number-value (:band form) "Hysteresis band")

@@ -116,6 +116,17 @@
     (is (= (first (at plain 14.0)) (first (at frames 14.0))) "the drop brings the pulses back")
     (is (= {:open? false :gain 0.0 :variable :audio/energy} (second (at frames 8.0))) "the gate is in the projected source")
     (is (= (run-frames bound beats energy) frames) "the same frames give the same output")
+    (testing "stale analyser features open the gate"
+      (let [stale (-> bound (assoc-in [:variables :audio :features :time-ms] 1000.0) (assoc :time-ms 5000.0))
+            fresh (-> bound (assoc-in [:variables :audio :features :time-ms] 4500.0) (assoc :time-ms 5000.0))]
+        (is (= (map second plain) (map second (run-frames stale beats (constantly 0.05)))))
+        (is (every? zero? (drop 24 (map second (run-frames fresh beats (constantly 0.05))))))))
+    (testing "a rebound waveform starts its gate afresh"
+      (let [closed (sources/sample (assoc-in bound [:variables :audio/energy] 0.05) {:time-ms 0 :beat 0.0} {})
+            rebound (sources/bind (update bound :revision (fnil inc 0)) {:instance-id "0:1" :param :level :binding (assoc binding :phase 0.5)})
+            next (sources/sample (assoc-in rebound [:variables :audio/energy] 0.8) {:time-ms 50 :beat (/ 1.0 12)} closed)]
+        (is (= 0.0 (get-in closed [:gates "0:1" :level :gain])))
+        (is (= 1.0 (get-in next [:gates "0:1" :level :gain])) "no fade from the old binding's state")))
     (testing "no energy published keeps the gate open"
       (is (= (map second plain) (map second (run-frames bound beats (constantly nil))))))
     (testing "a stopped transport holds the gate's fade and resumes without catching up"

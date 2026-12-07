@@ -270,6 +270,7 @@
                                "Moving a waveform requires both destination endpoints" :invalid-endpoints)
                      (cond-> (merge (:binding source) binding)
                        (not= priority-param param) (dissoc :hysteresis)
+                       (= priority-param param) (dissoc :gate)
                        across? (carried-phase waveform source-instance instance frame)))
 
                    (or patch? (contains? payload :expected-source))
@@ -477,6 +478,23 @@
                target)]
     {:open? open? :gain gain :beat beat}))
 
+(def ^:private stale-audio-ms
+  "Analyser features older than this no longer stand for the music, as the
+  timeline meters and agent observations read them."
+  2000.0)
+
+(defn- gate-value
+  "The gate variable's value, or nil (which opens the gate) when it is not a
+  number or, for the analyser's audio/energy, its features have gone stale."
+  [model variable]
+  (let [value (get-in model [:variables variable])
+        features-ms (get-in model [:variables :audio :features :time-ms])
+        now-ms (:time-ms model)]
+    (when (and (time/finite-number? value)
+               (not (and (= :audio/energy variable) (time/finite-number? features-ms) (time/finite-number? now-ms)
+                         (> (- now-ms features-ms) stale-audio-ms))))
+      value)))
+
 (defn- sample-one [model instance transport-clock private-clock previous result param {:keys [binding] :as entry}]
   (let [id (:id instance)
         definition (modulation/owner-definition model instance)
@@ -502,12 +520,16 @@
                                       (< (get-in model [:transport :beat] (:beat private-clock)) (:until-beat hold)))))
         result (assoc-in result [:plans cache-key] plan)
         period-beats (period-beats binding instance transport-clock)
+        bound-identity (source-identity entry definition waveform)
         gate (when-let [g (:gate binding)]
-               (gate-step g (get-in previous [:gates id param])
-                          (get-in model [:variables (:variable (merge gate-defaults g))])
-                          (:beat transport-clock)))
+               ;; A rebind or a new waveform starts its gate afresh.
+               (let [prior (get-in previous [:gates id param])]
+                 (assoc (gate-step g (when (= bound-identity (:identity prior)) prior)
+                                   (gate-value model (:variable (merge gate-defaults g)))
+                                   (:beat transport-clock))
+                        :identity bound-identity)))
         result (cond-> result gate (assoc-in [:gates id param] gate))
-        source (cond-> {:type :lfo :binding binding :held? held? :identity (source-identity entry definition waveform)}
+        source (cond-> {:type :lfo :binding binding :held? held? :identity bound-identity}
                  (and (nil? (:error plan)) (seq (:shape-axes plan))) (assoc :shape-axes (:shape-axes plan))
                  period-beats (assoc :period-beats period-beats)
                  (and held? (:reason hold)) (assoc :hold-reason (:reason hold))

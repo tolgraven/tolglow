@@ -280,7 +280,8 @@ the 0–1 show variable `:audio/energy` (or `:variable`), opens at `:open`
 (0.25) and closes below `:close` (0.15), and fades the waveform to its
 `:from` endpoint over `:fade-beats` (1) transport beats. The fade runs on
 transport beats, so a stop holds it and play resumes without catching up. With
-nothing published the gate stays open. The projected source carries
+nothing published, or analyser features older than two seconds, the gate
+stays open. The projected source carries
 `:gate {:open? :gain :variable}`, and Studio's source trigger says when the
 gate is resting it. The translation signal plan's `stand-in:gated:audio/energy`
 binding is this gate.
