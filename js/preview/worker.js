@@ -321,7 +321,7 @@ function applyState(message, outputOnly = false) {
   engine.reducedMotion.matches = state.reducedMotion;
   // Quality and budget can each replace the light pool: rebuild once for both.
   engine.batch(() => {engine.setQuality(state.quality); engine.setLightBudget(state.lightBudget ?? null);});
-  engine.setFilm(state.film); engine.setWorkLight(state.workLight); engine.setFog(state.fog);
+  engine.setFilm(state.film); engine.setWorkLight(state.workLight); engine.setFog(state.fog); engine.setWalkthroughView(state.walkthroughView ?? null);
   engine.setLightingMode(state.lightingMode);
   if (state.snapshot) {
     const snapshot = state.snapshot;
