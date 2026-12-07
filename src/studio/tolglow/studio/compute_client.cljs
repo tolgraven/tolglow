@@ -58,7 +58,7 @@
           [:p (str replies " results sent · " rows " fixture rows")])
         (if joined?
           [:button.button {:data-icon "log-out" :type "button" :on-click #(stop! "stopped" "Disconnected")} "Leave pool"]
-          [:form {:on-submit (fn [e]
+          [:form.compute-join {:on-submit (fn [e]
                                (.preventDefault e)
                                (let [input @field token (.-value input)]
                                  (set! (.-value input) "")
