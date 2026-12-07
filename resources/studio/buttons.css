@@ -94,19 +94,3 @@
     margin: 0;
   }
 }
-
-/* Disabled buttons read as absent, not as a quieter secondary: the fill goes,
-   the hairline turns dashed and the label and icon fall to muted. Opacity
-   alone (still the rule for other buttons, styles.css) left a dimmed filled
-   button that looked like every secondary one. */
-.button:disabled,
-.button[aria-disabled="true"],
-.agent-goal-button:disabled {
-  background: transparent;
-  border-color: color-mix(in srgb, var(--line-color) 85%, transparent);
-  border-style: dashed;
-  box-shadow: none;
-  color: color-mix(in srgb, var(--muted) 80%, transparent);
-  cursor: not-allowed;
-  opacity: 1;
-}
