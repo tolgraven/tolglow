@@ -23,6 +23,25 @@ export function integrateWalk(velocity, target, dt) {
   return displacement;
 }
 const vector = value => Array.isArray(value) && value.length === 3 && value.every(Number.isFinite);
+const unitQuaternion = value => Array.isArray(value) && value.length === 4 && value.every(Number.isFinite) && Math.abs(Math.hypot(...value) - 1) < .01;
+
+/** Vertical field of view for a display specified by its diagonal field of view,
+ * as XR glasses datasheets do, at the canvas aspect ratio (16:9 vs 16:10). */
+export function verticalFov(diagonalDegrees, aspect) {
+  return Math.atan(Math.tan(diagonalDegrees * Math.PI / 360) / Math.hypot(1, aspect)) * 360 / Math.PI;
+}
+
+/** An external head pose in rig metres (Y up, room floor centre at the origin),
+ * e.g. ARKit aligned to the rig floor. nil ends tracking. */
+export function trackedPose(pose) {
+  if (pose == null) return null;
+  const fov = pose['diagonal-fov'] ?? null;
+  if (!vector(pose.position) || !unitQuaternion(pose.orientation))
+    throw new Error('A tracked pose needs a position [x y z] in metres and a unit quaternion [x y z w]');
+  if (fov !== null && !(Number.isFinite(fov) && fov >= 10 && fov <= 150))
+    throw new Error('Diagonal field of view must be 10–150 degrees');
+  return {position: pose.position.slice(), orientation: pose.orientation.slice(), diagonalFov: fov};
+}
 const roomSize = room => [room?.[0] || 12, room?.[1] || 5, room?.[2] || 10].map(value => clamp(value, 1, 100));
 const typing = target => target?.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target?.tagName || '');
 const cellKey = (x, y, z) => `${x},${y},${z}`;
@@ -115,9 +134,37 @@ export class CameraNavigator {
   subscribe(listener) {this.listeners.add(listener); listener(this.state()); return () => this.listeners.delete(listener);}
   setMode(mode, keepTouch = false) {
     if (!['orbit', 'walk', 'tour'].includes(mode)) throw new Error('Unknown camera navigation mode');
+    if (this.mode === 'tracked') this.releaseTracking();
     this.clearInput(keepTouch); this.mode = mode; this.lastTime = null; this.subjectId = null; this.visitStarted = this.clock;
     this.controls.enabled = mode === 'orbit' && !this.interacting; this.notify();
   }
+  /** Follow an external head pose exactly: no smoothing, room clamping or
+   * fixture clearance, since the operator's body is really there. */
+  setTrackedPose(input) {
+    const pose = trackedPose(input);
+    if (!pose) {if (this.mode === 'tracked') this.setMode('orbit'); return;}
+    if (this.mode !== 'tracked') {
+      this.clearInput(); this.untrackedFov = this.camera.fov;
+      this.mode = 'tracked'; this.lastTime = null; this.subjectId = null; this.controls.enabled = false; this.notify();
+    }
+    this.pose = pose; this.applyTrackedPose();
+  }
+  applyTrackedPose() {
+    const {position, orientation, diagonalFov} = this.pose;
+    this.camera.position.fromArray(position); this.camera.quaternion.fromArray(orientation);
+    this.controls.target.copy(this.camera.position).add(this.camera.getWorldDirection(new THREE.Vector3()).multiplyScalar(2));
+    const fov = diagonalFov ? verticalFov(diagonalFov, this.camera.aspect) : this.untrackedFov;
+    this.trackedAspect = this.camera.aspect;
+    if (fov !== this.camera.fov) {this.camera.fov = fov; this.camera.updateProjectionMatrix();}
+    this.changed();
+  }
+  releaseTracking() {
+    this.pose = null;
+    if (this.untrackedFov && this.camera.fov !== this.untrackedFov) {this.camera.fov = this.untrackedFov; this.camera.updateProjectionMatrix();}
+    // OrbitControls derives its view from target with world up; re-level a tilted head pose.
+    this.camera.up.set(0, 1, 0); this.controls.update(); this.changed();
+  }
+  trackedQuaternion() {return this.mode === 'tracked' ? this.camera.quaternion.toArray() : null;}
   setSpeed(speed) {
     if (!Number.isFinite(speed) || speed < .25 || speed > 8) throw new Error('Camera speed must be 0.25–8 metres per second');
     this.speed = speed; this.notify();
@@ -140,12 +187,12 @@ export class CameraNavigator {
   move(direction, pressed) {
     if (!DIRECTIONS.has(direction)) throw new Error('Unknown camera direction');
     if (!pressed) {this.buttons.delete(direction); return;}
-    if (this.interacting || !this.active()) return;
+    if (this.interacting || !this.active() || this.mode === 'tracked') return;
     if (this.mode !== 'walk') this.setMode('walk');
     this.buttons.add(direction);
   }
   keydown(event) {
-    if (typing(event.target) || event.altKey || event.metaKey || event.ctrlKey || this.interacting || !this.active()) return;
+    if (typing(event.target) || event.altKey || event.metaKey || event.ctrlKey || this.interacting || !this.active() || this.mode === 'tracked') return;
     if (MOVEMENT[event.code]) {
       event.preventDefault();
       if (this.mode !== 'walk') this.setMode('walk');
@@ -162,7 +209,7 @@ export class CameraNavigator {
     this.swipe.x += x * scale; this.swipe.y -= y * scale;
   }
   wheel(event) {
-    if (!this.active() || this.interacting || event.altKey || event.metaKey) return;
+    if (!this.active() || this.interacting || event.altKey || event.metaKey || this.mode === 'tracked') return;
     // Precision touchpads report two-finger swipes as wheel events and pinches
     // as Ctrl+wheel. A line-mode wheel retains OrbitControls' dolly in Orbit.
     if (!event.ctrlKey && event.deltaMode !== 0 && this.mode === 'orbit') return;
@@ -176,7 +223,7 @@ export class CameraNavigator {
     this.queueSwipe(event.deltaX * unit, event.deltaY * unit);
   }
   pointerDown(event) {
-    if (this.interacting || !this.active() || event.button !== 0) return;
+    if (this.interacting || !this.active() || event.button !== 0 || this.mode === 'tracked') return;
     this.canvas.focus({preventScroll: true});
     if (this.mode === 'tour') this.setMode('walk');
     if (event.pointerType === 'touch') {
@@ -266,6 +313,10 @@ export class CameraNavigator {
     this.lastTime = active ? now : null;
     this.controls.enabled = active && this.mode === 'orbit';
     if (!active) return;
+    if (this.mode === 'tracked') {
+      if (this.pose && this.camera.aspect !== this.trackedAspect) this.applyTrackedPose();
+      return;
+    }
     this.sampleGesture();
     if (!dt) return;
     if (this.mode === 'orbit') {
