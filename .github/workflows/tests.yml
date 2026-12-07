@@ -223,18 +223,35 @@ jobs:
           npm ci
           npx --no-install playwright-core install --with-deps chromium
           echo "CHROMIUM_PATH=$(node --input-type=module -e 'import {chromium} from "playwright-core"; process.stdout.write(chromium.executablePath())')" >> "$GITHUB_ENV"
+      - name: Restore the ClojureScript compile cache
+        # shadow-cljs checks each cached namespace against its source, so an
+        # older cache only saves less. Release builds still re-run Closure.
+        uses: actions/cache@v6.1.0
+        with:
+          path: tolglow/.shadow-cljs
+          key: shadow-cljs-${{ runner.os }}-${{ hashFiles('tolglow/shadow-cljs.edn', 'tolglow/package-lock.json', 'tolglow/project.clj') }}-${{ hashFiles('tolglow/src/**/*.cljs', 'tolglow/src/**/*.cljc') }}
+          restore-keys: |
+            shadow-cljs-${{ runner.os }}-${{ hashFiles('tolglow/shadow-cljs.edn', 'tolglow/package-lock.json', 'tolglow/project.clj') }}-
       - name: Run re-frame tests and production build
         working-directory: tolglow
         run: |
           npm run studio:test
           npm run studio:build
           git diff --exit-code --stat HEAD -- resources/studio/airplay.js resources/studio/preview.js resources/studio/preview-worker.js
-      - name: Check compact cue controls and Studio navigation across viewports
+      - name: Compare two browser GPU peers with CPU output across two Art-Net universes
+        working-directory: tolglow
+        timeout-minutes: 5
+        # Timing-sensitive, so it runs alone before the parallel checks.
+        run: |
+          export TOLGLOW_COMPUTE_TOKEN="$(openssl rand -hex 32)"
+          lein run -m tolglow.qa.distributed-render "$RUNNER_TEMP/worker-output" "$CHROMIUM_PATH" 5 170
+      - name: Check cue cards, Studio navigation, energy autopilot and HDR, and package the uberjar
         id: layouts
         working-directory: tolglow
-        run: |
-          STUDIO_CARD_LAYOUT_ONLY=1 lein run -m tolglow.qa.performance-layout "$RUNNER_TEMP/studio-layouts/cards"
-          lein run -m tolglow.qa.performance-layout "$RUNNER_TEMP/studio-layouts/shell" shell-alignment
+        # Side by side: each check owns its show on an ephemeral port, and the
+        # three-minute card run covers the rest. The test matrix runs every
+        # namespace test-parity selects; this only packages the uberjar.
+        run: .github/scripts/studio-browser-checks "$RUNNER_TEMP/studio-layouts"
       - name: Save Studio layout screenshots and measurements
         if: ${{ !cancelled() && steps.layouts.outcome != 'skipped' }}
         uses: actions/upload-artifact@v7.0.2
@@ -243,20 +260,6 @@ jobs:
           path: ${{ runner.temp }}/studio-layouts
           if-no-files-found: warn
           retention-days: 7
-      - name: Compare two browser GPU peers with CPU output across two Art-Net universes
-        working-directory: tolglow
-        timeout-minutes: 5
-        run: |
-          export TOLGLOW_COMPUTE_TOKEN="$(openssl rand -hex 32)"
-          lein run -m tolglow.qa.distributed-render "$RUNNER_TEMP/worker-output" "$CHROMIUM_PATH" 5 170
-      - name: Verify energy autopilot and HDR in tablet and phone Studio
-        working-directory: tolglow
-        timeout-minutes: 5
-        run: lein run -m tolglow.qa.autopilot-browser
-      - name: Package the complete Leiningen project
-        # The test matrix runs every namespace test-parity selects.
-        working-directory: tolglow
-        run: lein uberjar
       - name: Save verified Maven dependencies
         # Saved even when a check above failed, so the next run still finds
         # the native GPU and ClojureScript jars this job resolved.

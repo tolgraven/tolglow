@@ -59,6 +59,12 @@ artifacts. To refresh the balance, merge those EDN maps into the timings file.
 Each shard should finish in about five minutes; on 2026-12-07 the whole
 workflow took 13 minutes against 18–23 before sharding (#1249).
 
+The `studio` job runs the re-frame tests and release build (with a cached
+`.shadow-cljs`), then the GPU-peer comparison on its own because it measures
+timing. `.github/scripts/studio-browser-checks` then runs the card layout,
+shell alignment and autopilot browser checks and `lein uberjar` side by side,
+each on its own ephemeral show, and prints each log in order.
+
 `apple-native.yml` builds one embedded-host Studio jar for the compiled macOS
 show host and the embedded iOS host. The macOS link takes about an hour on a
 7 GB hosted runner. With the `LOCAL_MAC_NATIVE_IMAGE` repository variable set

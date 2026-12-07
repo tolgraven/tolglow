@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Run the studio job's browser checks side by side, then print each log.
+# Each check starts its own show on an ephemeral loopback port, so they share
+# nothing but the runner. The card layout run is the longest (about three
+# minutes), and the others finish inside it. The uberjar AOT build runs with
+# them too: it only writes target/uberjar.
+#
+# Usage: studio-browser-checks <output directory>
+set -uo pipefail
+
+out=${1:?output directory}
+logs="$RUNNER_TEMP/studio-browser-checks"
+mkdir -p "$out" "$logs"
+
+declare -A pids
+start() {
+  local name=$1; shift
+  "$@" >"$logs/$name.log" 2>&1 &
+  pids[$name]=$!
+}
+
+start cards env STUDIO_CARD_LAYOUT_ONLY=1 lein run -m tolglow.qa.performance-layout "$out/cards"
+start shell lein run -m tolglow.qa.performance-layout "$out/shell" shell-alignment
+start autopilot timeout 300 lein run -m tolglow.qa.autopilot-browser
+start uberjar lein uberjar
+
+failed=()
+for name in cards shell autopilot uberjar; do
+  wait "${pids[$name]}"
+  status=$?
+  if [ "$status" -eq 0 ]; then
+    echo "::group::$name passed"
+    cat "$logs/$name.log"
+    echo "::endgroup::"
+  else
+    echo "::error::$name failed with exit status $status"
+    cat "$logs/$name.log"
+    failed+=("$name")
+  fi
+done
+
+if [ "${#failed[@]}" -gt 0 ]; then
+  echo "Failed: ${failed[*]}" >&2
+  exit 1
+fi
