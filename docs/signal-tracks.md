@@ -274,6 +274,26 @@ holds it. One seed gives one table. Its `:source` is `{:type :stand-in
 `:stand-in {:track-id … :signal …}`, and Studio's source trigger reads
 "Stand-in" with the track it replaces.
 
+A stand-in does not hear the music, so it would pulse through a breakdown.
+Gate it with a coarse live signal: `:gate {}` on any waveform binding reads
+the 0–1 show variable `:audio/energy` (or `:variable`), opens at `:open`
+(0.25) and closes below `:close` (0.15), and fades the waveform to its
+`:from` endpoint over `:fade-beats` (1) transport beats. The fade runs on
+transport beats, so a stop holds it and play resumes without catching up. With
+nothing published, or analyser features older than two seconds, the gate
+stays open. The projected source carries
+`:gate {:open? :gain :variable}`, and Studio's source trigger says when the
+gate is resting it. The translation signal plan's `stand-in:gated:audio/energy`
+binding is this gate.
+
+```clojure
+(sources/bind model {:instance-id id :param :level
+                     :binding {:type :lfo :waveform (stand-in/waveform-id fit)
+                               :phase-reference :transport
+                               :period {:beats (stand-in/cycle-beats fit)}
+                               :from 0.0 :to 1.0 :gate {:fade-beats 2}}})
+```
+
 ## Replay a bounded gesture curve
 
 Pass `:record-gestures? true` to `tracks/attach!` or `tracks/attach-run!` to
@@ -407,7 +427,6 @@ to recover the rows. [Executable archived checkpoint fixture](https://github.com
   feed them back yet.
 - Beat-only version 1 has no per-row segment or timing position for a
   stop or a return to an earlier beat.
-- The substitute strategy, gating a stand-in by a coarse live signal and the
-  Push label for a stand-in (#886), and the
+- The substitute strategy and the Push label for a stand-in (#886), and the
   per-grid summary's use there are later work. The warp's event envelopes
   replay the recorded samples; they do not use the route's own envelope.

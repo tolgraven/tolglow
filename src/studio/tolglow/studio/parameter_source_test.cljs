@@ -410,3 +410,10 @@
   (is (= {["a" "param/level"] {:window 8}}
          (tolglow.studio.events/prune-plot-views {["a" "param/level"] {:window 8} ["gone" "param/level"] {:window 16}}
                                                  [{:id "a"} {:id "b"}]))))
+
+(deftest a-full-edit-keeps-the-bindings-gate
+  (let [gate {:variable :audio/energy :fade-beats 2}
+        opened (source/draft {} 0 {:waveform :sine :period {:beats 1} :gate gate})
+        edited (assoc opened :phase "0.5")]
+    (is (= gate (:gate (source/update-binding opened edited))))
+    (is (not (contains? (source/binding-config (source/draft {} 0 {:waveform :sine})) :gate)))))

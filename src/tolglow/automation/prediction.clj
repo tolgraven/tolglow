@@ -120,7 +120,7 @@
     (batch/look-compiler fixtures
                          (map #(engine/launch-program (:definition %) (:targets %)) instances))))
 
-(defn- timeline-frame [model patch cues {:keys [frame-inputs priority-state] :as capture} offsets look?]
+(defn- timeline-frame [model patch cues {:keys [frame-inputs priority-state gate-state] :as capture} offsets look?]
   (let [clock (time/frame-clock model)
         ticks (prediction-inputs/sample-times clock offsets)
         _ (prediction-inputs/validate-capture! model cues capture)
@@ -143,7 +143,8 @@
                           (apply dissoc (:random-priorities launch) (keys priority-state)))
         first-frame (assoc (evaluate (:model launch) clock (assoc inputs :params (:params launch)
                                                                   :priorities priorities))
-                           :samples {:priorities priority-state})]
+                           ;; Gates resume mid-fade, as the owner left them.
+                           :samples {:priorities priority-state :gates gate-state})]
     (:frame (reduce (fn [{:keys [model frame samples]} time-ms]
                       (let [clock (prediction-inputs/next-clock (:transport model) time-ms)
                             {:keys [model params samples]} (prediction-inputs/advance model clock inputs samples)
@@ -183,7 +184,8 @@
                       (assoc capture :frame-inputs owner-inputs :ramp-params ramp-params
                              :waveform-params (:overrides parameter-samples)
                              :spatial-params (:spatial-overrides parameter-samples)
-                             :priority-state (:priorities parameter-samples))
+                             :priority-state (:priorities parameter-samples)
+                             :gate-state (:gates parameter-samples))
                       (:offsets options) look?)
       (sample-frame model patch cues (:time-ms model 0.0) nil
                     (assoc capture :authored-response authored-response) nil))))
