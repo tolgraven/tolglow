@@ -4,10 +4,10 @@
    item spanning its saved columns and rows. */
 #view-perform .layout-region,#view-perform .layout-content{display:contents}
 #view-perform .perform-heading>.layout-edit,#view-perform .perform-heading>.layout-toolbar{margin-left:auto}
-#view-perform .layout-edit{min-height:44px;font-size:11px;color:var(--muted)}
-#view-perform .layout-toolbar{display:flex;align-items:center;flex-wrap:wrap;justify-content:flex-end;gap:8px}
-#view-perform .layout-toolbar>.button,#view-perform .layout-toolbar>.text-button{min-height:44px}
-#view-perform .layout-hint{font-size:11px;color:var(--muted);max-width:420px}
+#view-perform .layout-edit{min-height:3.1429rem;font-size:.7858rem;color:var(--muted)}
+#view-perform .layout-toolbar{display:flex;align-items:center;flex-wrap:wrap;justify-content:flex-end;gap:.5715rem}
+#view-perform .layout-toolbar>.button,#view-perform .layout-toolbar>.text-button{min-height:3.1429rem}
+#view-perform .layout-hint{font-size:.7858rem;color:var(--muted);max-width:30rem}
 
 #view-perform .performance-layout.custom-layout{display:grid;grid-template-columns:repeat(var(--layout-columns),minmax(0,1fr));grid-template-areas:none;grid-template-rows:none;grid-auto-rows:var(--layout-row);grid-auto-flow:row;column-gap:var(--layout-gap);row-gap:0;align-items:stretch}
 #view-perform .custom-layout>.layout-region{display:block;position:relative;min-width:0;min-height:0;padding-bottom:var(--layout-gap)}
@@ -18,7 +18,7 @@
 #view-perform .custom-layout .layout-content>.performance-tools{display:grid;align-content:start;height:100%;margin:0;overflow:auto}
 /* The Room fills its tile: the 3D view takes whatever the controls leave. */
 #view-perform .custom-layout .performance-room>#preview-panel{display:flex;flex-direction:column;min-height:100%}
-#view-perform .custom-layout .performance-room>#preview-panel>.preview-stage{flex:1 1 auto;height:auto;min-height:160px}
+#view-perform .custom-layout .performance-room>#preview-panel>.preview-stage{flex:1 1 auto;height:auto;min-height:11.4286rem}
 #view-perform .custom-layout .performance-room>.room-window-placeholder{height:100%;overflow:auto}
 #view-perform[data-layout=custom] .perform-section-tabs{display:none}
 
@@ -27,56 +27,56 @@
 /* Edit mode: show the grid, shield panel content and offer handles. */
 #view-perform .editing-layout{background-image:repeating-linear-gradient(90deg,#9fbf8a10 0 calc((100% - (var(--layout-columns) - 1) * var(--layout-gap)) / var(--layout-columns)),transparent 0 calc((100% - (var(--layout-columns) - 1) * var(--layout-gap)) / var(--layout-columns) + var(--layout-gap)));border-radius:var(--radius)}
 #view-perform .editing-layout>.layout-region>.layout-content{opacity:.55;filter:saturate(.6)}
-#view-perform .layout-chrome{position:absolute;inset:0 0 var(--layout-gap) 0;z-index:3;border:1px dashed #8ea57e;border-radius:var(--radius);background:#11160f73;display:flex;flex-direction:column}
-#view-perform .layout-chrome-bar{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:6px;background:#1b2318f2;border-bottom:1px solid #3a4733;border-radius:var(--radius) var(--radius) 0 0}
-#view-perform .layout-handle{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 12px;border:1px solid #4d5d43;border-radius:7px;background:#2a3326;color:var(--text);font-size:12px;font-weight:600;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none}
-#view-perform .layout-grip{width:10px;height:16px;background-image:radial-gradient(circle,currentColor 1.4px,transparent 1.6px);background-size:5px 5px;opacity:.7}
-#view-perform .layout-size{font-size:11px;font-variant-numeric:tabular-nums;color:var(--muted);margin-right:auto}
-#view-perform .layout-steps{display:flex;flex-wrap:wrap;gap:4px}
-#view-perform .layout-step,#view-perform .layout-detach,#view-perform .layout-remove{min-width:44px;min-height:44px;padding:0 8px;border:1px solid var(--line);border-radius:7px;background:#20271e;color:var(--text);font-size:11px}
+#view-perform .layout-chrome{position:absolute;inset:0 0 var(--layout-gap) 0;z-index:3;border:var(--line-width-hair) dashed #8ea57e;border-radius:var(--radius);background:#11160f73;display:flex;flex-direction:column}
+#view-perform .layout-chrome-bar{display:flex;flex-wrap:wrap;align-items:center;gap:.4286rem;padding:.4286rem;background:#1b2318f2;border-bottom:var(--line-width-hair) solid #3a4733;border-radius:var(--radius) var(--radius) 0 0}
+#view-perform .layout-handle{display:inline-flex;align-items:center;gap:.5715rem;min-height:3.1429rem;padding:0 .8572rem;border:var(--line-width-hair) solid #4d5d43;border-radius:.5rem;background:#2a3326;color:var(--text);font-size:.8572rem;font-weight:600;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none}
+#view-perform .layout-grip{width:.7143rem;height:1.1429rem;background-image:radial-gradient(circle,currentColor .1rem,transparent .1143rem);background-size:.3572rem .3572rem;opacity:.7}
+#view-perform .layout-size{font-size:.7858rem;font-variant-numeric:tabular-nums;color:var(--muted);margin-right:auto}
+#view-perform .layout-steps{display:flex;flex-wrap:wrap;gap:.2858rem}
+#view-perform .layout-step,#view-perform .layout-detach,#view-perform .layout-remove{min-width:3.1429rem;min-height:3.1429rem;padding:0 .5715rem;border:var(--line-width-hair) solid var(--line);border-radius:.5rem;background:#20271e;color:var(--text);font-size:.7858rem}
 #view-perform .layout-detach{border-color:#5f7553}
 #view-perform .layout-step:hover,#view-perform .layout-detach:hover,#view-perform .layout-handle:hover{border-color:var(--accent)}
-#view-perform .layout-resize{position:absolute;right:0;bottom:0;width:44px;height:44px;border:0;border-radius:0 0 var(--radius) 0;background:linear-gradient(135deg,transparent 0 52%,#8ea57e 52% 58%,transparent 58% 68%,#8ea57e 68% 74%,transparent 74%);cursor:nwse-resize;touch-action:none}
+#view-perform .layout-resize{position:absolute;right:0;bottom:0;width:3.1429rem;height:3.1429rem;border:0;border-radius:0 0 var(--radius) 0;background:linear-gradient(135deg,transparent 0 52%,#8ea57e 52% 58%,transparent 58% 68%,#8ea57e 68% 74%,transparent 74%);cursor:nwse-resize;touch-action:none}
 #view-perform .layout-region[data-gesture=move]{z-index:5;opacity:.9}
 #view-perform .layout-region[data-gesture=move] .layout-handle{cursor:grabbing}
-#view-perform .layout-region[data-gesture] .layout-chrome{border-style:solid;border-color:var(--accent);box-shadow:0 8px 30px #0008}
-#view-perform .layout-region[data-drop-target] .layout-chrome{border:2px solid var(--accent);background:#9fbf8a26}
-#view-perform .layout-region[data-drop-target] .layout-chrome::after{content:'Drop here';position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);font-size:12px;letter-spacing:1px;color:var(--accent)}
-#view-perform .layout-handle:focus-visible,#view-perform .layout-resize:focus-visible,#view-perform .layout-step:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-@media(max-width:600px){#view-perform .layout-hint{display:none}#view-perform .layout-toolbar{width:100%;justify-content:space-between}#view-perform .layout-size{display:none}}
+#view-perform .layout-region[data-gesture] .layout-chrome{border-style:solid;border-color:var(--accent);box-shadow:0 .5715rem 2.1429rem #0008}
+#view-perform .layout-region[data-drop-target] .layout-chrome{border:var(--line-width) solid var(--accent);background:#9fbf8a26}
+#view-perform .layout-region[data-drop-target] .layout-chrome::after{content:'Drop here';position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);font-size:.8572rem;letter-spacing:.0715rem;color:var(--accent)}
+#view-perform .layout-handle:focus-visible,#view-perform .layout-resize:focus-visible,#view-perform .layout-step:focus-visible{outline:var(--line-width) solid var(--accent);outline-offset:.1429rem}
+@media(max-width:37.5rem){#view-perform .layout-hint{display:none}#view-perform .layout-toolbar{width:100%;justify-content:space-between}#view-perform .layout-size{display:none}}
 @media(prefers-reduced-motion:no-preference){#view-perform .custom-layout>.layout-region:not([data-gesture]){transition:opacity .15s}}
 
 /* Named layouts in the heading. */
-#view-perform .layout-idle{gap:4px}
-#view-perform .layout-switch select{min-height:44px;max-width:180px;font-size:11px;padding:4px 8px}
-#view-perform .layout-name{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--muted)}
-#view-perform .layout-name input{min-height:40px;width:150px;padding:4px 8px}
-#view-perform .layout-add{display:flex;gap:10px}
-#view-perform .layout-add>.text-button,#view-perform .layout-confirm>.text-button{min-height:44px}
+#view-perform .layout-idle{gap:.2858rem}
+#view-perform .layout-switch select{min-height:3.1429rem;max-width:12.8572rem;font-size:.7858rem;padding:.2858rem .5715rem}
+#view-perform .layout-name{display:flex;align-items:center;gap:.4286rem;font-size:.7858rem;color:var(--muted)}
+#view-perform .layout-name input{min-height:2.8572rem;width:10.7143rem;padding:.2858rem .5715rem}
+#view-perform .layout-add{display:flex;gap:.7143rem}
+#view-perform .layout-add>.text-button,#view-perform .layout-confirm>.text-button{min-height:3.1429rem}
 #view-perform .layout-danger{color:var(--danger)}
-#view-perform .layout-chrome-bar>.tile-picker{flex:1 1 100%;min-height:40px;font-size:12px}
+#view-perform .layout-chrome-bar>.tile-picker{flex:1 1 100%;min-height:2.8572rem;font-size:.8572rem}
 #view-perform .layout-remove{border-color:#7a4b40}
 
 /* Added panels: parameter tiles and the visualization panel. */
 #view-perform .custom-layout .layout-content>.parameter-tile,#view-perform .custom-layout .layout-content>.viz-panel{height:100%;overflow:auto}
-#view-perform .parameter-tile{display:flex;flex-direction:column;padding:10px 12px;gap:8px}
-#view-perform .tile-head{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}
-#view-perform .tile-title{font-size:12px;font-weight:600;color:var(--text);margin-right:auto}
-#view-perform .tile-picker{min-height:40px;max-width:100%;font-size:11px;padding:4px 6px}
-#view-perform .tile-readout{font-size:22px;font-variant-numeric:tabular-nums;font-weight:600;color:var(--accent);line-height:1.1;overflow-wrap:anywhere}
+#view-perform .parameter-tile{display:flex;flex-direction:column;padding:.7143rem .8572rem;gap:.5715rem}
+#view-perform .tile-head{display:flex;flex-wrap:wrap;align-items:center;gap:.4286rem .7143rem}
+#view-perform .tile-title{font-size:.8572rem;font-weight:600;color:var(--text);margin-right:auto}
+#view-perform .tile-picker{min-height:2.8572rem;max-width:100%;font-size:.7858rem;padding:.2858rem .4286rem}
+#view-perform .tile-readout{font-size:1.5715rem;font-variant-numeric:tabular-nums;font-weight:600;color:var(--accent);line-height:1.1;overflow-wrap:anywhere}
 #view-perform .tile-single{flex:1;display:grid;place-items:center;text-align:center}
-#view-perform .tile-single .tile-readout{font-size:clamp(20px,4vw,40px)}
-#view-perform .tile-compact .param-row{margin:6px 0}
+#view-perform .tile-single .tile-readout{font-size:clamp(1.4286rem,4vw,2.8572rem)}
+#view-perform .tile-compact .param-row{margin:.4286rem 0}
 #view-perform .tile-full .param-row{margin:0}
-#view-perform .tile-empty{display:grid;gap:6px;align-content:start}
+#view-perform .tile-empty{display:grid;gap:.4286rem;align-content:start}
 #view-perform .parameter-tile[data-tier=single] .tile-head{justify-content:center}
 #view-perform .parameter-tile[data-tier=single] .tile-title{margin:0;text-align:center;font-weight:500;color:var(--muted)}
-#view-perform .viz-list{list-style:none;margin:0;padding:8px 12px;display:grid;gap:10px;grid-template-columns:repeat(auto-fill,minmax(240px,1fr))}
-#view-perform .viz-panel[data-tier=compact] .viz-list{grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px}
+#view-perform .viz-list{list-style:none;margin:0;padding:.5715rem .8572rem;display:grid;gap:.7143rem;grid-template-columns:repeat(auto-fill,minmax(17.1429rem,1fr))}
+#view-perform .viz-panel[data-tier=compact] .viz-list{grid-template-columns:repeat(auto-fill,minmax(10.7143rem,1fr));gap:.4286rem}
 #view-perform .viz-panel[data-tier=single] .viz-list{grid-template-columns:1fr}
-#view-perform .viz-item{border:1px solid var(--line);border-radius:8px;padding:8px;min-width:0}
-#view-perform .viz-label{display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-size:11px;color:var(--muted)}
-#view-perform .viz-label .tile-readout{font-size:15px}
+#view-perform .viz-item{border:var(--line-width-hair) solid var(--line);border-radius:.5715rem;padding:.5715rem;min-width:0}
+#view-perform .viz-label{display:flex;justify-content:space-between;align-items:baseline;gap:.5715rem;font-size:.7858rem;color:var(--muted)}
+#view-perform .viz-label .tile-readout{font-size:1.0715rem}
 
 /* Core panels adapt too: compact tiles drop plots, single tiles keep essentials. */
 #view-perform [data-panel=live][data-tier=compact] :is(.parameter-visualizer,.strip-monitor),
@@ -88,15 +88,15 @@
 
 /* A panel in its own window (tolglow.studio.panel-window). */
 body.panel-window{margin:0;min-height:100vh;background:var(--bg);color:var(--text)}
-body.panel-window>#view-perform{min-height:100vh;padding:10px;box-sizing:border-box}
+body.panel-window>#view-perform{min-height:100vh;padding:.7143rem;box-sizing:border-box}
 body.panel-window #view-perform>.panel-window-content,body.panel-window .panel-window-content>*{max-width:none}
-body.panel-window .panel-window-content>.parameter-tile{min-height:calc(100vh - 20px)}
-#view-perform .panel-window-placeholder .panel-top{flex-wrap:wrap;height:auto;min-height:52px}
-#view-perform .panel-window-placeholder .text-button{min-height:44px}
-#view-perform .panel-window-note{padding:10px 16px}
+body.panel-window .panel-window-content>.parameter-tile{min-height:calc(100vh - 1.4286rem)}
+#view-perform .panel-window-placeholder .panel-top{flex-wrap:wrap;height:auto;min-height:3.7143rem}
+#view-perform .panel-window-placeholder .text-button{min-height:3.1429rem}
+#view-perform .panel-window-note{padding:.7143rem 1.1429rem}
 
 /* A small tile's frame scrolls its controls and keeps the resize corner reachable. */
-#view-perform .layout-chrome-bar{max-height:calc(100% - 44px);overflow:auto}
-#view-perform .layout-step{padding:0 7px}
+#view-perform .layout-chrome-bar{max-height:calc(100% - 3.1429rem);overflow:auto}
+#view-perform .layout-step{padding:0 var(--space-xs)}
 /* A dragged panel never widens the page (a phone would zoom out to fit it). */
 #view-perform .performance-layout.editing-layout{overflow-x:clip}
