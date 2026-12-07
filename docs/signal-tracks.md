@@ -216,6 +216,35 @@ from that beat. Inspect `[:signal-replay :grid]` for the chosen division,
 measured pre-offset error, cells and offsets. The source bundle keeps its
 recorded rows and hashes.
 
+## Warp an expressive recording to another tempo
+
+`:signal-warp` replays one recorded port or controller track (a pad
+pressure, a fader ride, a sensor axis) at the take's tempo, following
+strategy A of the [cross-rig ladder](research/native-agent/cross-rig.md)
+(#886).
+
+```clojure
+(rehearsal/run-take target-passage
+  {:signal-tracks bundle
+   :signal-warp {:track-id "control/push-3/chorus-wash/level@push-3-rehearsal"}})
+```
+
+When every recorded tempo segment is within the ratio bound of the replay
+tempo (`:ratio-bound`, default `[0.85 1.18]`), each sample is delivered on
+the frame that resolves its recorded beat. Outside it, the lane splits
+events from envelopes: the first sample and every rise of at least
+`:onset-rise` of the track's range (default 0.2) is an event placed on its
+recorded beat, and the samples after it replay at their recorded spacing in
+milliseconds until the next event. A kick's 150 ms decay stays 150 ms at
+half tempo. `:strategy` takes `:warp` (inside the bound only) or
+`:events-and-envelopes` instead of the ladder's choice.
+
+Both paths read only the transport beat, so a stop holds the value and a
+resume does not catch up. The decision (strategy, reason, ratio, recorded
+and replay BPM, valid alternatives) is logged and returned under
+`[:signal-replay :warp]`. `tolglow.signal-tracks.warp/prepare` and `due`
+are the same lane outside a rehearsal.
+
 ## Replay a bounded gesture curve
 
 Pass `:record-gestures? true` to `tracks/attach!` or `tracks/attach-run!` to
@@ -349,5 +378,6 @@ to recover the rows. [Executable archived checkpoint fixture](https://github.com
   feed them back yet.
 - Beat-only version 1 has no per-row segment or timing position for a
   stop or a return to an earlier beat.
-- Translating a track to another tempo or rig (#886) and the per-grid summary's
-  use there are later work.
+- Substitute and stand-in strategies for a missing signal (#886) and the
+  per-grid summary's use there are later work. The warp's event envelopes
+  replay the recorded samples; they do not use the route's own envelope.
