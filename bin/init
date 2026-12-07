@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# First-clone setup, idempotent: bin/init [all|submodules|graalvm|js] (make init TARGET=...).
+set -euo pipefail
+cd "$(dirname "$0")/.."
+target="${1:-all}"
+submodules() { git submodule update --init --recursive; }
+graalvm() { subsystems/graalvm/bin/download; }
+js() { npm ci --no-audit --no-fund; }
+case "$target" in
+  all) submodules; graalvm; js
+       echo "Done. eval \"\$(bin/get-path)\" puts the repo JDK on PATH in this shell." ;;
+  submodules|graalvm|js) "$target" ;;
+  *) echo 'Usage: bin/init [all|submodules|graalvm|js]' >&2; exit 2 ;;
+esac

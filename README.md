@@ -39,9 +39,9 @@ With Leiningen 2.13.1 and the Java/Node versions listed in
 [dependency upgrades](docs/dependency-upgrades.md):
 
 ```sh
-git clone --recurse-submodules https://github.com/tolgraven/tolglow.git
+git clone https://github.com/tolgraven/tolglow.git
 cd tolglow
-npm ci
+make init   # submodules, pinned GraalVM JDK in subsystems/graalvm, npm ci
 npm run studio:build
 ./bin/studio --port 8500
 ```

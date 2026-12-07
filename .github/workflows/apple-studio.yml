@@ -32,15 +32,10 @@ jobs:
         with:
           name: Tolglow-Companion-simulator
           path: build/companion
-      - name: Install verified Apple Silicon GraalVM Community build
+      - name: Install the pinned GraalVM Community JDK
         run: |
-          base=https://github.com/graalvm/graalvm-ce-builds/releases/download/graal-25.5.5.0.3
-          archive=graalvm-community-jdk-25i5-25.0.5.0.3_macos-aarch64_bin.tar.gz
-          curl -fLsS --retry 3 "$base/$archive" -o "$RUNNER_TEMP/graal.tar.gz"
-          echo "54369d4a5931a5a2101c7c52444a4e7e6647a3a4e041335053cda6fd22295e0c  $RUNNER_TEMP/graal.tar.gz" | shasum -a 256 -c -
-          mkdir "$RUNNER_TEMP/graal"
-          tar -xf "$RUNNER_TEMP/graal.tar.gz" --strip-components 1 -C "$RUNNER_TEMP/graal"
-          echo "JAVA_HOME=$RUNNER_TEMP/graal/Contents/Home" >> "$GITHUB_ENV"
+          subsystems/graalvm/bin/download
+          echo "JAVA_HOME=$(subsystems/graalvm/bin/get-java-home)" >> "$GITHUB_ENV"
       - name: Build standalone app and run a real show with bundled Java
         run: |
           native/Packaging/bundle-macos build/studio.jar "$PWD/build/deliverables" build
