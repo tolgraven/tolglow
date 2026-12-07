@@ -200,6 +200,24 @@
           (is (= :effect/recovered (-> (show/snapshot broken) :effect-events :events last :type)))))
       (finally (show/stop! broken) (show/stop! twin)))))
 
+(deftest a-failed-migration-retries-under-a-policy-chosen-at-the-repl
+  (let [output (atom []) rt (runtime output)]
+    (try
+      (apply! rt {:op :cue/launch :cue-id :counter} 0)
+      (let [id (some #(when (= :counter (:cue-id %)) (:id %)) (:instances (show/snapshot rt)))
+            state #(get-in @(:state rt) [:model :instances id])]
+        (apply! rt (publish 2 {:from {1 [{:op :scale :path [:missing] :by 2}]}}) 100)
+        (show/tick! rt 200)
+        (is (= [1 :migrate] [(:effect-version (state)) (:stage (:reload-fault (state)))]))
+        (let [ack (apply! rt {:op :instance/set-reload-policy :instance-id id :reload-policy :preserve-state} 300)]
+          (is (= [:accepted :preserve-state] ((juxt :status :reload-policy) ack))))
+        (show/tick! rt 400)
+        (is (= [2 :preserve-state nil] ((juxt :effect-version :reload-policy :reload-fault) (state))))
+        (is (= "preserve-state" (:reload-policy (some #(when (= id (:id %)) %) (:instances (studio-state rt)))))
+            "Studio's selector reads the same projection")
+        (is (= :effect/recovered (-> (show/snapshot rt) :effect-events :events last :type))))
+      (finally (show/stop! rt)))))
+
 (deftest prediction-applies-the-same-migrations-as-live
   (let [launched (control/apply-command (show-model)
                                         {:op :cue/launch :cue-id :counter :command-id "launch" :show-id (:show-id (show-model))

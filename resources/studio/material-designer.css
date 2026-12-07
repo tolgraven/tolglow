@@ -23,7 +23,7 @@
 .material-preview-controls input[type=range] {min-height:32px}
 .material-actions {display:flex;align-items:center;flex-wrap:wrap;gap:.8rem;margin-top:.75rem}
 .material-designer textarea {resize:vertical;font: .83rem/1.5 monospace}
-@media (max-width:740px) {
+@media (max-width:46.25rem) {
   .material-heading,.material-edit {padding-left:.9rem;padding-right:.9rem}
   .material-designer-grid {grid-template-columns:minmax(0,1fr)}
   .material-field {min-height:7rem}

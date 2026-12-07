@@ -13,7 +13,7 @@
   Pool order is not the worker's: tasks marked ahead do not jump the queue.
   The pool only estimates what more compile threads could save.
 
-      lein with-profile +benchmark run -m tolglow.perf.compile-warmup [play] [threads ...]
+      lein with-profile +benchmark run -m tolglow.perf.compile-warmup [play] [warm] [threads ...]
 
   By default each timeline starts at once, at beat 0, so its opening cues
   launch on the first frame. With `play`, it starts as `showcase/play!`
@@ -23,7 +23,8 @@
   (:require [clojure.pprint :as pprint]
             [tolglow.bench-show :as bench]
             [tolglow.show :as show]
-            [tolglow.showcase :as showcase])
+            [tolglow.showcase :as showcase]
+            [tolglow.warmup :as warmup])
   (:import [java.util.concurrent ExecutorService Executors ThreadFactory TimeUnit]
            [java.util.concurrent.atomic AtomicLong]))
 
@@ -93,8 +94,10 @@
         (.awaitTermination executor 2 TimeUnit/SECONDS)))))
 
 (defn -main [& args]
-  (let [play? (= "play" (first args))
-        thread-args (if play? (rest args) args)
+  (let [flags (set (take-while #{"play" "warm"} args))
+        play? (contains? flags "play")
+        warm? (contains? flags "warm")
+        thread-args (drop-while #{"play" "warm"} args)
         cores (.availableProcessors (Runtime/getRuntime))
         counts (vec (distinct (if (seq thread-args) (map parse-long thread-args) [1 2 cores])))
         _ (when-not (every? #(and (int? %) (<= 1 % 32)) counts)
@@ -103,10 +106,13 @@
     (try
       ;; The first pass also warms the JIT, so it is reported apart. Every
       ;; later run starts a fresh runtime with empty program caches.
-      (let [first-pass (mapv #(run-once seed % 1 play?) (vals showcase/timelines))]
+      ;; With `warm`, the app's launch warm-up runs first, as Studio runs it.
+      (let [warm-up (when warm? (warmup/run! {:seed (inc seed)}))
+            first-pass (mapv #(run-once seed % 1 play?) (vals showcase/timelines))]
       (binding [pprint/*print-right-margin* 160]
         (pprint/pprint
-         {:benchmark :compile-warmup :seed seed :processors cores :start (if play? :play :beat-0) :first-pass first-pass
+         {:benchmark :compile-warmup :seed seed :processors cores :start (if play? :play :beat-0)
+          :warm-up-ms (:ms warm-up) :first-pass first-pass
           :source-revisions {:tolglow (bench/revision ".")
                              :afterglow (bench/revision ((requiring-resolve 'tolglow.build-manifest/fork-path)))}
           :runs (vec (for [threads counts, source (vals showcase/timelines)]

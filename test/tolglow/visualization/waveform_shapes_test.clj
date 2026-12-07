@@ -42,7 +42,7 @@
   (let [catalog (parameter-sources/waveform-options {})
         registry (signals/new-registry)
         model {:waveforms registry}]
-    (is (= [:pulse :saw :sine :triangle] (mapv :id catalog)))
+    (is (= [:adsr :pulse :saw :sine :triangle] (mapv :id catalog)))
     (doseq [{:keys [id glyph]} catalog]
       (is (= (signals/glyph (signals/new-registry) id) glyph) (str id)))
     (is (identical? (parameter-sources/waveform-options model) (parameter-sources/waveform-options model))

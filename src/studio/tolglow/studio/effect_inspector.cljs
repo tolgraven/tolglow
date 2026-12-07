@@ -83,6 +83,7 @@
 (rf/reg-sub :inspect/faults
   (fn [db _] (into (vec (get-in db [:show :reactive-faults])) (get-in db [:ui :reactive-faults]))))
 (rf/reg-sub :inspect/status (fn [db [_ key]] (get-in db [:ui :inspector key])))
+(rf/reg-sub :inspect/show-revision (fn [db _] (get-in db [:show :revision])))
 
 (defn patch-request [db [instance-id version ref :as key] context spec]
   (let [instance (typed-instance db instance-id)
@@ -167,9 +168,16 @@
         (when-let [msg (or @local-error error)] [:p.performance-error {:role "alert"} msg])]])
     (finally (rf/dispatch [:inspect/forget key]))))
 
+(defn fault-summary
+  "One line for a fault. A reload fault names the revision step it failed on."
+  [fault]
+  (str (widgets/label (or (:stage fault) (:kind fault) (:type fault)))
+       (when (and (some? (:from-version fault)) (some? (:effect-version fault)))
+         (str " · v" (:from-version fault) " → v" (:effect-version fault)))
+       " · " (:message fault)))
+
 (defn- fault-details [fault]
-  [:details.cue-fault [:summary (str (widgets/label (or (:stage fault) (:kind fault) (:type fault)))
-                                     " · " (:message fault))]
+  [:details.cue-fault [:summary (fault-summary fault)]
    (when-let [id (:id fault)] [:code (str id)])
    (when (some? (:time-ms fault)) [:span (str "Show time " (:time-ms fault) " ms")])
    (for [[i cause] (map-indexed vector (:causes fault))]
@@ -239,11 +247,58 @@
      [:summary "Keyframe timing"]
      (when @open? [timeline instance definition latest context])]))
 
+(def reload-policies
+  "Hot-reload policies, in the order the selector lists them."
+  ["pinned" "preserve-state" "migrate" "restart"])
+
+(defn reload-policy-request
+  "The command that sets a running instance's hot-reload policy."
+  [db instance policy]
+  (when-not (some #{policy} reload-policies)
+    (throw (js/Error. "Choose a known reload policy.")))
+  ;; Transit keeps the typed instance ID and the policy keyword.
+  (let [[effect command] (events/command db :instance/set-reload-policy
+                                         ;; Independent of the displayed order: no :expected-revision.
+                                         {:instance-id (:id instance) :reload-policy (keyword policy)}
+                                         [:inspect/reload-policy-result (wire (:id instance)) true])]
+    [effect (assoc command :typed? true)]))
+
+(rf/reg-event-fx :inspect/reload-policy
+  (fn [{:keys [db]} [_ instance policy]]
+    (try
+      (let [[effect command] (reload-policy-request db instance policy)]
+        {:db (assoc-in db [:ui :inspector [:reload-policy (wire (:id instance))]] {:busy? true :pending policy})
+         :fx [[effect (assoc command :on-failure [:inspect/reload-policy-result (wire (:id instance)) false])]]})
+      (catch :default error {:db (assoc-in db [:ui :inspector [:reload-policy (wire (:id instance))]]
+                                           {:error (.-message error)})}))))
+
+(rf/reg-event-db :inspect/reload-policy-result
+  (fn [db [_ id ok? result]]
+    ;; Keep the chosen policy shown until the projection carries it.
+    (update-in db [:ui :inspector [:reload-policy id]]
+               #(if ok? {:pending (:pending %) :until-revision (:revision result)}
+                    {:error (events/error-message result)}))))
+
+(defn- reload-policy-control [instance]
+  (let [{:keys [busy? error pending until-revision]} @(rf/subscribe [:inspect/status [:reload-policy (wire (:id instance))]])
+        revision @(rf/subscribe [:inspect/show-revision])
+        projected (wire (or (:reload-policy instance) "pinned"))
+        ;; Show the chosen policy until a projection at or after its receipt.
+        current (if (and pending (or busy? (nil? until-revision) (nil? revision) (< revision until-revision)))
+                  pending projected)
+        running? (= "running" (wire (:phase instance "running")))]
+    [:label.cue-reload-policy [:span "On new revision"]
+     [:select {:aria-label "Reload policy" :value current :disabled (or busy? (not running?))
+               :on-change #(rf/dispatch [:inspect/reload-policy instance (.. % -target -value)])}
+      (for [policy reload-policies] ^{:key policy} [:option {:value policy} (widgets/label policy)])]
+     (when error [:span.performance-error {:role "alert"} error])]))
+
 (defn- effect-inputs [instance faults]
   (let [{:keys [definition latest-version token values]} @(rf/subscribe [:inspect/definition (:id instance)])]
     [:section.cue-inspected-effect
      [:header [:strong (or (:name definition) (wire (:effect-id instance)))]
-      [:small (str "v" (:effect-version instance) " · " (widgets/label (:reload-policy instance)))]]
+      [:small (str "v" (:effect-version instance))]
+      [reload-policy-control instance]]
      ^{:key (str (:id instance) "/" (:version definition))} [timing-panel instance definition latest-version token]
      (for [[i fault] (map-indexed vector (faults-for faults instance))] ^{:key i} [fault-details fault])
      (when (seq (:blocks definition))

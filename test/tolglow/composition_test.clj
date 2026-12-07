@@ -454,3 +454,20 @@
            (mapv :params (get-in (composition/capture-macro (assoc-in model [:instances red-id :params :dropped] 1) {:id :kept})
                                  [:model :compositions :kept :slots])))
         "A parameter the effect no longer declares is left out")))
+
+(deftest step-parameters-are-set-on-both-copies-and-validated
+  (let [started (-> (show) (composition/save live-loop) (composition/start :chase 0) (composition/advance 0))
+        result (composition/edit-step started :chase {:op :set-param :step-id :b :param :level :value 0.25} 10)
+        model (:model result)]
+    (is (true? (:saved? result)))
+    (is (true? (:live? result)))
+    (is (= {:level 0.25} (get-in model [:compositions :chase :slots 1 :params])))
+    (is (= {:level 0.25} (get-in model [:composition-runs :chase :definition :slots 1 :params])))
+    (is (thrown? clojure.lang.ExceptionInfo (live-edit started {:op :set-param :step-id :b :param :level :value 2} 10))
+        "Out of bounds")
+    (is (thrown? clojure.lang.ExceptionInfo (live-edit started {:op :set-param :step-id :b :param :nope :value 0.1} 10))
+        "Not a parameter of the cue's effect")
+    (is (thrown? clojure.lang.ExceptionInfo
+                 (-> started (live-edit {:op :add-empty :after-id :a :new-id :e} 10)
+                     (live-edit {:op :set-param :step-id :e :param :level :value 0.1} 10)))
+        "An empty step has no parameters")))

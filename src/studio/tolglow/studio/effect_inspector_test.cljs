@@ -49,3 +49,18 @@
         (is (some #{[:span "pan" [:b "0.50001"]]} nodes))
         (is (some #{[:span "rate" [:b "0.123"]]} nodes)))
       (finally (reset! rf-db/app-db previous)))))
+
+(deftest reload-faults-name-the-revision-step
+  (is (= "migrate · v1 → v2 · Unknown legacy counter"
+         (inspect/fault-summary {:stage :migrate :from-version 1 :effect-version 2 :message "Unknown legacy counter"})))
+  (is (= "compile · bad" (inspect/fault-summary {:stage :compile :message "bad"}))))
+
+(deftest reload-policy-changes-send-one-typed-command
+  (let [db {:show {:runtime-id "r" :epoch 3 :revision 41} :session "s"}
+        instance {:id "3:1" :reload-policy :migrate}
+        [effect command] (inspect/reload-policy-request db instance "preserve-state")]
+    (is (= :studio/send-command effect))
+    (is (= {:op :instance/set-reload-policy :typed? true :epoch 3 :runtime-id "r"
+            :fields {:instance-id "3:1" :reload-policy :preserve-state}}
+           (select-keys command [:op :typed? :epoch :runtime-id :fields])))
+    (is (thrown? js/Error (inspect/reload-policy-request db instance "later")))))

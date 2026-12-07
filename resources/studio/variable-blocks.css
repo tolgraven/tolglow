@@ -17,7 +17,7 @@
 .variable-block-editor .button-row {display: flex; gap: .5rem; flex-wrap: wrap}
 .variable-blocks [role=alert] {color: var(--danger)}
 .variable-block-workspace > p {grid-column: 1 / -1; margin: 0}
-@media (max-width: 730px) {
+@media (max-width: 45.625rem) {
   .variable-block-workspace {grid-template-columns: minmax(0, 1fr)}
   .variable-block-workspace .variable-block-editor {border-inline-start: 0; border-top: 1px solid var(--line)}
 }

@@ -78,7 +78,7 @@ transform and would scale every head the filter rewrote.
 | | `:amount` | fraction, 0–1: scales both from no change to as set | 1 |
 | `bloom-shade` | `:dim` Dampen, `:desaturate` | fraction, 0–1 | 0.6, 0 |
 | | `:hue-shift` | turns, −0.5–0.5 | 0 |
-| | `:beats`, `:min`, `:max`, `:width`, `:halo`, `:center-x`, `:center-y`, `:reach` | the legacy bloom band, in beats, fractions of reach and metres | as the showcase bloom |
+| | `:beats`, `:min`, `:max`, `:width`, `:halo`, `:center-x`, `:center-y`, `:reach` | the legacy bloom band, in beats, fractions of reach (`:min`/`:max` 0–1.5 of `:reach` from the centre, so with `:reach` set to the rig's extent the band swings past its edge) and metres | as the showcase bloom |
 | `sparkle-shade` | `:dim`, `:desaturate`, `:hue-shift` | as above | 0.85, 0, 0 |
 | | `:chance` Chance per sixteenth, `:fade`, `:seed` | probability, beats, seed | 0.15, 0.75, 656 |
 

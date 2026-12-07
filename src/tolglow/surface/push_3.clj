@@ -721,16 +721,22 @@
 
 (defn validate-step-editor!
   "Check :step-editor (#554) before any port opens: :button and
-  :mute-button, and the optional :page-buttons [previous next] and
-  :copy-button, are distinct
-  captured, unbound User Mode buttons; captured pads in an aftertouch mode;
-  and no cue grid or cue variation pads, which also own the pads."
-  [{:keys [step-editor layout expression-mode cue-grid cue-variation-pads? capture-button vector-encoders period-buttons]
+  :mute-button, and the optional :page-buttons [previous next],
+  :copy-button and :delete-button, are distinct
+  captured, unbound User Mode buttons; the optional :duration-encoder is a
+  captured encoder with no parameter binding or vector role; captured pads
+  in an aftertouch mode; and no cue grid or cue variation pads, which also
+  own the pads."
+  [{:keys [step-editor layout expression-mode cue-grid cue-variation-pads? capture-button vector-encoders period-buttons
+           encoder-bindings]
     :as options}]
   (when (some? step-editor)
-    (let [{:keys [button mute-button page-buttons sequence-id copy-button]} (when (map? step-editor) step-editor)
+    (let [{:keys [button mute-button page-buttons sequence-id copy-button delete-button duration-encoder]}
+          (when (map? step-editor) step-editor)
           pages? (or (nil? page-buttons) (and (vector? page-buttons) (= 2 (count page-buttons))))
-          ids (cond-> (into [button mute-button] (when pages? page-buttons)) (some? copy-button) (conj copy-button))
+          ids (cond-> (into [button mute-button] (when pages? page-buttons))
+                (some? copy-button) (conj copy-button)
+                (some? delete-button) (conj delete-button))
           ;; Buttons the other Push 3 parts already own.
           taken (set (remove nil? (concat [capture-button (history-button! options)]
                                           (vals (staging-options! options)) (:buttons vector-encoders)
@@ -741,17 +747,32 @@
                      (not-any? taken ids)
                      ;; Saved compositions are keyed by keyword ID.
                      (or (nil? sequence-id) (keyword? sequence-id))
+                     (or (nil? duration-encoder)
+                         (and (contains? (:encoders layout) duration-encoder)
+                              (not (contains? encoder-bindings duration-encoder))
+                              (not (some #{duration-encoder} (:encoders vector-encoders)))
+                              (not= duration-encoder (timeline-encoder! options))))
                      (seq (:pads layout))
                      (#{:poly-aftertouch :mono-aftertouch} expression-mode)
                      (nil? cue-grid) (not (true? cue-variation-pads?)))
         (throw (ex-info (str "A Push 3 step editor needs distinct captured, unbound :button and :mute-button "
-                             "(and optional :page-buttons [previous next] and :copy-button), captured pads in an aftertouch mode, "
+                             "(and optional :page-buttons [previous next], :copy-button and :delete-button), an unbound captured "
+                             ":duration-encoder if any, captured pads in an aftertouch mode, "
                              "and no :cue-grid or :cue-variation-pads?")
                         {:push-3/error :invalid-step-editor :step-editor step-editor})))
       step-editor)))
 
-(defn- step-editor-buttons [{:keys [button mute-button page-buttons copy-button]}]
-  (remove nil? (into [button mute-button copy-button] page-buttons)))
+(defn- param-encoder-columns
+  "The bound parameter encoders left to right (by captured address), at most
+  eight: the columns the step and macro overlays edit or inspect."
+  [options]
+  (->> (:encoders (:layout options))
+       (filter (fn [[id _]] (get-in options [:encoder-bindings id :param])))
+       (sort-by (comp (juxt :channel :controller) val))
+       (mapv key) (take 8) vec))
+
+(defn- step-editor-buttons [{:keys [button mute-button page-buttons copy-button delete-button]}]
+  (remove nil? (into [button mute-button copy-button delete-button] page-buttons)))
 
 (defn validate-macro-editor!
   "Check :macro-editor (#546) before any port opens: :button, :save-button,
@@ -866,6 +887,8 @@
       (steps/with-step-overlay (assoc step-editor :layout (:layout options) :leds (merge default-leds (:pad-leds options))
                                       :pad-message pad-message :button-message button-message
                                       :viewport-position viewport-position
+                                      ;; Encoder columns, as the macro draft uses them: bound parameter encoders.
+                                      :param-encoders (param-encoder-columns options)
                                       ;; The period picker's pad LEDs repaint after the overlay closes.
                                       :pad-caches [::overlay-sent]))
       ;; Outside the step overlay: while open the draft takes every pad, and on
@@ -874,10 +897,7 @@
       (macro-draft/with-macro-draft (assoc macro-editor :layout (:layout options) :leds (merge default-leds (:pad-leds options))
                                            :pad-message pad-message :button-message button-message
                                            ;; Columns are the parameter encoders, left to right.
-                                           :encoders (->> (:encoders (:layout options))
-                                                          (filter (fn [[id _]] (get-in options [:encoder-bindings id :param])))
-                                                          (sort-by (comp (juxt :channel :controller) val))
-                                                          (mapv key) (take macro-draft/shown-slots) vec)
+                                           :encoders (param-encoder-columns options)
                                            :pad-caches (cond-> [::overlay-sent] step-editor (conj [::steps/steps :sent]))))
       history-button
       (history/with-navigation (partial history-event options history-button)

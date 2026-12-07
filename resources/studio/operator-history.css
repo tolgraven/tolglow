@@ -257,7 +257,7 @@
   padding-inline: 1rem;
 }
 
-@media (max-width: 760px) {
+@media (max-width: 47.5rem) {
   .operator-history {
     --history-gutter-width: 3.5rem;
     --history-lane-step: .43rem;
@@ -289,7 +289,7 @@
   }
 }
 
-@media (max-width: 600px) {
+@media (max-width: 37.5rem) {
   .topbar .master-control {
     flex: 1 0 calc(100% - 7rem);
   }

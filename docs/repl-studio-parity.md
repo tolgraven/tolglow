@@ -42,7 +42,8 @@ Use **Release** on the card or submit the form below. The release envelope can k
 A cue whose `:reload-policy` is `:migrate` transforms its private state when a
 newer effect revision is published. Studio and the REPL publish through the
 same `:definition` operation and read the same instance projection. The
-running card's effect inspector header shows `v2 · migrate`. From the
+running card's effect inspector header shows `v2` and an **On new revision**
+selector with the instance's policy. From the
 REPL, publish a revision with a portable `:state-migration`
 ([declaration](effect-recipes.md#migrate-running-effect-state)):
 
@@ -62,7 +63,7 @@ The `:launch` option opts this one instance in; a cue's own `:reload-policy`
 sets the default for its launches. The snapshot shows `:effect-version` and
 `:reload-policy` for the instance. A failing migration leaves the instance on its last good
 revision with a `:reload-fault` whose `:stage` is `:migrate`. Studio lists it
-in that inspector's diagnostics as `migrate · <message>`, with each cause's
+in that inspector's diagnostics as `migrate · v1 → v2 · <message>`, with each cause's
 location, such as `{:path ["state-migration" "from" 2 0 "path"]}`.
 The REPL reads the identical map from the snapshot or the durable subscription:
 
@@ -98,9 +99,19 @@ Gap: the Studio interval field checks only that the value is positive. The
 server's request error is the only range feedback Studio gives. The panel's
 rendering of the refusal has not had a browser review.
 
-Gaps: Studio has no control that sets a cue's reload policy; author it in cue
-EDN or the REPL. The diagnostics summary does not print `:from-version`, which
-is present in the projected fault data. The automated check compares the REPL
+Change a running instance's policy from either surface with the same
+command. The Studio selector sends it; it applies to the instance's whole
+native layer, and a changed policy clears the `:reload-fault` so the new policy
+retries the current revision, for example `:preserve-state` after a failing
+`:migrate`:
+
+```clojure
+@(show/submit! runtime :command {:op :instance/set-reload-policy
+                                 :instance-id instance-id :reload-policy :preserve-state})
+```
+
+Gaps: a cue's default policy for new launches is still authored in cue EDN or
+the REPL. The automated check compares the REPL
 subscription with Studio's Ring `/api/state` projection
 ([test](../test/tolglow/effects/state_migration_test.clj)); the rendered
 inspector has not had a browser review for this policy.
@@ -744,11 +755,12 @@ To retry an uncertain reply, resubmit `append-request` unchanged. If it has expi
 
 ## Edit a running sequence's steps
 
-The REPL and `POST /api/composition/step` send the same `:composition-step` command. It mutes a step, adds an empty step, copies a step (after another or after itself), sets a duration or deletes a step, by step ID, on the saved sequence and on its running run without a restart ([#554](https://github.com/tolgraven/tolglow/issues/554)). In **Compose**, each sequence step has a mute button and **Add empty step** adds a silent step, and **⧉** duplicates a step in the draft. While the opened sequence plays, a mute on a saved step reaches playback at once; other draft edits wait for **Save & play**. On Push 3, `:step-editor` shows the steps on the pads; hold Mute and tap a step to mute it, or hold Copy to duplicate or paste steps, through the same command ([details](native-composition.md#mute-steps-from-push-3)). The examples and timing rules are in [native-composition.md](native-composition.md#edit-a-running-sequence).
+The REPL and `POST /api/composition/step` send the same `:composition-step` command. It mutes a step, adds an empty step, copies a step (after another or after itself), sets a duration or a cue step's parameter, or deletes a step, by step ID, on the saved sequence and on its running run without a restart ([#554](https://github.com/tolgraven/tolglow/issues/554)). In **Compose**, each sequence step has a mute button and **Add empty step** adds a silent step, and **⧉** duplicates a step in the draft. While the opened sequence plays, a mute on a saved step reaches playback at once; other draft edits wait for **Save & play**. On Push 3, `:step-editor` shows the steps on the pads; hold Mute and tap a step to mute it, or hold Copy to duplicate or paste steps, through the same command ([details](native-composition.md#mute-steps-from-push-3)). The examples and timing rules are in [native-composition.md](native-composition.md#edit-a-running-sequence).
 
 ```clojure
 @(show/submit! runtime :composition-step {:id :chase :op :set-muted :step-id :wash :muted? true})
 @(show/submit! runtime :composition-step {:id :chase :op :copy :step-id :wash :after-id :strobe})
+@(show/submit! runtime :composition-step {:id :chase :op :set-param :step-id :wash :param :level :value 0.25})
 ;; => {:status :accepted :id :chase :step-id "step-4" :saved? true :live? true}
 ```
 
@@ -2233,8 +2245,11 @@ rig's three cameras.
 
 **Tracked gap.** Studio's main Room draws the live rig, so a translation
 audition shows only in the review panel's look, not in the Room (the draft is
-omitted from `:draft-output`) (#889). Pin, lost and confirm edits are
-logged but do not change the translated show yet. A sharing export of the record
+omitted from `:draft-output`) (#889). A lost edit drops the cue (or an
+effect's cues) from audition and apply, as an XO2 operator decision in the
+record. Pin and confirm hold the current answer of a decision with
+candidates as a human choice, so a refresh keeps it; on other decisions they are
+only logged. A sharing export of the record
 waits for portable packages (#270). Volumes, literal aim points and aim
 paths (including `:sync-arrival?`
 moves, published again on the target) are translated; an aim computed from
