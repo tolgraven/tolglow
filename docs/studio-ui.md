@@ -717,6 +717,34 @@ bound MIDI or Push controls can run them; agents and the scheduler can't.
 ;; => {:status :accepted :sessions {"push" :push/step-editor}}
 ```
 
+#### Push Studio mode
+
+On Push 3, `:studio-mode {:button id}` adds a mode, `:push/studio`, in which
+the pads run registry actions ([#1415](https://github.com/tolgraven/tolglow/issues/1415)).
+The button must be a captured User Mode button that no other part uses.
+"Open Studio on the Push" (`:push/open-studio`) opens the mode too.
+
+```clojure
+(show/connect-device! runtime :push-3
+  {:session-id "push" :layout my-capture :expression-mode :poly-aftertouch
+   :studio-mode {:button :user}})
+```
+
+While the mode is open, each pad is one owner-command action offered on
+`:push` that takes no arguments. They run in the palette's order, starting at
+the top-left pad and going left to right, row by row. A press runs the action
+through the device's command path, the same way action bindings do. Pads light
+in their category's colour (Show is orange, Push is blue), and pads with no
+action stay dark. A Push overlay pad switches only the Push it is pressed on.
+Every other control works as usual. Pressing the button again gives the pads
+back to whatever was open below. "Close the Push overlay" closes every overlay
+and returns the Push to live. The button can't be one the cue grid or another
+part already uses, and the mode needs an aftertouch expression mode.
+
+This is slice 1 of #1415. Later slices add view switching from the upper
+display buttons, Studio-only actions run through the Studio tab you used last,
+a palette list on the display, and per-view pad arranging.
+
 ## Windows and tabs
 
 A window is one show; tabs are views of that show (#669).
