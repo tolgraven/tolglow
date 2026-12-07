@@ -5,7 +5,7 @@ Both repositories now pin **Clojure 1.12.7**. The development image and CI use
 Release versions were queried from Maven Central, Clojars, npm, upstream GitHub
 releases and Docker registry manifests; this is not a memory-based version list.
 
-[The recorded registry inventory](dependency-inventory-2026-11-21.json) retains
+[The recorded registry inventory](https://github.com/tolgraven/tolglow/issues/1281) retains
 the original versions, available releases and metadata URLs. A current old
 version can mean an upstream project has not released newer software; those
 artifacts are listed below rather than silently omitted.

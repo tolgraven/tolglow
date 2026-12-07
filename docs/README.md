@@ -1,6 +1,6 @@
 # Tolglow / Afterglow architecture program
 
-[Conversation request register](request-coverage.md) · [Active work and handoff](request-handoff.md) · [REPL and Studio parity](repl-studio-parity.md)
+[Conversation request register](request-coverage.md) · [Open work](https://github.com/tolgraven/tolglow/issues) · [REPL and Studio parity](repl-studio-parity.md)
 
 Use the [repository map](../README.md#repository-map) to find the Clojure show
 runtime, re-frame Studio, JavaScript renderer, packaged device scripts, tests
@@ -57,7 +57,7 @@ cleanup and connection resumption occur outside the frame-owner lock.
 | [Event and DMX inspection](studio-event-stream.md) | Committed typed events, actual handler delivery and raw channel data for a selected universe |
 | [Agent observation](agent-observation.md) | What a show-control agent reads: `tolglow-agent-obs/1` snapshots, deltas, profiles and token caps |
 | [Studio state stream](state-stream.md) | Typed show snapshots, acknowledged deltas, backpressure and reconnect |
-| [Codebase survey](codebase-survey.md) | Historical entry points, behavior and coupling |
+| [Codebase survey (record)](https://github.com/tolgraven/tolglow/issues/1280) | Historical entry points, behavior and coupling, 2026-11-21 |
 | [Branch compatibility](branch-compatibility.md) | Original fork audit and current merged source baseline |
 | [Compatibility repairs](compatibility-progress.md) | Actual namespace and legacy API repairs |
 | [V1 implementation contract](implementation-contract-v1.md) | Shared model/command/runtime boundaries |
