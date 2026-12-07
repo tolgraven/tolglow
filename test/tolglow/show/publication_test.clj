@@ -285,7 +285,7 @@
     :control-surface/link :control-surface/remove :control-surface/unlink})
 
 (def ^:private dependent-ops
-  #{:registry/publish :cue/put :cue/save-params :cue/clear-saved-params :cue/delete :instance/retry
+  #{:registry/publish :cue/put :cue/save-params :cue/clear-saved-params :cue/delete :instance/retry :instance/set-reload-policy
     :page/put :page/delete :show/restart :schedule/post :schedule/cancel :schedule/move :macro/run :macro/stop
     :cue-variation/append :cue-variation/apply :cue-variation/overwrite :cue-variation/ratio-mode
     :cue-variation/ratio-set :scene-draft/apply :scene-draft/discard :scene-draft/stage
