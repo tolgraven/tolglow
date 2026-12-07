@@ -873,6 +873,23 @@ order, each with `:available?`, `:running?` (a macro replaying, or recording
 for Record/Stop) and `:command?` (the owner runs it, not the tab). Until the
 owner serves these endpoints the calls fail quietly.
 
+Studio's end of the relay is `tolglow.studio.studio-intent`. A pointer or key
+press in a Studio tab posts `POST /api/studio/claim {:tab-id}` (at most once a
+second; the tab ID is the page load's session). The claimant renews every
+10 s with `:renew? true`, which never takes the claim from another tab, so a
+session driven only from the Push keeps its tab. The owner publishes
+`[:status :studio-intent] {:tab-id :runtime-id :seq :action :args}` (`:seq` restarts with the runtime); the claimant runs
+each new `:seq` through `:actions/invoke` from surface `:push`, so a macro
+being recorded records it, and answers `POST /api/studio/ack {:tab-id :seq
+:status "accepted"|"refused" :message}`. Actions not offered on `:push`, or not
+available now (Stop with nothing recording), are refused without running.
+Whenever its view or available actions change, the claimant posts `POST
+/api/studio/report {:tab-id :view :actions}`, debounced 100 ms;
+`actions/studio-report` lists up to 64 actions offered on `:push` in palette
+order, each with `:available?`, `:running?` (a macro replaying, or recording
+for Record/Stop) and `:command?` (the owner runs it, not the tab). Until the
+owner serves these endpoints the calls fail quietly.
+
 ## Windows and tabs
 
 A window is one show; tabs are views of that show (#669).
