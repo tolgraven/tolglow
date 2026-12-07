@@ -39,40 +39,67 @@
 
 (defn- current? [db token] (and token (= token (:token (review db)))))
 
-(defn planned [db token {:keys [status review-id message]}]
+(defn planned [db token {:keys [review-id]}]
   (when (current? db token)
-    (if (= :accepted status)
-      {:db (update db ::review assoc :review-id review-id :phase :planning)
-       :dispatch [::poll token]}
-      {:db (update db ::review assoc :phase :failed :error (or message "The plan was refused"))})))
+    {:db (update db ::review assoc :review-id review-id :phase :planning)
+     :dispatch [::poll token]}))
+
+(def ^:private poll-retries 5)
 
 (defn poll [db token]
   (when (current? db token)
-    {:studio/http (request token {:op :translation/projection :review-id (:review-id (review db))} [::received])}))
+    {:studio/http (assoc (request token {:op :translation/projection :review-id (:review-id (review db))} [::received])
+                         :on-failure [::poll-failed token])}))
+
+(defn- waiting?
+  "Edits the worker queued that the review's log does not show yet."
+  [{:keys [queued]} {:keys [log]}]
+  (seq (remove (set (map :replaces log)) queued)))
 
 (defn received [db token response]
   (when (current? db token)
-    (let [db (update db ::review assoc :projection response :phase (:status response) :error (:message response))]
+    (let [db (update db ::review assoc :projection response :phase (:status response) :error (:message response)
+                     :poll-failures 0)
+          db (update db ::review update :queued #(vec (remove (set (map :replaces (:log response))) %)))]
       (cond-> {:db db}
-        (= :planning (:status response)) (assoc :dispatch-later [{:ms poll-ms :dispatch [::poll token]}])))))
+        (or (= :planning (:status response)) (waiting? (review db) response))
+        (assoc :dispatch-later [{:ms poll-ms :dispatch [::poll token]}])))))
+
+(defn poll-failed
+  "A failed read retries with backoff while the plan or a queued edit is
+  still pending; the worker keeps going whether or not Studio is reading."
+  [db token message]
+  (when (current? db token)
+    (let [{:keys [phase poll-failures projection] :as state} (review db)
+          failures (inc (or poll-failures 0))]
+      (if (and (< failures poll-retries) (or (= :planning phase) (waiting? state projection)))
+        {:db (update db ::review assoc :poll-failures failures)
+         :dispatch-later [{:ms (* poll-ms (bit-shift-left 1 failures)) :dispatch [::poll token]}]}
+        {:db (update db ::review assoc :poll-failures failures
+                     :phase (if projection phase :failed) :error (or message "The review could not be read"))}))))
 
 (defn decide [db decision edit]
   (let [{:keys [review-id token]} (review db)]
     (when review-id
-      {:db (update db ::review assoc :pending decision :error nil)
-       :studio/http (request token {:op :translation/decide :review-id review-id :decision decision :edit edit}
-                             [::decided])})))
+      {:db (update db ::review #(-> % (update :pending (fnil conj #{}) decision) (assoc :error nil)))
+       :studio/http (assoc (request token {:op :translation/decide :review-id review-id :decision decision :edit edit}
+                                    [::decided decision])
+                           :on-failure [::decide-failed decision token])})))
 
-(defn decided [db token {:keys [status message]}]
+(defn decided
+  "An accepted or queued edit re-reads the review; a queued one keeps
+  reading until its edit is in the log."
+  [db decision token {:keys [status]}]
   (when (current? db token)
-    (if (= :rejected status)
-      {:db (update db ::review assoc :pending nil :error message)}
-      {:db (update db ::review assoc :pending nil) :dispatch [::poll token]})))
+    {:db (update db ::review #(cond-> (update % :pending disj decision)
+                                (= :queued status) (update :queued (fnil conj []) decision)))
+     :dispatch [::poll token]}))
 
-(defn failed [db token message]
+(defn failed [db token message & [decision]]
   (when (current? db token)
-    {:db (update db ::review assoc :pending nil :phase (if (:projection (review db)) (:phase (review db)) :failed)
-                 :error (or message "The request failed"))}))
+    {:db (update db ::review #(-> % (update :pending (fnil disj #{}) decision)
+                                  (assoc :phase (if (:projection %) (:phase %) :failed)
+                                         :error (or message "The request failed"))))}))
 
 (rf/reg-event-fx ::plan (fn [{:keys [db]} [_ target]] (plan db target (str (random-uuid)))))
 
@@ -84,9 +111,13 @@
 
 (rf/reg-event-fx ::decide (fn [{:keys [db]} [_ decision edit]] (decide db decision edit)))
 
-(rf/reg-event-fx ::decided (fn [{:keys [db]} [_ token response]] (decided db token response)))
+(rf/reg-event-fx ::decided (fn [{:keys [db]} [_ decision token response]] (decided db decision token response)))
 
 (rf/reg-event-fx ::failed (fn [{:keys [db]} [_ token message]] (failed db token message)))
+
+(rf/reg-event-fx ::decide-failed (fn [{:keys [db]} [_ decision token message]] (failed db token message decision)))
+
+(rf/reg-event-fx ::poll-failed (fn [{:keys [db]} [_ token message]] (poll-failed db token message)))
 
 (rf/reg-event-db ::close (fn [db _] (dissoc db ::review)))
 
@@ -113,24 +144,25 @@
   (case choice :pin "pinned" :lost "dropped on purpose" :confirm "confirmed" :candidate (str "chose " value) (words choice)))
 
 (defn- item-row [{:keys [key subject rule class reason choice actor alternatives flags edit replaced stale?]} pending]
-  (let [busy? (= pending key)]
+  (let [busy? (contains? pending key)
+        label-of (str/join " " (map str (rest subject)))]
     [:li.translation-review-item {:class class :data-decision key}
      [:div.translation-review-subject
-      [:strong (str/join " " (map str (rest subject)))]
+      [:strong label-of]
       [:span.muted (str " " rule " · " class)]
       (for [flag (sort flags)] ^{:key flag} [:span.badge (flag-text flag)])
       (when stale? [:span.badge "stale"])]
      [:div.small (str (or choice (words reason)) " · by " (actor-text actor))]
      (when edit
-       [:div.small {:role "status"}
+       [:div.small
         (str (edit-text edit) "; replaced " (or (:choice replaced) (words (:reason replaced))) " by " (:by replaced))])
      [:div.translation-review-actions
       (for [[edit label] [[{:choice :pin} "Pin"] [{:choice :confirm} "Confirm"] [{:choice :lost} "Drop"]]]
         ^{:key label}
-        [:button.button {:type "button" :disabled busy? :aria-label (str label " " key)
+        [:button.button {:type "button" :disabled busy? :aria-label (str label " " label-of)
                          :on-click #(rf/dispatch [::decide key edit])} label])
       (when (seq alternatives)
-        [:select {:value "" :disabled busy? :aria-label (str "Choose another answer for " key)
+        [:select {:value "" :disabled busy? :aria-label (str "Choose another answer for " label-of)
                   :on-change #(rf/dispatch [::decide key {:choice :candidate :value (.. % -target -value)}])}
          [:option {:value ""} "Another candidate…"]
          (for [a alternatives] ^{:key a} [:option {:value a} a])])]]))
@@ -139,7 +171,7 @@
   (let [{:keys [items lost counts groups digest]} projection
         by-group (group-by :group items)]
     [:div.translation-review-results
-     [:p.small (str (count items) " decisions · " (counts-text counts) (when digest (str " · result " (subs digest 0 8))))]
+     [:p.small {:role "status"} (str (count items) " decisions · " (counts-text counts) (when digest (str " · result " (subs digest 0 8))))]
      (when (seq lost)
        [:details.translation-review-lost {:open true}
         [:summary (str "Lost (" (count lost) ")")]
@@ -159,7 +191,7 @@
       (for [t targets]
         ^{:key t}
         [:button.button {:type "button" :disabled (or (not online?) (#{:requesting :planning} phase))
-                         :class (when (= t target) "selected")
+                         :class (when (= t target) "selected") :aria-pressed (= t target)
                          :on-click #(rf/dispatch [::plan t])}
          (str "Plan onto " (words t))])]
      (case phase

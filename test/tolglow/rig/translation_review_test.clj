@@ -145,7 +145,8 @@
             read (:data (post app {:op :translation/projection :review-id id} mime))
             repl-read (review/projection runtime id)
             decided (:data (post app {:op :translation/decide :review-id id :decision "d-role-back.pixel"
-                                      :edit {:choice :candidate :value "to:back.beam"}} mime))
+                                      :edit {:choice :candidate :value "to:back.beam"}
+                                      :actor {:type :rules :adapter :repl}} mime))
             after (review/projection runtime id)]
         (is (= [:accepted :planning] ((juxt :status :review-status) planned)))
         (is (= repl-read read)
@@ -153,7 +154,9 @@
         (is (= :accepted (:status decided)))
         (is (= {:type :human :adapter :studio}
                (:actor (first (filter #(= "d-role-back.pixel" (:key %)) (:items after)))))
-            "a Studio edit is a human decision by the Studio operator")
+            "a Studio edit is a human decision by the Studio operator, whatever actor the client names")
+        (is (= :invalid-target (:code (:data (post app {:op :translation/plan :target {:rig {}}} mime))))
+            "Studio plans onto named reference rigs only")
         (is (= [id] (mapv :review-id (:reviews (:data (post app {:op :translation/reviews} mime))))))
         (is (= :unknown-review (:code (:data (post app {:op :translation/projection :review-id "nope"} mime)))))
         (is (= 415 (:status (post app {:op :translation/plan :target :pars} "application/json")))

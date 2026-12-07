@@ -28,8 +28,9 @@ async function state(step) {
   const file = join(work, 'state.json');
   for (let i = 0; i < 400; i++) {
     if (existsSync(file)) {
-      const data = JSON.parse(readFileSync(file, 'utf8'));
-      if (data.step === step) return data;
+      let data = null;
+      try { data = JSON.parse(readFileSync(file, 'utf8')); } catch { /* half-written; read again */ }
+      if (data?.step === step) return data;
     }
     await sleep(50);
   }

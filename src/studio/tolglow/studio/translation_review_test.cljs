@@ -35,10 +35,33 @@
         (is (nil? (:dispatch-later (review/received db "t1" projection))))
         (is (nil? (review/received ready "old" {:status :planning})) "a reply to an earlier plan is ignored")
         (testing "an edit sends the shared decide map and re-reads the review"
-          (let [{edit-db :db http :studio/http} (review/decide ready "d-cue-pair" {:choice :pin})]
+          (let [{edit-db :db http :studio/http} (review/decide ready "d-cue-pair" {:choice :pin})
+                {two :db} (review/decide edit-db "d-role-back.pixel" {:choice :lost})]
             (is (= {:op :translation/decide :review-id "r1" :decision "d-cue-pair" :edit {:choice :pin}} (:body http)))
-            (is (= [::review/poll "t1"] (:dispatch (review/decided edit-db "t1" {:status :accepted}))))
-            (is (= "Pick one" (:error (review/review (:db (review/decided edit-db "t1" {:status :rejected :message "Pick one"})))))))))
+            (is (= #{"d-cue-pair" "d-role-back.pixel"} (:pending (review/review two))) "each row tracks its own request")
+            (let [{after :db dispatch :dispatch} (review/decided two "d-cue-pair" "t1" {:status :accepted})]
+              (is (= [::review/poll "t1"] dispatch))
+              (is (= #{"d-role-back.pixel"} (:pending (review/review after))) "the other row stays busy"))
+            (let [refused (:db (review/failed edit-db "t1" "Pick one" "d-cue-pair"))]
+              (is (= "Pick one" (:error (review/review refused))))
+              (is (= :ready (:phase (review/review refused))) "a refused edit keeps the review")
+              (is (empty? (:pending (review/review refused)))))
+            (testing "a queued edit keeps reading until the log shows it"
+              (let [queued (:db (review/decided edit-db "d-cue-pair" "t1" {:status :queued}))]
+                (is (= [{:ms 500 :dispatch [::review/poll "t1"]}]
+                       (:dispatch-later (review/received queued "t1" projection))))
+                (let [{db :db later :dispatch-later}
+                      (review/received queued "t1" (assoc projection :log [{:replaces "d-cue-pair"}]))]
+                  (is (nil? later))
+                  (is (empty? (:queued (review/review db))))))))))
+      (testing "a failed read while planning retries with backoff, then gives up"
+        (let [{db1 :db later :dispatch-later} (review/poll-failed db "t1" "timeout")]
+          (is (= [{:ms 1000 :dispatch [::review/poll "t1"]}] later))
+          (is (= :planning (:phase (review/review db1))))
+          (let [spent (assoc-in db1 [::review/review :poll-failures] 4)
+                {gave-up :db} (review/poll-failed spent "t1" "timeout")]
+            (is (= :failed (:phase (review/review gave-up))))
+            (is (= "timeout" (:error (review/review gave-up)))))))
       (is (nil? (review/review (assoc-in planned [:server-projection :view :epoch] 1))) "a new show epoch drops the review"))))
 
 (deftest the-review-shows-classes-actors-flags-lost-items-and-edits

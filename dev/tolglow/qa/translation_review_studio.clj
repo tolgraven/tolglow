@@ -7,7 +7,7 @@
   $W/bin/repl run tolglow.qa.translation-review-studio <port> <work-dir>
 
   Writes state.json with the captured packet count and the last packet's
-  hash at \"ready\" and whenever a file named `sample` appears (the script
+  hash at \"ready\" and whenever a file named `sample` appears (the host
   removes it), and stops when `stop` appears."
   (:require [clojure.data.json :as json]
             [tolglow.registry :as registry]
