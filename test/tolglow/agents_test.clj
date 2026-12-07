@@ -561,3 +561,46 @@
       (finally
         (deliver continue true)
         (show/stop! runtime)))))
+
+(deftest macro-titles-come-from-one-bounded-provider-request
+  (let [requests (atom [])
+        manager (agents/create-manager {:transport (fn [req] (swap! requests conj req)
+                                                     {:status 200 :body (json/write-str {:choices [{:message {:content "\"Kill the lights.\"\nextra"}}]})})})]
+    (try
+      (testing "without a provider nothing is sent"
+        (is (= :unavailable (:status (agents/macro-title! manager ["Toggle blackout"]))))
+        (is (empty? @requests)))
+      (agents/configure! manager {:provider :self-hosted :model "local" :endpoint "http://127.0.0.1:9/v1/chat/completions"})
+      (testing "a configured provider gets one non-streamed request without tools; the reply is cleaned"
+        (is (= {:status :accepted :title "Kill the lights"} (agents/macro-title! manager ["Toggle blackout" "Go to Rig & space"])))
+        (let [body (json/read-str (:body (first @requests)) :key-fn keyword)]
+          (is (= 1 (count @requests)))
+          (is (false? (:stream body)))
+          (is (nil? (:tools body)))
+          (is (re-find #"1\. Toggle blackout\n2\. Go to Rig & space" (:content (last (:messages body)))))))
+      (testing "invalid steps are refused before any request"
+        (is (= :rejected (:status (agents/macro-title! manager []))))
+        (is (= :rejected (:status (agents/macro-title! manager [(apply str (repeat 201 "x"))]))))
+        (is (= 1 (count @requests))))
+      (testing "a finished request leaves no tracked job"
+        (is (zero? (:active-runs (agents/public-config manager)))))
+      (finally (agents/close! manager)))))
+
+(deftest macro-title-requests-are-cancelled-and-tracked
+  (let [entered (promise)
+        manager (agents/create-manager {:transport (fn [_] (deliver entered true) (Thread/sleep 60000)
+                                                     {:status 200 :body "{}"})})]
+    (try
+      (agents/configure! manager {:provider :self-hosted :model "local" :endpoint "http://127.0.0.1:9/v1/chat/completions"})
+      (testing "cancel-all! stops an in-flight title request and frees the worker"
+        (let [answer (future (agents/macro-title! manager ["Toggle blackout"]))]
+          (is (deref entered 2000 false))
+          (is (= 1 (:active-runs (agents/public-config manager))))
+          (agents/cancel-all! manager)
+          (is (= :unavailable (:status (deref answer 2000 nil))))
+          (is (zero? (:active-runs (agents/public-config manager))))))
+      (testing "a timed-out request is cancelled rather than left holding a worker"
+        (with-redefs [agents/macro-title-timeout-ms 100]
+          (is (= "The AI provider did not answer in time" (:message (agents/macro-title! manager ["Toggle blackout"])))))
+        (is (zero? (:active-runs (agents/public-config manager)))))
+      (finally (agents/close! manager)))))

@@ -511,8 +511,20 @@ B/Space toggles, after its acknowledgement); a refusal stops the run. A macro
 may run another macro (inlined; a macro already being expanded is skipped, so
 a cycle runs each macro's steps once) but never records itself. Record is
 refused while recording or when all 26 registers are full. `@ @` after `@a` repeats `@a`.
+Code evaluated in the REPL console while recording is a step too ("Evaluate
+(+ 1 2)") once it completes; a failed evaluation is not recorded. Replay opens
+that REPL session and evaluates it in the background, without opening the
+console, and stops the macro on an error or after 120 s (the evaluation keeps
+running in its session until interrupted there). Opening and closing the
+console is not recorded, and the popped-out REPL window records nothing. REPL
+steps always count as per-user: their source isn't read for show IDs.
 Macros appear in the palette titled from their steps ("Toggle blackout, then Go
-to Rig & space"); F2 or the pencil renames one inline, × deletes it. Per Joen's
+to Rig & space"). When an AI provider is configured (Assistant), stopping a
+recording also asks it for a short title (`POST /api/actions/title {"steps":
+[step titles]}`, one non-streamed request without tools on an agent worker,
+cancelled after 20 s and stopped by Assistant's cancel-all) and uses it unless
+you have typed or cleared one. REPL steps go to the provider as "Evaluate REPL
+code", never their source. Without a provider the step title stays; F2 or the pencil renames one inline, × deletes it. Per Joen's
 decision, a macro whose steps name a show ID would be saved with the show;
 no registry action takes a show ID yet, so today every macro is a per-user
 macro saved as EDN in this browser's local storage. Toggles (B, Space) flip from their
@@ -521,8 +533,7 @@ before the committed state streams back; a refused toggle keeps that intent
 for the same 1.5 s.
 
 Owner commands keep their own validation and authority rules; an action's
-surfaces only narrow where it is offered. Counts (`3@a`), REPL steps, generated
-macro titles, MIDI/Push bindings, agent tools and the scheduler follow in the
+surfaces only narrow where it is offered. Counts (`3@a`), MIDI/Push bindings, agent tools and the scheduler follow in the
 later phases of #1326.
 
 ## Windows and tabs
