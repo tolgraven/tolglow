@@ -241,12 +241,11 @@ jobs:
           npm run studio:test
           npm run studio:build
           git diff --exit-code --stat HEAD -- resources/studio/airplay.js resources/studio/preview.js resources/studio/preview-worker.js
-      - name: Check compact cue controls and Studio navigation across viewports
+      - name: Check Studio navigation across viewports
         id: layouts
         working-directory: tolglow
-        run: |
-          STUDIO_CARD_LAYOUT_ONLY=1 lein run -m tolglow.qa.performance-layout "$RUNNER_TEMP/studio-layouts/cards"
-          lein run -m tolglow.qa.performance-layout "$RUNNER_TEMP/studio-layouts/shell" shell-alignment
+        # The card layout check runs in the studio-cards job.
+        run: lein run -m tolglow.qa.performance-layout "$RUNNER_TEMP/studio-layouts/shell" shell-alignment
       - name: Save Studio layout screenshots and measurements
         if: ${{ !cancelled() && steps.layouts.outcome != 'skipped' }}
         uses: actions/upload-artifact@v7.0.2
@@ -279,6 +278,71 @@ jobs:
             ~/.m2/repository
             !~/.m2/repository/**/*.lastUpdated
           key: ${{ steps.studio-maven.outputs.cache-primary-key }}
+
+  # The card layout check takes about three minutes of CPU-bound browser work,
+  # so it runs on its own runner beside studio instead of after its checks.
+  # It builds the release itself rather than wait for studio's build.
+  studio-cards:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          path: tolglow
+          # The paired Afterglow pin is the checkouts/afterglow submodule.
+          submodules: true
+      - uses: actions/setup-java@v6.3.0
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '26'
+          cache: npm
+          cache-dependency-path: tolglow/package-lock.json
+      - name: Install the verified Leiningen release
+        working-directory: tolglow
+        run: .github/scripts/install-lein
+      - name: Restore verified Maven dependencies
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: |
+            ~/.m2/repository
+            !~/.m2/repository/**/*.lastUpdated
+          # Read-only: the studio job saves this cache.
+          key: maven-studio-${{ runner.os }}-${{ hashFiles('tolglow/project.clj', 'tolglow/checkouts/afterglow/project.clj') }}
+          restore-keys: |
+            maven-studio-${{ runner.os }}-
+            maven-${{ runner.os }}-
+      - name: Install pinned browser dependencies and Chromium
+        working-directory: tolglow
+        run: |
+          npm ci
+          npx --no-install playwright-core install --with-deps chromium
+          echo "CHROMIUM_PATH=$(node --input-type=module -e 'import {chromium} from "playwright-core"; process.stdout.write(chromium.executablePath())')" >> "$GITHUB_ENV"
+      - name: Restore the ClojureScript compile cache
+        # Read-only here: the studio job saves it.
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: tolglow/.shadow-cljs
+          key: shadow-cljs-${{ runner.os }}-${{ hashFiles('tolglow/shadow-cljs.edn', 'tolglow/package-lock.json', 'tolglow/project.clj') }}-${{ hashFiles('tolglow/src/**/*.cljs', 'tolglow/src/**/*.cljc') }}
+          restore-keys: |
+            shadow-cljs-${{ runner.os }}-${{ hashFiles('tolglow/shadow-cljs.edn', 'tolglow/package-lock.json', 'tolglow/project.clj') }}-
+      - name: Build the production Studio
+        working-directory: tolglow
+        run: npm run studio:build
+      - name: Check compact cue controls and the macro card layout across viewports
+        id: layouts
+        working-directory: tolglow
+        run: STUDIO_CARD_LAYOUT_ONLY=1 lein run -m tolglow.qa.performance-layout "$RUNNER_TEMP/studio-layouts/cards"
+      - name: Save card layout screenshots and measurements
+        if: ${{ !cancelled() && steps.layouts.outcome != 'skipped' }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: studio-layouts-cards
+          path: ${{ runner.temp }}/studio-layouts
+          if-no-files-found: warn
+          retention-days: 7
 
   development-container:
     runs-on: ubuntu-latest

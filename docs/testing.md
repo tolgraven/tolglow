@@ -59,10 +59,12 @@ artifacts. To refresh the balance, merge those EDN maps into the timings file.
 Each shard should finish in about five minutes; on 2026-12-07 the whole
 workflow took 13 minutes against 18–23 before sharding (#1249).
 
-The `studio` job is CI's longest (about 8.5 minutes). Its browser checks are
+The `studio` job was CI's longest (about 8.5 minutes). Its browser checks are
 CPU-bound on the 4-core runner: running the card layout, shell, autopilot and
 uberjar steps side by side took as long as running them in turn (#1320), so
-they stay sequential. It caches `.shadow-cljs` for the re-frame test compile.
+they stay sequential. The card layout check runs instead in its own
+`studio-cards` job beside `studio`; that job builds the release itself. Both
+jobs restore the `.shadow-cljs` cache, which `studio` saves.
 
 `apple-native.yml` builds one embedded-host Studio jar for the compiled macOS
 show host and the embedded iOS host. The macOS link takes about an hour on a
