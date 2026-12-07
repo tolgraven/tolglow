@@ -14,7 +14,10 @@
    {:key :looks-per-bar :label "Looks launched per bar" :help "Persistent launches; one-shots are not counted."}
    {:key :pending-events :label "Pending agent events" :help "At most 256, the scheduler's size."}
    {:key :cancels-per-phrase :label "Own cancels per phrase" :help "An agent withdrawing everything it has pending is never refused."}
-   {:key :dwell-bars :label "Minimum look dwell (bars)" :help "Before an agent may end a look an agent launched. 0 turns it off."}])
+   {:key :dwell-bars :label "Minimum look dwell (bars)" :help "Before an agent may end a look an agent launched. 0 turns it off."}
+   {:key :moods-per-bar :label "Mood changes per bar" :help "Agent auto changes falling due in one bar."}
+   {:key :moods-per-phrase :label "Mood changes per phrase" :help "Pending and applied; a withdrawn change does not count."}
+   {:key :palettes-per-phrase :label "Palette changes per phrase" :help "Agent auto changes that set a palette."}])
 
 (defn- form-key [k] (keyword "tolglow.studio.agent-event-limit-settings" (str "form-" (name k))))
 

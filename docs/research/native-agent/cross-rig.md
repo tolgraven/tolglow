@@ -96,7 +96,16 @@ surveyed revision.
 Since #883's first slice, [`rig/translate.clj`](../../../src/tolglow/rig/translate.clj)
 implements XR1–XR5, XR12, XR15 and XR16 for saved shows: rig-box frames,
 metre scaling by `:unit :m`, per-role minimum-cost assignment and a record with
-a stable digest. The gaps below describe the survey revision.
+a stable digest. [`rig/xrig.clj`](../../../src/tolglow/rig/xrig.clj) (#887)
+writes that record as `tolglow-xrig/1`
+([schema](../../../resources/schemas/xrig-1.schema.json),
+[example](../../../resources/schemas/xrig-1.example.json)): decision IDs from
+kind and subject, inputs digests, pure apply, staleness, hand choices that
+mark their dependants and counterfactual rule tables. The choosable decisions
+so far are a source role the target lacks (dark, or onto a target role no
+source role uses) and a unitless number (kept or scaled). Candidate look
+distances and the signal plan stay empty until #890 and #886. The gaps below
+describe the survey revision.
 
 Gaps a translation has to fill:
 

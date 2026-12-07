@@ -10,3 +10,4 @@ node_modules
 .shadow-cljs/
 resources/studio/js/
 resources/studio/compute/runtime/
+.lein-env
