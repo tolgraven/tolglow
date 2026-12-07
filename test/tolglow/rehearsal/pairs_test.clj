@@ -124,10 +124,11 @@
         path (temp-ledger)]
     (is (= (get-in @pair [:takes :b :sequence]) sequence))
     (is (seq frames))
-    (testing "from the last frame at or before beat 4 to beat 8"
+    (testing "from the last frame at or before beat 4 through the first at or after beat 8"
       (is (<= (:beat (first frames)) 4.0))
       (is (< 4.0 (:beat (second frames))))
-      (is (every? #(<= (:beat %) 8.0) frames)))
+      (is (>= (:beat (peek frames)) 8.0))
+      (is (every? #(< (:beat %) 8.0) (pop frames))))
     (is (apply < (map :beat frames)))
     (is (every? #(and (seq (get-in % [:snapshot :rig :fixtures])) (seq (get-in % [:snapshot :output :values]))) frames))
     (testing "the show measured lighting activity, so the L0 strobe and flashing meters are numbers"
@@ -141,7 +142,7 @@
     (io/delete-file path true)))
 
 (deftest a-clip-from-bar-zero-holds-the-first-committed-frame-from-beat-zero
-  (let [{:keys [frames]} (pairs/clip-passage @pair :a {:bars 1})]
+  (let [{:keys [frames]} (pairs/clip-passage @pair :a {:bars 2})]
     (is (= 0.0 (:beat (first frames))))
     (is (pos? (:held-from-beat (first frames))))
     (is (= (:snapshot (first frames)) (:snapshot (second frames))))))

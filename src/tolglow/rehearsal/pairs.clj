@@ -245,7 +245,10 @@
   whole passage) as room-clip/1 frames, starting with the last frame at or
   before the window's first beat, which the clip shows until the next one.
   The owner commits its first frame after beat 0, so a window from bar 0
-  shows that first frame from beat 0, stamped :held-from-beat.
+  shows that first frame from beat 0, stamped :held-from-beat. The frames run
+  through the first one at or after the window's last beat, which room-clip/1
+  needs to show the window's final samples without freezing (it renders two
+  to eight bars).
 
   The replay uses the passage's own model with lighting activity metered;
   supply :model (the one the pair's takes ran with) for a pair made with a
@@ -263,13 +266,15 @@
          run (rehearsal/run-take p (merge (dissoc options :from-bar :bars :model)
                                           {:model model
                                            :observe-frame (fn [runtime {:keys [beat] :as record}]
-                                                            (when (<= (- start passage/beats-per-bar) beat end)
+                                                            (when (<= (- start passage/beats-per-bar) beat (+ end passage/beats-per-bar))
                                                               (clip-frame runtime record)))}))
          replayed (sequence-id run)]
      (when-not (= sequence replayed)
        (throw (ex-info "The clip replay made other decisions than the take" {:take take :expected sequence :replayed replayed})))
      {:pair-id pair-id :take take :sequence sequence :window {:from-bar from-bar :bars bars}
-      :frames (let [frames (into [] (keep :observed) (:frames run))
+      :frames (let [observed (into [] (keep :observed) (:frames run))
+                    through (count (take-while #(< (:beat %) end) observed))
+                    frames (subvec observed 0 (min (count observed) (inc through)))
                     before (count (take-while #(<= (:beat %) start) frames))]
                 (cond
                   (pos? before) (subvec frames (dec before))
