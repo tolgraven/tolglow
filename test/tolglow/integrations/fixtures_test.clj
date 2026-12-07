@@ -191,7 +191,7 @@
         "pixel heads follow the master channel and cross into the next universe")
     (is (= [0.625 2.0 0.0] (:position (by-id :bars-1-head-1))) "head position is the fixture position plus its local offset")
     (is (every? :pixel? (rest fixtures))))
-  (testing "Studio's single-fixture placement refuses headed types with a reason"
+  (testing "a single compact instance refuses headed types with a reason"
     (let [result (library/instantiate (:definition (fixtures/import-ofl ofl-bar {:mode "13ch" :id :bar}))
                                       {:id :b :universe 1 :address 1})]
       (is (false? (:valid? result)))
@@ -219,3 +219,27 @@
                     [universe (inc index) (bit-and 255 value)])))
           "only pixel 3's red byte (DMX 8, after the master and two pixels) is lit")
       (finally (show/stop! runtime)))))
+
+(deftest studio-placement-expands-an-imported-pixel-bar-into-its-targets
+  (let [bar (:definition (fixtures/import-ofl ofl-bar {:mode "13ch" :id :bar}))
+        placed (library/admit-placements {:bar bar}
+                                         [{:id :kept :universe 9 :address 1 :channels {:dimmer 1}}
+                                          {:placement? true :fixture-type-id :bar :id :bar-a :universe 1 :address 510
+                                           :position [2.0 3.0 0.0] :rotation-deg [0 0 90] :groups [:front]}])
+        by-id (into {} (map (juxt :id identity)) placed)]
+    (is (= [:kept :bar-a :bar-a-head-1 :bar-a-head-2 :bar-a-head-3 :bar-a-head-4] (mapv :id placed)))
+    (is (= [[1 510] [1 511] [2 2] [2 5] [2 8]]
+           (mapv (comp (juxt :universe :address) by-id) [:bar-a :bar-a-head-1 :bar-a-head-2 :bar-a-head-3 :bar-a-head-4]))
+        "the bar's heads follow its master channel across the universe boundary")
+    (is (every? #(= [:front] (:groups %)) (rest placed)) "per-instance keys reach every target")
+    (is (every? #(nil? (:placement? %)) placed))
+    (is (= [2.0 2.625 0.0] (mapv #(/ (Math/round (* % 1e6)) 1e6) (:position (by-id :bar-a-head-1))))
+        "a 90 degree roll turns the bar's X run into world Y")
+    (is (= :bar-a (:fixture-id (by-id :bar-a-head-4)))))
+  (let [bar (:definition (fixtures/import-ofl ofl-bar {:mode "13ch" :id :bar}))]
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"address 1..512"
+                          (library/admit-placements {:bar bar} [{:placement? true :fixture-type-id :bar :id :bar-b
+                                                                 :universe 1 :address 0}])))
+    (is (thrown? clojure.lang.ExceptionInfo
+                 (library/admit-placements {:bar bar} [{:placement? true :fixture-type-id :bar :id :bar-c
+                                                        :universe 1 :address 1 :channels {:dimmer 1}}])))))

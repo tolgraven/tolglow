@@ -227,7 +227,7 @@
                       (when (seq (:heads definition))
                         [{:severity :error :code :headed-fixture :path [:heads]
                           :message (str "This fixture type has " (count (:heads definition))
-                                        " pixel heads; patch it as a patch group (a rig :fixtures map such as {:bars {:universe 1 :list [<type id>]}}) until Studio can place headed types")}])
+                                        " pixel heads; place it in the rig (one target per head) or patch it as a patch group")}])
                       (when-not (or (keyword? (:id options)) (and (string? (:id options)) (not (str/blank? (:id options)))))
                         [{:severity :error :code :missing-instance-id :path [:id] :message "Choose a stable fixture instance ID"}])
                       (when-not (and (integer? (:universe options)) (pos? (:universe options)))
@@ -256,6 +256,27 @@
   (into [:fixture-type-id :fixture-type-version :channels :footprint :placement?]
         (remove (set placement/instance-keys)) placement/type-properties))
 
+(defn- place-headed
+  "Expand one placement of a headed fixture type into its targets."
+  [definition entry]
+  (let [{:keys [universe address]} entry
+        targets (requiring-resolve 'tolglow.fixtures.heads/targets)]
+    (when-not (and (pos-int? universe) (integer? address) (<= 1 address 512))
+      (throw (ex-info "A placed fixture needs a positive universe and an address 1..512"
+                      {:fixture-id (:id entry) :fixture-type-id (:id definition)})))
+    (when (contains? entry :channels)
+      (throw (ex-info "A headed fixture type's channels come from the type and its heads"
+                      {:fixture-id (:id entry) :fixture-type-id (:id definition)})))
+    (let [options (select-keys entry (remove #{:universe :address} placement/instance-keys))
+          ;; Other per-instance keys, such as :groups, apply to every target.
+          extra (apply dissoc entry (concat type-derived placement/instance-keys))]
+      (try
+        (mapv #(merge extra %)
+              (:fixtures (targets definition options (+ (* 512 (dec universe)) (dec address)))))
+        (catch clojure.lang.ExceptionInfo error
+          (throw (ex-info (str "Fixture " (wire-id (:id entry)) " cannot be placed: " (ex-message error))
+                          (merge (ex-data error) {:fixture-id (:id entry)}) error)))))))
+
 (defn admit-placements
   "Instantiate the entries of a proposed rig marked `:placement? true` from their
   published `:fixture-type-id`, whatever their ID. Channels, footprint and type
@@ -265,12 +286,17 @@
   The library's patch checks apply, including documented movement calibration.
   Unmarked entries are returned unchanged, so committed, renamed and restored
   fixtures keep all of their data. `:placement? false` is removed; any other
-  value is refused, so the key is never stored."
+  value is refused, so the key is never stored. A type with :heads (an
+  imported pixel bar or matrix) expands, as a patch group would, into its own
+  fixture target (when it has channels of its own) and one target per head,
+  positioned and addressed from the entry."
   [types fixtures]
-  (mapv (fn [entry]
+  (into []
+   (mapcat
+    (fn [entry]
           (cond
-            (not (and (map? entry) (contains? entry :placement?))) entry
-            (false? (:placement? entry)) (dissoc entry :placement?)
+            (not (and (map? entry) (contains? entry :placement?))) [entry]
+            (false? (:placement? entry)) [(dissoc entry :placement?)]
             (not (true? (:placement? entry)))
             (throw (ex-info "A fixture's :placement? mark must be true or false" {:fixture-id (:id entry)}))
             :else
@@ -278,6 +304,8 @@
               (cond
                 (nil? definition)
                 (throw (ex-info "Fixture type not found" {:id (:fixture-type-id entry) :fixture-id (:id entry)}))
+                (seq (:heads definition))
+                (place-headed definition entry)
                 (and (contains? entry :channels) (not (placement/same-patch? (:channels definition) (:channels entry))))
                 (throw (ex-info "A placed fixture's channels must match its fixture type except for axis reversal"
                                 {:fixture-id (:id entry) :fixture-type-id (:id definition)}))
@@ -287,9 +315,9 @@
                     (throw (ex-info (str "Fixture " (wire-id (:id entry)) " cannot be placed: "
                                          (str/join "; " (keep :message (filter #(= :error (:severity %)) (:diagnostics result)))))
                                     (select-keys result [:diagnostics]))))
-                  (cond-> (merge (apply dissoc entry type-derived) (:fixture result))
-                    (contains? entry :channels) (assoc :channels (:channels entry))))))))
-        fixtures))
+                  [(cond-> (merge (apply dissoc entry type-derived) (:fixture result))
+                     (contains? entry :channels) (assoc :channels (:channels entry)))])))))
+    fixtures)))
 
 (defn close! [manager]
   (locking (:lock manager)

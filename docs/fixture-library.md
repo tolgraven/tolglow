@@ -84,11 +84,14 @@ OFL matrix heads are positioned in metres around the fixture origin. The pitch
 is `physical.matrixPixels` dimensions plus spacing, else the fixture's
 `physical.dimensions` divided by the pixel count on each axis, else zero with a
 `:pixel-spacing-unknown` warning. OFL's Y runs top to bottom and Z front to
-back, so both flip to Tolglow's up and front. Patch a headed type through a
-patch group, for example a rig `:fixtures` map
-`{:bars {:universe 1 :list [[:pixel-bar 0 2 0]]}}`: each pixel becomes a target
-at its own address. Studio's single-fixture placement refuses headed types with
-`:headed-fixture` for now.
+back, so both flip to Tolglow's up and front. Place a headed type from Studio's
+fixture library like any other type, or patch it through a patch group, for
+example a rig `:fixtures` map `{:bars {:universe 1 :list [[:pixel-bar 0 2 0]]}}`.
+Either way it expands into the fixture's own target (when it has master
+channels) and one target per pixel, each at its own address and world position,
+with heads named `<id>-head-<n>`. Later edits apply to each target separately,
+as for any patch-group head. `library/instantiate` alone still refuses a headed
+type with `:headed-fixture`, because one compact instance cannot hold its heads.
 
 ### QXF details
 
