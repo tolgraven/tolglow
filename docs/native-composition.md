@@ -163,13 +163,16 @@ With `:step-editor`, a Push 3 shows a sequence's steps on its captured pads:
 - Hold `:mute-button` and tap a step to mute or unmute it through
   `:composition-step`. While Mute is held, the pads keep the steps they show.
   A step deleted in Studio meanwhile goes dark, and tapping it does nothing.
+- Hold the optional `:copy-button` and tap a step to pick it (it lights white).
+  Each further tap pastes a copy of it after the tapped step. Releasing Copy
+  without a paste duplicates the picked step right after itself. Copies keep
+  the cue, duration and mute, and go through the `:composition-step` `:copy` op.
 - While the overlay is on, pads never launch or audition a cue. It cannot be
   combined with `:cue-grid` or `:cue-variation-pads?`, which also own the pads.
 
 The LED bytes follow the unverified Push 2 scheme, like the cue grid
 ([#545](https://github.com/tolgraven/tolglow/issues/545)), and need a hardware check.
-Step parameters on the display, and copy, paste and extend from Push, are still
-to come. Code-authored steps need declared typed
+Step parameters on the display, and extending a step from Push, are still to come. Code-authored steps need declared typed
 bindings with source provenance validated through the cue publication path before
 the overlay exposes those values to performance controls.
 

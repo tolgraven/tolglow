@@ -409,7 +409,7 @@
 
 (def step-ops
   "The step edits a :composition-step command names by :op."
-  #{:set-muted :add-empty :delete :set-duration})
+  #{:set-muted :add-empty :delete :set-duration :copy})
 
 (defn- fresh-step-id
   "The first \"step-N\" from the sequence's length that no given slot uses."
@@ -424,7 +424,9 @@
                  (sequence-edit/toggle-muted definition step-id))
     :add-empty (sequence-edit/add-empty-step definition after-id new-id)
     :delete (sequence-edit/delete-step definition step-id)
-    :set-duration (sequence-edit/set-duration definition step-id duration)))
+    :set-duration (sequence-edit/set-duration definition step-id duration)
+    ;; A copy of the step, with its content and mute, after :after-id (else itself).
+    :copy (sequence-edit/paste-step definition (or after-id step-id) new-id (sequence-edit/copy-step definition step-id))))
 
 (defn- attempt-edit
   "The edited definition, or the refusal when the step (or a new step's ID)
@@ -452,8 +454,10 @@
   is running, its live run, without a restart (#554). The edit is
   `{:op :set-muted :step-id :muted? bool}`, `{:op :add-empty :after-id id}`
   (nil after-id appends; optional :new-id, else the first free \"step-N\"),
-  `{:op :delete :step-id}` or `{:op :set-duration :step-id :duration {...}}`
-  in the sequence's clock domain. Push, Studio and the REPL share it.
+  `{:op :delete :step-id}`, `{:op :set-duration :step-id :duration {...}}`
+  in the sequence's clock domain, or `{:op :copy :step-id :after-id}` (a
+  copy of the step after after-id, else right after itself; optional
+  :new-id). Push, Studio and the REPL share it.
 
   The saved definition validates like a save. The run takes the same edit
   on the definition it captured, so saved but unrestarted edits stay out of
@@ -469,12 +473,12 @@
     (when-not (= :sequence (:mode definition))
       (fail! [:id] "Choose an existing saved sequence"))
     (when-not (step-ops op)
-      (fail! [:op] "Step edit is :set-muted, :add-empty, :delete or :set-duration"))
+      (fail! [:op] "Step edit is :set-muted, :add-empty, :delete, :set-duration or :copy"))
     (when (and (= :set-muted op) (not (boolean? (:muted? edit))))
       (fail! [:muted?] "Muted is true or false"))
     (let [run (get-in model [:composition-runs id])
           running? (and (:spec run) (= (:epoch run) (:epoch model)))
-          edit (cond-> edit (and (= :add-empty op) (nil? (:new-id edit)))
+          edit (cond-> edit (and (#{:add-empty :copy} op) (nil? (:new-id edit)))
                  (assoc :new-id (fresh-step-id definition (concat (:slots definition)
                                                                   (when running? (get-in run [:definition :slots]))))))
           saved-edit (attempt-edit definition edit)
@@ -495,7 +499,7 @@
                              (assoc run :definition captured :spec spec :state state
                                     :playback (retargeted-playback (:playback run) spec state))))]
       (cond-> {:model (cond-> saved live (assoc-in [:composition-runs id] live))
-               :step-id (if (= :add-empty op) (:new-id edit) (:step-id edit))
+               :step-id (if (#{:add-empty :copy} op) (:new-id edit) (:step-id edit))
                :saved? (some? edited) :live? (some? live)}
         live-refusal (assoc :live-refusal live-refusal)))))
 

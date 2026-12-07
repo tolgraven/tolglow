@@ -13,7 +13,8 @@
   (-> @#'capture/push-3-layout
       (assoc :pads pads)
       (update :buttons merge {:steps {:channel 4 :controller 30} :hold {:channel 4 :controller 31}
-                              :page-prev {:channel 4 :controller 32} :page-next {:channel 4 :controller 33}})))
+                              :page-prev {:channel 4 :controller 32} :page-next {:channel 4 :controller 33}
+                              :copy {:channel 4 :controller 34}})))
 
 (def ^:private editor {:button :steps :mute-button :hold :page-buttons [:page-prev :page-next]})
 
@@ -82,11 +83,39 @@
         (is (every? #(= 0x80 (first %)) (vals (pad-leds (#'capture/take-sent! h "push3"))))))
       (finally (show/stop! runtime)))))
 
+(deftest holding-copy-duplicates-a-step-or-pastes-it-after-another
+  (let [{:keys [runtime input!] :as h} (#'capture/harness)]
+    (try
+      (is (= :accepted (:status (submit-type! h :composition
+                                              {:id :chase :mode :sequence :loop :loop :timebase :ms
+                                               :slots (vec (for [id [:a :b :c]] {:id id :cue-id :c0 :duration-ms 100000}))}))))
+      (is (= :accepted (:status (submit-type! h :composition-run {:id :chase}))))
+      (let [device (#'capture/connect-3! h "push3" {:layout layout :step-editor (assoc editor :copy-button :copy)
+                                                    :vector-encoders nil})
+            refresh! #(#'capture/refresh-3! h device)
+            ids #(mapv first (:saved (slots h)))]
+        (refresh!)
+        (apply input! "push3" (press 30))
+        (refresh!)
+        ;; Hold Copy, tap a, release: a duplicate right after a.
+        (input! "push3" [0xb4 34 127] (pad [0 7] true) (pad [0 7] false))
+        (refresh!)
+        (is (= 122 (peek (get (pad-leds (#'capture/take-sent! h "push3")) 92))) "The source lights white")
+        (input! "push3" [0xb4 34 0])
+        (is (= [:a "step-3" :b :c] (ids)))
+        (is (= [:a "step-3" :b :c] (mapv first (:live (slots h)))) "The running sequence takes it too")
+        (refresh!)
+        ;; Hold Copy, tap a then b: a copy of a after b, and the release adds nothing more.
+        (input! "push3" [0xb4 34 127] (pad [0 7] true) (pad [0 7] false) (pad [2 7] true) (pad [2 7] false) [0xb4 34 0])
+        (is (= [:a "step-3" :b "step-4" :c] (ids))))
+      (finally (show/stop! runtime)))))
+
 (deftest the-step-editor-refuses-buttons-it-cannot-own
   (doseq [options [{:step-editor (assoc editor :mute-button :steps)}
                    {:step-editor (assoc editor :button :not-captured)}
                    {:step-editor (assoc editor :page-buttons [:page-prev])}
                    {:step-editor (assoc editor :extra 1)}
+                   {:step-editor (assoc editor :copy-button :hold)}
                    {:step-editor editor :expression-mode :mpe}
                    {:step-editor editor :cue-variation-pads? true}]]
     (is (thrown? clojure.lang.ExceptionInfo

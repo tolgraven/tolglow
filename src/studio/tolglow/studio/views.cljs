@@ -989,7 +989,7 @@
    [layers/opacity-control (:opacity composition)]])
 
 (defn- slot-actions
-  "Move and remove a step; with a sequence step, also mute it (#554)."
+  "Duplicate, move and remove a step; with a sequence step, also mute it (#554)."
   [index last? step]
   [:div.slot-actions
    (when step
@@ -998,6 +998,8 @@
                                      :title "A muted step keeps its time and launches no cue. While the sequence plays, this applies at once."
                                      :on-click #(send! [:studio/slot-muted index (not (:muted? step))])}
       (if (:muted? step) "🔇" "🔈")])
+   [:button.icon-button {:type "button" :aria-label (str "Duplicate step " (inc index))
+                         :title "Insert a copy right after this step" :on-click #(send! [:studio/composition-duplicate index])} "⧉"]
    (for [[caption title offset] [["↑" "Move earlier" -1] ["↓" "Move later" 1] ["×" "Remove slot" 0]]]
      ^{:key offset} [:button.icon-button {:aria-label (str title ": step " (inc index)) :title title
                                           :disabled (or (and (= offset -1) (zero? index)) (and (= offset 1) last?))

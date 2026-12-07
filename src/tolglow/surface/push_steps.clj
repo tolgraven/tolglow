@@ -22,13 +22,16 @@
 (def option-keys
   "The keys of :step-editor: :button toggles the overlay, :mute-button is
   held to mute, :page-buttons [previous next] page through steps and
-  :sequence-id fixes the sequence (else the most recently started run)."
-  #{:button :mute-button :page-buttons :sequence-id})
+  :sequence-id fixes the sequence (else the most recently started run). The
+  optional :copy-button is held to copy steps: tap a source step, then tap
+  each step to paste a copy after it; releasing without a paste duplicates
+  the source in place."
+  #{:button :mute-button :page-buttons :sequence-id :copy-button})
 
 (def step-colors
   "Pad colours: a cue step grey, an empty step dim, a muted step red. The
   step playing now pulses."
-  {:cue [0.5 0.5 0.5] :empty [0.25 0.25 0.25] :muted [1 0 0]})
+  {:cue [0.5 0.5 0.5] :empty [0.25 0.25 0.25] :muted [1 0 0] :source [1 1 1]})
 
 (defn target
   "The sequence the overlay edits: :sequence-id when it names a saved
@@ -63,7 +66,8 @@
 
 (defn- intent [playing step]
   (when step
-    {:color (get step-colors (cond (:muted? step) :muted
+    {:color (get step-colors (cond (:copy-source? step) :source
+                                   (:muted? step) :muted
                                    (= "empty" (some-> (:kind step) name)) :empty
                                    :else :cue))
      :animation (if (= playing (sequence/step-key (:id step))) :pulse :static)}))
@@ -97,11 +101,15 @@
                         (:slots (target model sequence-id)))]
     (boolean (:muted? step))))
 
-(defn- step-input [{:keys [button mute-button page-buttons sequence-id]} underlying state event model envelope]
+(defn- copy-command [model sequence step-id after-id]
+  (push/fence model [(cond-> {:op :composition/step :id sequence :step-op :copy :step-id step-id}
+                       after-id (assoc :after-id after-id))]))
+
+(defn- step-input [{:keys [button mute-button page-buttons copy-button]} underlying state event model envelope]
   (let [{:keys [type control-id pressed?]} event
         steps (::steps state)
         [previous next] page-buttons
-        own-button? (and (= :button type) (contains? (set (remove nil? [button mute-button previous next])) control-id))
+        own-button? (and (= :button type) (contains? (set (remove nil? [button mute-button copy-button previous next])) control-id))
         [route takeover] (takeover/route (:takeover steps) (:open? steps) event)
         below (fn [steps]
                 (let [result (or (underlying state event model envelope) {:state state})]
@@ -117,6 +125,14 @@
       (and own-button? (= mute-button control-id))
       {:state (assoc-in state [::steps :mute-held?] (boolean pressed?))}
 
+      (and own-button? (= copy-button control-id))
+      (let [{:keys [copy-source pasted? sequence-id]} steps]
+        {:state (update state ::steps assoc :copy-held? (boolean pressed?) :copy-source nil :pasted? false)
+         ;; A release with a source but no paste duplicates the source in place.
+         :commands (if (and (not pressed?) (:open? steps) copy-source (not pasted?) sequence-id)
+                     (copy-command model sequence-id copy-source nil)
+                     [])})
+
       own-button?
       {:state (cond-> state
                 ;; Paging waits for Mute's release: held pads keep their steps.
@@ -131,25 +147,43 @@
       (= :mine route)
       (let [step-id (get-in steps [:pads control-id])
             sequence (:sequence-id steps)]
-        {:state (assoc-in state [::steps :takeover] takeover)
-         :commands (if (and (= :pad type) pressed? (:mute-held? steps) (some? step-id) (some? sequence))
-                     (let [current (muted? model sequence step-id)]
+        (cond
+          (not (and (= :pad type) pressed? (some? step-id) (some? sequence)))
+          {:state (assoc-in state [::steps :takeover] takeover) :commands []}
+
+          (:mute-held? steps)
+          {:state (assoc-in state [::steps :takeover] takeover)
+           :commands (let [current (muted? model sequence step-id)]
                        (if (nil? current)
                          []
                          (push/fence model [{:op :composition/step :id sequence :step-op :set-muted
-                                             :step-id step-id :muted? (not current)}])))
-                     [])})
+                                             :step-id step-id :muted? (not current)}])))}
+
+          ;; Copy held: the first tap picks the source, each later tap pastes after its step.
+          (and (:copy-held? steps) (nil? (:copy-source steps)))
+          {:state (update state ::steps assoc :takeover takeover :copy-source step-id) :commands []}
+
+          (:copy-held? steps)
+          {:state (update state ::steps assoc :takeover takeover :pasted? true)
+           :commands (if (some? (muted? model sequence (:copy-source steps)))
+                       (copy-command model sequence (:copy-source steps) step-id)
+                       [])}
+
+          :else {:state (assoc-in state [::steps :takeover] takeover) :commands []}))
 
       :else (below steps))))
 
-(defn- step-feedback [{:keys [layout leds button page-buttons sequence-id pad-message button-message viewport-position
-                             pad-caches]}
+(defn- step-feedback [{:keys [layout leds button page-buttons copy-button sequence-id pad-message button-message
+                             viewport-position pad-caches]}
                       underlying state model envelope]
   (let [base (if underlying (or (underlying state model envelope) {:state state}) {:state state})
         current (:state base state)
         steps (::steps state)
         open? (:open? steps)
-        found (when open? (target model sequence-id))
+        source (some-> (:copy-source steps) sequence/step-key)
+        ;; The copy source lights white until Copy is released.
+        found (some-> (when open? (target model sequence-id))
+                      (update :slots (partial mapv #(cond-> % (= source (sequence/step-key (:id %))) (assoc :copy-source? true)))))
         {:keys [page pages pads]} (cond
                                     (nil? found) {:page 0 :pages 1 :pads {}}
                                     (and (:mute-held? steps) (= (:id found) (:sequence-id steps)) (seq (:pads steps)))
@@ -165,7 +199,7 @@
                                (when (or open? (contains? sent [:pad xy]))
                                  [[:pad xy] (pad-message leds note (get-in pads [xy :intent]))]))
                              (:pads layout))
-                       (for [[id on?] [[button open?] [previous (and open? (pos? page))]
+                       (for [[id on?] [[button open?] [copy-button open?] [previous (and open? (pos? page))]
                                        [next (and open? (< page (dec pages)))]]
                              :when id]
                          [[:button id] (button-message leds (get-in layout [:buttons id]) on?)])))
@@ -187,7 +221,8 @@
                                                     :pads (into {} (map (fn [[xy {:keys [step-id]}]] [xy step-id])) pads))))
         (update :midi (fnil into []) messages))))
 
-(def initial-state {:open? false :page 0 :pages 1 :mute-held? false :pads {} :sent {} :takeover takeover/initial})
+(def initial-state {:open? false :page 0 :pages 1 :mute-held? false :copy-held? false :copy-source nil :pasted? false
+                    :pads {} :sent {} :takeover takeover/initial})
 
 (defn- reset-steps
   "A new show closes the overlay. Its LED cache and held pads' owners stay."
@@ -222,6 +257,9 @@
                                 state (cond
                                         (and (= :button type) (= (:mute-button options) control-id) (not pressed?))
                                         (assoc-in state [::steps :mute-held?] false)
+                                        ;; A lost Copy release drops the source without pasting.
+                                        (and (= :button type) (= (:copy-button options) control-id) (not pressed?))
+                                        (update state ::steps assoc :copy-held? false :copy-source nil :pasted? false)
                                         ;; Keep pad ownership exact through stale input too.
                                         (= :pad type)
                                         (update-in state [::steps :takeover] takeover/stale event)
