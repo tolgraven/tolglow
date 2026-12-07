@@ -120,11 +120,14 @@
                      (select-keys review [:applied]))
         ;; The Room draft is the show's: another draft, a discard or a new
         ;; show session ends the audition whatever the review last did.
-        (:audition review)
-        (as-> p (let [live (show/scene-draft runtime)]
+        ;; A staging that outlived its wait still shows: the live draft names its review.
+        true
+        (as-> p (let [live (show/scene-draft runtime)
+                      preview (get-in live [:draft :preview])]
                   (cond-> p
-                    (= review-id (get-in live [:draft :preview :review-id]))
-                    (assoc :audition (assoc (:audition review) :status (:status live))))))
+                    (and (= :translation (:kind preview)) (= review-id (:review-id preview)))
+                    (assoc :audition (merge {:cue-ids (:cue-ids preview)} (:audition review)
+                                            {:status (:status live) :digest (:digest preview)})))))
         error (assoc :error error)
         record (assoc :record-id (get record "id")
                       :digest (get-in record ["result" "digest"])
@@ -223,7 +226,9 @@
           (let [after (finish! runtime review-id
                                #(cond-> (-> %
                                             (assoc-in [:edits decision] (assoc entry :replaced replaced))
-                                            (update :log conj entry))
+                                            (update :log conj entry)
+                                            ;; An applied document predates this edit.
+                                            (dissoc :applied :document))
                                   record (assoc :record record)))]
             (if (contains? after review-id)
               {:status :accepted :review-id review-id :decision decision}
@@ -267,11 +272,15 @@
   (let [review (ready-review runtime review-id)]
     (if (= :rejected (:status review))
       review
+      (if-not (or (nil? cue-ids) (and (vector? cue-ids) (<= (count cue-ids) 32) (every? keyword? cue-ids)))
+        (rejected :invalid-cues "Cue IDs are a vector of at most 32 keywords")
       (let [translated (when-not discard? (translated-show review))
             cue-ids (if discard? [] (vec (or (seq cue-ids) (running-cues review translated))))
             payload (if discard?
-                      {:op :discard}
-                      {:op :stage :model translated :cue-ids cue-ids
+                      {:op :discard :review-id review-id}
+                      {:op :stage :model translated :cue-ids cue-ids :review-id review-id
+                       ;; The show refuses it once its session has moved on.
+                       :expected-epoch (get-in review [:source :epoch])
                        :source (merge {:adapter :repl} (select-keys actor [:adapter :session-id]))
                        :preview {:kind :translation :review-id review-id :target (:target review)
                                  :digest (get-in review [:record "result" "digest"]) :cue-ids cue-ids}})
@@ -285,7 +294,7 @@
                                           :draft-revision (:draft-revision ack) :at-ms now-ms
                                           :actor (merge {:type :human} actor)}))))
         (merge (select-keys ack [:status :code :message :draft-id :draft-revision :discarded?])
-               {:review-id review-id} (when-not discard? {:cue-ids cue-ids}))))))
+               {:review-id review-id} (when-not discard? {:cue-ids cue-ids})))))))
 
 (defn- apply-now
   "Write the translated show as a new show document: Transit, with the record
@@ -317,7 +326,10 @@
   [f queued]
   (let [^Future future (.submit worker ^java.util.concurrent.Callable f)]
     (try (.get future (+ decide-timeout-ms audition-timeout-ms) TimeUnit/MILLISECONDS)
-         (catch TimeoutException _ queued))))
+         (catch TimeoutException _ queued)
+         (catch java.util.concurrent.ExecutionException error
+           (let [cause (or (.getCause error) error)]
+             (rejected :failed (or (ex-message cause) (str (class cause)))))))))
 
 (defn- decide! [runtime operation now-ms]
   (let [^Future future (.submit worker ^java.util.concurrent.Callable #(decide-now runtime operation now-ms))]

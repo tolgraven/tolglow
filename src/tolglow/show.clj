@@ -1782,7 +1782,7 @@
   rig, with :cue-ids launched in it; :discard drops it. Neither changes the
   show model, and live output keeps the committed frame. The draft can never
   be applied: a translation is applied as a new show document."
-  [runtime model {:keys [op cue-ids preview source] translated :model} time-ms]
+  [runtime model {:keys [op cue-ids preview source review-id] translated :model} time-ms]
   (let [state (draft-state runtime)
         {:keys [draft pending-apply]} @state
         reply (fn [status details]
@@ -1794,9 +1794,11 @@
 
       pending-apply (reject :apply-pending "A Room draft is scheduled to apply")
 
+      ;; A review ends only its own audition.
       (= :discard op)
-      (do (when draft (reset! state nil))
-          (reply :accepted {:draft-id translation-draft-id :discarded? (some? draft)}))
+      (let [own? (and draft (= review-id (get-in draft [:preview :review-id])))]
+        (when own? (reset! state nil))
+        (reply :accepted {:draft-id translation-draft-id :discarded? (boolean own?)}))
 
       (not (and (= :stage op) (map? translated) (map? (:rig translated))))
       (reject :invalid-audition "A translation audition needs the translated show")
@@ -1815,7 +1817,9 @@
             {:keys [ack] staged :draft}
             (scene-draft/stage-preview model draft {:draft-id translation-draft-id :preview preview} time-ms
                                        #(reduce launch (-> % (merge (select-keys translated translated-keys))
-                                                           (assoc :instances {}))
+                                                           ;; Runs and modulation name source instances.
+                                                           (assoc :instances {} :composition-runs {} :composition-tokens {}
+                                                                  :modulation (modulation/new-state)))
                                                 cue-ids))]
         (when staged
           ;; The live frame's state belongs to another rig: the private

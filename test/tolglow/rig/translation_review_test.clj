@@ -221,6 +221,14 @@
                                                       :source {:adapter :studio :session-id "t"}})]
             (show/tick! runtime 1000.0)
             (is (= :draft-active (:code (deref reply 2000 nil))))))
+        (testing "cue IDs are checked, and a review ends only its own audition"
+          (is (= :invalid-cues (:code (review/operate! runtime {:op :translation/audition :review-id id :cue-ids :wave}))))
+          (let [revision (:revision (:model @(:state runtime)))
+                other (show/submit! runtime :translation-audition {:op :discard :review-id "other"})]
+            (show/tick! runtime 1050.0)
+            (is (false? (:discarded? (deref other 2000 nil))))
+            (is (= :auditioning (:status (show/scene-draft runtime))))
+            (is (= revision (:revision (:model @(:state runtime)))) "staging and discarding never change the show")))
         (let [[ended] (ticking runtime 1100.0 #(review/operate! runtime {:op :translation/audition :review-id id :discard? true}))]
           (is (= [:accepted true] ((juxt :status :discarded?) ended)))
           (is (nil? (show/scene-draft runtime)))
@@ -237,5 +245,9 @@
             (is (= (get-in ready [:record-id]) (get-in (xrig/saved-record (:model document)) ["id"])))
             (is (identical? before (:model @(:state runtime))))
             (is (= (:digest ready) (get-in (review/projection runtime id) [:applied :digest])))
+            (is (= :accepted (:status (review/operate! runtime {:op :translation/decide :review-id id
+                                                                 :decision "d-role-back.pixel" :edit {:choice :pin}}))))
+            (is (nil? (review/document runtime id)) "an edit after apply drops the document it outdated")
+            (is (nil? (:applied (review/projection runtime id))))
             (.delete file))))
       (finally (show/stop! runtime)))))

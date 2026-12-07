@@ -116,9 +116,14 @@
                                     [::acted])
                            :on-failure [::act-failed token])})))
 
-(defn acted [db token _]
+(defn acted
+  "Refusals arrive through act-failed. A reply the worker queued says so;
+  the panel's next read shows the outcome once it lands."
+  [db token {:keys [status]}]
   (when (current? db token)
-    {:db (update db ::review dissoc :busy) :dispatch [::poll token]}))
+    {:db (update db ::review #(cond-> (dissoc % :busy)
+                                (= :queued status) (assoc :error "Still working on the review worker; read again shortly")))
+     :dispatch [::poll token]}))
 
 (defn act-failed [db token message]
   (when (current? db token)
@@ -213,6 +218,8 @@
       (when applied
         [:a.button {:href (document-href review-id) :download "tolglow-translated-show.transit"}
          "Download translated show"])]
+     (when (and audition (:digest audition) (not= (:digest audition) (:digest projection)))
+       [:p.small {:role "alert"} "The audition shows an earlier result. Audition again to hear this one."])
      (when audition
        [:p.small (str "Auditioning " (if (seq (:cue-ids audition)) (str/join ", " (map name (:cue-ids audition))) "no cues")
                       " on " (words target) ". Live output is unchanged.")])

@@ -619,7 +619,18 @@
   (when-let [{:keys [id revision operations status pending? connected? preview] :as control} (events/scene-draft-control db)]
     (let [busy? (or pending? (not connected?))
           scheduled? (= :scheduled status)]
-      (if preview
+      (cond
+        (= :translation (:kind preview))
+        ;; A cross-rig translation (#889) auditions on its own rig; the review panel ends it.
+        [:div.scene-draft-banner {:role "status" :aria-label "Room draft audition" :data-draft-id id}
+         [:div [:strong "Translation audition"]
+          [:span.small.muted (str " · onto " (some-> (:target preview) name) (events/scene-draft-note control))]
+          [:p.small.muted "Auditioning on the target rig. This Room draws the live rig, so it keeps the live show. Live output is unchanged."]]
+         [:div.button-row
+          [:button.text-button {:type "button" :disabled busy?
+                                :on-click #(send! [:studio/scene-draft-discard])} "Stop audition"]]]
+
+        preview
         ;; A generated knob candidate (#667) auditions here; it is kept or discarded from its panel.
         [:div.scene-draft-banner {:role "status" :aria-label "Room draft audition" :data-draft-id id}
          [:div [:strong "Knob candidate"]
@@ -629,6 +640,8 @@
          [:div.button-row
           [:button.text-button {:type "button" :disabled busy?
                                 :on-click #(send! [:studio/scene-draft-discard])} "Stop audition"]]]
+
+        :else
       [:div.scene-draft-banner {:role "status" :aria-label "Room draft audition" :data-draft-id id}
        [:div [:strong "Draft audition"]
         [:span.small.muted (str " · " id " · revision " revision " · " operations " staged"
