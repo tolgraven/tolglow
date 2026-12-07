@@ -6,6 +6,7 @@
             [reagent.core :as r]
             [tolglow.studio.events :as events]
             [tolglow.studio.application-agents :as application-agents]
+            [tolglow.studio.ui.inputs :as inputs]
             [tolglow.studio.terminal :as terminal]))
 
 (def defaults
@@ -358,12 +359,12 @@
      [:h2 "Create a paired workspace"]
      [:p.small.muted "Choose committed base refs for the Tolglow and Afterglow branches."]
      [:div.workspace-form-row
-      (for [[field title placeholder] [[:id "Workspace ID · optional" "lighting-architecture"]
-                                       [:tolglow "Tolglow base ref" "HEAD"]
-                                       [:afterglow "Afterglow base ref" "HEAD"]]]
-        ^{:key field} [:label title
-                       [:input {:type "text" :value (get-in s [:create field]) :disabled busy?
-                                :placeholder placeholder :on-change #(set-field! [:create field] %)}]])]
+      (for [[k title placeholder] [[:id "Workspace ID · optional" "lighting-architecture"]
+                                   [:tolglow "Tolglow base ref" "HEAD"]
+                                   [:afterglow "Afterglow base ref" "HEAD"]]]
+        ^{:key k} [inputs/<field> {:title title}
+                   [:input {:type "text" :value (get-in s [:create k]) :disabled busy?
+                            :placeholder placeholder :on-change #(set-field! [:create k] %)}]])]
      [error-box s :create]
      [:button.button.primary {:type "button" :disabled busy? :on-click #(rf/dispatch [:workspace/create])}
       (if busy? "Creating paired branches…" "Create workspace")]]))
@@ -398,7 +399,7 @@
        [:button.button.workspace-more {:type "button" :disabled busy? :on-click #(rf/dispatch [:workspace/tree offset])} "Load more files"])
      [:details.workspace-new-file
       [:summary "New file"]
-      [:label "Path in an existing directory"
+      [inputs/<field> {:title "Path in an existing directory"}
        [:input {:type "text" :value (:new-path s) :placeholder "tolglow/new_effect.clj" :on-change #(set-field! [:new-path] %)}]]
       [error-box s :new-file]
       [:button.button {:type "button" :on-click #(navigate! [:workspace/new-file])} "Open new buffer"]]]))
@@ -426,7 +427,7 @@
         [:div.workspace-file-heading [:div [:strong (:path file)]
                                       [:span.small.muted (str (if (= "missing" (:hash file)) "New file" (str "SHA " (short-hash (:hash file))))
                                                              (when (dirty? file) " · Unsaved edits"))]]
-         [:label "Editor"
+         [inputs/<field> {:title "Editor"}
           [:select {:value (name (:editor s)) :disabled (boolean (:binary? file)) :aria-label "Application file editor engine"
                     :on-change #(navigate! [:workspace/editor (keyword (.. % -target -value))])}
            [:option {:value "text"} "Accessible text"] [:option {:value "neovim"} "Neovim · WebAssembly"]]]
@@ -514,7 +515,7 @@
   (let [{:keys [selected-id workspaces create-open?]} s]
     [:div.workspace-selection
      (when (seq workspaces)
-       [:label "Workspace"
+       [inputs/<field> {:title "Workspace"}
         [:select {:value (or selected-id "") :aria-label "Development workspace"
                   :on-change #(navigate! [:workspace/select (.. % -target -value)])}
          (when-not selected-id [:option {:value ""} "Choose workspace"])
@@ -536,14 +537,19 @@
      ^{:key id} [:button {:type "button" :aria-current (when (= id pane) "page")
                           :on-click #(navigate! [:workspace/pane id])} title])])
 
-(defn- repository-picker [s]
+(defn- repository-picker
+  "The repository sub-tabs. `actions` (the active pane's own controls, such as
+  the terminal session) sit at the right end of the same bar."
+  [s actions]
   (let [repos (get-in s [:statuses (:selected-id s) :repositories])
         entries (or (seq (sort-by (comp wire key) repos)) [[:tolglow {}] [:afterglow {}]])]
-    [:div.workspace-repositories {:role "group" :aria-label "Paired repositories"}
-     (for [[repo {:keys [branch base]}] entries :let [id (wire repo)]]
-       ^{:key id} [:button {:type "button" :aria-pressed (= id (:repo s))
-                            :on-click #(navigate! [:workspace/repository id])}
-                   [:strong id] [:span {:title branch} (or branch "Loading branch…")] [:code (short-hash base)]])]))
+    [:div.workspace-main__bar
+     [:div.workspace-repositories {:role "group" :aria-label "Paired repositories"}
+      (for [[repo {:keys [branch base]}] entries :let [id (wire repo)]]
+        ^{:key id} [:button {:type "button" :aria-pressed (= id (:repo s))
+                             :on-click #(navigate! [:workspace/repository id])}
+                    [:strong id] [:span {:title branch} (or branch "Loading branch…")] [:code (short-hash base)]])]
+     actions]))
 
 (defn- workspace-files [s token]
   (let [selected? (some? (:active-file s))]
@@ -560,28 +566,33 @@
   (let [s @(rf/subscribe [:workspace/state])
         token @(rf/subscribe [:workspace/token])
         {:keys [selected-id pane workspaces create-open?]} s
-        create? (and (not= pane :agent) (or create-open? (empty? workspaces)))]
-    [:div.workspace-view
-     [:header.workspace-header
-      [:h1 "Develop"]
-      (when (not= :agent pane) [workspace-picker s])]
+        create? (and (not= pane :agent) (or create-open? (empty? workspaces)))
+        repo (keyword (:repo s))]
+    [:div.workspace-view {:data-pane (name pane)}
+     [:header.workspace-header [:h1 "Develop"]]
      [error-box s :list]
      [error-box s [:status selected-id]]
      (when (:notice s) [:p.workspace-notice {:role "status"} (:notice s)])
-     [workspace-panes s]
-     [:div#workspace-create {:hidden (not create?)} (when create? [create-form s])]
-     (if (= :agent pane)
-       [application-agents/panel]
-       (when selected-id
-         [:section.panel.workspace-main
-          [repository-picker s]
-          (case pane
-            :files [workspace-files s token]
-            :diff [diff-panel s]
-            :checks [checks-panel s]
-            :terminal [:div.workspace-terminal-slot {:data-workspace-id selected-id :data-repository (:repo s)}
-                       [terminal/panel selected-id (keyword (:repo s))]]
-            nil)]))]))
+     ;; The tab strip and its pane are one container: the strip carries the
+     ;; workspace choice on its right, the pane carries everything else.
+     [:div.workspace-tabs
+      [:div.workspace-tabs__bar
+       [workspace-panes s]
+       (when (not= :agent pane) [workspace-picker s])]
+      [:div.workspace-tabs__body
+       [:div#workspace-create {:hidden (not create?)} (when create? [create-form s])]
+       (if (= :agent pane)
+         [application-agents/panel]
+         (when selected-id
+           [:section.workspace-main
+            [repository-picker s (when (= :terminal pane) [terminal/toolbar selected-id repo])]
+            (case pane
+              :files [workspace-files s token]
+              :diff [diff-panel s]
+              :checks [checks-panel s]
+              :terminal [:div.workspace-terminal-slot {:data-workspace-id selected-id :data-repository (:repo s)}
+                         [terminal/panel selected-id repo]]
+              nil)]))]]]))
 
 (def panel
   (r/create-class

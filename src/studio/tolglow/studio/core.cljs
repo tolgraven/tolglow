@@ -2,6 +2,7 @@
   (:require [re-frame.core :as rf]
             [reagent.dom.client :as rdom]
             [tolglow.studio.events]
+            [tolglow.studio.ui.inputs :as inputs]
             [tolglow.studio.navigation :as nav]
             [tolglow.studio.panel-layout :as panel-layout]
             [tolglow.studio.page-routes :as pages]
@@ -58,6 +59,7 @@
                    (rf/dispatch [:studio/set-view route]))))))))
 
 (defn ^:export init! []
+  (inputs/install-label-placement! js/document (.. js/window -location -search))
   (let [match (nav/current-match)]
     (case (get-in match [:data :surface])
       :push-display (do (.add (.-classList (.-body js/document)) "push-display-page")
