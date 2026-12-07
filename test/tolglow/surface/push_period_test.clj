@@ -402,7 +402,7 @@
           (is (= {:beats 1/2} (current)))
           (is (= :accepted (:status (push/period-receipt device))))
           (refresh)
-          (is (= {36 20 38 127} (period-leds h id)) "The current period is lit full")
+          (is (= {38 127} (period-leds h id)) "The current period is lit full; only changed LEDs are sent")
           (emit! [0xb4 36 127] [0xb4 36 0])
           (tick!)
           (is (= {:beats 1} (current))))
