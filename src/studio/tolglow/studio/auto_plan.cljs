@@ -9,7 +9,8 @@
   docs/auto-show.md."
   (:require [clojure.string :as str]
             [re-frame.core :as rf]
-            [tolglow.studio.events :as events]))
+            [tolglow.studio.events :as events]
+            [tolglow.studio.ui.knob :as knob]))
 
 (def ^:private ui-path [:ui :auto-plan])
 
@@ -218,8 +219,9 @@
       [:label "Weight" [:input {:type "number" :min 0 :step "any" :value (:weight row) :aria-label (str label " weight")
                                 :on-change #(rf/dispatch-sync [::edit (conj path :weight) (.. % -target -value)])}]]
       [:label "Length" [:span.auto-plan-duration
-                        [:input {:type "number" :min 0 :step "any" :value (:length-value row) :aria-label (str label " length")
-                                 :on-change #(rf/dispatch-sync [::edit (conj path :length-value) (.. % -target -value)])}]
+                        [knob/<step-knob> {:value (js/Number (:length-value row)) :unit (:length-unit row) :min 0
+                                           :label (str label " length") :entry-label (str label " length value")
+                                           :on-change #(rf/dispatch-sync [::edit (conj path :length-value) %])}]
                         [:select {:value (:length-unit row) :aria-label (str label " length unit")
                                   :on-change #(rf/dispatch-sync [::edit (conj path :length-unit) (.. % -target -value)])}
                          (for [u units] ^{:key u} [:option {:value u} u])]]]]
