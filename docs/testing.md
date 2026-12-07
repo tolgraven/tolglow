@@ -62,6 +62,16 @@ Cross-repository CI must check out the reviewed new
 Afterglow revision in every lane that consumes its APIs. A green old-master
 fixture baseline cannot validate the new application.
 
+To find flaky tests, run `bin/flake-report` (needs an authenticated `gh`). It
+reads every failed job of `tests.yml`, earlier failed attempts of re-run
+workflows included, and lists each failing JVM or ClojureScript test with its
+failed-job count, last failure, branches and links. A failure is marked flaky
+when the same job passed on the same commit. Jobs that failed without a test
+failure (timeouts, build or setup errors) are listed with their last log lines.
+`--days N`, `--branch master`, `--workflow <file>` and `--json` narrow or export
+the report. Before chasing a listed test, check that its last failure is newer
+than the latest change to it; a fixed flake stays in the window until it ages out.
+
 ## Dependency and loading policy
 
 The parity helper reads dependencies/repository URLs from Afterglow's
