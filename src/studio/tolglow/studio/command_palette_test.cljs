@@ -144,7 +144,8 @@
         had-document? (exists? js/document)]
     ;; The node test runner has no DOM; the listener only asks it for an open dialog.
     (when-not had-document? (set! (.-document js/globalThis) #js {:querySelector (fn [_] nil)}))
-    (with-redefs [rf/dispatch #(swap! sent conj %) rf/dispatch-sync #(swap! sent conj %)]
+    (try
+     (with-redefs [rf/dispatch #(swap! sent conj %) rf/dispatch-sync #(swap! sent conj %)]
       (let [opened? #(some #{[:palette/open]} @sent)]
         (tolglow.studio.command-palette/reset-sequence!)
         (testing "Shift Shift opens the palette"
@@ -158,4 +159,4 @@
           (tolglow.studio.command-palette/handle-keydown! (key-event "Shift"))
           (is (not (opened?))))
         (tolglow.studio.command-palette/reset-sequence!)))
-    (when-not had-document? (js-delete js/globalThis "document"))))
+     (finally (when-not had-document? (js-delete js/globalThis "document"))))))

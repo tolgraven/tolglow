@@ -1,5 +1,5 @@
 /* Shared Studio shell. Keep the canvas, cue colors and physical Push palette. */
-@media (min-width: 37.5625rem) {
+@media (width > 37.5rem) {
   .sidebar { width:10.5715rem; padding:1.5715rem .8572rem var(--space-m); }
   .workspace { margin-left:10.5715rem; }
   .sidebar .brand { margin-bottom:1.7143rem; }
@@ -9,7 +9,7 @@
   .workspace main { padding:1.1429rem 1.4286rem 0; }
   .workspace .view-heading { margin-bottom:.8572rem; min-height:3rem; }
 }
-@media (min-width: 75rem) {
+@media (width > 74.9375rem) {
   #view-perform .performance-layout { grid-template-columns:minmax(29.2858rem,.92fr) minmax(0,1.8fr); gap:var(--space-m); }
 }
 .live-board { container-type:inline-size; }
@@ -312,7 +312,7 @@
 .topbar .bpm-label > span, .topbar .master-control > span { font-size: .7143rem; line-height: 1.2; letter-spacing: .045em; }
 .topbar #master-value { min-width: 4ch; text-align: end; font-size: .8572rem; line-height: 1.2; }
 
-@media (min-width: 62.5625rem) {
+@media (width > 62.5rem) {
   .sidebar .brand { gap: .5715rem; margin-inline: .2858rem; }
   .sidebar .nav-item { display: grid; grid-template-columns: 1.2858rem minmax(0,1fr) auto; align-items: center; gap: .5715rem; padding-inline: .5715rem; font-size: .8572rem; }
   .sidebar .sidebar-bottom { padding-inline: .5715rem; }
@@ -322,7 +322,7 @@
   .sidebar .nav-short { display: block; }
   .sidebar .nav-item { display: grid; grid-template-rows: 1.3572rem 1rem; justify-items: center; align-content: center; gap: .2858rem; padding: .2858rem 0; font-size: .7143rem; line-height: 1rem; }
 }
-@media (min-width: 37.5625rem) and (max-width: 62.5rem) {
+@media (width > 37.5rem) and (max-width: 62.5rem) {
   .sidebar { width: 5.1429rem; padding-inline: .3572rem; }
   .sidebar .nav-item { min-height: 3.7143rem; }
   .sidebar nav { margin-top: .4286rem; }

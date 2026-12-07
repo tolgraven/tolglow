@@ -64,7 +64,8 @@
   {:phone "(max-width: 37.5rem)" :tablet "(max-width: 74.9375rem)"})
 
 (defn size-class
-  "Size class from the two media query results (or a width in CSS pixels)."
+  "Size class from the two media query results, or from a width in CSS pixels
+  at 16px to the em (room-window/media-width): the queries are rem."
   ([width] (size-class (<= width 600) (< width 1200)))
   ([phone? tablet?] (cond phone? :phone tablet? :tablet :else :desktop)))
 
