@@ -16,6 +16,7 @@
   the caller passes in (see tolglow.surface.push-3)."
   (:require [taoensso.timbre :as timbre]
             [tolglow.composition.sequence :as sequence]
+            [tolglow.surface.pad-takeover :as takeover]
             [tolglow.surface.push :as push]))
 
 (def option-keys
@@ -96,29 +97,21 @@
                         (:slots (target model sequence-id)))]
     (boolean (:muted? step))))
 
-(defn- track-down
-  "Pads held down now, so opening the overlay knows which releases it owes below."
-  [result {:keys [type control-id pressed?]}]
-  (if (and (= :pad type) (contains? result :state))
-    (update-in result [:state ::steps :down] (if pressed? (fnil conj #{}) disj) control-id)
-    result))
-
-(declare step-input*)
-
-(defn- step-input [options underlying state event model envelope]
-  (track-down (step-input* options underlying state event model envelope) event))
-
-(defn- step-input* [{:keys [button mute-button page-buttons sequence-id]} underlying state event model envelope]
+(defn- step-input [{:keys [button mute-button page-buttons sequence-id]} underlying state event model envelope]
   (let [{:keys [type control-id pressed?]} event
         steps (::steps state)
         [previous next] page-buttons
-        own-button? (and (= :button type) (contains? (set (remove nil? [button mute-button previous next])) control-id))]
+        own-button? (and (= :button type) (contains? (set (remove nil? [button mute-button previous next])) control-id))
+        [route takeover] (takeover/route (:takeover steps) (:open? steps) event)
+        below (fn [steps]
+                (let [result (or (underlying state event model envelope) {:state state})]
+                  ;; Only this overlay writes ::steps; keep it whatever the layers below return.
+                  (cond-> result (contains? result :state) (assoc-in [:state ::steps] steps))))]
     (cond
       (and own-button? (= button control-id))
       {:state (cond-> state
                 ;; Pads already down when the overlay opens stay with the layers below.
-                (and pressed? (not (:open? steps)))
-                (update ::steps assoc :open? true :foreign (set (remove (set (:own steps)) (:down steps))))
+                (and pressed? (not (:open? steps))) (update ::steps #(-> % (assoc :open? true) (update :takeover takeover/opened)))
                 (and pressed? (:open? steps)) (update ::steps assoc :open? false))}
 
       (and own-button? (= mute-button control-id))
@@ -131,24 +124,14 @@
                 (update-in [::steps :page] #(max 0 (min (+ (or % 0) (if (= previous control-id) -1 1))
                                                         (dec (:pages steps 1))))))}
 
-      ;; A pad held when the overlay opened keeps its release and pressure
-      ;; below; one pressed in the overlay keeps its release here, even
-      ;; after the overlay closes.
-      (and (#{:pad :poly-pressure} type) (contains? (:foreign steps) control-id))
-      (let [result (or (underlying state event model envelope) {:state state})
-            steps (cond-> steps (and (= :pad type) (not pressed?)) (-> (update :foreign disj control-id)
-                                                                         (update :own disj control-id)))]
-        (cond-> result (contains? result :state) (assoc-in [:state ::steps] steps)))
+      (= :below route) (below (assoc steps :takeover takeover))
 
-      (and (#{:pad :poly-pressure} type) (not (:open? steps)) (contains? (:own steps) control-id))
-      {:state (cond-> state (and (= :pad type) (not pressed?)) (update-in [::steps :own] disj control-id))}
+      (= :swallow route) {:state (assoc-in state [::steps :takeover] takeover)}
 
-      (and (:open? steps) (#{:pad :poly-pressure} type))
-      (let [state (cond-> state
-                    (= :pad type) (update-in [::steps :own] (if pressed? (fnil conj #{}) disj) control-id))
-            step-id (get-in steps [:pads control-id])
+      (= :mine route)
+      (let [step-id (get-in steps [:pads control-id])
             sequence (:sequence-id steps)]
-        {:state state
+        {:state (assoc-in state [::steps :takeover] takeover)
          :commands (if (and (= :pad type) pressed? (:mute-held? steps) (some? step-id) (some? sequence))
                      (let [current (muted? model sequence step-id)]
                        (if (nil? current)
@@ -157,9 +140,7 @@
                                              :step-id step-id :muted? (not current)}])))
                      [])})
 
-      :else (let [result (or (underlying state event model envelope) {:state state})]
-              ;; Only this overlay writes ::steps; keep it whatever the layers below return.
-              (cond-> result (contains? result :state) (assoc-in [:state ::steps] steps))))))
+      :else (below steps))))
 
 (defn- step-feedback [{:keys [layout leds button page-buttons sequence-id pad-message button-message viewport-position
                              pad-caches]}
@@ -206,9 +187,12 @@
                                                     :pads (into {} (map (fn [[xy {:keys [step-id]}]] [xy step-id])) pads))))
         (update :midi (fnil into []) messages))))
 
-(def initial-state {:open? false :page 0 :pages 1 :mute-held? false :pads {} :sent {} :down #{} :foreign #{} :own #{}})
+(def initial-state {:open? false :page 0 :pages 1 :mute-held? false :pads {} :sent {} :takeover takeover/initial})
 
-(defn- reset-steps [state] (assoc state ::steps (assoc initial-state :sent (get-in state [::steps :sent] {}))))
+(defn- reset-steps
+  "A new show closes the overlay. Its LED cache and held pads' owners stay."
+  [state]
+  (assoc state ::steps (merge initial-state (select-keys (::steps state) [:sent :takeover]))))
 
 (defn- step-stop [{:keys [leds button-message]} state result disconnected?]
   (let [lit (keep (fn [[k message]]
@@ -240,12 +224,7 @@
                                         (assoc-in state [::steps :mute-held?] false)
                                         ;; Keep pad ownership exact through stale input too.
                                         (= :pad type)
-                                        (update state ::steps
-                                                (fn [steps]
-                                                  (if pressed?
-                                                    (update steps :down (fnil conj #{}) control-id)
-                                                    (-> steps (update :down disj control-id) (update :own disj control-id)
-                                                        (update :foreign disj control-id)))))
+                                        (update-in state [::steps :takeover] takeover/stale event)
                                         :else state)]
                             (if stale-input (stale-input state event envelope) state)))
            :ack (fn [state command receipt]

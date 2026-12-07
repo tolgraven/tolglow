@@ -264,7 +264,7 @@
    :personality :dependent :signal-tracks :dependent :event-subscriber :dependent :venue-surface :dependent :fog-calibration :dependent
    :photometry :dependent :calibration :dependent :patch-save :dependent :patch-enabled :dependent
    :definition :dependent :material-edit :dependent :agent-cue :dependent :rig :dependent :fixture-patch :dependent
-   :composition :dependent :composition-append :dependent :composition-cards :dependent :composition-step :dependent :composition-capture :dependent :composition-run :dependent
+   :composition :dependent :composition-append :dependent :composition-cards :dependent :composition-step :dependent :composition-capture :dependent :composition-draft :dependent :composition-run :dependent
    :composition-stop :dependent :showcase-stop :dependent
    :response :dependent :response-release :dependent :response-delete :dependent
    :page-generate :dependent :modulation-start :dependent :waveform :dependent :modulation-stop :dependent

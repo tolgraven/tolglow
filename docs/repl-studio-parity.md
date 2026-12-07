@@ -759,7 +759,14 @@ The REPL and `POST /api/composition/step` send the same `:composition-step` comm
 ;; => {:status :accepted :id :opening-look :slot-count 3 :skipped []}
 ```
 
-In **Compose**, **Capture running** asks for a name and sends the same command to `POST /api/composition/capture`. The Push draft overlay comes next.
+In **Compose**, **Capture running** asks for a name and sends the same command to `POST /api/composition/capture`.
+
+A Push 3 `:macro-editor` drafts a macro on the pads and saves it through `:composition-draft`, which takes `{:slots [{:cue-id :params}]}` and stores it under the next free `:push-macro-N`. Cues deleted since drafting are dropped and listed in `:skipped`. The REPL can submit the same command. See [Draft a macro on Push 3](native-composition.md#draft-a-macro-on-push-3).
+
+```clojure
+@(show/submit! runtime :composition-draft {:slots [{:cue-id :wash} {:cue-id :strobe :params {:rate 4}}]})
+;; => {:status :accepted :id :push-macro-1 :slot-count 2 :skipped []}
+```
 
 ## Size a macro's cards
 
