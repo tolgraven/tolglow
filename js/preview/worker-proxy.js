@@ -141,7 +141,8 @@ export class WorkerRoomPreview {
       generation: this.generation, paused: this.paused,
       reducedMotion: this.reducedMotion.matches, coarsePointer: this.coarsePointer.matches,
       quality: this.qualityChoice, lightBudget: this.lightBudgetChoice, displayHz: this.displayHz, film: this.filmSettings, fog: this.fogOverride, workLight: this.workLight,
-      camera: {position: this.camera.position.toArray(), target: this.controls.target.toArray(), up: this.camera.up.toArray(), fov: this.camera.fov, name: this.cameraName},
+      camera: {position: this.camera.position.toArray(), target: this.controls.target.toArray(), up: this.camera.up.toArray(), fov: this.camera.fov, name: this.cameraName,
+        quaternion: this.navigation?.trackedQuaternion() ?? null},
       actions: this.actions.slice()});
   }
   receive(message) {
@@ -406,6 +407,7 @@ export class WorkerRoomPreview {
   resetCamera() {this.setCamera('audience');}
   setNavigationMode(mode) {if (this.fallback) return this.fallback.setNavigationMode(mode); this.navigation.setMode(mode);}
   setNavigationSpeed(speed) {if (this.fallback) return this.fallback.setNavigationSpeed(speed); this.navigation.setSpeed(speed);}
+  setTrackedPose(pose) {if (this.fallback) return this.fallback.setTrackedPose(pose); this.navigation.setTrackedPose(pose);}
   setInteractionActive(active) {if (this.fallback) return this.fallback.setInteractionActive(active); this.navigation.setInteractionActive(active);}
   moveCamera(direction, pressed) {if (this.fallback) return this.fallback.moveCamera(direction, pressed); this.navigation.move(direction, pressed);}
   getNavigationState() {return this.fallback ? this.fallback.getNavigationState() : this.navigation.state();}
@@ -462,7 +464,7 @@ export class WorkerRoomPreview {
   fail(error) {
     if (this.disposed || this.fallback) return;
     const activity = this.activity;
-    const navigation = this.navigation?.state(); this.stopProxy(); this.rendering = false;
+    const navigation = this.navigation?.state(), pose = this.navigation?.pose; this.stopProxy(); this.rendering = false;
     const reason = String(error?.message || error);
     if (!this.presenter && !this.startedRendering) {
       this.fallbackReason = reason; this.fallback = new SceneRenderer(this.canvas, this.status); this.canvas.tolglowPreview = this;
@@ -473,7 +475,9 @@ export class WorkerRoomPreview {
       this.fallback.camera.position.copy(this.camera.position); this.fallback.controls.target.copy(this.controls.target); this.fallback.controls.update();
       this.camera = this.fallback.camera; this.controls = this.fallback.controls;
       if (navigation) {
-        this.fallback.setNavigationMode(navigation.mode); this.fallback.setNavigationSpeed(navigation.speed);
+        if (navigation.mode === 'tracked') this.fallback.setTrackedPose(pose && {position: pose.position, orientation: pose.orientation, 'diagonal-fov': pose.diagonalFov});
+        else this.fallback.setNavigationMode(navigation.mode);
+        this.fallback.setNavigationSpeed(navigation.speed);
         this.fallback.setInteractionActive(navigation.interacting);
       }
       this.fallback.onNavigationChange(state => this.notifyNavigation(state));
