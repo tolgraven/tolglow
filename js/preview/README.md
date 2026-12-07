@@ -277,6 +277,29 @@ iPad layouts and expanded/fullscreen interaction still require direct review.
 No AAA, physical photometry, real GPU frame-rate, Safari or device claim follows
 from compilation or these controlled captures.
 
+### Look views (`look.js`, #851)
+
+`LookRenderer` renders the agent's fixed-camera views (`room-look/1`) from
+committed frames: front of house, top down and a three-quarter side view,
+derived from the room and rig bounds by `lookCameras`. It wraps its own
+`SceneRenderer` with everything history- or clock-dependent pinned: Low tier
+with a full-light budget of 0, so every lit fixture (meshless ones included)
+is a faked beam and no cross-fade runs; a uniform haze field whose clock never
+advances (the show's atmosphere stream is ignored); held lighting; no grain;
+fixed exposure and bloom; the scene raster equals the view size (96×54
+default). The same committed frame gives the same bytes on one machine and
+build, whatever was drawn before. `summarizeSamples` turns the samples of one
+beat into a mean and a mean-absolute-difference image per camera,
+`contactSheet` tiles them (a row per camera), and `lookDigest` addresses
+thumbnails as `sha256:`. It never evaluates an effect.
+
+`dev/preview/room-look.mjs` is the host B harness (a headless page the
+application owns): per-sample render and readback cost at each view size and
+fixture count, a determinism check, contact sheets, and a desktop Room's frame
+cost with and without a look sample every N frames. Room frames there end in a
+one-pixel readback, because `gl.finish()` returned early with a second context
+and let the look's readback absorb the Room's work. Results go on #851.
+
 ### Calibrated fog material
 
 The ray march, incident beams and reflected-light samples use Afterglow's
