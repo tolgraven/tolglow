@@ -362,3 +362,70 @@
     (is (thrown-with-msg? clojure.lang.ExceptionInfo #"free captured button"
                           (push-3/period-button! (assoc push-3-options :button-bindings {:right :page-right}
                                                        :period-button :right))))))
+
+;; Period buttons (#470)
+
+(def ^:private period-button-layout
+  (-> @#'capture/push-3-layout
+      (assoc-in [:buttons :quarter] {:channel 4 :controller 36})
+      (assoc-in [:buttons :eighth] {:channel 4 :controller 38})))
+
+(defn- period-leds
+  "The last value each period button CC (36, 38 on channel 4) was sent."
+  [h id]
+  (into {} (keep (fn [[status cc value :as m]] (when (and (= 3 (count m)) (= 0xb4 status) (#{36 38} cc)) [cc value])))
+        (#'capture/take-sent! h id)))
+
+(deftest period-buttons-jump-the-touched-lfo-to-a-note-value
+  (let [{:keys [runtime input! tick!] :as h} (#'capture/harness)
+        id "period-buttons"
+        emit! (partial input! id)]
+    (try
+      (let [instance (prepared h)
+            device (#'capture/connect-3! h id {:layout period-button-layout
+                                              :period-buttons {:quarter (push-3/note-value-beats "1/4")
+                                                               :eighth (push-3/note-value-beats "1/8")}})
+            current #(:period (current-binding h instance :a))
+            refresh #(#'capture/refresh-3! h device)]
+        (refresh)
+        (testing "with no encoder touched the buttons are dark and do nothing"
+          (is (= {36 0 38 0} (period-leds h id)))
+          (emit! [0xb4 38 127] [0xb4 38 0])
+          (tick!)
+          (is (= {:beats 4} (current))))
+        (testing "touching the LFO's encoder lights them; a press sets the exact period"
+          (emit! [0x90 0 127])
+          (refresh)
+          (is (= {36 20 38 20} (period-leds h id)))
+          (emit! [0xb4 38 127] [0xb4 38 0])
+          (tick!)
+          (is (= {:beats 1/2} (current)))
+          (is (= :accepted (:status (push/period-receipt device))))
+          (refresh)
+          (is (= {36 20 38 127} (period-leds h id)) "The current period is lit full")
+          (emit! [0xb4 36 127] [0xb4 36 0])
+          (tick!)
+          (is (= {:beats 1} (current))))
+        (testing "lifting the encoder darkens them again"
+          (emit! [0x80 0 0])
+          (refresh)
+          (is (= {36 0 38 0} (period-leds h id)))
+          (emit! [0xb4 38 127] [0xb4 38 0])
+          (tick!)
+          (is (= {:beats 1} (current))))
+        (is (empty? (:errors (session/snapshot device)))))
+      (finally (show/stop! runtime)))))
+
+(deftest period-buttons-must-be-free-captured-buttons
+  (let [{:keys [runtime] :as h} (#'capture/harness)]
+    (try
+      (doseq [[why options] [["not captured" {:period-buttons {:nope 1}}]
+                             ["already a vector button" {:period-buttons {:b0 1}}]
+                             ["not an exact number of beats" {:period-buttons {:quarter 0.5}}]
+                             ["not positive" {:period-buttons {:quarter 0}}]]]
+        (testing why
+          (is (= :invalid-period-buttons
+                 (try (#'capture/connect-3! h (str "bad-" (count why)) (merge {:layout period-button-layout} options))
+                      nil
+                      (catch clojure.lang.ExceptionInfo e (:push-3/error (ex-data e))))))))
+      (finally (show/stop! runtime)))))
