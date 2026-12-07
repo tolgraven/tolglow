@@ -3,7 +3,8 @@
             [re-frame.core :as rf]
             [re-frame.db :as db]
             [reagent.ratom :as ratom]
-            [tolglow.studio.reactions :as reactions]))
+            [tolglow.studio.reactions :as reactions]
+            [tolglow.studio.test-console :as test-console]))
 
 (deftest watching-plain-atoms-coeffects-and-recovering-from-invalid-values
   (let [source (atom 2) calls (atom 0)
@@ -16,7 +17,9 @@
     (let [sub (observe [::signal])]
       (is (= 3 @sub))
       (reset! source 4) (ratom/flush!) (is (= 5 @sub))
-      (reset! source -4) (ratom/flush!) (is (= 5 @sub))
+      (let [[_ logged] (test-console/capturing #(do (reset! source -4) (ratom/flush!)))]
+        (is (= [[:error "Studio handler failed"]] logged) "the invalid value is reported once"))
+      (is (= 5 @sub))
       (reset! source 0) (ratom/flush!) (is (= 1 @sub))
       (ratom/dispose! sub)
       (let [n @calls] (reset! source 6) (ratom/flush!) (is (= n @calls))))))
@@ -28,7 +31,9 @@
       (rf/reg-event-db ::fail (fn [_ _] (throw (js/Error. "event probe"))))
       (rf/reg-event-db ::invalid (fn [_ _] 8))
       (rf/reg-event-db ::ok (fn [db _] (update db id inc)))
-      (doseq [e [::ok ::fail ::invalid ::ok]] (rf/dispatch-sync [e]))
+      (let [[_ logged] (test-console/capturing #(doseq [e [::ok ::fail ::invalid ::ok]] (rf/dispatch-sync [e])))]
+        (is (= [[:error "Studio handler failed"] [:error "Studio handler failed"]] logged)
+            "the throwing and the invalid event are each reported"))
       (is (= 2 (get @db/app-db id)))
       (finally (reset! db/app-db before)))))
 

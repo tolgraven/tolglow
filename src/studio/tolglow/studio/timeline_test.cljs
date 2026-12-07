@@ -1,5 +1,6 @@
 (ns tolglow.studio.timeline-test
-  (:require [cljs.test :refer-macros [deftest is testing]]
+  (:require [tolglow.studio.test-reactive :as reactive]
+            [cljs.test :refer-macros [deftest is testing]]
             [clojure.string :as str]
             [re-frame.core :as rf]
             [re-frame.db :as rf-db]
@@ -57,7 +58,7 @@
     (timeline/install! store projection 1000)
     store))
 
-(defn- html [component] (renderToStaticMarkup (r/as-element component)))
+(defn- html [component] (reactive/reactive #(renderToStaticMarkup (r/as-element component))))
 
 (defn- element
   "The opening tag whose attributes contain `marker`."
@@ -91,7 +92,7 @@
   (let [original @rf-db/app-db
         status (fn [db]
                  (reset! rf-db/app-db db)
-                 (timeline/projection-status @(rf/subscribe [::timeline/stream-ready?]) {:value view}))
+                 (timeline/projection-status (reactive/sub [::timeline/stream-ready?]) {:value view}))
         show (assoc (:show base) :runtime-id "host" :show-id "venue")
         identity (projection/identity-of show)]
     (try

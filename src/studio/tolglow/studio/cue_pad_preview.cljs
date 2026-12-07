@@ -17,7 +17,7 @@
        (swap! visible
               (fn [rows]
                 (reduce (fn [rows entry]
-                          (let [row (js/Number (.. entry -target -dataset -row))]
+                          (let [row (js/Number (.. ^js entry -target -dataset -row))]
                             ((if (.-isIntersecting entry) conj disj) rows row)))
                         rows (array-seq entries))))))))
 
