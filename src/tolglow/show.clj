@@ -1058,7 +1058,9 @@
                                                                (:parameter-frames options))))
       :connections owned :midi-provider midi-provider :devices (atom {}) :device-reconnects (atom {})
       ;; Studio reconnect of MIDI controller sessions (#928).
-      :device-recipes (atom {}) :device-reconnect-state (atom {:connecting #{}}) :surface-refusals (atom {}) :development development
+      :device-recipes (atom {}) :device-reconnect-state (atom {:connecting #{}})
+      ;; Session IDs whose ports are opening, outside the device monitor (#1318).
+      :device-opening (atom {}) :surface-refusals (atom {}) :development development
       ;; Sessions a restore or epoch change retires close on one serial lane
       ;; per session ID, off the render thread (#226, #905). A lane's thread
       ;; exits once its queue is empty; the monitor wakes stop!'s bounded wait.
@@ -6808,11 +6810,17 @@
   [runtime kind {:keys [session-id ::restore-lease ::reconnect-lease] :as options}]
   (require-devices! runtime [:connect-device kind])
   (let [id session-id epoch (get-in @(:state runtime) [:model :epoch])
-        requested (dissoc options ::restore-lease ::reconnect-lease)]
+        requested (dissoc options ::restore-lease ::reconnect-lease)
+        ;; The port and display open runs outside the device monitor (#1318):
+        ;; this token reserves the ID until the session registers or fails.
+        opening (or (:device-opening runtime) (atom {}))
+        token (Object.)]
     (when-not (and (string? id) (seq id)) (throw (ex-info "Device requires session-id" {})))
     (locking (:devices runtime)
       (locking (:lock runtime)
         (when-not @(:running runtime) (throw (ex-info "Show is stopped" {})))
+        (when (contains? @opening id)
+          (throw (ex-info "Device session is already connecting" {:session-id id :code :device/connecting})))
         (when (get @(:devices runtime) id) (throw (ex-info "Device session already connected" {:session-id id :code :device/connected})))
         ;; A retired session with this ID may still own its port or display (#226).
         (when (contains? (some-> (:device-retirement-state runtime) deref :closing) id)
@@ -6825,7 +6833,9 @@
         (if reconnect-lease
           (when-not (identical? reconnect-lease (get @(:device-reconnects runtime) id))
             (throw (ex-info "Device reconnect was retired" {:session-id id})))
-          (swap! (:device-reconnects runtime) dissoc id)))
+          (swap! (:device-reconnects runtime) dissoc id))
+        (swap! opening assoc id token)))
+    (try
       (let [effect-group-view (when (= :x-touch kind) (:effect-group-view options))
             _ (when (and (some? effect-group-view) (not (#{:manual :overlay} effect-group-view)))
                 (throw (ex-info "X-Touch effect-group view must be :manual or :overlay" {:view effect-group-view})))
@@ -6990,11 +7000,15 @@
                                                                           (lease-lost! runtime id current)))]
                      (assoc device ::stop-observing-lease! stop-observing!)
                      device)]
+        ;; Register and attach under the monitor, so no disconnect interleaves.
+        (locking (:devices runtime)
         (if (locking (:lock runtime)
-              (when (and @(:running runtime) (= epoch (get-in @(:state runtime) [:model :epoch]))
+              (when (and (identical? token (get @opening id))
+                         @(:running runtime) (= epoch (get-in @(:state runtime) [:model :epoch]))
                          (or (nil? reconnect-lease)
                              (identical? reconnect-lease (get @(:device-reconnects runtime) id))))
                 (swap! (:devices runtime) assoc id device)
+                (swap! opening dissoc id)
                 (record-reconnect-recipe! runtime id kind requested)
                 (swap! (:device-reconnects runtime) dissoc id)
                 ;; A refusal of this ID is answered once it connects again.
@@ -7022,8 +7036,13 @@
               (reset! registered device)
               (when (midi-lease-lost device) (lease-lost! runtime id device))
               device)
-          (do (close-device! device false)
-              (throw (ex-info "Show stopped or changed while connecting device" {}))))))))
+          (let [cancelled? (not (identical? token (get @opening id)))]
+            (close-device! device false)
+            (throw (if cancelled?
+                     (ex-info "Device connect was cancelled" {:session-id id :code :device/cancelled})
+                     (ex-info "Show stopped or changed while connecting device" {})))))))
+      (finally
+        (swap! opening #(cond-> % (identical? token (get % id)) (dissoc id)))))))
 
 (defn- retire-device-session!
   "Take session id out of the device map, close it and detach its surface.
@@ -7058,6 +7077,8 @@
   "Close session id on purpose. Unlike a lost lease or a restore, this also
   forgets how to reconnect it, so Studio no longer offers it (#928)."
   [runtime id]
+  ;; A connect of this ID still opening is cancelled (#1318).
+  (some-> (:device-opening runtime) (swap! dissoc id))
   (retire-device-session! runtime id nil false)
   (some-> (:device-recipes runtime) (swap! dissoc id))
   (some-> (:device-reconnect-state runtime)
@@ -7078,9 +7099,8 @@
   :stale-show-session. The open itself runs on its own thread, so a
   hanging USB or display open never holds the caller: the reply is
   {:status :accepted :state :connecting}, and :status :device-reconnect
-  shows the session connecting and then the :last-result. Like any
-  connect-device!, that open holds the device monitor until it returns,
-  so other connects, disconnects and stop! wait for it.
+  shows the session connecting and then the :last-result. The open holds
+  only its own session ID (#1318); disconnect-device! cancels it.
 
     (show/reconnect-device! runtime {:session-id \"xt-ext\" :runtime-id (:id runtime)
                                      :expected-epoch (:epoch (show/snapshot runtime))})"

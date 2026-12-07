@@ -1300,3 +1300,36 @@
       (is (nil? (get-in (show/snapshot runtime) [:status :device-reconnect :sessions 0 :options]))
           "Options are never projected")
       (finally (show/stop! runtime)))))
+
+;; Opening outside the device monitor (#1318)
+
+(deftest a-hanging-open-holds-only-its-own-session-id
+  (let [{:keys [runtime transport tick! sent]} (harness)
+        gate (promise)
+        slow (update (transport :slow) :open! (fn [open!] (fn [receive!] @gate (open! receive!))))
+        opening? #(contains? @(:device-opening runtime) "slow")
+        connect-slow! #(show/connect-device! runtime :x-touch {:session-id "slow" :schedule! nil :transport slow})
+        outcome (fn [f] (try (f) :connected (catch clojure.lang.ExceptionInfo e (:code (ex-data e)))))]
+    (try
+      (let [pending (future (outcome connect-slow!))]
+        (is (await-until opening?) "The slow connect reserved its ID")
+        (testing "other sessions connect and disconnect while it hangs"
+          (is (= :connected (deref (future (outcome #(show/connect-device! runtime :x-touch
+                                                                           {:session-id "fast" :schedule! nil
+                                                                            :transport (transport :fast)})))
+                                   1000 ::blocked)))
+          (is (nil? (deref (future (show/disconnect-device! runtime "fast")) 1000 ::blocked))))
+        (testing "a second connect of the same ID is refused"
+          (is (= :device/connecting (outcome connect-slow!))))
+        (testing "disconnecting it cancels the open: the late session closes and never registers"
+          (show/disconnect-device! runtime "slow")
+          (deliver gate true)
+          (is (= :device/cancelled (deref pending 2000 ::blocked)))
+          (tick!)
+          (is (nil? (get @(:devices runtime) "slow")))
+          (is (not (opening?)))
+          (is (some #{:closed} (get @sent :slow)) "Its transport was closed")))
+      (testing "the ID connects normally afterwards"
+        (is (= :connected (outcome #(show/connect-device! runtime :x-touch
+                                                          {:session-id "slow" :schedule! nil :transport (transport :slow)})))))
+      (finally (show/stop! runtime)))))
