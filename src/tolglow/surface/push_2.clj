@@ -60,6 +60,7 @@
             [afterglow.control.devices.push-launch :as launch]
             [afterglow.control.devices.push-view :as push-view]
             [afterglow.control.views :as views]
+            [tolglow.surface.action-bindings :as action-bindings]
             [tolglow.surface.cue-grid :as cue-grid]
             [tolglow.surface.descriptor :as descriptor]
             [tolglow.surface.push :as push]
@@ -89,6 +90,11 @@
   free once its active cue grid is off."
   (into #{15 31 49 51 57 59 62 63 79 85 86 110 111 112 113}
         (concat (range 20 28) (range 44 48) (range 71 79))))
+
+(def ^:private push-2-encoder-ccs
+  "Relative encoder CCs (Push 2 MIDI map): the eight track encoders, Master,
+  Tempo and Swing."
+  #{71 72 73 74 75 76 77 78 79 14 15})
 
 (def scene-period-buttons
   "The scene buttons' CCs and the note values printed on them, as beats per
@@ -289,6 +295,11 @@
             used (cond-> (into (into occupied profile-ccs) selection-ccs)
                    period (conj period)
                    (:host-button pad-overlay) (conj (:host-button pad-overlay)))]
+        (action-bindings/validate! (:action-bindings options)
+                                   ;; Buttons only: an encoder CC would fire on every detent.
+                                   #(and (cc? %) (not (used %)) (not (contains? period-buttons %))
+                                         (not (contains? push-2-encoder-ccs %)))
+                                   :push-2/error)
         (when (and (some? period-buttons)
                    (not (and (map? period-buttons) (seq period-buttons)
                              (every? (fn [[cc beats]] (and (cc? cc) (not (used cc)) (period-buttons/beats? beats)))
@@ -311,7 +322,7 @@
   (boolean (or (not (false? (:history-button options)))
                (not (false? (:timeline-zoom-encoder options)))
                (not (false? (:effect-selection? options)))
-               (period-button! options) (some? (:period-buttons options))
+               (period-button! options) (some? (:period-buttons options)) (some? (:action-bindings options))
                (grid-options options) (some? (:knob-page options)) (some? (:capture-button options))
                (and (some? (:staged-cue-launch options)) (not (false? (:staged-cue-launch options))))
                (and (some? (:vector-encoders options)) (not (false? (:vector-encoders options)))))))
@@ -789,7 +800,8 @@
         grid-config {:surface-id surface-id :content (content options)}
         host (cond-> (:pad-overlay options) period-button (period/overlay period-button false))
         afterglow-options (cond-> (-> (dissoc options :active-cue-grid? :cue-grid :vector-encoders :staged-cue-launch
-                                             :history-button :timeline-zoom-encoder :period-button :period-buttons)
+                                             :history-button :timeline-zoom-encoder :period-button :period-buttons
+                                             :action-bindings)
                                       (assoc :effect-selection-buttons selection-ccs))
                             host (assoc :pad-overlay host)
                             grid (assoc :pad-overlay (pad-overlay grid-config host))
@@ -812,7 +824,13 @@
       (or period-button period-buttons) push/with-period-outbox
       history-button (history/with-navigation (partial history-event history-button)
                                               (partial button-message default-leds history-button)
-                                              (and (:staged-cue-launch options) (= 119 history-button))))))
+                                              (and (:staged-cue-launch options) (= 119 history-button)))
+      ;; Outermost: a bound button runs its registry action and nothing else.
+      (:action-bindings options)
+      (action-bindings/wrap {:bindings (:action-bindings options)
+                             :button (fn [{:keys [type channel controller value]}]
+                                       (when (and (= :control-change type) (= 0 channel))
+                                         [controller (pos? (or value 0))]))}))))
 
 (def grid-state push/grid-state)
 

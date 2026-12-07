@@ -1,0 +1,71 @@
+(ns tolglow.surface.action-bindings-test
+  (:require [clojure.test :refer [deftest is testing]]
+            [tolglow.show :as show]
+            [tolglow.studio.actions :as actions]
+            [tolglow.surface.push-vector-encoders-test :as capture]))
+
+(def ^:private layout
+  (assoc-in @#'capture/push-3-layout [:buttons :note] {:channel 4 :controller 28}))
+
+(defn- blackout? [runtime] (boolean (get-in @(:state runtime) [:model :blackout?])))
+
+(deftest device-commands-come-from-the-registry
+  (is (= {:op :blackout/set :value true} (actions/device-command [:show/blackout-set {:value true}] :push)))
+  (is (= {:op :transport/set :transport {:playing? true}} (actions/device-command :show/play :midi)))
+  (is (:error (actions/device-command :show/blackout-toggle :push)) "A Studio-only action never reaches a device")
+  (is (:error (actions/device-command :nope :push)))
+  (is (:error (actions/device-command :show/blackout-set :push)) "A missing argument")
+  (is (= "Push 3: Note" (actions/device-control-label {:device-kind :push-3 :control :note})))
+  (is (= "Push 2: CC 90" (actions/device-control-label {:device-kind :push-2 :control 90})))
+  (is (= "MIDI: ch 1 CC 20" (actions/device-control-label {:device-kind :midi :control {:channel 0 :controller 20}})))
+  (is (= {:show/play ["Push 3: Note" "Push 2: CC 85"]}
+         (actions/device-binding-labels [{:device-kind :push-3 :control :note :target :show/play}
+                                         {:device-kind :push-2 :control 85 :target [:show/play nil]}]))))
+
+(deftest push-buttons-run-their-bound-registry-actions
+  (doseq [[device-family press release]
+          [[:push-3 [0xb4 28 127] [0xb4 28 0]]
+           [:push-2 [0xb0 87 127] [0xb0 87 0]]]]
+    (testing (name device-family)
+      (let [{:keys [runtime input! tick!] :as h} (#'capture/harness)
+            id (str "actions-" (name device-family))]
+        (try
+          (let [bindings {(if (= :push-3 device-family) :note 87) [:show/blackout-set {:value true}]}]
+            (case device-family
+              :push-3 (#'capture/connect-3! h id {:layout layout :vector-encoders nil :action-bindings bindings})
+              :push-2 (#'capture/connect-2! h id {:action-bindings bindings}))
+            (is (false? (blackout? runtime)))
+            (input! id press)
+            (tick!)
+            (is (true? (blackout? runtime)) "The press runs the action's owner command")
+            (input! id release)
+            (tick!)
+            (is (true? (blackout? runtime)) "The release runs nothing"))
+          (finally (show/stop! runtime)))))))
+
+(defn- refusal [connect]
+  (try (connect) nil
+       (catch clojure.lang.ExceptionInfo e
+         (let [data (ex-data e)] (or (:push-3/error data) (:push-2/error data) (:code data))))))
+
+(deftest action-bindings-must-name-device-actions-on-free-buttons
+  (let [{:keys [runtime] :as h} (#'capture/harness)
+        push-3 (fn [id bindings & [options]]
+                 #(#'capture/connect-3! h id (merge {:layout layout :vector-encoders nil :action-bindings bindings} options)))]
+    (try
+      (doseq [[why connect] [["Studio-only action" (push-3 "a" {:note :show/blackout-toggle})]
+                             ["missing argument" (push-3 "b" {:note :show/blackout-set})]
+                             ["not captured" (push-3 "c" {:nope :show/play})]
+                             ["Push 3 Undo keeps history" (push-3 "g" {:undo :show/play}
+                                                                 {:layout (assoc-in layout [:buttons :undo] {:channel 4 :controller 40})})]
+                             ["a Push 2 encoder" #(#'capture/connect-2! h "h" {:timeline-zoom-encoder false
+                                                                               :action-bindings {14 :show/play}})]
+                             ["a malformed target" (push-3 "i" {:note [:show/play nil :oops]})]
+                             ["a Push 2 CC the profile uses" #(#'capture/connect-2! h "f" {:action-bindings {85 :show/play}})]
+                             ["not a Push" #(show/connect-device! runtime :x-touch {:session-id "e" :action-bindings {1 :show/play}})]]]
+        (testing why
+          (is (= :invalid-action-bindings (refusal connect)))))
+      (testing "a vector button is refused by whichever part checks it first"
+        (is (#{:invalid-action-bindings :invalid-vector-encoders}
+             (refusal #(#'capture/connect-3! h "d" {:layout layout :action-bindings {:b0 :show/play}})))))
+      (finally (show/stop! runtime)))))
