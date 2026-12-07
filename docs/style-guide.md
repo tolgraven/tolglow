@@ -401,6 +401,21 @@ variant to the primitive.
 - **Panes**: resizable panes have an invisible hit area with a hairline that
   fades in on hover or drag, and persist their size as a device preference
   (polytope).
+- **Collapsible side panels** (Joen): a side panel collapses and expands by
+  itself with the available width, the user can override it by hand, and
+  the override persists. State per panel id is `{:auto <from width>,
+  :override nil|:open|:collapsed}` and the panel shows `(or override auto)`.
+  A manual toggle sets `:override`; when the override equals `:auto` it is
+  cleared, so automatic behaviour resumes. Only `:override` is persisted,
+  through one device-preference effect: browser local storage under a
+  `tolglow.studio.*` key today, like panel layouts, and whatever store the
+  native app host provides there (SQLite or a JSON file). `:auto` comes from
+  the container's width, measured with a ResizeObserver against the
+  breakpoint table, not from the window. Collapsed is a slim icon rail, never
+  hidden (the Studio sidebar's current 1000px rail is the model). Width
+  animates at `--duration-fast` and closing gets a `:closing?` step so it can
+  animate (polytope has the manual rail and a local-storage db scope but
+  never wired the automatic part; the pattern is chosen here).
 - **Terminals**: the xterm theme derives from the palette's code colours
   with a transparent background, so the surface shows through (polytope).
 - **States from data**: render loading, empty, failed and stale states from
