@@ -43,6 +43,7 @@
             [tolglow.surface.period-picker :as period-picker]
             [tolglow.surface.push-2 :as push-2-surface]
             [tolglow.surface.push-3 :as push-3-surface]
+            [tolglow.surface.action-bindings :as action-bindings]
             [tolglow.surface.push-staging :as push-staging]
             [tolglow.surface.x-touch :as x-touch]
             [tolglow.effects.variable-blocks :as variable-blocks]
@@ -926,7 +927,9 @@
              (cadence/settings config))
          _ (when-let [s (get-in model [:settings :spatial])] (spatial/settings s))
          _ (when-let [opts (get-in model [:settings :lighting-capacity])] (capacity/settings opts))
-         _ (when-let [opts (get-in model [:settings :controllers])] (surface/validate-settings! opts))
+         _ (when-let [opts (get-in model [:settings :controllers])]
+             (surface/validate-settings! opts)
+             (action-bindings/validate-settings! opts))
          _ (surface/validate-state! model)
          _ (rig/validate-rig (:rig model))
          _ (venue-fog/validate-saved! model)
@@ -2703,7 +2706,10 @@
               _ (when (= scope :section-patterns) (section-patterns/override-settings settings))
               _ (when (= scope :studio) (registry/validate-public-query-ids! (:public-queries settings)))
               _ (when (= scope :lighting-capacity) (capacity/settings settings))
-              _ (when (= scope :controllers) (surface/validate-settings! settings))
+              settings (cond-> settings (= scope :controllers) action-bindings/normalize-settings)
+              _ (when (= scope :controllers)
+                  (surface/validate-settings! settings)
+                  (action-bindings/validate-settings! settings))
               ;; The grace that keeps agents off a touched control is the operator's (#854).
               _ (when (= scope human-holds/settings-scope)
                   (when (human-holds/agent-source? (:source payload))
@@ -7061,6 +7067,8 @@
                                      (some? (:vector-encoders options)) (some? (:staged-cue-launch options))
                                      (some? (:period-buttons options)) (some? (:step-editor options))
                                      (some? (:macro-editor options)) (some? (:action-bindings options))
+                                     ;; Bindings the show stores for Push 3 (#1326).
+                                     (seq (get-in (:model @(:state runtime)) (conj action-bindings/settings-path :push-3)))
                                      (some? (:velocity-button options))
                                      (push-3-surface/timeline-encoder! options)))
             push-3-history? (and (= :push-3 kind) (push-3-surface/history-button! options))

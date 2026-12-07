@@ -3,6 +3,7 @@
             [clojure.test :refer [deftest is testing]]
             [tolglow.show :as show]
             [tolglow.studio.actions :as actions]
+            [tolglow.surface.action-bindings :as action-bindings]
             [tolglow.surface.push-2 :as push-2]
             [tolglow.surface.push-vector-encoders-test :as capture]))
 
@@ -49,6 +50,38 @@
           "Studio sees the session's mode")
       (input! "modes" [0xb0 87 127]) (tick!)
       (is (true? (blackout? runtime)) "In the cue grid it runs its action"))
+      (finally (show/stop! runtime)))))
+
+(deftest a-show-stores-bindings-every-push-of-that-kind-reads-live
+  (testing "JSON text becomes typed bindings"
+    (is (= {:action-bindings {:push-2 {87 :show/play 89 [{:mode :push/cue-grid :target [:show/blackout-set {:value true}]}]}
+                              :push-3 {:note :show/pause}}}
+           (action-bindings/normalize-settings
+            {:action-bindings {:push-2 {:87 "show/play" "89" [{:mode "push/cue-grid" :target ["show/blackout-set" {:value true}]}]}
+                               "push-3" {"note" "show/pause"}}}))))
+  (testing "stored bindings are checked when written"
+    (doseq [bad [{:action-bindings {:x-touch {1 :show/play}}}
+                 {:action-bindings {:push-2 {71 :show/play}}}
+                 {:action-bindings {:push-2 {87 :show/blackout-toggle}}}
+                 {:action-bindings {:push-3 {"note" :show/play}}}
+                 {:action-bindings []}]]
+      (is (thrown? clojure.lang.ExceptionInfo (action-bindings/validate-settings! bad)) (pr-str bad))))
+  (let [{:keys [runtime input! tick!] :as h} (#'capture/harness)]
+    (try
+      (#'capture/connect-2! h "stored" {})
+      (let [store! (fn [bindings]
+                     (let [reply (show/submit! runtime :settings {:scope :controllers :values {:action-bindings bindings}})]
+                       (tick!)
+                       (:status (deref reply 1000 ::missing))))]
+        (is (= :accepted (store! {"push-2" {"87" ["show/blackout-set" {:value true}]}})))
+        (input! "stored" [0xb0 87 127] [0xb0 87 0]) (tick!)
+        (is (true? (blackout? runtime)) "A session already connected picks up the stored binding")
+        (is (= :rejected (store! {:push-2 {71 :show/play}})) "An encoder CC is refused")
+        (testing "a Push 3 with no Tolglow parts of its own still reads them"
+          (is (= :accepted (store! {:push-3 {"note" ["show/blackout-set" {:value false}]}})))
+          (#'capture/connect-3! h "stored-3" {:layout layout :vector-encoders nil})
+          (input! "stored-3" [0xb4 28 127] [0xb4 28 0]) (tick!)
+          (is (false? (blackout? runtime)))))
       (finally (show/stop! runtime)))))
 
 (deftest push-buttons-run-their-bound-registry-actions

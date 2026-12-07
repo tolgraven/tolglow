@@ -872,14 +872,13 @@
                               (throw (ex-info "Push 3 :velocity-button needs :cue-gestures? true and a free captured button no other part owns"
                                               {:push-3/error :invalid-velocity-button :velocity-button b})))
                             b))
-        action-bindings (action-bindings/validate! (:action-bindings options)
-                                                   #(and (free-button? (dissoc options :action-bindings) %)
-                                                         (not (contains? reserved %))
-                                                         (not= % velocity-button)
-                                                         ;; Undo keeps history and the overlay host its overlay, as on Push 2.
-                                                         (not= % (history-button! (dissoc options :action-bindings)))
-                                                         (not= % (:host-button (:pad-overlay options))))
-                                                   :push-3/error)
+        binding-free? #(and (free-button? (dissoc options :action-bindings) %)
+                            (not (contains? reserved %))
+                            (not= % velocity-button)
+                            ;; Undo keeps history and the overlay host its overlay, as on Push 2.
+                            (not= % (history-button! (dissoc options :action-bindings)))
+                            (not= % (:host-button (:pad-overlay options))))
+        action-bindings (action-bindings/validate! (:action-bindings options) binding-free? :push-3/error)
         afterglow-options (cond-> (-> (dissoc options :vector-encoders :staged-cue-launch :history-button :timeline-zoom-encoder
                                              :period-button :period-buttons :step-editor :macro-editor :action-bindings
                                              :velocity-button)
@@ -953,8 +952,10 @@
                                               {:instance-id instance-id :param param}))))
                              :led (partial button-message default-leds (get-in options [:layout :buttons velocity-button]))})
       ;; Outermost: a bound button runs its registry action and nothing else.
-      action-bindings
-      (action-bindings/wrap {:bindings action-bindings
+      ;; The show's stored bindings apply live, so the wrap is always there.
+      true
+      (action-bindings/wrap {:bindings (or action-bindings {})
+                             :kind :push-3 :free? binding-free?
                              :mode mode
                              :button (fn [{:keys [type control-id pressed?]}]
                                        (when (= :button type) [control-id (boolean pressed?)]))}))))

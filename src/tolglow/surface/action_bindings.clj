@@ -10,7 +10,14 @@
   [id args], as in tolglow.studio.actions/device-command) for every mode,
   or rows {:mode :target} limited to one Push mode of
   tolglow.studio.actions/modes. In a mode the button has no row for, it
-  passes through to the profile as if unbound."
+  passes through to the profile as if unbound.
+
+  A show stores bindings under settings-path ({:push-2 {cc binding}
+  :push-3 {button binding}}, the :controllers settings scope). Every Push
+  session of that kind reads them live, on the buttons its own
+  :action-bindings could take; its own :action-bindings win per button.
+  A Push 3 connected without any Tolglow part runs the plain Afterglow
+  profile and sees stored bindings from its next connect."
   (:require [tolglow.studio.actions :as actions]
             [tolglow.surface.push :as push]))
 
@@ -32,6 +39,73 @@
                         {error-key :invalid-action-bindings :problems (vec problems)})))
       bindings)))
 
+(def settings-path
+  "Where a show stores its bindings: {device-kind {button binding}} for
+  :push-2 (CC keys) and :push-3 (captured button IDs)."
+  [:settings :controllers :action-bindings])
+
+(def ^:private push-2-encoder-ccs #{14 15 71 72 73 74 75 76 77 78 79})
+
+(defn- keywordish [x] (if (and (string? x) (seq x)) (keyword x) x))
+
+(defn- control [kind c]
+  (if (and (= :push-2 kind) (or (keyword? c) (string? c)) (re-matches #"\d{1,3}" (name c)))
+    (parse-long (name c))
+    (if (= :push-3 kind) (keywordish (if (keyword? c) c (str c))) c)))
+
+(defn- target [t] (if (vector? t) (cond-> t (seq t) (update 0 keywordish)) (keywordish t)))
+
+(defn- typed-binding [b]
+  (cond (map? b) (cond-> b (contains? b :target) (update :target target) (contains? b :mode) (update :mode keywordish))
+        (and (vector? b) (seq b) (every? map? b)) (mapv typed-binding b)
+        :else (target b)))
+
+(defn normalize-settings
+  "The :controllers settings with stored bindings in their typed form: JSON
+  writes kinds, buttons, action IDs and modes as text."
+  [controllers]
+  (if (map? (:action-bindings controllers))
+    (update controllers :action-bindings
+            (fn [kinds]
+              (into {} (for [[k bindings] kinds :let [kind (keywordish (if (keyword? k) (name k) k))]]
+                         [kind (if (map? bindings)
+                                 (into {} (for [[c b] bindings] [(control kind c) (typed-binding b)]))
+                                 bindings)]))))
+    controllers))
+
+(defn validate-settings!
+  "Throws ex-info (:code :invalid-action-bindings) unless the stored
+  bindings name Push 2 CCs or Push 3 button IDs bound to device actions."
+  [controllers]
+  (when (contains? controllers :action-bindings)
+    (let [kinds (:action-bindings controllers)
+          problems (if (map? kinds)
+                     (for [[kind bindings] kinds
+                           problem (cond
+                                     (not (#{:push-2 :push-3} kind)) [(str kind " is not :push-2 or :push-3")]
+                                     (not (map? bindings)) [(str kind " bindings must be a map")]
+                                     :else (keep (fn [[c b]]
+                                                   (cond
+                                                     (and (= :push-2 kind) (not (and (integer? c) (<= 0 c 127))))
+                                                     (str c " is not a Push 2 CC")
+                                                     (and (= :push-2 kind) (contains? push-2-encoder-ccs c))
+                                                     (str "CC " c " is an encoder")
+                                                     (and (= :push-3 kind) (not (keyword? c)))
+                                                     (str c " is not a Push 3 button ID")
+                                                     :else (actions/device-rows-error b :push)))
+                                                 bindings))]
+                       problem)
+                     ["Stored action bindings must be a map of device kinds"])]
+      (when (seq problems)
+        (throw (ex-info (str "Action bindings: " (first problems))
+                        {:code :invalid-action-bindings :problems (vec problems)})))))
+  controllers)
+
+(defn stored
+  "The show's stored bindings for kind on the buttons free? allows."
+  [model kind free?]
+  (into {} (filter (comp free? key)) (get-in model (conj settings-path kind))))
+
 (def held-key
   "The state key of the buttons whose press a binding took, so their
   release is swallowed even when the mode changed in between. Profiles list
@@ -40,13 +114,20 @@
 
 (defn wrap
   "Wrap a Push profile. button: event -> [button pressed?] for any button,
-  else nil. mode: state -> the session's Push mode (default :push/live)."
-  [profile {:keys [bindings button mode] :or {mode (constantly :push/live)}}]
+  else nil. mode: state -> the session's Push mode (default :push/live).
+  kind and free? read the show's stored bindings for this device kind on
+  the buttons free? allows, live, under the session's own :bindings."
+  [profile {:keys [bindings button mode kind free?] :or {mode (constantly :push/live)}}]
   (let [underlying (:input profile)]
     (assoc profile
            :input (fn [state event model envelope]
                     (let [[id pressed?] (button event)
-                          target (when (and id (contains? bindings id)) (actions/device-target (get bindings id) (mode state)))]
+                          binding (when id
+                                    (if (contains? bindings id)
+                                      (get bindings id)
+                                      (when (and kind free? (free? id))
+                                        (get-in model (conj settings-path kind id)))))
+                          target (when binding (actions/device-target binding (mode state)))]
                       (cond
                         (and id pressed? target)
                         {:state (update state held-key (fnil conj #{}) id)

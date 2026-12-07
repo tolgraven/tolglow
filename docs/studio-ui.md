@@ -589,8 +589,32 @@ press went. The modes are in `actions/modes`, with `:source :push`:
 
 Palette hints name the mode: "Push 3: New (Push: step editor)". The
 snapshot publishes each connected Push session's mode at
-`[:status :push-modes]`, as `{session-id mode}`. Storing bindings per show,
-generic MIDI devices and Push overlays as actions follow in later slices.
+`[:status :push-modes]`, as `{session-id mode}`.
+
+A show can also store bindings, so they come back with the show and apply to
+every Push of that kind without REPL options. Write them through the
+`:controllers` settings scope (`/api/settings` or `show/submit! runtime
+:settings`) under `:action-bindings`, keyed by `:push-2` (CCs) or `:push-3`
+(captured button IDs):
+
+```clojure
+(show/submit! runtime :settings
+  {:scope :controllers
+   :values {:action-bindings {:push-2 {87 [:show/blackout-set {:value true}]}
+                              :push-3 {:note :show/play}}}})
+```
+
+The owner checks each one when it is written: a known kind, a button rather
+than an encoder CC, and a device action, with mode rows as above. JSON may
+send kinds, buttons, action IDs and modes as text. Connected sessions read
+stored bindings live, on the buttons their own `:action-bindings` could take.
+A session's own `:action-bindings` win per button, and a stored binding on a
+button another part of that session uses is ignored there. One exception: a
+Push 3 session connected with none of Tolglow's own Push 3 parts runs the
+plain Afterglow profile, so it picks up stored bindings only at its next
+connect or Reconnect. Editing stored
+bindings in Studio, generic MIDI devices and Push overlays as actions follow
+in later slices.
 
 ## Windows and tabs
 
