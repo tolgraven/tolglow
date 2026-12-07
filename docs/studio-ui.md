@@ -781,6 +781,15 @@ Some buttons have a fixed role out of the box:
 |---|---|---|
 | Lock (CC 83) | Blackout on and off | red, blinking while blacked out |
 | Play (CC 85) | Play and pause the transport | green while playing, grey when stopped |
+| Stop Clip (CC 29) | End every running launch; each releases as authored | orange while anything runs |
+| Session (CC 51) | Open the cue grid in Select (Duplicate, CC 88: Reorder; Page Left/Right: page) | the grid's button LEDs |
+| Browse (CC 111) | Open the Push Studio mode; the upper display row switches views | lit while open |
+
+The cue grid default applies only when the session has no other pad user
+(`:macro-editor`, `:step-editor`, `:staged-cue-launch`, `:cue-variation-pads?`).
+The Studio mode default applies only in an aftertouch expression mode. When
+another part holds the upper display row, the mode opens without view buttons.
+A session's own `:cue-grid` or `:studio-mode` replaces the default.
 
 Undo (CC 119) steps edit history, as it already did when captured, and Shift
 plus Undo redoes. Mute and Solo keep the effect selection. The Period button

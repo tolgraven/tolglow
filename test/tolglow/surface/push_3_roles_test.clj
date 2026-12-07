@@ -93,3 +93,45 @@
       (apply input! "p3" (press 29)) (tick!)
       (is (true? (blackout? runtime)) "Stop Clip has the role")
       (finally (show/stop! runtime)))))
+
+(defn- running [runtime] (into #{} (keep (fn [[id i]] (when-not (= :releasing (:phase i)) id))) (get-in @(:state runtime) [:model :instances])))
+
+(deftest stop-clip-ends-every-running-launch
+  (let [{:keys [input! runtime tick!] :as h} (#'capture/harness)]
+    (try
+      (#'capture/submit! h {:op :cue/launch :cue-id :c0 :launch {:mode :persistent}})
+      (#'capture/connect-3! h "p3" {:layout layout :vector-encoders nil :encoder-bindings {}})
+      (is (seq (running runtime)))
+      (apply input! "p3" (press 29)) (tick!)
+      (is (empty? (running runtime)) "Every launch releases")
+      (finally (show/stop! runtime)))))
+
+(deftest session-and-browse-open-the-cue-grid-and-studio-by-default
+  (let [{:keys [input! runtime tick!] :as h} (#'capture/harness)
+        mode #(get-in (show/snapshot runtime) [:status :push-modes "p3"])]
+    (try
+      (#'capture/connect-3! h "p3" {:layout layout :vector-encoders nil :encoder-bindings {}})
+      (is (= :push/live (mode)))
+      (apply input! "p3" (press 51)) (tick!)
+      (is (= :push/cue-grid (mode)) "Session opens the cue grid")
+      (apply input! "p3" (press 51)) (tick!)
+      (apply input! "p3" (press 111)) (tick!)
+      (is (= :push/studio (mode)) "Browse opens the Studio mode")
+      (is (= :accepted (:status (show/push-mode-set! runtime {:mode :push/cue-grid})))
+          "The registry's mode actions reach the defaults")
+      (finally (show/stop! runtime))))
+  (testing "a session's own parts win, and a taken upper row leaves Studio without view buttons"
+    (let [with (roles/with-default-modes {:layout (roles/factory-layout layout) :cue-grid {:buttons {:select :cue-grid/select}}}
+                                         {:cue-grid (constantly nil) :studio-mode #(when (:view-buttons (:studio-mode %))
+                                                                                     (throw (ex-info "taken" {})))})]
+      (is (= {:buttons {:select :cue-grid/select}} (:cue-grid with)))
+      (is (= {:button :browse} (:studio-mode with)))
+      (is (nil? (:studio-mode (roles/with-default-modes {:layout layout :factory-buttons? false} {}))))
+      (let [ok {:cue-grid (constantly nil) :studio-mode (constantly nil)}
+            named (roles/factory-layout layout)]
+        (is (= {:buttons {:session :cue-grid/select :duplicate :cue-grid/reorder :page-right :cue-grid/page-down}}
+               (:cue-grid (roles/with-default-modes {:layout named :period-button :page-left} ok)))
+            "A button another part holds is left out, not the whole grid")
+        (is (nil? (:studio-mode (roles/with-default-modes {:layout named} ok {:browse :show/pause})))
+            "A stored binding keeps its button")
+        (is (:cue-grid (roles/with-default-modes {:layout named :staged-cue-launch false} ok)) "A disabled part is no pad user")))))
