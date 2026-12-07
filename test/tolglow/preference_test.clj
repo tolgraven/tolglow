@@ -152,3 +152,67 @@
                                  :preference-ledger false})]
     (try (is (nil? (show/preference-ledger rt)))
          (finally (show/stop! rt)))))
+
+(defn- agent-tool! [h tool arguments]
+  (driven h #(show/dispatch-tool! (:rt h) tool arguments
+                                  {:conversation-id "conversation-1" :run-id (str (random-uuid))
+                                   :command-id (str (random-uuid))})))
+
+(deftest an-operators-own-action-implies-an-event
+  (let [ledger (temp-ledger)
+        h (harness ledger)]
+    (try
+      (let [launch (agent-launch! h :agent-cue)
+            id (:instance-id launch)
+            _ (ticks! h 2)
+            raise (agent-tool! h "set_parameter" {:instance-id id :param "level" :value 0.8})]
+        (is (= :accepted (:status raise)) (pr-str raise))
+        (ticks! h 2)
+        (testing "pulling the agent's raise back is an override with its magnitude"
+          (is (= :accepted (:status (send! h {:op :param/set :instance-id id :param :level :value 0.5 :source studio}))))
+          (ticks! h 2))
+        (testing "pushing it further the same way is a demonstration"
+          (is (= :accepted (:status (send! h {:op :param/set :instance-id id :param :level :value 0.9 :source push}))))
+          (ticks! h 2))
+        (testing "an operator write the agent had no part in implies nothing"
+          (let [own (send! h {:op :cue/launch :cue-id :operator-cue :source studio})]
+            (send! h {:op :param/set :instance-id (:instance-id own) :param :level :value 0.3 :source studio})
+            (ticks! h 2)))
+        (testing "ending the agent's look is an undo of its launch"
+          (is (= :accepted (:status (send! h {:op :instance/end :instance-id id :source studio}))))
+          (ticks! h 2))
+        (show/stop! (:rt h))
+        (let [records (writer/read-records ledger)
+              by-type (group-by #(get-in % [:signal :type]) records)]
+          (is (= ["override" "demonstration" "undo"] (mapv #(get-in % [:signal :type]) records)))
+          (is (= (:command-id raise) (get-in by-type ["override" 0 :decision :command-id])))
+          (is (< (Math/abs (+ 0.3 (get-in by-type ["override" 0 :signal :magnitude]))) 1e-9))
+          (is (= (:command-id launch) (get-in by-type ["undo" 0 :decision :command-id])))
+          (is (every? #(= 1.0 (:weight %)) records) "an operator's own action is its attention evidence")
+          (is (every? #(true? (get-in % [:signal :derived?])) records))))
+      (finally (show/stop! (:rt h))))))
+
+(deftest a-reroll-rejects-the-candidate-it-replaces
+  (let [before {:transport {:beat 10.0 :bpm 120.0} :epoch 0
+                :knob-candidates {:candidate {:id "candidate-1" :seed 7}}
+                :control {:history {} :history-order []}}
+        command {:op :knob-candidate/reroll :command-id "r1" :source studio}
+        after (-> before
+                  (assoc :knob-candidates {:candidate {:id "candidate-2" :seed 8}})
+                  (assoc :control {:history {"r1" {:command command :ack {:status :accepted}}} :history-order ["r1"]}))
+        [_ [event]] (preference/take-pending (preference/observe before after {:attention? true}))]
+    (is (= :reroll (get-in event [:signal :type])))
+    (is (= {:candidate-id "candidate-1" :seed 7} (select-keys (:decision event) [:candidate-id :seed])))
+    (testing "without :attention? (the owner's own writes) nothing is implied"
+      (is (nil? (second (preference/take-pending (preference/observe before after {:attention? false}))))))))
+
+(deftest a-press-cannot-pose-as-a-derived-event
+  (let [model {:transport {:beat 10.0 :bpm 120.0} :show-id :s :epoch 0 :revision 1}
+        {:keys [result model]} (preference/apply-operation model {:op :preference/signal :signal :like :command-id "p1"
+                                                                  :source studio :bound {:command-id "made-up" :beat 9.0}
+                                                                  :derived? true})
+        [_ [event]] (preference/take-pending model)]
+    (is (nil? (:bound result)))
+    (is (= 0.0 (:weight event)))
+    (is (false? (get-in event [:signal :derived?])))
+    (is (= 1 (get-in event [:signal :polarity])))))

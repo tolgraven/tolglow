@@ -1166,14 +1166,23 @@ with an optional `decision-id`) send the same command. A Push
 or MIDI button bound to those registry actions sends it too. An agent's own
 press is refused (`:operator-only`).
 
+The owner also records what an operator's own action implies, with no press
+needed. Ending an agent's look is an `undo` of its launch. Writing a
+parameter the agent wrote in the current phrase is an `override` when the
+value goes back against the agent's change, with the difference as its
+magnitude. Otherwise it is a `demonstration`, as is any write to an agent's
+look. A knob candidate reroll, keep or discard rates that candidate. These
+events come from the same commands Studio, Push and the REPL already send, so
+the surfaces need nothing new.
+
 A quantised launch is credited from the beat it starts. A seek or loop back
 clears the earlier changes. While the transport is stopped the beat stands
 still, so the last change and the last input stay current until it plays.
 
 Gaps: Studio has no confirmation of which change a press bound to. The receipt
-carries `:bound`, but no view shows it yet. Undo, override, reroll and survival
-events, and moving the #840 blind choices onto this ledger, are later slices of
-#838. Real Push qualification is open.
+carries `:bound`, but no view shows it yet. Survival events and moving the
+#840 blind choices onto this ledger are later slices of #838. Real Push
+qualification is open.
 
 ## Play the showcase timeline
 
