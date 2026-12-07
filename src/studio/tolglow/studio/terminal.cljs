@@ -332,8 +332,16 @@
         (when-let [{:keys [^js terminal ^js input ^js observer]} (get @resources key)]
           (.disconnect observer) (.dispose input) (.dispose terminal) (swap! resources dissoc key))
         (rf/dispatch [:terminal/unmount key]))
-      :reagent-render (fn [_ _] [:div.studio-terminal__screen {:ref #(reset! node %) :aria-label "Shell terminal"
-                                                              :data-engine engine-id}])})))
+      :reagent-render
+      (fn [_ _]
+        [:div.studio-terminal__screen
+         {:ref #(reset! node %) :aria-label "Shell terminal" :data-engine engine-id
+          ;; A click focuses Ghostty's contenteditable container, which drops
+          ;; inserted text (emoji picker, some IMEs); hand focus back to the
+          ;; input textarea whenever the container itself takes it.
+          :on-focus (fn [^js e]
+                      (when (identical? (.-target e) (.-currentTarget e))
+                        (some-> (get @resources key) focus!)))}])})))
 
 (rf/reg-event-fx :terminal/fit (fn [_ [_ key]] {:terminal/fit key}))
 
