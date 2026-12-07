@@ -20,7 +20,8 @@
    ["/debug"        {:name :debug :surface :studio :view :debug
                     :nav {:label "Debug" :icon :activity}}]
    ["/repl"         {:name :repl :surface :repl}]
-   ["/push-display" {:name :push-display :surface :push-display}]])
+   ["/push-display" {:name :push-display :surface :push-display}]
+   ["/walkthrough"  {:name :walkthrough :surface :walkthrough}]])
 
 (def views (into #{} (keep (comp :view second)) routes))
 

@@ -1,6 +1,7 @@
 (ns tolglow.studio.access
   "Operator admission for the entire Ring listener, including WebSocket upgrades."
   (:require [clojure.string :as str]
+            [tolglow.studio.agent-credential :as credential]
             [tolglow.studio.origin :as origin])
   (:import [java.nio.charset StandardCharsets]
            [java.security MessageDigest SecureRandom]
@@ -72,14 +73,19 @@
   (when-not (and (string? token) (<= 24 (count token) 1024) (not (re-find #"[\r\n]" token)))
     (throw (ex-info (str "Studio " role " token must contain 24 to 1024 characters") {}))))
 
-(defn- bearer? [token header]
-  (and (string? header) (< (count header) 8192)
-       (let [[scheme param] (str/split header #" " 2)]
-         (and param (= "bearer" (str/lower-case scheme)) (equal-text? token param)))))
-
 (def ^:private agent-only
   {:status 403 :headers {"Cache-Control" "no-store" "Content-Type" "text/plain" "X-Frame-Options" "SAMEORIGIN"}
    :body "The agent credential admits only the agent tool route."})
+
+(def ^:private agent-revoked
+  {:status 403 :headers {"Cache-Control" "no-store" "Content-Type" "application/json" "X-Frame-Options" "SAMEORIGIN"}
+   :body "{\"status\":\"rejected\",\"code\":\"agent-credential-revoked\",\"message\":\"The operator revoked this agent credential\"}"})
+
+(defn agent-credential
+  "The listener's agent credential (#930) for a token string, nil, or an
+  existing credential."
+  [token-or-credential]
+  (if (map? token-or-credential) token-or-credential (credential/create token-or-credential)))
 
 (defn authenticated
   "Issue a signed, HTTP-only browser session after successful HTTP Basic login.
@@ -88,10 +94,14 @@
 
   An optional agent token is a second credential (#903). A Bearer header with
   it reaches only `agent-tool-path`, with agent authority and never operator
-  authority or a session cookie; it is refused everywhere else."
+  authority or a session cookie; it is refused everywhere else. The agent
+  argument may be a token or a `tolglow.studio.agent-credential`; once that
+  credential is revoked (#930) its Bearer header is refused on every route."
   ([handler token] (authenticated handler token nil))
-  ([handler token agent-token]
+  ([handler token agent]
     (check-token! token "operator")
+    (let [agent-credential (agent-credential agent)
+          agent-token (credential/token agent-credential)]
     (when (some? agent-token)
       (check-token! agent-token "agent")
       (when (equal-text? token agent-token)
@@ -100,15 +110,17 @@
           _ (.nextBytes (SecureRandom.) key-bytes)
           key (SecretKeySpec. key-bytes "HmacSHA256")
           admitted (admit-operator #(handler (assoc % ::operator? true)))
-          agent {:session-prefix "http-agent/"}]
+          agent {:session-prefix "http-agent/" :credential agent-credential}]
       (fn [request]
-        (let [now (quot (System/currentTimeMillis) 1000)]
+        (let [now (quot (System/currentTimeMillis) 1000)
+              header (get-in request [:headers "authorization"])]
           (cond
             ;; The header names the credential, so it wins over an operator cookie.
-            (and agent-token (bearer? agent-token (get-in request [:headers "authorization"])))
-            (if (= agent-tool-path (:uri request))
-              (handler (assoc (relinquish-operator request) ::agent-authority agent))
-              agent-only)
+            (credential/presented? agent-credential header)
+            (cond
+              (credential/revoked? agent-credential) agent-revoked
+              (= agent-tool-path (:uri request)) (handler (assoc (relinquish-operator request) ::agent-authority agent))
+              :else agent-only)
 
             (valid-session? key now (session-cookie request))
             (admitted request)
@@ -124,7 +136,7 @@
             :else {:status 401 :headers {"WWW-Authenticate" "Basic realm=\"Tolglow Studio\", charset=\"UTF-8\""
                                          "Cache-Control" "no-store" "Content-Type" "text/plain"
                                          "X-Frame-Options" "SAMEORIGIN"}
-                   :body "Studio requires an operator sign-in."}))))))
+                   :body "Studio requires an operator sign-in."})))))))
 
 (defn- secret-setting [env-var]
   (when-not (and (string? env-var) (re-matches #"[A-Za-z_][A-Za-z0-9_]*" env-var))
@@ -139,8 +151,19 @@
       {:host host :join? false :http? false :ssl? true :ssl-port port :keystore keystore
        :keystore-type "PKCS12" :key-password (secret-setting password-env)})))
 
+(defn listener-agent-credential
+  "Read the agent credential configured by `:auth {:agent-token-env ...}`
+  once, as an owned revocable credential. Unconfigured without one."
+  [{:keys [auth]}]
+  (when (and (map? auth) (contains? auth :agent-token-env) (nil? (:agent-token-env auth)))
+    (throw (ex-info "Studio :agent-token-env needs the name of a local environment variable" {})))
+  (credential/create (when (map? auth) (some-> (:agent-token-env auth) secret-setting))))
+
 (defn listener-handler
-  [handler {:keys [host auth trusted-lan? public-origin allowed-hosts tls] :or {host "127.0.0.1"}}]
+  "Wrap `handler` in the listener's access policy. Pass `:agent-credential`
+  (from `listener-agent-credential`) to share one revocable credential with
+  the handler's routes; otherwise it is read from `:auth`."
+  [handler {:keys [host auth trusted-lan? public-origin allowed-hosts tls] :or {host "127.0.0.1"} :as options}]
   (let [local? (origin/loopback-host? host)
         public (when public-origin (origin/https-proxy public-origin))]
     (when (and public (not local?))
@@ -154,6 +177,7 @@
     (when (and auth (not local?) (not tls))
       (throw (ex-info "Authenticated LAN access requires TLS or a loopback TLS proxy" {})))
     (let [app (if (some? auth) (authenticated handler (secret-setting (:token-env auth))
-                                                    (some-> (:agent-token-env auth) secret-setting)) (admit-operator handler))
+                                                    (or (:agent-credential options) (listener-agent-credential options)))
+                (admit-operator handler))
           app (if public (origin/wrap-proxy app public) app)]
       (origin/wrap-listener-host app host (cond-> (set allowed-hosts) public (conj (second public)))))))
