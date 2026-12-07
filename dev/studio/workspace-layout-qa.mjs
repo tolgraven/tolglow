@@ -157,6 +157,8 @@ async function delayedStart(page) {
 
 async function verifySize(name,width,height) {
   const page=await browser.newPage({viewport:{width,height},hasTouch:name!=='desktop'});
+  // Layout checks measure the plain-text editor; exerciseEditor switches to Neovim itself.
+  await page.addInitScript(()=>localStorage.setItem('tolglow.editor.engine','text'));
   const errors=[];
   page.on('pageerror',error=>errors.push(error.message));
   try {

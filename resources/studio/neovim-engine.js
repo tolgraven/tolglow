@@ -62,6 +62,55 @@ const applyDraftDiagnostics = `
   vim.b[buf].tolglow_diagnostic_tick = tick
   return true
 `;
+// The Easy profile: start and stay in insert mode with the keys every other
+// editor uses. Esc still reaches normal mode; select mode makes typing
+// replace a selection. Save and copy leave Neovim through rpcnotify.
+const easyKeymap = String.raw`
+local map, notify = vim.keymap.set, function(name, ...) vim.rpcnotify(1, name, ...) end
+vim.opt.keymodel = 'startsel,stopsel'; vim.opt.selectmode = 'mouse,key'; vim.opt.selection = 'exclusive'
+vim.opt.whichwrap:append('<,>,[,]'); vim.opt.backspace = 'indent,eol,start'
+vim.api.nvim_create_autocmd('BufEnter', {callback = function()
+  if vim.bo.modifiable and vim.bo.buftype == '' then vim.cmd('startinsert') end
+end})
+_G.TolglowCopy = function() notify('tolglow_copy', vim.fn.getreg('t')) end
+local save = function() notify('tolglow_save') end
+map({'n', 'i', 'v', 's'}, '<C-s>', save)
+map('n', '<C-z>', 'u'); map('i', '<C-z>', '<C-o>u'); map({'v', 's'}, '<C-z>', '<Esc>u')
+map('n', '<C-y>', '<C-r>'); map('i', '<C-y>', '<C-o><C-r>')
+map('n', '<C-S-z>', '<C-r>'); map('i', '<C-S-z>', '<C-o><C-r>')
+map({'n', 'i', 'v', 's'}, '<C-a>', '<Esc>gggH<C-o>G')
+map('v', '<C-c>', '"ty<Cmd>lua TolglowCopy()<CR>gv'); map('s', '<C-c>', '<C-g>"ty<Cmd>lua TolglowCopy()<CR>gv<C-g>')
+-- Without a selection, copy and cut do nothing: i_CTRL-C would leave insert
+-- mode and i_CTRL-X would start completion.
+map('i', '<C-c>', '<Nop>'); map('i', '<C-x>', '<Nop>')
+map('v', '<C-x>', '"td<Cmd>lua TolglowCopy()<CR><Cmd>startinsert<CR>'); map('s', '<C-x>', '<C-g>"td<Cmd>lua TolglowCopy()<CR><Cmd>startinsert<CR>')
+`;
+// "My config": the operator's init.lua/init.vim from the host, one file, no
+// plugin manager. The first error stops the file; Bruvbox is reapplied after.
+const applyUserConfig = String.raw`
+local kind, source = ...
+local ok, err
+if kind == 'lua' then
+  local chunk, parse_error = (loadstring or load)(source, '=init.lua')
+  if chunk then ok, err = pcall(chunk) else ok, err = false, parse_error end
+else
+  ok, err = pcall(vim.api.nvim_exec2, source, {})
+end
+pcall(vim.cmd, 'colorscheme bruvbox')
+if ok then return '' end
+return tostring(err)
+`;
+async function fetchUserConfig() {
+  const response = await fetch('/api/editor/nvim-config', { headers: { Accept: 'application/json' } });
+  if (!response.ok) {
+    const message = await response.json().then(body => body?.message, () => null);
+    throw new Error(message || `Could not read your Neovim config (${response.status})`);
+  }
+  return response.json();
+}
+// A config that waits for input (confirm(), getchar()) would hold start() forever.
+const userConfigTimeoutMs = 10000;
+export const keymaps = ['easy', 'default', 'custom'];
 let codecPromise;
 function loadCodec() {
   if (!codecPromise) codecPromise = new Promise((resolve, reject) => {
@@ -73,7 +122,24 @@ export class NeovimEngine {
   constructor(host, options = {}) {
     this.fileName = options.fileName || '/home/user/definition.edn'; this.fileType = typeof options.fileType === 'string' && /^[a-zA-Z0-9_.-]{1,40}$/.test(options.fileType) ? options.fileType : 'clojure'; this.host = host; this.onChange = options.onChange || (() => {}); this.onStatus = options.onStatus || (() => {}); this.onError = options.onError || (() => {}); this.stopped = false;
     this.pinBuffer = options.pinBuffer === true;
+    this.keymap = keymaps.includes(options.keymap) ? options.keymap : 'default'; this.onSave = options.onSave || (() => {});
     this.changeSequence = 0;
+  }
+  async applyUserConfig() {
+    // Someone who picked their own config wants Vim keys, so a failed or
+    // missing file leaves stock Neovim plus whatever ran, never Easy.
+    const startBuffer = await this.nvim.request('nvim_get_current_buf', []);
+    let config;
+    try { config = await fetchUserConfig(); } catch (error) { this.configError = `${error.message}; Neovim runs with stock settings.`; return; }
+    let timer;
+    const timeout = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`${config.path} waited for input while starting, which the Studio editor can't answer. Pick another Keys profile.`)), userConfigTimeoutMs); });
+    let error;
+    try { error = await Promise.race([this.nvim.request('nvim_exec_lua', [applyUserConfig, [config.kind, config.source]]), timeout]); }
+    catch (failure) { this.stop(); throw failure; }
+    finally { clearTimeout(timer); }
+    // An init that opens another buffer (`enew`, a dashboard) must not become the file Studio saves.
+    await this.nvim.request('nvim_exec_lua', ['local buf = ...; if vim.api.nvim_buf_is_valid(buf) then vim.api.nvim_set_current_buf(buf) end', [startBuffer]]);
+    if (error) this.configError = `${config.path}: ${error.split('\n')[0].replace(/[:.\s]+$/, '')}. The rest of the file was skipped; what ran before the error stays.`;
   }
   async start(source) {
     if (!window.crossOriginIsolated || typeof SharedArrayBuffer !== 'function') throw new Error('Neovim requires localhost or HTTPS and COOP/COEP isolation. The accessible editor remains available.');
@@ -84,12 +150,17 @@ export class NeovimEngine {
     this.nvim = start('/studio/vendor/neovim/studio-worker.js', events => this.redraw(events), text => { if (!this.ready) this.onStatus(text); }, code => this.onError(`Neovim exited (${code}).`), error => this.onError(error));
     await this.nvim.ready;
     const info = await this.nvim.request('nvim_get_api_info', []); this.nvim.registerTypes(info[1].types);
-    await this.nvim.request('nvim_exec_lua', [`vim.opt.swapfile=false; vim.opt.backup=false; vim.opt.writebackup=false; vim.opt.number=true; vim.opt.mouse='a'; vim.opt.termguicolors=true; vim.opt.background='dark'; vim.opt.laststatus=2; vim.opt.signcolumn='no'; vim.opt.showmode=true; vim.opt.tabstop=2; vim.opt.shiftwidth=2; vim.opt.expandtab=true; vim.opt.wrap=true; vim.g.bruvbox_number_column='bg0_h'; vim.g.bruvbox_sign_column='bg0_h2'; vim.g.bruvbox_color_column='bg0_h2'; vim.g.bruvbox_fold_column='bg0_h2'; vim.g.bruvbox_vert_split='bg3'; vim.g.bruvbox_cursorline_bg='bg0_m'; vim.g.bruvbox_italic=1; vim.g.bruvbox_invert_selection=1; vim.g.bruvbox_underline_cursorline=0; vim.opt.runtimepath:prepend('/home/user/.config/nvim/wasm/bruvbox'); vim.cmd('syntax enable'); vim.cmd('colorscheme bruvbox'); if not (...) then vim.api.nvim_create_autocmd({'TextChanged','TextChangedI'}, {callback=function() vim.rpcnotify(1,'tolglow_changed') end}) end`, [this.pinBuffer]]);
+    await this.nvim.request('nvim_exec_lua', [`vim.opt.swapfile=false; vim.opt.backup=false; vim.opt.writebackup=false; vim.opt.number=true; vim.opt.mouse='a'; vim.opt.termguicolors=true; vim.opt.background='dark'; vim.opt.laststatus=2; vim.opt.signcolumn='no'; vim.opt.showmode=true; vim.opt.tabstop=2; vim.opt.shiftwidth=2; vim.opt.expandtab=true; vim.opt.wrap=true; vim.g.bruvbox_number_column='bg0_h'; vim.g.bruvbox_sign_column='bg0_h2'; vim.g.bruvbox_color_column='bg0_h2'; vim.g.bruvbox_fold_column='bg0_h2'; vim.g.bruvbox_vert_split='bg3'; vim.g.bruvbox_cursorline_bg='bg0_m'; vim.g.bruvbox_italic=1; vim.g.bruvbox_invert_selection=1; vim.g.bruvbox_underline_cursorline=0; vim.opt.runtimepath:prepend('/home/user/.config/nvim/wasm/bruvbox'); vim.cmd('syntax enable'); vim.cmd('colorscheme bruvbox')`, []]);
     const theme = await this.nvim.request('nvim_exec_lua', ["local normal=vim.api.nvim_get_hl(0,{name='Normal',link=false}); return {name=vim.g.colors_name,fg=normal.fg,bg=normal.bg}", []]);
     if (theme.name !== 'bruvbox' || theme.fg !== 0xf0e3ba || theme.bg !== 0x262525) {
       this.stop();
       throw new Error('The native Bruvbox colorscheme did not load correctly.');
     }
+    // The operator's init runs where Neovim runs it: after defaults, before the
+    // buffer loads, so its options and FileType autocmds apply to this file.
+    if (this.keymap === 'custom') await this.applyUserConfig();
+    // In our own group, created after the config, so `autocmd!` there can't drop it.
+    await this.nvim.request('nvim_exec_lua', [`local group = vim.api.nvim_create_augroup('tolglow_engine', {clear=true}); if not (...) then vim.api.nvim_create_autocmd({'TextChanged','TextChangedI'}, {group=group, callback=function() vim.rpcnotify(1,'tolglow_changed') end}) end`, [this.pinBuffer]]);
     const bufferId = this.pinBuffer ? await this.nvim.request('nvim_get_current_buf', []) : 0;
     if (this.pinBuffer) {
       if (!Number.isSafeInteger(bufferId) || bufferId <= 0) { this.stop(); throw new Error('Could not pin the cue buffer.'); }
@@ -103,6 +174,8 @@ export class NeovimEngine {
       throw new Error('Could not observe the cue buffer.');
     }
     await this.nvim.request('nvim_ui_attach', [this.cols, this.rows, { rgb: true, ext_linegrid: true }]);
+    // After attach: Neovim's default insert-mode <C-s> (LSP signature help) would otherwise win.
+    if (this.keymap === 'easy') { await this.nvim.request('nvim_exec_lua', [easyKeymap, []]); await this.nvim.request('nvim_command', ['startinsert']); }
     const nvim = this.nvim;
     nvim.listen('tolglow_changed', ([changedBuffer]) => {
       if (this.pinnedBuffer && changedBuffer !== this.pinnedBuffer.bufferId) return;
@@ -117,6 +190,11 @@ export class NeovimEngine {
         }
       }, 200);
     });
+    nvim.listen('tolglow_save', () => { if (nvim === this.nvim) this.onSave(); });
+    nvim.listen('tolglow_copy', ([text]) => {
+      // Within the key press's user activation; Safari may still refuse.
+      if (nvim === this.nvim && typeof text === 'string') navigator.clipboard?.writeText(text).catch(() => this.onStatus('The browser refused clipboard access; select and copy again.'));
+    });
     nvim.listen('tolglow_closed', ([closedBuffer]) => {
       if (closedBuffer !== this.pinnedBuffer?.bufferId) return;
       // Nothing read before the buffer closed describes what a reopened buffer holds.
@@ -125,7 +203,9 @@ export class NeovimEngine {
     });
     if (this.stopped) return;
     this.ready = true; this.resize(); this.input.focus();
-    this.onStatus('Neovim is running in WebAssembly with Bruvbox. Esc returns to normal mode; i inserts. Publish reads the actual buffer. :w writes only the temporary browser filesystem.');
+    this.onStatus(this.keymap === 'easy'
+      ? 'Neovim (Easy keys): type to edit; Ctrl/Cmd-S saves, Z undoes, C/X/V copy, cut and paste, A selects all. Esc reaches normal mode; i returns to typing.'
+      : 'Neovim is running in WebAssembly with Bruvbox. Esc returns to normal mode; i inserts. Publish reads the actual buffer. :w writes only the temporary browser filesystem.');
   }
   async text() {
     if (!this.ready) throw new Error('Wait for Neovim to finish loading.');
@@ -204,13 +284,30 @@ export class NeovimEngine {
     this.canvas = document.createElement('canvas'); this.canvas.className = 'nvim-screen'; this.canvas.setAttribute('aria-label', 'Neovim code editor. Choose accessible text editor above for screen readers.');
     this.input = document.createElement('textarea'); this.input.className = 'nvim-input'; this.input.setAttribute('aria-label', 'Neovim keyboard input'); this.input.setAttribute('autocapitalize', 'off'); this.input.setAttribute('autocomplete', 'off'); this.input.spellcheck = false;
     host.append(this.canvas, this.input); this.cols = 80; this.rows = 24; this.cells = []; this.highlights = {}; this.cursor = [0, 0]; this.foreground = 0xf0e3ba; this.background = 0x262525; this.currentMode = 'normal';
+    const cell = event => { const rect = this.canvas.getBoundingClientRect(); return [Math.max(0, Math.min(this.rows - 1, Math.floor((event.clientY - rect.top) / this.cellHeight))), Math.max(0, Math.min(this.cols - 1, Math.floor((event.clientX - rect.left) / this.cellWidth)))]; };
+    const mouse = (action, event) => { const [row, col] = cell(event); return this.nvim.request('nvim_input_mouse', ['left', action, event.shiftKey ? 'S' : '', 0, row, col]); };
+    // Press, drag and release, so a mouse drag selects like any editor.
     this.canvas.addEventListener('pointerdown', event => {
-      this.input.focus(); if (!this.ready) return; event.preventDefault(); const rect = this.canvas.getBoundingClientRect(); const row = Math.floor((event.clientY - rect.top) / this.cellHeight), col = Math.floor((event.clientX - rect.left) / this.cellWidth);
-      this.nvim.request('nvim_input_mouse', ['left', 'press', '', 0, Math.min(this.rows - 1, row), Math.min(this.cols - 1, col)]).catch(error => this.onError(error.message));
-      this.nvim.request('nvim_input_mouse', ['left', 'release', '', 0, Math.min(this.rows - 1, row), Math.min(this.cols - 1, col)]).catch(() => {});
+      this.input.focus(); if (!this.ready || event.button !== 0) return; event.preventDefault();
+      this.canvas.setPointerCapture?.(event.pointerId); this.dragging = cell(event).join();
+      mouse('press', event).catch(error => this.onError(error.message));
     });
+    this.canvas.addEventListener('pointermove', event => {
+      if (!this.ready || !this.dragging) return; if (!(event.buttons & 1)) { this.dragging = null; return; } const at = cell(event).join(); if (at === this.dragging) return;
+      this.dragging = at; mouse('drag', event).catch(() => {});
+    });
+    const release = event => { if (!this.dragging) return; this.dragging = null; if (this.ready) mouse('release', event).catch(() => {}); };
+    this.canvas.addEventListener('pointerup', release); this.canvas.addEventListener('pointercancel', release); this.canvas.addEventListener('lostpointercapture', release);
     this.input.addEventListener('keydown', event => {
-      if (event.isComposing || event.metaKey || (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === 'v')) return;
+      if (event.isComposing) return;
+      const lower = event.key.toLowerCase();
+      if (this.keymap === 'easy') {
+        // Cmd on a Mac is Ctrl in Neovim; the browser keeps paste (Ctrl/Cmd-V) so it arrives as a paste event.
+        if ((event.metaKey || event.ctrlKey) && lower === 'v') return;
+        // Neovim reads <C-Z> as <C-z>, so Ctrl-Shift-Z (redo) keeps its Shift explicitly.
+        if ((event.metaKey || (event.ctrlKey && event.shiftKey)) && lower.length === 1 && 'szayxc'.includes(lower)) { event.preventDefault(); this.send(`<C-${event.shiftKey ? 'S-' : ''}${lower}>`); return; }
+      }
+      if (event.metaKey || (event.ctrlKey && event.shiftKey && lower === 'v')) return;
       const named = namedKeys[event.key], prefix = `${event.ctrlKey ? 'C-' : ''}${event.altKey ? 'A-' : ''}${named && event.shiftKey ? 'S-' : ''}`;
       const key = named ? `<${prefix}${named}>` : event.key.length === 1 ? prefix ? `<${prefix}${event.key}>` : event.key === '<' ? '<lt>' : event.key : null;
       if (key) { event.preventDefault(); this.send(key); }

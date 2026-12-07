@@ -150,6 +150,33 @@ host checkout or lighting registry. See
 [`vendor/neovim/README.md`](../resources/studio/vendor/neovim/README.md) for provenance
 and bundled licenses.
 
+In the development workspace's Files pane, Neovim is the default editor wherever
+it can run; "Plain text" is the fallback, and the choice persists per browser
+(`tolglow.editor.engine`). A **Keys** profile (`tolglow.editor.keymap`) picks
+**Easy**, the default: it starts in insert mode, maps Ctrl/Cmd-S to Studio's save,
+Z/Shift-Z to undo/redo, A to select all, C/X to copy and cut through the system
+clipboard (paste stays the browser's), uses select mode so typing replaces a
+selection, and selects with a mouse drag. Esc still reaches normal mode.
+**Neovim defaults** is stock behaviour. Touch buttons offer Tab and Undo under Easy, and Esc, Insert, Tab and Undo otherwise.
+**My config** runs the operator's own `init.lua` or `init.vim` (Neovim's lookup:
+`$XDG_CONFIG_HOME/nvim`, else `~/.config/nvim`; `GET /api/editor/nvim-config`,
+`tolglow.development.nvim-config`, 256 KiB cap) inside the WASM Neovim. Plugins and
+plugin managers can't load there, so the file runs up to its first error, the
+status line names it, and Bruvbox is reapplied afterwards. Like Neovim, it runs
+before the file loads, so its options and FileType autocmds apply; the engine's
+own change autocmd lives in its own group, so `autocmd!` can't drop it, and the
+edited file is made current again if the config opened another buffer. A config
+that waits for input (`getchar()`) stops the editor after 10 seconds with a message.
+Definitions and the REPL keep stock keys.
+
+"Plain text", and the Definitions source editor when it isn't using Neovim, use
+the light code editor (`tolglow.studio.ui.code-area`, `code-area.css`): the
+native textarea stays the input, drawn transparent over a Highlight.js copy of
+its text in Bruvbox token colours (tolgrAVen's theme). It serves short snippets
+and browsers where WASM Neovim can't run (no cross-origin isolation, such as
+plain HTTP from another machine). Text above 50,000 characters stays uncoloured (highlighting runs on every keystroke).
+Style the textarea; the component copies its font, padding and borders onto the copy.
+
 A code-cue editor can construct the engine with `pinBuffer: true` (#311; no Studio
 view uses it yet). It pins the buffer current at start and keeps reading, writing
 and diagnosing that buffer when the user opens another file in the window. Each
@@ -500,6 +527,19 @@ envelope (epoch, show, runtime, command and receipt IDs, source) travels beside
 the checked args; other request fields are dropped. The op-specific input
 fixes `/api/command` applies by URI do not run for invoke, so a new command
 action whose op needs one must add `/api/actions/invoke` there.
+
+Agents reach the same table through the `run_action` tool (`{"id":
+"show/pause"}`, surface `:agent`), and the scheduler through an event
+`{:op :action/run :action :show/blackout-set :args {:value true} :in {:bars 4}}`
+(surface `:scheduler`), both via `actions/surface-command`. The scheduler
+lowers `:action/run` to the action it runs when the event is posted, so the
+stored event is a plain `:blackout/set` and passes the usual authority, hold
+and budget checks; only actions whose op is a scheduled-event action are
+offered to it (blackout, master). Agents may run play and pause: master,
+blackout and holds (`actions/human-only-ops`) stay with people whatever an
+action's `:surfaces` say, matching the scheduler's refusal of agent master and
+blackout plans. `lighting-budget-bound-test` fails if a new agent-reachable op
+appears without a bound-limit regression.
 
 **Action macros** (Vim `q`/`@`): `q` then a register letter starts recording,
 `q` alone stops; the chip at the bottom shows the register and step count.

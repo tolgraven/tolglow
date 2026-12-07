@@ -101,15 +101,57 @@
     :keywords ["grand master" "dimmer" "level"]
     :command {:op :master/set} :params {:value {:type "number" :minimum 0 :maximum 1}} :required [:value]
     :surfaces #{:api :mcp :scheduler :macro :midi :push}}
+   ;; Transport is not a scheduled-event action, so these are not offered to
+   ;; the scheduler; agents (run_action) may start and stop the clock.
    {:id :show/play :title "Play transport" :category :show
     :keywords ["start" "clock" "transport"]
-    :command {:op :transport/set :fields {:transport {:playing? true}}} :requires #{:connected}}
+    :command {:op :transport/set :fields {:transport {:playing? true}}} :requires #{:connected}
+    :surfaces (disj surfaces :scheduler)}
    {:id :show/pause :title "Pause transport" :category :show
     :keywords ["stop" "clock" "transport"]
-    :command {:op :transport/set :fields {:transport {:playing? false}}} :requires #{:connected}}
+    :command {:op :transport/set :fields {:transport {:playing? false}}} :requires #{:connected}
+    :surfaces (disj surfaces :scheduler)}
+   ;; Holds protect performers from agents: only people clear them.
    {:id :show/clear-holds :title "Clear performer holds" :category :show
     :keywords ["release" "agents" "holds" "override"]
-    :command {:op :holds/clear} :requires #{:connected}}])
+    :command {:op :holds/clear} :requires #{:connected}
+    :surfaces (disj surfaces :scheduler :agent)}
+   ;; Operator reactions to the last agent change (#838). An agent may not
+   ;; rate its own work, so these are never offered to agents or the scheduler.
+   {:id :agent/like :title "Like the last agent change" :category :show
+    :keywords ["agent" "good" "thumbs up" "preference"]
+    :command {:op :preference/signal :fields {:signal :like}} :requires #{:connected}
+    :on-ack [:preference/confirmed "Liked"]
+    :params {:decision-id {:type "string"}}
+    :surfaces #{:palette :keyboard :midi :push :api :macro}}
+   {:id :agent/dislike :title "Dislike the last agent change" :category :show
+    :keywords ["agent" "bad" "thumbs down" "preference"]
+    :command {:op :preference/signal :fields {:signal :dislike}} :requires #{:connected}
+    :on-ack [:preference/confirmed "Disliked"]
+    ;; The owner checks the reason against tolglow.preference/reasons.
+    :params {:reason {:type "string"} :decision-id {:type "string"}}
+    :surfaces #{:palette :keyboard :midi :push :api :macro}}
+   {:id :agent/keep :title "Keep the last agent change" :category :show
+    :keywords ["agent" "keep" "pin" "preference"]
+    :command {:op :preference/signal :fields {:signal :keep}} :requires #{:connected}
+    :on-ack [:preference/confirmed "Kept"]
+    :params {:decision-id {:type "string"}}
+    :surfaces #{:palette :keyboard :midi :push :api :macro}}])
+
+(defn- label [x] (cond (keyword? x) (subs (str x) 1) (nil? x) nil :else (str x)))
+
+(defn preference-toast
+  "What a surface shows once the owner accepts a preference press (#838):
+  which agent change it counted for, at which zero-based bar (as Studio's
+  timeline and the scheduler count), and whether it weighs
+  anything. verb is \"Liked\", \"Disliked\" or \"Kept\"."
+  [verb {:keys [bound weight]}]
+  (str verb " "
+       (if bound
+         (str "the agent's " (label (:op bound)) " at bar " (long (or (:bar bound) 0)))
+         "with no recent agent change to credit")
+       (when (and (number? weight) (zero? weight)) " (no operator input in the last 4 bars, so it weighs 0)")
+       "."))
 
 (def actions
   "Every action: client actions, then owner-command actions."
@@ -159,6 +201,28 @@
        (contains? (or (:surfaces action) surfaces) surface)
        (not (and (= :palette surface) (false? (:palette? action))))
        (not (and (= :macro surface) (false? (:recordable? action))))))
+
+(def human-only-ops
+  "Owner ops an agent never runs through the registry, whatever an action's
+  :surfaces say: human master, blackout and holds stay authoritative (as
+  the scheduler's check-authority keeps them for agent plans)."
+  #{:master/set :blackout/set :holds/clear :holds/release-session})
+
+(defn surface-command
+  "The owner command {:op ...} that registry action id runs with args from
+  surface, or {:error message}: unknown id, not an owner command, not
+  offered on surface, bad args, or (surface :agent) a human-only op."
+  [id args surface]
+  (let [action (by-id (if (string? id) (keyword id) id))
+        command (when action (command-for action args))]
+    (cond
+      (nil? action) {:error (str "Unknown action " id)}
+      (not (:command action)) {:error (str (subs (str (:id action)) 1) " runs only in Studio")}
+      (not (allowed? action surface)) {:error (str (subs (str (:id action)) 1) " is not offered to " (name surface))}
+      (:error command) command
+      (and (= :agent surface) (human-only-ops (:op command)))
+      {:error "Human master, blackout and holds stay authoritative: agents cannot run that action"}
+      :else command)))
 
 (defn available?
   "Whether action can run now, given context {:connected? bool}."

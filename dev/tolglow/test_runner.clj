@@ -80,14 +80,14 @@
     tolglow.repl-test tolglow.repl.sessions-test tolglow.studio.repl-host-test
     tolglow.development.workspace-test tolglow.development-test tolglow.studio.restart-host-test tolglow.cue-timing-host-test
     tolglow.cue-staging-test tolglow.cue-staging-revision-test
-    tolglow.development.terminal-test tolglow.development.shell-test tolglow.sensors-test tolglow.sensors.osc-test tolglow.sensors.audience-test
+    tolglow.development.terminal-test tolglow.development.shell-test tolglow.development.nvim-config-test tolglow.sensors-test tolglow.sensors.osc-test tolglow.sensors.audience-test
     tolglow.studio.sensor-host-test tolglow.output.scheduler-test tolglow.perf.output-deadlines-test
     tolglow.waveforms-test tolglow.warmup-test tolglow.parameter-sample-test tolglow.development.agents-test tolglow.studio.application-agent-host-test
     tolglow.render.workers-test tolglow.request-archive-test
     tolglow.knobs-test tolglow.knob-sweep-test tolglow.controllers.push-knobs-test tolglow.knob-presets-test tolglow.agent-goals-test
     tolglow.knob-candidates.generate-test tolglow.knob-candidates.golden-test tolglow.knob-candidates-test tolglow.knob-typed-destinations-test
     tolglow.event-subscribers-test tolglow.beat-scheduler-test tolglow.studio.projection-test tolglow.studio.active-preview-test tolglow.push-scene-test
-    tolglow.show.scene-draft-test tolglow.lighting-budget-bound-test
+    tolglow.show.scene-draft-test tolglow.lighting-budget-bound-test tolglow.preference-test
     tolglow.human-holds-test tolglow.agent-retarget-rate-test
     tolglow.controllers.content-browser-test tolglow.controllers.content-browser-host-test
     tolglow.controllers.content-browser-display-test tolglow.controllers.content-browser-registration-test
