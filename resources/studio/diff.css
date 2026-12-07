@@ -88,11 +88,11 @@
 }
 
 .diff-table__number-col {
-  width: 4.5ch;
+  width: 6ch;
 }
 
 .diff-table__sign-col {
-  width: 2ch;
+  width: 3ch;
 }
 
 .diff-table td {
@@ -100,15 +100,16 @@
   vertical-align: top;
 }
 
-.diff-table__number {
+.diff-table td.diff-table__number {
   color: var(--fg-6);
   padding-inline: 0 1ch;
   text-align: right;
   user-select: none;
 }
 
-.diff-table__sign {
+.diff-table td.diff-table__sign {
   color: var(--muted);
+  text-align: center;
   user-select: none;
 }
 
