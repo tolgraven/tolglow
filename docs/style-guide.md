@@ -87,6 +87,19 @@ Studio still has thousands of px literals. Convert with the right divisor:
 | `@media` conditions | ÷ 16 (the browser's initial size) | `600px` → `37.5rem` |
 | `@container` conditions in rem | ÷ 14 (the root) | `600px` → `42.86rem` |
 
+`node dev/studio/px-to-rem.mjs <sheet.css>…` does this mechanically. It
+uses these divisors and rounds away from zero to four decimals, because Chrome
+truncates lengths to 1/64px, so `.2857rem` (3.9998px) lays out smaller than
+4px and a long list drifts. It swaps in a token only on an exact match, uses
+the `--line-width*` tokens for 1–3px borders, and leaves custom properties that
+scripts read back as px numbers alone. `--check` counts the px that remain.
+Check the result against the running release build with
+`node dev/studio/layout-snapshot.mjs ab <origin> HEAD <sheet.css>…`. It swaps
+each sheet between HEAD and the working tree inside the open page, at phone,
+tablet and desktop sizes, and reports any element whose box or resolved sizes
+moved. A pure unit conversion reports `identical`. Snapping to a nearby token
+is a visible change, so it is done by hand and shown in screenshots.
+
 **Gotcha**: `rem` and `em` in a `@media` condition use the browser's initial
 font size (normally 16px), not `:root`, because there is no element to take
 it from. In a `@container` condition, `rem` uses the root font size and `em`
