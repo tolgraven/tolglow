@@ -72,6 +72,22 @@
   --status-error: #e88976;
   --status-closed: #b39ac8;
   --status-faint: var(--fg-6);
+
+  /* Liquid glass (glass.css, ui/glass.cljs). Opacity is the tint's share
+     over the refracted, blurred backdrop: high enough to read text on, low
+     enough that what's behind still moves. Bezel, depth and index shape the
+     Chromium refraction; other engines use only tint, blur and saturate. */
+  --glass-tint: var(--bg-2);
+  --glass-opacity: 82%;
+  --glass-blur: .3rem;
+  --glass-saturate: 1.5;
+  --glass-bezel: 1.1rem;
+  --glass-depth: 2rem;
+  --glass-ior: 1.5;
+  --glass-radius: var(--radius-xxs);
+  --glass-rim: color-mix(in srgb, var(--fg-0) 16%, transparent);
+  --glass-line: color-mix(in srgb, var(--line-color) 70%, transparent);
+  --glass-shadow: 0 .2rem .9rem color-mix(in srgb, var(--bg-0) 40%, transparent);
 }
 /* Derived status tints, declared on every palette scope so they recompute
    from that scope's colours (a var() resolves where it is declared).

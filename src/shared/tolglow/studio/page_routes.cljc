@@ -21,7 +21,8 @@
                     :nav {:label "Debug" :icon :activity}}]
    ["/repl"         {:name :repl :surface :repl}]
    ["/push-display" {:name :push-display :surface :push-display}]
-   ["/walkthrough"  {:name :walkthrough :surface :walkthrough}]])
+   ["/walkthrough"  {:name :walkthrough :surface :walkthrough}]
+   ["/lab/glass"    {:name :glass-lab :surface :glass-lab}]])
 
 (def views (into #{} (keep (comp :view second)) routes))
 

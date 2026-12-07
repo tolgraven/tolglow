@@ -1,0 +1,140 @@
+/* /lab/glass: a busy, moving backdrop so refraction and blur are visible. */
+.glass-lab {
+  background-color: var(--bg-0);
+  block-size: 100vh;
+  overflow: hidden;
+  position: relative;
+}
+
+.glass-lab__backdrop {
+  inset: 0;
+  position: absolute;
+}
+
+.glass-lab__sweep {
+  animation: glass-lab-sweep 6s linear infinite alternate;
+  background: repeating-linear-gradient(90deg, var(--status-warning) 0 1rem, var(--status-info) 1rem 2rem, var(--bg-0) 2rem 3rem);
+  block-size: 6rem;
+  inline-size: 140%;
+  inset-block-start: 18rem;
+  position: absolute;
+}
+
+@keyframes glass-lab-sweep {
+  to {
+    translate: -30% 0;
+  }
+}
+
+.glass-lab__pads {
+  display: grid;
+  gap: var(--space-xs);
+  grid-template-columns: repeat(auto-fill, minmax(7rem, 1fr));
+  padding: var(--space-l);
+}
+
+.glass-lab__pad {
+  background-color: var(--s-bg-pressed);
+  border: var(--line-width-hair) solid var(--s-line);
+  color: var(--s);
+  font-size: var(--font-s);
+  padding: var(--space-m) var(--space-s);
+}
+
+.glass-lab__text {
+  color: var(--fg-2);
+  font-size: var(--font-xl);
+  line-height: 1.3;
+  padding: 0 var(--space-l);
+}
+
+.glass-lab__panel {
+  inline-size: 16rem;
+  padding: var(--space-m);
+  position: absolute;
+}
+
+.glass-lab__panel h2 {
+  font-size: var(--font-m);
+  margin: 0 0 var(--space-xs);
+}
+
+.glass-lab__panel p {
+  color: var(--fg-2);
+  font-size: var(--font-s);
+  margin: 0;
+}
+
+.glass-lab__panel--menu {
+  inset-block-start: 4rem;
+  inset-inline-start: 3rem;
+  padding: var(--space-xs) 0;
+}
+
+.glass-lab__panel--menu h2 {
+  padding: 0 var(--space-m);
+}
+
+.glass-lab__item {
+  background: none;
+  border: 0;
+  color: var(--fg-0);
+  display: block;
+  inline-size: 100%;
+  min-block-size: var(--control-h);
+  padding: 0 var(--space-m);
+  text-align: start;
+}
+
+.glass-lab__item:hover {
+  background-color: color-mix(in srgb, var(--fg-0) 8%, transparent);
+}
+
+.glass-lab__panel--clear {
+  inset-block-start: 15rem;
+  inset-inline-start: 22rem;
+}
+
+.glass-lab__panel--solid {
+  inset-block-start: 27rem;
+  inset-inline-start: 6rem;
+}
+
+.glass-lab__popover {
+  margin: auto;
+  position: fixed;
+}
+
+.glass-lab__controls {
+  display: grid;
+  gap: var(--space-xs);
+  inline-size: 18rem;
+  inset-block-start: var(--space-l);
+  inset-inline-end: var(--space-l);
+  padding: var(--space-m);
+  position: absolute;
+}
+
+.glass-lab__controls h1 {
+  font-size: var(--font-l);
+  margin: 0;
+}
+
+.glass-lab__slider {
+  align-items: center;
+  display: grid;
+  font-size: var(--font-s);
+  gap: 0 var(--space-xs);
+  grid-template-columns: 1fr auto;
+}
+
+.glass-lab__slider input {
+  grid-column: 1 / -1;
+}
+
+.glass-lab__support,
+.glass-lab__meter {
+  color: var(--fg-4);
+  font-size: var(--font-xs);
+  margin: 0;
+}

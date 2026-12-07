@@ -11,7 +11,8 @@
             [tolglow.studio.views :as views]
             [tolglow.studio.push-display :as push-display]
             [tolglow.studio.repl :as repl]
-            [tolglow.studio.walkthrough :as walkthrough]))
+            [tolglow.studio.walkthrough :as walkthrough]
+            [tolglow.studio.glass-lab :as glass-lab]))
 
 (defonce root (atom nil))
 
@@ -24,6 +25,7 @@
                  :push-display [push-display/component]
                  :repl [repl/console-view]
                  :walkthrough [walkthrough/view]
+                 :glass-lab [glass-lab/view]
                  :studio [views/studio]
                  [:main [:h1 "Page not found"] [:a {:href (nav/href :home)} "Open Studio"]])))
 
