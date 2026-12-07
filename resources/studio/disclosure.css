@@ -1,0 +1,44 @@
+/* One disclosure marker for every <details> (#1449). Before this sheet
+   Studio drew four: the browser's triangle, a right-hand chevron, a "+"/"−"
+   pair and hand-rolled border chevrons. Now every summary gets the Lucide
+   chevron on its leading edge, turned down when open. Summaries drawn as
+   buttons or with their own data-icon keep their look. */
+details>summary {
+  cursor: pointer;
+  list-style: none;
+}
+
+details>summary::-webkit-details-marker {
+  display: none;
+}
+
+details>summary:not(.button, [data-icon])::before {
+  --icon: url("/studio/icons/lucide/chevron-right.svg");
+  -webkit-mask: var(--icon) center / contain no-repeat;
+  align-self: center;
+  background-color: currentColor;
+  block-size: 1.1em;
+  content: "";
+  display: inline-block;
+  flex: none;
+  inline-size: 1.1em;
+  margin-inline-end: .35em;
+  mask: var(--icon) center / contain no-repeat;
+  opacity: .7;
+  transition: rotate var(--duration) var(--ease-out);
+  vertical-align: -.2em;
+}
+
+details[open]>summary:not(.button, [data-icon])::before {
+  rotate: 90deg;
+}
+
+/* Perform's tool folds put their state at the far end, after the title,
+   instead of spreading chevron, title and state across the row. */
+.auto-panel>summary {
+  justify-content: flex-start;
+}
+
+.auto-panel>summary>:last-child:not(:first-child) {
+  margin-inline-start: auto;
+}

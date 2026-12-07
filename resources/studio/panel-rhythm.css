@@ -99,30 +99,6 @@
   font-size: var(--font-xs);
 }
 
-.automation-panel>summary {
-  list-style: none;
-}
-
-.automation-panel>summary::-webkit-details-marker {
-  display: none;
-}
-
-.automation-panel>summary::before {
-  --icon: url("/studio/icons/lucide/chevron-right.svg");
-  -webkit-mask: var(--icon) center / contain no-repeat;
-  align-self: center;
-  background-color: currentColor;
-  block-size: 1.15em;
-  content: "";
-  inline-size: 1.15em;
-  mask: var(--icon) center / contain no-repeat;
-  transition: rotate var(--duration) var(--ease-out);
-}
-
-.automation-panel[open]>summary::before {
-  rotate: 90deg;
-}
-
 .automation-panel__body {
   display: flex;
   flex-direction: column;

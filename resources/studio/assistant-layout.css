@@ -39,12 +39,6 @@
   min-height: 3.1429rem; display: flex; align-items: center; flex-direction: row; padding: 0;
   color: var(--muted); font-size: .9286rem; font-weight: 500;
 }
-#view-assistant .provider-advanced > summary::after,
-#view-assistant .chat-settings .provider-panel > summary::after {
-  content: "⌄"; margin-left: auto;
-}
-#view-assistant .provider-advanced[open] > summary::after,
-#view-assistant .chat-settings .provider-panel[open] > summary::after { transform: rotate(180deg); }
 #view-assistant .provider-fields .provider-clear {
   display: flex; align-items: center; gap: .7143rem; min-height: 3.1429rem;
 }
