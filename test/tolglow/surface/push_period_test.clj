@@ -430,3 +430,79 @@
                       nil
                       (catch clojure.lang.ExceptionInfo e (:push-3/error (ex-data e))))))))
       (finally (show/stop! runtime)))))
+
+(defn- scene-leds
+  "The last colour each Push 2 scene CC (36-43) was sent."
+  [h id]
+  (into {} (keep (fn [[status cc value :as m]] (when (and (= 3 (count m)) (= 0xb0 status) (<= 36 cc 43)) [cc value])))
+        (#'capture/take-sent! h id)))
+
+(deftest push-2-scene-buttons-jump-the-touched-lfo-to-their-note-value
+  (let [{:keys [runtime input! tick!] :as h} (#'capture/harness)
+        id "scene-periods"
+        emit! (partial input! id)]
+    (try
+      (let [instance (prepared h)
+            device (#'capture/connect-2! h id {:period-buttons push-2/scene-period-buttons})
+            current #(:period (current-binding h instance :a))
+            refresh #(#'capture/refresh! h id device)
+            press! (fn [cc] (emit! [0xb0 cc 127] [0xb0 cc 0]) (tick!))]
+        (is (= {36 1 38 1/2 40 1/4 42 1/8} (select-keys push-2/scene-period-buttons [36 38 40 42])))
+        (is (= 1/6 (get push-2/scene-period-buttons 41)) "1/16t is two thirds of a sixteenth")
+        (refresh)
+        (testing "with no encoder touched the scene buttons stay dark and do nothing"
+          (is (every? zero? (vals (scene-leds h id))))
+          (press! 38)
+          (is (= {:beats 4} (current))))
+        (testing "touching the LFO's encoder lights them light grey; a press sets the printed note value"
+          (emit! [0x90 0 127])
+          (refresh)
+          (is (= (zipmap (range 36 44) (repeat 123)) (scene-leds h id)))
+          (press! 38)
+          (is (= {:beats 1/2} (current)))
+          (refresh)
+          (is (= {38 122} (scene-leds h id)) "The current note value turns white; only changed LEDs are sent")
+          (press! 41)
+          (is (= {:beats 1/6} (current))))
+        (testing "lifting the encoder darkens them again"
+          (emit! [0x80 0 0])
+          (refresh)
+          (is (= (zipmap (range 36 44) (repeat 0)) (scene-leds h id)))
+          (press! 36)
+          (is (= {:beats 1/6} (current))))
+        (is (empty? (:errors (session/snapshot device)))))
+      (finally (show/stop! runtime)))))
+
+(deftest push-2-period-buttons-must-be-free-button-ccs
+  (let [{:keys [runtime] :as h} (#'capture/harness)]
+    (try
+      (doseq [[why options] [["empty" {:period-buttons {}}]
+                             ["not a CC" {:period-buttons {200 1}}]
+                             ["already the Period button" {:period-buttons {90 1}}]
+                             ["already the Mute selection button" {:period-buttons {60 1}}]
+                             ["not an exact number of beats" {:period-buttons {36 0.5}}]
+                             ["not positive" {:period-buttons {36 0}}]]]
+        (testing why
+          (is (= :invalid-period-buttons
+                 (try (#'capture/connect-2! h (str "bad-" (count why)) options)
+                      nil
+                      (catch clojure.lang.ExceptionInfo e (:push-2/error (ex-data e))))))))
+      (finally (show/stop! runtime)))))
+
+(deftest push-2-scene-buttons-wait-for-a-staged-launch
+  (let [model (assoc (#'capture/model @#'capture/bank)
+                     :pages {:main {:id :main :name "Main" :rows 8 :columns 8 :cells {[0 0] :c0}}})
+        {:keys [runtime input! tick!] :as h} (#'capture/harness model)
+        id "stage-before-scene-period"]
+    (try
+      (let [instance (prepared h)
+            device (connect! h :push-2 id {:staged-cue-launch true :period-buttons push-2/scene-period-buttons})
+            emit! (partial input! id)]
+        (refresh! h :push-2 id device)
+        (emit! [0x90 0 127] [0xb0 49 127] [0x90 36 100] [0xb0 49 0])
+        (refresh! h :push-2 id device)
+        (is (some? (:stage-id (#'capture/view h id))))
+        (emit! [0xb0 38 127] [0xb0 38 0])
+        (tick!)
+        (is (= {:beats 4} (:period (current-binding h instance :a))) "A staged launch keeps the scene buttons from rebinding"))
+      (finally (show/stop! runtime)))))
