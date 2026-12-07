@@ -524,7 +524,17 @@ recording also asks it for a short title (`POST /api/actions/title {"steps":
 [step titles]}`, one non-streamed request without tools on an agent worker,
 cancelled after 20 s and stopped by Assistant's cancel-all) and uses it unless
 you have typed or cleared one. REPL steps go to the provider as "Evaluate REPL
-code", never their source. Without a provider the step title stays; F2 or the pencil renames one inline, × deletes it. Per Joen's
+code", never their source. Without a provider the step title stays; F2 or the pencil renames one inline, × deletes it.
+
+Change any keyboard action's shortcut from the palette: Option/Alt+Enter on a
+row (or its ⌨ button) waits for one key or chord, which replaces the action's
+keys and is taken from whatever action had it (the toast names it). Escape
+cancels, Backspace removes the shortcut, ↺ restores the defaults. `q`, `@`,
+Shift and Escape are reserved, recording (`q`) and macros (`@a`) keep their
+Vim keys, and sequences stay built in. Overrides are per user, saved as EDN in
+this browser's local storage beside the macros (`tolglow.key-bindings`). A
+Cmd/Ctrl chord for the palette or the REPL console keeps working while you type,
+whichever chord it is. Per Joen's
 decision, a macro whose steps name a show ID would be saved with the show;
 no registry action takes a show ID yet, so today every macro is a per-user
 macro saved as EDN in this browser's local storage. Toggles (B, Space) flip from their

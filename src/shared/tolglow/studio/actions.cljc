@@ -185,14 +185,25 @@
         (map (fn [{:keys [shortcut route]}] [shortcut (keyword "view" (name route))]))
         pages/navigation))
 
-(def global-bindings
-  "Bindings that also work while typing in a field."
-  #{"mod+k" "mod+`"})
+(def global-actions
+  "Actions whose Cmd/Ctrl chords also work while typing in a field (mod+k,
+  mod+`, or whatever chord the user rebinds them to)."
+  #{:palette/open :repl/toggle})
 
-(def editor-bindings
-  "Bindings that also reach past the Neovim host, which otherwise keeps every
-  key (Ctrl-K is a Vim digraph)."
-  #{"mod+`"})
+(def editor-actions
+  "Actions whose chords also reach past the Neovim host, which otherwise
+  keeps every key (Ctrl-K is a Vim digraph)."
+  #{:repl/toggle})
+
+(defn global-binding?
+  "Whether binding (resolved to action id) fires while typing in a field."
+  [binding id]
+  (and (str/starts-with? (str binding) "mod+") (contains? global-actions id)))
+
+(defn editor-binding?
+  "Whether binding (resolved to action id) reaches past the Neovim host."
+  [binding id]
+  (and (str/starts-with? (str binding) "mod+") (contains? editor-actions id)))
 
 (def ^:private named-keys
   {" " "space" "Spacebar" "space" "Escape" "escape" "Esc" "escape" "Enter" "enter" "Tab" "tab"
@@ -237,19 +248,101 @@
   "Vim-style macro registers: a to z."
   (mapv str "abcdefghijklmnopqrstuvwxyz"))
 
+(defn- target-id [target] (if (vector? target) (first target) target))
+
+(def reserved-keys
+  "Keys a rebinding may not take: the macro prefixes (q, @), Shift (Shift
+  Shift), Escape (closes dialogs) and, without Cmd/Ctrl or Alt, the keys that
+  operate the page (Enter, Tab, arrows, Backspace, Delete)."
+  #{"q" "@" "shift" "escape" "enter" "tab" "up" "down" "left" "right" "backspace" "delete"})
+
+(defn modifier-step?
+  "Whether step is only modifiers so far (\"shift\", \"mod+shift\"): capture
+  waits for the key they modify."
+  [step]
+  (contains? #{"shift" "control" "meta" "alt"} (last (str/split (str step) #"\+"))))
+
+(defn rebindable?
+  "Whether action can get a user key binding: keyboard-reachable registry
+  actions other than recording (q) and recorded macros (@ register)."
+  [action]
+  (and action (not (:register action)) (not= :action-macro/record (:id action))
+       (allowed? action :keyboard)))
+
+(defn binding-problem
+  "Why step can't be a user binding, or nil. One key step (a chord such as
+  mod+shift+k counts as one); sequences stay built in."
+  [step]
+  (cond (or (nil? step) (str/blank? step)) "Press a key"
+        (contains? reserved-keys step) (str step " is reserved")
+        (modifier-step? step) "Press the key to go with the modifiers"
+        (re-find #" " step) "Bind a single key or chord"))
+
+(defn effective-bindings
+  "defaults with the user's overrides: binding -> target, where a nil target
+  removes that default."
+  ([overrides] (effective-bindings default-bindings overrides))
+  ([defaults overrides]
+   (into {} (remove (comp nil? val)) (merge defaults overrides))))
+
+(defn- clear-keys
+  "Overrides without id's single-key bindings. A default of id becomes nil
+  (removed); a key id took from another action goes back to it. Sequences
+  (shift shift, @ @) stay: they can't be bound again."
+  [defaults overrides id]
+  (reduce (fn [o [binding target]]
+            (cond (not= id (target-id target)) o
+                  (re-find #" " binding) o
+                  (= id (target-id (get defaults binding))) (assoc o binding nil)
+                  :else (dissoc o binding)))
+          overrides (effective-bindings defaults overrides)))
+
+(defn rebind
+  "Overrides after binding step to action id: id's other keys are removed
+  and step's previous action loses it."
+  ([overrides id step] (rebind default-bindings overrides id step))
+  ([defaults overrides id step]
+   (assoc (clear-keys defaults overrides id) step id)))
+
+(defn unbind
+  "Overrides with every key of action id removed."
+  ([overrides id] (unbind default-bindings overrides id))
+  ([defaults overrides id]
+   (clear-keys defaults overrides id)))
+
+(defn reset-binding
+  "Overrides with id's keys back to its defaults, taking a default key back
+  from an action that took it since."
+  ([overrides id] (reset-binding default-bindings overrides id))
+  ([defaults overrides id]
+   (into {} (remove (fn [[binding target]]
+                      (or (= id (target-id target)) (= id (target-id (get defaults binding))))))
+         overrides)))
+
+(defn overridden?
+  "Whether the user's overrides change action id's keys."
+  ([overrides id] (overridden? default-bindings overrides id))
+  ([defaults overrides id]
+   ;; Also when another action took one of id's default keys.
+   (boolean (some (fn [[binding target]]
+                    (or (= id (target-id target)) (= id (target-id (get defaults binding)))))
+                  overrides))))
+
 (defn mode-bindings
-  "Keyboard bindings in mode, binding -> action id or [id args].
+  "Keyboard bindings in mode, binding -> action id or [id args], over base
+  (default-bindings with the user's overrides).
   :normal adds `q <register>` (record) and `@ <register>` (run) to the
   defaults; :recording replaces the q-prefixes with a bare `q` that stops,
   as in Vim."
-  [mode]
+  ([mode] (mode-bindings mode default-bindings))
+  ([mode default-bindings]
   ;; @ <register> names the macro's own action, so running it is a step like
   ;; any other when another macro records.
   (let [runs (into {} (map (fn [r] [(str "@ " r) (keyword "action-macro" r)])) registers)]
     (case mode
       :recording (merge default-bindings runs {"q" :action-macro/stop})
       (merge default-bindings runs
-             (into {} (map (fn [r] [(str "q " r) [:action-macro/record {:register r}]])) registers)))))
+             (into {} (map (fn [r] [(str "q " r) [:action-macro/record {:register r}]])) registers))))))
 
 (defn compile-bindings
   "Split each binding string into its vector of steps."
@@ -307,14 +400,16 @@
 
 (defn footer-hints
   "The few shortcuts the footer shows, as [[label text] ...]: palette, blackout,
-  transport, then the view number range."
+  transport, then the view number range while views keep their digit keys
+  (rebinding one drops the range rather than showing a wrong one)."
   [bindings mac?]
   (let [first-binding (fn [id] (first (bindings-for bindings id)))
         views (keep (fn [{:keys [route]}] (first-binding (keyword "view" (name route)))) pages/navigation)]
     (cond-> (vec (keep (fn [[id text]] (when-let [b (first-binding id)] [(binding-label b mac?) text]))
                        [[:palette/open "actions"] [:show/blackout-toggle "blackout"]
                         [:show/transport-toggle "transport"]]))
-      (seq views) (conj [(if (= 1 (count views)) (first views) (str (first views) "–" (last views))) "views"]))))
+      (and (seq views) (= views (map str (range 1 (inc (count views))))))
+      (conj [(if (= 1 (count views)) (first views) (str (first views) "–" (last views))) "views"]))))
 
 ;; Search
 

@@ -26,3 +26,8 @@ dialog.command-palette{width:min(620px,calc(100vw - 32px));max-width:min(620px,c
 .macro-recording button{border:1px solid #7a4a3e;background:none;color:var(--text);border-radius:99px;font-size:10px;padding:3px 9px}
 @keyframes macro-rec{to{opacity:.3}}
 @media(prefers-reduced-motion:reduce){.macro-recording-dot{animation:none}}
+.palette-rebind{opacity:0}
+.palette-list li.selected .palette-rebind,.palette-list li:hover .palette-rebind,.palette-rebind:focus-visible{opacity:1}
+.palette-capture{display:flex;align-items:center;gap:var(--space-xxs)}
+.palette-capture-key{border:.0625rem dashed var(--accent);border-radius:var(--space-xxs);padding:0 .4rem;font-size:.75rem;line-height:1.25rem;color:var(--text)}
+.palette-capture-key:focus-visible{outline:.125rem solid var(--accent);outline-offset:.125rem}

@@ -9,9 +9,17 @@
             [tolglow.studio.actions :as actions]
             [tolglow.studio.events :as events]))
 
-(def ^:private compiled-modes
-  {:normal (actions/compile-bindings (actions/mode-bindings :normal))
-   :recording (actions/compile-bindings (actions/mode-bindings :recording))})
+(defn- compile-modes [overrides]
+  (let [base (actions/effective-bindings overrides)]
+    {:normal (actions/compile-bindings (actions/mode-bindings :normal base))
+     :recording (actions/compile-bindings (actions/mode-bindings :recording base))}))
+
+(defonce ^:private compiled-modes
+  ;; The binding tables the listener resolves against, recompiled by the
+  ;; :actions/bindings effect when the user rebinds a key.
+  (atom (compile-modes nil)))
+
+(rf/reg-fx :actions/bindings (fn [overrides] (reset! compiled-modes (compile-modes overrides))))
 
 (defonce ^:private key-mode
   ;; Which binding table the listener resolves keys against. Mirrors
@@ -23,6 +31,8 @@
 
 (def ^:private storage-key "tolglow.action-macros")
 
+(def ^:private bindings-storage-key "tolglow.key-bindings")
+
 (defn- storage [] (try (.-localStorage js/window) (catch :default _ nil)))
 
 (rf/reg-cofx :action-macro/stored
@@ -30,7 +40,16 @@
     (assoc cofx :stored-macros
            ;; EDN, so namespaced step ids (:show/blackout-toggle) survive a reload.
            (try (some-> (storage) (.getItem storage-key) reader/read-string)
+                (catch :default _ nil))
+           :stored-bindings
+           (try (some-> (storage) (.getItem bindings-storage-key) reader/read-string)
                 (catch :default _ nil)))))
+
+(rf/reg-fx :actions/store-bindings
+  (fn [overrides]
+    ;; Per-user key overrides live in this browser beside the macros (#1326).
+    (try (some-> (storage) (.setItem bindings-storage-key (pr-str overrides)))
+         (catch :default _ nil))))
 
 (rf/reg-fx :action-macro/store
   (fn [macros]
@@ -61,7 +80,7 @@
    :connected? (some? (:show db))
    :recording (get-in db [:actions :recording])
    :recent (get-in db [:actions :recent])
-   :bindings (actions/mode-bindings :normal)
+   :bindings (actions/mode-bindings :normal (actions/effective-bindings (get-in db [:actions :key-overrides])))
    :extra (macro-actions db)})
 
 (defn- store-fx [db] [:action-macro/store (into {} (filter #(= :user (actions/macro-scope (val %)))) (macros db))])
@@ -130,9 +149,58 @@
 ;; Action macros (vim q / @)
 
 (rf/reg-event-fx :action-macro/load [(rf/inject-cofx :action-macro/stored)]
-  (fn [{:keys [db stored-macros]} _]
-    (when (map? stored-macros)
-      {:db (update-in db [:actions :macros] #(merge stored-macros %))})))
+  (fn [{:keys [db stored-macros stored-bindings]} _]
+    (let [overrides (when (map? stored-bindings)
+                      ;; Only valid keys with a rebindable action or nil (an unbound
+                      ;; default): drops entries left by older builds.
+                      (into {} (filter (fn [[k v]] (and (string? k) (nil? (actions/binding-problem k))
+                                                        (or (and (nil? v) (contains? actions/default-bindings k))
+                                                            (and (keyword? v) (actions/rebindable? (actions/by-id v)))))))
+                            stored-bindings))]
+      (cond-> {:db (cond-> db
+                     (map? stored-macros) (update-in [:actions :macros] #(merge stored-macros %))
+                     (seq overrides) (assoc-in [:actions :key-overrides] overrides))}
+        (seq overrides) (assoc :actions/bindings overrides)))))
+
+(defn- bindings-fx
+  "Effects after the user's key overrides change: store, recompile, and
+  leave capture."
+  [db overrides]
+  {:db (-> db (assoc-in [:actions :key-overrides] overrides) (update-in [:ui :palette] dissoc :capturing))
+   :actions/bindings overrides
+   :actions/store-bindings overrides})
+
+(rf/reg-event-db :palette/capture
+  (fn [db [_ id]] (assoc-in db [:ui :palette :capturing] id)))
+
+(rf/reg-event-fx :actions/rebind
+  (fn [{:keys [db]} [_ id step]]
+    (let [overrides (get-in db [:actions :key-overrides])
+          action (actions/by-id id)
+          previous (get (actions/effective-bindings overrides) step)
+          previous-id (if (vector? previous) (first previous) previous)]
+      (cond
+        (not (actions/rebindable? action))
+        {:db (update-in db [:ui :palette] dissoc :capturing)
+         :dispatch [:studio/failure "That action can't take a shortcut."]}
+
+        (actions/binding-problem step)
+        {:dispatch [:studio/toast (actions/binding-problem step)]}
+
+        :else
+        (assoc (bindings-fx db (actions/rebind overrides id step))
+               :fx [[:dispatch [:studio/toast
+                                      (str (:title action) ": " (actions/binding-label step (mac?))
+                                           (when (and previous-id (not= previous-id id))
+                                             (str " (was " (or (:title (lookup db previous-id)) (name previous-id)) ")")))]]])))))
+
+(rf/reg-event-fx :actions/unbind
+  (fn [{:keys [db]} [_ id]]
+    (bindings-fx db (actions/unbind (get-in db [:actions :key-overrides]) id))))
+
+(rf/reg-event-fx :actions/reset-binding
+  (fn [{:keys [db]} [_ id]]
+    (bindings-fx db (actions/reset-binding (get-in db [:actions :key-overrides]) id))))
 
 (rf/reg-event-fx :action-macro/record
   (fn [{:keys [db]} [_ {:keys [register]}]]
@@ -301,7 +369,7 @@
 (defn handle-keydown!
   "The document keydown listener. Resolves the key through the bindings and
   invokes the action. The Neovim host keeps its keys except
-  `editor-bindings`; text fields and open dialogs keep everything but the
+  `editor-actions` chords; text fields and open dialogs keep everything but the
   global bindings."
   [event]
   (let [target (.-target event)]
@@ -313,13 +381,13 @@
         ;; Only a physical keyboard reaches non-text targets; a soft keyboard types into fields.
         (when-not (or editor? (text-target? target)) (rf/dispatch [:actions/keyboard-present true]))
         (when step
-          (let [{:keys [state action binding]} (actions/resolve-key (compiled-modes @key-mode) @sequence-state step (.now js/Date))
+          (let [{:keys [state action binding]} (actions/resolve-key (get @compiled-modes @key-mode) @sequence-state step (.now js/Date))
                 [action args] (if (vector? action) action [action nil])]
             (reset! sequence-state state)
             (when (and action
                        (if editor?
-                         (contains? actions/editor-bindings binding)
-                         (or (not typing?) (contains? actions/global-bindings binding)))
+                         (actions/editor-binding? binding action)
+                         (or (not typing?) (actions/global-binding? binding action)))
                        ;; Space on a focused button presses the button.
                        (not (and (= "space" binding) (.closest target "button,[role=button]"))))
               (.preventDefault event)
@@ -332,9 +400,12 @@
 
 ;; View
 
-(def ^:private hint-bindings (actions/mode-bindings :normal))
+(rf/reg-sub ::overrides (fn [db _] (get-in db [:actions :key-overrides])))
 
-(defn- key-hints [{:keys [id register]} mac?]
+(rf/reg-sub ::bindings :<- [::overrides]
+  (fn [overrides _] (actions/mode-bindings :normal (actions/effective-bindings overrides))))
+
+(defn- key-hints [{:keys [id register]} mac? hint-bindings]
   (into [:span.palette-keys]
         (cond
           ;; Registers read as Vim writes them.
@@ -366,6 +437,41 @@
                                       (some-> (.getElementById js/document "command-palette-input") .focus))
                          nil))}])))
 
+(defn- binding-capture
+  "Shown in place of an action's keys while it waits for its new one."
+  [id overridden?]
+  [:span.palette-capture
+   [:span.palette-capture-key
+    {:tab-index 0 :role "textbox" :aria-label "Press the new shortcut"
+     :ref #(some-> % .focus)
+     :on-click #(.stopPropagation %)
+     :on-blur #(rf/dispatch [:palette/capture nil])
+     :on-key-down (fn [e]
+                    (.preventDefault e)
+                    (.stopPropagation e)
+                    (let [refocus #(some-> (.getElementById js/document "command-palette-input") .focus)]
+                      (case (.-key e)
+                        "Escape" (do (rf/dispatch [:palette/capture nil]) (refocus))
+                        ("Backspace" "Delete") (do (rf/dispatch [:actions/unbind id]) (refocus))
+                        (when-let [step (actions/key-step {:key (.-key e) :ctrl? (.-ctrlKey e) :meta? (.-metaKey e)
+                                                           :alt? (.-altKey e) :shift? (.-shiftKey e)})]
+                          ;; Shift (also after Cmd/Ctrl or Alt) waits for the key it modifies.
+                          (when-not (actions/modifier-step? step)
+                            (rf/dispatch [:actions/rebind id step])
+                            (when-not (actions/binding-problem step) (refocus)))))))}
+    "Press a key…"]
+   (when overridden?
+     [:button.palette-icon {:type "button" :title "Restore the default shortcut"
+                            ;; Before blur, so the click lands while capture is open.
+                            :on-mouse-down #(.preventDefault %)
+                            :on-click (fn [e] (.stopPropagation e) (rf/dispatch [:actions/reset-binding id]))}
+      "↺"])])
+
+(defn- rebind-button [id title]
+  [:button.palette-icon.palette-rebind
+   {:type "button" :title "Change shortcut (⌥↵)" :aria-label (str "Change shortcut for " title)
+    :on-click (fn [e] (.stopPropagation e) (rf/dispatch [:palette/capture id]))} "⌨"])
+
 (defn- macro-controls [register]
   [:span.palette-macro-controls
    [:button.palette-icon {:type "button" :title "Rename (F2)" :aria-label (str "Rename macro @" register)
@@ -390,8 +496,10 @@
 (defn palette []
   (let [mac? (mac?)]
     (fn []
-      (when-let [{:keys [query selected shortcuts? editing]} @(rf/subscribe [::palette])]
+      (when-let [{:keys [query selected shortcuts? editing capturing]} @(rf/subscribe [::palette])]
         (let [results @(rf/subscribe [::results])
+              hint-bindings @(rf/subscribe [::bindings])
+              overrides @(rf/subscribe [::overrides])
               keyboard? @(rf/subscribe [::keyboard?])
               n (count results)
               selected (min (or selected 0) (max 0 (dec n)))
@@ -416,7 +524,11 @@
                                "ArrowUp" (do (.preventDefault e) (rf/dispatch [:palette/move -1 n]))
                                "Enter" (do (.preventDefault e)
                                            (when-let [action (nth results selected nil)]
-                                             (when (:available? action) (rf/dispatch [:palette/run (:id action)]))))
+                                             (cond
+                                               ;; Alt/Option+Enter changes the row's shortcut.
+                                               (.-altKey e) (when (actions/rebindable? action)
+                                                              (rf/dispatch [:palette/capture (:id action)]))
+                                               (:available? action) (rf/dispatch [:palette/run (:id action)]))))
                                "F2" (when-let [register (:register (nth results selected nil))]
                                       (.preventDefault e) (rf/dispatch [:palette/edit register]))
                                nil))}]
@@ -439,7 +551,11 @@
                          [:span.palette-title title])
                        (when register [macro-controls register])
                        [:span.palette-category (actions/category-labels category (name category))]
-                       (when keyboard? [key-hints action mac?])]))
+                       (when keyboard?
+                         (if (and capturing (= id capturing))
+                           [binding-capture id (actions/overridden? overrides id)]
+                           [:<> [key-hints action mac? hint-bindings]
+                            (when (actions/rebindable? action) [rebind-button id title])]))]))
                    results))])))))
 
 (defn footer-hint
@@ -450,7 +566,7 @@
       (when @(rf/subscribe [::keyboard?])
         (into [:span#shortcut-hint]
               (interpose " · "
-                         (for [[keys text] (actions/footer-hints actions/default-bindings mac?)]
+                         (for [[keys text] (actions/footer-hints @(rf/subscribe [::bindings]) mac?)]
                            ^{:key text} [:span [:kbd keys] " " text])))))))
 
 (defn detect-keyboard!

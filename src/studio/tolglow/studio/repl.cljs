@@ -410,11 +410,13 @@
         {:on-key-down-capture
          (fn [event]
            (when (or (.-ctrlKey event) (.-metaKey event))
-             (when (contains? #{"Enter" " " "`"} (.-key event))
+             ;; The console toggle (mod+` or the user's chord) reaches the document
+             ;; listener, which resolves it through the bindings.
+             (when (contains? #{"Enter" " "} (.-key event))
                (.preventDefault event) (.stopPropagation event)
                (rf/dispatch-sync (case (.-key event)
                               "Enter" [:repl/read (if (.-shiftKey event) :form :shortcut)]
-                              " " [:repl/read :complete] "`" [:repl/toggle])))))}
+                              " " [:repl/read :complete])))))}
         [:label.sr-only {:html-for "repl-source"} "Clojure source"]
         [:div.repl-editor-switch [:label "Editor"]
          [:select {:aria-label "REPL editor" :value (name (:editor s))
