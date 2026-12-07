@@ -39,7 +39,12 @@
                        {:outputs [{:ola {} :universes [1]}] :artnet {:host "h"}}]]
         (is (thrown? clojure.lang.ExceptionInfo (output/open-sink! options)) (pr-str options)))
       (is (empty? @opened))
-      (is (nil? (output/open-sink! {:ola nil :outputs nil})) "nil choices still mean preview"))))
+      (is (nil? (output/open-sink! {:ola nil :outputs nil})) "nil choices still mean preview")
+      (is (nil? (output/open-sink! {:ola false :outputs false})) "false choices still mean preview")
+      (is (empty? @opened))
+      (output/open-sink! {:ola false :artnet {:host "h"}})
+      (output/open-sink! {:outputs [{:ola nil :artnet {:host "r"} :universes [1]}]})
+      (is (= [[:artnet "h"] [:artnet "r"]] @opened) "a nil or false driver key is not a second choice"))))
 
 (deftest frames-fan-out-by-universe-with-renumbering-and-mirroring
   (let [opened (atom []) opener (capture-opener opened) sinks (atom [])]
@@ -51,9 +56,9 @@
             [usb node-a node-b] @sinks]
         (is (= [[:ola "usb"] [:artnet "node-a"] [:artnet "node-b"]] @opened) "routes open in order")
         (is (= {:type :routes
-                :routes [{:type :ola :universes {1 1 2 2} :sink {:type :ola :host "usb"}}
-                         {:type :artnet :universes {3 1 4 2} :sink {:type :artnet :host "node-a"}}
-                         {:type :artnet :universes {1 1} :sink {:type :artnet :host "node-b"}}]}
+                :routes [{:driver :ola :universes {1 1 2 2} :sink {:type :ola :host "usb"}}
+                         {:driver :artnet :universes {3 1 4 2} :sink {:type :artnet :host "node-a"}}
+                         {:driver :artnet :universes {1 1} :sink {:type :artnet :host "node-b"}}]}
                (:description sink)))
         ((:send! sink) {1 (buffer 1 2) 2 (buffer 3 4) 3 (buffer 5 6) 4 (buffer 7 8) 9 (buffer 9 9)} 17)
         (is (= [[17 {1 [1 2] 2 [3 4]}]] @(::sent usb)))
@@ -66,17 +71,26 @@
         (is (thrown? clojure.lang.ExceptionInfo ((:send! sink) [[1 (buffer 0 0)]] 19)))
         ((:close! sink))
         ((:close! sink))
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"closed" ((:send! sink) {1 (buffer 0 0)} 20)))
         (is (= [1 1 1] (map (comp deref ::closes) [usb node-a node-b])) "close is idempotent and reaches every route")))))
 
-(deftest one-failing-route-does-not-starve-the-others
-  (let [delivered (atom [])
-        failing {:send! (fn [_ _] (throw (ex-info "usb gone" {}))) :close! (fn [])}
+(deftest a-failing-route-is-retired-without-starving-the-others
+  (let [delivered (atom []) attempts (atom 0)
+        failing {:send! (fn [_ _] (swap! attempts inc) (throw (AssertionError. "usb gone"))) :close! (fn [])}
         healthy {:send! (fn [u f] (swap! delivered conj [f (keys u)])) :close! (fn [])}]
     (with-redefs [ola/open-ola! (constantly failing) artnet/open-artnet! (constantly healthy)]
       (let [sink (output/open-sink! {:outputs [{:ola {} :universes [1]} {:artnet {:host "h"} :universes [2]}]})
-            error (try ((:send! sink) {1 (buffer 0 0) 2 (buffer 0 0)} 5) nil (catch Exception e e))]
-        (is (= "usb gone" (ex-message error)) "the failure still reaches the scheduler")
-        (is (= [[5 [2]]] @delivered) "the Art-Net route received its universe in the same frame")))))
+            error (try ((:send! sink) {1 (buffer 0 0) 2 (buffer 0 0)} 5) nil (catch Throwable e e))]
+        (is (= "usb gone" (ex-message error)) "the failure, even an Error, still reaches the scheduler once")
+        (is (= [[5 [2]]] @delivered) "the Art-Net route received its universe in the same frame")
+        ((:send! sink) {1 (buffer 0 0) 2 (buffer 0 0)} 6)
+        (is (= 1 @attempts) "the retired route is skipped on later frames")
+        (is (= [[5 [2]] [6 [2]]] @delivered) "and the healthy route's frames publish without error"))))
+  (with-redefs [ola/open-ola! (constantly {:send! (fn [_ _] (throw (ex-info "gone" {}))) :close! (fn [])})]
+    (let [sink (output/open-sink! {:outputs [{:ola {} :universes [1]}]})]
+      (is (thrown? clojure.lang.ExceptionInfo ((:send! sink) {1 (buffer 0 0)} 1)))
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Every output route has failed" ((:send! sink) {1 (buffer 0 0)} 2))
+          "with every route retired, each frame fails as a single dead sink would"))))
 
 (deftest an-opening-failure-closes-routes-already-opened
   (let [closes (atom [])]

@@ -71,11 +71,16 @@ In a `TOLGLOW_CONFIG`/`--config` file the same vector goes under `:show
 - A show universe listed in no route is not sent. One listed in several routes
   is mirrored.
 - Routes open in order. If one fails to open, those already opened close.
-- Each frame goes to every route carrying one of its universes. A failing route
-  (for example a dropped OLA connection, which closes itself) does not stop the
-  other routes in that frame; the scheduler still receives the first error.
+- Routes send in order on the publication thread. List Art-Net (UDP) routes
+  before an OLA route whose TCP write can wait for its deadline.
+- Each frame goes to every route carrying one of its universes. A route whose
+  send fails (for example a dropped OLA connection, which closes itself) is
+  retired: the other routes still get that frame, the scheduler receives the
+  error once, and later frames skip the retired route. Reopening is explicit,
+  as for a single sink. When every route is retired, each frame fails.
 - The sink description is `{:type :routes :routes [...]}` and shows each
-  route's universe map and driver description.
+  route's `:driver`, universe map and driver description. Studio's sidebar
+  shows "Routed output enabled" (and now names plain OLA output too).
 
 The Mac app's preview-only windows remove `:outputs` along with `:ola` and
 `:artnet`. `tolglow.output-routes-test` covers validation, routing,

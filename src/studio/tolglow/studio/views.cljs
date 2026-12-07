@@ -184,7 +184,11 @@
       [:div.connection [:i#connection-dot {:class (if (:connected? connection) "connected" "failed")}]
        [:span#connection-label (if (:connected? connection) "Studio connected" "Connecting to studio")]]
       [:div#output-status.muted.small
-       (if (= "art-net" (get-in db [:show :status :output :type])) "Art-Net output enabled" "Local studio · preview")]
+       (case (some-> (get-in db [:show :status :output :type]) name)
+         "art-net" "Art-Net output enabled"
+         "ola" "OLA output enabled"
+         "routes" "Routed output enabled (OLA/Art-Net)"
+         "Local studio · preview")]
       [file-actions false]]]))
 
 (def ^:private topbar-paths [[:ui :view] [:show :transport] [:show :master] [:show :blackout?] [:show :rig :name]])

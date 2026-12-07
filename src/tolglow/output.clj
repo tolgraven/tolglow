@@ -17,7 +17,7 @@
   {:ola [0 65535] :artnet [1 32768]})
 
 (defn- driver [route]
-  (let [drivers (filter #(contains? route %) [:ola :artnet])]
+  (let [drivers (filter #(get route %) [:ola :artnet])]
     (when-not (= 1 (count drivers))
       (throw (ex-info "Each output route needs exactly one of :ola or :artnet" {:route route})))
     (first drivers)))
@@ -57,11 +57,13 @@
 (defn- open-driver! [kind options]
   (case kind :ola (ola/open-ola! options) :artnet (artnet/open-artnet! options)))
 
+(defn- add-failure [error failure]
+  (if error (doto ^Throwable error (.addSuppressed failure)) failure))
+
 (defn- close-all! [sinks error]
   (reduce (fn [error {:keys [sink]}]
             (try ((:close! sink)) error
-                 (catch Throwable cleanup
-                   (if error (doto ^Throwable error (.addSuppressed cleanup)) cleanup))))
+                 (catch Throwable cleanup (add-failure error cleanup))))
           error (rseq (vec sinks))))
 
 (defn- route-frame
@@ -80,32 +82,44 @@
   universes to the device's universes. A show universe may appear in several
   routes (mirroring); one that appears in none is not sent. All routes are
   validated before any transport opens, and an opening failure closes the
-  sinks already opened. A failing route does not stop delivery to the others in
-  the same frame; the first error is rethrown afterwards with the rest suppressed."
+  sinks already opened.
+
+  Routes send in order on the caller's thread, so list non-blocking UDP routes
+  before a TCP route whose write may wait for its deadline. A route whose send
+  throws is retired: the others still receive that frame, the first error is
+  rethrown afterwards with the rest suppressed, and later frames skip the
+  retired route (reopening is explicit, as for a single sink). Once every route
+  is retired, each send throws."
   [routes]
   (let [parsed (parse-routes routes)
         opened (reduce (fn [opened {:keys [kind options] :as route}]
                          (try (conj opened (assoc route :sink (open-driver! kind options)))
                               (catch Throwable error (throw (close-all! opened error)))))
                        [] parsed)
+        retired (atom #{})
         closed (atom false)]
     {:send! (fn [universes frame-number]
+              (when @closed
+                (throw (ex-info "Output routes are closed" {})))
               (when-not (map? universes)
                 (throw (ex-info "Output frame must map universe IDs to DMX buffers" {})))
-              (when-let [error (reduce (fn [error {:keys [sink] mapping :universes}]
+              (when (= (count @retired) (count opened))
+                (throw (ex-info "Every output route has failed" {:retired (count opened)})))
+              (when-let [error (reduce (fn [error [index {:keys [sink] mapping :universes}]]
                                          (let [frame (route-frame universes mapping)]
-                                           (if (empty? frame)
+                                           (if (or (empty? frame) (contains? @retired index))
                                              error
                                              (try ((:send! sink) frame frame-number) error
-                                                  (catch Exception failure
-                                                    (if error (doto ^Throwable error (.addSuppressed failure)) failure))))))
-                                       nil opened)]
+                                                  (catch Throwable failure
+                                                    (swap! retired conj index)
+                                                    (add-failure error failure))))))
+                                       nil (map-indexed vector opened))]
                 (throw error)))
      :close! (fn [] (when (compare-and-set! closed false true)
                       (when-let [error (close-all! opened nil)] (throw error))))
      :description {:type :routes
                    :routes (mapv (fn [{:keys [kind universes sink]}]
-                                   {:type kind :universes universes
+                                   {:driver kind :universes universes
                                     :sink (:description sink)})
                                  opened)}}))
 
@@ -114,10 +128,10 @@
   one of {:ola {...}}, {:artnet {...}} or {:outputs [route ...]} (see
   `open-routes!`). Conflicting choices are refused before anything opens."
   [{:keys [ola artnet outputs] :as options}]
-  (when (< 1 (count (filter #(some? (get options %)) output-keys)))
+  (when (< 1 (count (filter #(get options %) output-keys)))
     (throw (ex-info "Choose one of :ola, :artnet or :outputs" {})))
   (cond
-    (some? outputs) (open-routes! outputs)
+    outputs (open-routes! outputs)
     (or ola artnet)
     (let [options (or ola artnet)]
       (when-not (map? options)
