@@ -6,8 +6,10 @@
   (:require [clojure.data.json :as json]
             [clojure.java.io :as io]
             [clojure.test :refer [deftest is testing]]
+            [tolglow.compiler.capability :as capability]
             [tolglow.integrations.providers :as providers]
             [tolglow.json-schema :as schema]
+            [tolglow.persistence :as persistence]
             [tolglow.registry :as registry]
             [tolglow.rig.reference :as reference]
             [tolglow.rig.roles :as roles]
@@ -154,3 +156,85 @@
     (is (= 0.8 (get-in (:model (xrig/apply-record s target record)) [:registry :effects :wave :params :level :default])))
     (is (= 1.6 (get-in model [:registry :effects :wave :params :level :default])))
     (is (= "human" (get-in (by-id chosen) [id "by"])))))
+
+(deftest the-record-is-saved-with-the-translated-show
+  (let [s (source)
+        model (xrig/translate-show s :movers-pars {:policy {:seed 887}})
+        record (xrig/saved-record model)]
+    (is (empty? (errors record)))
+    (is (= (get-in record ["result" "digest"]) (xrig/result-digest model)) "saving it beside the show leaves the digest alone")
+    (is (some? (persistence/validate-model model)))
+    (testing "it survives a save and load and still applies to the same show"
+      (let [loaded (:model (persistence/read-string (persistence/write-string model)))]
+        (is (= record (xrig/saved-record loaded)))
+        (is (= (get-in record ["result" "digest"]) (:digest (xrig/apply-record s :movers-pars (xrig/saved-record loaded)))))))
+    (testing "a broken record is refused on save"
+      (is (thrown? clojure.lang.ExceptionInfo
+                   (persistence/validate-model (assoc-in model [:extensions translate/record-key "decisions"] "none")))))
+    (testing "translating a translated show does not carry the old record"
+      (is (nil? (xrig/saved-record (:model (translate/translate model :pars))))))))
+
+(defn- showcase-on-pars
+  "The showcase on the pars-strip rig with its overhead and floor beams put
+  onto the front and back pars by hand."
+  [s]
+  (-> (xrig/record s :pars-strip)
+      (xrig/choose "d-role-overhead.beam" "to:front.wash")
+      (xrig/choose "d-role-floor.beam" "to:back.wash")
+      (xrig/refresh s :pars-strip)))
+
+(deftest motion-on-fixed-heads-is-a-capability-decision
+  (let [s (showcase/model)
+        record (showcase-on-pars s)
+        xj3 (filter #(= "XJ3" (get % "rule")) (get record "decisions"))
+        by (by-id record)
+        {:keys [model]} (xrig/apply-record s :pars-strip record)
+        fixtures (get-in model [:rig :fixtures])]
+    (is (empty? (errors record)))
+    (testing "each mover effect now on pars gets one, depending on the role choice that put it there"
+      (is (= "static" (get-in by ["d-effect-searchlight-drift-1-capability-aim" "chosen"])))
+      (is (= ["static" "drop"] (mapv #(get % "id") (get-in by ["d-effect-searchlight-drift-1-capability-aim" "candidates"]))))
+      (is (= ["d-role-overhead.beam"] (get-in by ["d-effect-searchlight-drift-1-capability-aim" "depends"])))
+      (testing "an effect that only moves has nothing to keep"
+        (is (= ["drop"] (mapv #(get % "id") (get-in by ["d-effect-aim-lfo-1-capability-aim" "candidates"])))))
+      (is (every? #(= "judgement" (get % "class")) xj3)))
+    (testing "every carried effect with explicit targets launches: no head is asked for an attribute it lacks"
+      (doseq [[id e] (get-in model [:registry :effects]) :when (sequential? (:targets e))]
+        (is (empty? (capability/skipped e fixtures)) id)))
+    (testing "static keeps the colour and level on the pars and skips the aim"
+      (let [e (get-in model [:registry :effects :searchlight-drift])]
+        (is (not-any? #(= :aim (:attribute %)) (registry/output-entries (:outputs e))))
+        (is (some #(= :dimmer (:attribute %)) (registry/output-entries (:outputs e))))
+        (is (empty? (translate/definition-errors model)))))))
+
+(deftest a-capability-choice-changes-only-its-effect
+  (let [s (showcase/model)
+        record (showcase-on-pars s)
+        id "d-effect-searchlight-drift-1-capability-aim"
+        dropped (xrig/refresh (xrig/choose record id "drop") s :pars-strip)
+        old (by-id record) new (by-id dropped)
+        before (:model (xrig/apply-record s :pars-strip record))
+        after (:model (xrig/apply-record s :pars-strip dropped))]
+    (is (empty? (xrig/stale (xrig/choose record id "drop") s :pars-strip)) "nothing depends on it")
+    (is (= "human" (get-in new [id "by"])))
+    (doseq [d (ids record) :when (not= d id)] (is (= (get old d) (get new d)) d))
+    (is (nil? (get-in after [:registry :effects :searchlight-drift])))
+    (is (= (dissoc (get-in before [:registry :effects]) :searchlight-drift) (get-in after [:registry :effects])))
+    (is (some #(= {"kind" "effect" "id" "searchlight-drift" "reason" "capability-dropped"}
+                  (select-keys % ["kind" "id" "reason"]))
+              (get-in dropped ["report" "lost"])))))
+
+(deftest a-target-head-gaining-pan-and-tilt-marks-the-decision-stale
+  (let [s (showcase/model)
+        record (showcase-on-pars s)
+        target (update-in (reference/model :pars-strip) [:rig :fixtures]
+                          (fn [fs] (mapv #(cond-> % (= :front-par-1 (:id %))
+                                            (update :channels assoc :pan {:offset 20} :tilt {:offset 21}))
+                                         fs)))
+        stale (set (xrig/stale record s target))]
+    (is (contains? stale "d-effect-searchlight-drift-1-capability-aim"))
+    (is (not (contains? stale "d-effect-mover-orbit-1-capability-aim")) "that one is on the back pars")))
+
+(deftest no-capability-decision-when-every-head-takes-every-attribute
+  (is (not-any? #(= "XJ3" (get % "rule")) (get (xrig/record (showcase/model) (showcase/model)) "decisions")))
+  (is (not-any? #(= "XJ3" (get % "rule")) (get (xrig/record (source) @tt/doubled) "decisions"))))

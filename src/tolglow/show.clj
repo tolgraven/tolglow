@@ -6800,7 +6800,11 @@
   To edit an attached LFO's period, hold its parameter encoder and press the
   free Fixed Length button on Push 2 or the captured Right button on a Push 3
   with a supported layout and display. Select a pad, then press the button
-  again to apply. Set :period-button false to disable the picker."
+  again to apply. Set :period-button false to disable the picker.
+  On Push 3, :period-buttons {captured-button-id beats} jumps the touched
+  encoder's LFO straight to a period in one press, e.g. the scene buttons
+  with tolglow.surface.push-3/note-value-beats (\"1/4\" is one beat).
+  They light while a period can be set, full on the current one."
   [runtime kind {:keys [session-id ::restore-lease ::reconnect-lease] :as options}]
   (require-devices! runtime [:connect-device kind])
   (let [id session-id epoch (get-in @(:state runtime) [:model :epoch])
@@ -6841,13 +6845,17 @@
             ;; Push 2 surface parts (#706): cue grid, knob page LED, Capture button.
             push-2-surface? (and (= :push-2 kind) (push-2-surface/surface? options))
             push-2-grid? (and push-2-surface? (some? (push-2-surface/grid-options options)))
-            push-period? (some? period-button)
+            ;; Period buttons (#470) send the same Period command as the picker.
+            push-period? (or (some? period-button) (and (= :push-3 kind) (some? (:period-buttons options))))
+            _ (when (and (some? (:period-buttons options)) (not= :push-3 kind))
+                (throw (ex-info "Period buttons are available on Push 3 only" {:kind kind :code :invalid-period-buttons})))
             _ (when push-2-surface? (push-2-surface/validate-options! options))
             _ (when (and (= :push-3 kind) (some? (:capture-button options)))
                 (push-3-surface/validate-capture! options))
             push-3-surface? (and (= :push-3 kind)
                                  (or push-3-grid? push-period? (some? (:capture-button options)) (true? (:cue-variation-pads? options))
                                      (some? (:vector-encoders options)) (some? (:staged-cue-launch options))
+                                     (some? (:period-buttons options))
                                      (push-3-surface/timeline-encoder! options)))
             push-3-history? (and (= :push-3 kind) (push-3-surface/history-button! options))
             surface-grid? (or push-2-grid? push-3-grid?)

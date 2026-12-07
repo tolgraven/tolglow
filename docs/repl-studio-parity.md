@@ -2126,11 +2126,13 @@ The translation record (#887) is the same pass as reviewable data,
 (xrig/stale r source :movers-pars-pixels)        ; what that invalidated
 (def r (xrig/refresh r source :movers-pars-pixels))
 (:model (xrig/apply-record source :movers-pars-pixels r))       ; the show, from the record alone
+(def translated (xrig/translate-show source :movers-pars-pixels)) ; record saved in the show's extensions
+(xrig/saved-record translated)
 ```
 
 **Tracked gap.** Studio cannot run, audition or review a translation or make
-a hand choice on its record; that is #889. The record is not yet saved beside
-the translated show or in backups (#887). Volumes, literal aim points and aim
+a hand choice on its record; that is #889. A sharing export of the record
+waits for portable packages (#270). Volumes, literal aim points and aim
 paths (including `:sync-arrival?`
 moves, published again on the target) are translated; an aim computed from
 anything else is reported as open (#883).
