@@ -11,8 +11,10 @@
   cut off by the next onset. The step taken, the ratio and the valid
   alternatives are kept on the lane and logged.
 
-  Both paths are pure functions of the transport beat: a transport stop
-  holds the lane and a resume continues without catching up."
+  Both paths advance with the transport beat: a transport stop holds the
+  lane and a resume continues without catching up. A return to an earlier
+  beat replays from there. The decision is taken once, for the replay
+  tempo given to prepare."
   (:require [afterglow.time :as time]
             [taoensso.timbre :as timbre]
             [tolglow.signal-tracks :as tracks]))
@@ -32,20 +34,20 @@
                    tempo)]
     (into (sorted-set) (comp (filter #(not (false? (:playing? %)))) (map :bpm)) segments)))
 
-(defn- entry
-  "A replay cursor entry for one row, as signal-tracks/replay-cursor builds it."
-  [track-id {:keys [source] :as track} index {:keys [beat time-ms value confidence instance-id]}]
-  {:track track-id :source source :index index
-   :track-data (dissoc track :rows :row-order :closed-pitch-rows :gesture-rows)
-   :position (get-in track [:row-order index])
-   :row (cond-> [beat time-ms value confidence] (= :control source) (conj instance-id))})
+(defn- track-cursor
+  "The track's rows as signal-tracks/replay-cursor delivers them: the same
+  row shape, closed pitch gates and replay positions."
+  [bundle track-id]
+  (let [cursor (tracks/replay-cursor bundle)]
+    {:layout (:layout cursor)
+     :entries (filterv #(= track-id (:track %)) (:pending cursor))}))
 
 (defn- onset-indexes
   "The first row, where the gesture begins, and every row whose value rose
   by at least rise over the row before it."
   [rows rise]
   (into [0] (keep (fn [index]
-                   (when (>= (- (:value (rows index)) (:value (rows (dec index)))) (- rise epsilon)) index)))
+                   (when (>= (- (:value (rows index)) (:value (rows (dec index)))) (* rise (- 1.0 epsilon))) index)))
         (range 1 (count rows))))
 
 (defn- envelope-segments
@@ -90,8 +92,9 @@
       (fail! "Invalid replay tempo, ratio bound, onset rise or strategy" {:track-id track-id :bpm bpm}))
     (let [rows (mapv #(tracks/row-map track %) rows)
           bpms (recorded-bpms (:recording bundle) track)]
-      (when-not (and (seq rows) (every? (comp time/finite-number? :value) rows) (apply <= (map :beat rows)))
-        (fail! "The track needs numeric values in beat order" {:track-id track-id}))
+      (when-not (and (seq rows) (every? (comp time/finite-number? :value) rows)
+                     (apply <= (map :beat rows)) (apply <= (map :time-ms rows)))
+        (fail! "The track needs numeric values in beat and time order" {:track-id track-id}))
       (when (empty? bpms)
         (fail! "The recording has no playing tempo for this track" {:track-id track-id}))
       (let [ratios (mapv #(/ (double bpm) %) bpms)
@@ -106,32 +109,61 @@
                      (- b a)
                      (max epsilon (- (apply max values) (apply min values)))))
             onsets (onset-indexes rows (* onset-rise span))
-            entries (vec (map-indexed #(entry track-id track %1 %2) rows))]
+            {:keys [layout entries]} (track-cursor bundle track-id)]
         (timbre/info "Signal warp" track-id (:strategy decision) "ratio" ratio "bound" ratio-bound)
-        {:track-id track-id :decision decision :entries entries
+        {:track-id track-id :decision decision :entries entries :layout layout
          :segments (when (= :events-and-envelopes (:strategy decision)) (envelope-segments rows onsets))
-         :next 0 :emitted nil :delivered 0}))))
+         :next 0 :emitted nil :delivered 0 :beat nil :elapsed-ms 0.0}))))
 
-(defn- warp-due [{:keys [entries next] :as lane} beat]
-  (let [due (into [] (take-while #(<= (first (:row %)) (+ beat epsilon))) (subvec entries next))]
-    [due (-> lane (update :next + (count due)) (update :delivered + (count due)))]))
+(defn- seek
+  "The index of the first entry recorded after beat."
+  [entries beat]
+  (count (take-while #(<= (first (:row %)) (+ beat epsilon)) entries)))
+
+(defn- warp-due [{:keys [entries next delivered] :as lane} beat]
+  (let [rewound? (and (:beat lane) (< beat (- (:beat lane) epsilon)))
+        next (if rewound? (seek entries beat) next)
+        ;; A return to an earlier beat (a loop or seek) restores the value
+        ;; recorded at or before it, as a new command, and warps on from there.
+        restored (when (and rewound? (pos? next))
+                   [(update (entries (dec next)) :index #(str % "@" delivered))])
+        due (into (vec restored) (take-while #(<= (first (:row %)) (+ beat epsilon))) (subvec entries next))]
+    [due (-> lane (assoc :next (+ next (- (count due) (count restored))) :beat beat) (update :delivered + (count due)))]))
 
 (defn- last-before [values x]
   (loop [index 0]
     (if (and (< (inc index) (count values)) (<= (values (inc index)) (+ x epsilon))) (recur (inc index)) index)))
 
-(defn- envelope-due [{:keys [entries segments emitted] :as lane} beat bpm time-ms]
+(defn- emit
+  "A sample of the envelope, resolved now. Each emission has its own command."
+  [entries index beat time-ms n]
+  (-> (entries index)
+      (assoc-in [:row 0] beat)
+      (assoc-in [:row 1] time-ms)
+      (update :index #(str % "@" n))))
+
+(defn- envelope-due [{:keys [entries segments emitted elapsed-ms] :as lane} beat bpm time-ms]
   (let [segment-index (dec (count (take-while #(<= (:beat %) (+ beat epsilon)) segments)))
+        previous (first emitted)
+        rewound? (and (:beat lane) (< beat (- (:beat lane) epsilon)))
+        ;; Elapsed time accumulates frame by frame at each frame's tempo, so a
+        ;; tempo change inside an envelope never steps it backwards.
+        elapsed-ms (cond
+                     (neg? segment-index) 0.0
+                     (or rewound? (not= segment-index previous))
+                     (/ (* (- beat (:beat (segments segment-index))) 60000.0) bpm)
+                     :else (+ elapsed-ms (/ (* (max 0.0 (- beat (:beat lane))) 60000.0) bpm)))
         current (when (<= 0 segment-index)
-                  (let [{onset-beat :beat :keys [start offsets]} (segments segment-index)
-                        elapsed-ms (/ (* (- beat onset-beat) 60000.0) bpm)]
+                  (let [{:keys [start offsets]} (segments segment-index)]
                     [segment-index (+ start (last-before offsets elapsed-ms))]))
-        due (cond-> []
-              (and current (not= current emitted))
-              (conj (-> (entries (second current))
-                        (assoc-in [:row 0] beat)
-                        (assoc-in [:row 1] time-ms))))]
-    [due (-> lane (assoc :emitted (or current emitted)) (update :delivered + (count due)))]))
+        ;; Onsets of events passed over inside one frame still reach the show, in order.
+        skipped (when (and current (not rewound?))
+                  (map #(:start (segments %)) (range (inc (or previous -1)) segment-index)))
+        indexes (cond-> (vec skipped) (and current (not= current emitted)) (conj (second current)))
+        due (vec (map-indexed #(emit entries %2 beat time-ms (+ (:delivered lane) %1)) indexes))]
+    [due (-> lane
+             (assoc :emitted (or current emitted) :beat beat :elapsed-ms elapsed-ms)
+             (update :delivered + (count due)))]))
 
 (defn due
   "The rows to deliver on the frame that resolves the transport at beat,
@@ -142,7 +174,9 @@
     (envelope-due lane beat bpm time-ms)))
 
 (defn receipt
-  "The decision taken and what was delivered."
-  [{:keys [decision entries segments delivered]}]
-  (cond-> (assoc decision :rows (count entries) :delivered delivered)
+  "The decision taken and what was delivered. :undelivered counts warped
+  rows not yet reached."
+  [{:keys [decision entries segments delivered next]}]
+  (cond-> (assoc decision :rows (count entries) :delivered delivered
+                 :undelivered (if segments 0 (- (count entries) next)))
     segments (assoc :events (mapv :beat segments))))

@@ -452,7 +452,7 @@
         (reduce (fn [[entries taken] {:keys [track row track-data] :as entry}]
                   (let [row-beat (first row)
                         {:keys [value instance-id param] :as command} (signal-tracks/replay-command entry)
-                        value (if (= :ordered (get-in replay [:cursor :layout]))
+                        value (if (= :ordered (or (get-in replay [:cursor :layout]) (get-in replay [:warp :layout])))
                                 value
                                 (replay-control-value model instance-id param value))
                         command (assoc command :value value)
@@ -618,8 +618,11 @@
    (let [lane (when signal-grid (signal-grid/prepare signal-tracks signal-grid))
          passage (cond-> passage signal-tracks signal-input-passage)
          model (or model (passage/model (:bpm passage)))
-         warp (when (and signal-warp (not lane))
-                (signal-warp/prepare signal-tracks (merge {:bpm (get-in model [:transport :bpm])} signal-warp)))
+         _ (when (and signal-grid signal-warp)
+             (throw (ex-info "Replay one lane: :signal-grid or :signal-warp" {})))
+         ;; The decision is taken for the tempo the take plays at.
+         warp (when signal-warp
+                (signal-warp/prepare signal-tracks (assoc signal-warp :bpm (get-in model [:transport :bpm]))))
          start-time (double (or (get-in model [:transport :time-ms]) (:time-ms model) 0.0))
          captured (atom nil)
          rt (show/create-runtime (cond-> {:model model :sink (capture-sink captured) :workspace-options nil
@@ -674,7 +677,9 @@
                         (when signal-tracks
                           (let [{:keys [cursor grid warp delivered]} (:signal-replay progress)
                                 {:keys [pending skipped]} cursor]
-                            {:signal-replay (cond-> {:delivered delivered :undelivered (+ (or skipped 0) (count pending))}
+                            {:signal-replay (cond-> {:delivered delivered
+                                                     :undelivered (+ (or skipped 0) (count pending)
+                                                                     (if warp (:undelivered (signal-warp/receipt warp)) 0))}
                                               grid (assoc :grid (signal-grid/receipt grid))
                                               warp (assoc :warp (signal-warp/receipt warp)))}))
                         {:passage passage :frame-ms frame-ms :frames frames

@@ -98,3 +98,30 @@
     (is (= :events-and-envelopes
            (get-in (signal-warp/prepare bundle {:track-id track :bpm 124.0 :strategy :events-and-envelopes})
                    [:decision :strategy])))))
+
+(deftest a-tempo-change-inside-an-envelope-never-steps-it-back
+  (let [bundle (:signal-tracks @recorded)
+        lane (signal-warp/prepare bundle {:track-id track :bpm 70.0})
+        ;; 70 BPM up to beat 1.05, then 180 BPM: the elapsed time keeps growing.
+        frames (concat (map #(vector (+ 1.0 (* % 0.01)) 70.0) (range 6))
+                       (map #(vector (+ 1.05 (* % 0.01)) 180.0) (range 1 30)))
+        emitted (second (reduce (fn [[lane emitted] [beat bpm]]
+                                  (let [[rows lane] (signal-warp/due lane beat bpm 0.0)]
+                                    [lane (into emitted rows)]))
+                                [lane []] frames))
+        values (mapv #(nth (:row %) 2) emitted)]
+    (is (= 0.9 (first values)))
+    (is (= [0.9 0.7 0.5] values))
+    (is (apply >= values) "the decay only moves forward")
+    (is (apply distinct? (map :index emitted)) "each emission is its own command")))
+
+(deftest a-return-to-an-earlier-beat-warps-from-there
+  (let [lane (signal-warp/prepare (:signal-tracks @recorded) {:track-id track :bpm 124.0})
+        [first-pass lane] (signal-warp/due lane 1.2 124.0 0.0)
+        [again lane] (signal-warp/due lane 1.05 124.0 0.0)
+        [rest-rows lane] (signal-warp/due lane 1.2 124.0 0.0)]
+    (is (= 3 (count first-pass)))
+    (is (= 1 (count again)) "the value recorded at or before the earlier beat is restored")
+    (is (not= (:index (first again)) (:index (first first-pass))))
+    (is (= 2 (count rest-rows)))
+    (is (= 6 (:undelivered (signal-warp/receipt lane))))))

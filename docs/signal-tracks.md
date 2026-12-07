@@ -233,14 +233,17 @@ When every recorded tempo segment is within the ratio bound of the replay
 tempo (`:ratio-bound`, default `[0.85 1.18]`), each sample is delivered on
 the frame that resolves its recorded beat. Outside it, the lane splits
 events from envelopes: the first sample and every rise of at least
-`:onset-rise` of the track's range (default 0.2) is an event placed on its
+`:onset-rise` of the track's range, or of its recorded span when it has
+none (default 0.2), is an event placed on its
 recorded beat, and the samples after it replay at their recorded spacing in
 milliseconds until the next event. A kick's 150 ms decay stays 150 ms at
 half tempo. `:strategy` takes `:warp` (inside the bound only) or
 `:events-and-envelopes` instead of the ladder's choice.
 
-Both paths read only the transport beat, so a stop holds the value and a
-resume does not catch up. The decision (strategy, reason, ratio, recorded
+Both paths advance with the transport beat, so a stop holds the value and
+a resume does not catch up; envelope time accumulates at each frame's
+tempo. A return to an earlier beat replays from there. The ladder decides
+once, for the take's starting tempo. The decision (strategy, reason, ratio, recorded
 and replay BPM, valid alternatives) is logged and returned under
 `[:signal-replay :warp]`. `tolglow.signal-tracks.warp/prepare` and `due`
 are the same lane outside a rehearsal.
