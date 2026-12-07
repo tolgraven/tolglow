@@ -29,7 +29,8 @@ const defaultViews = ['perform', 'compose', 'rig', 'library', 'assistant', 'conn
 const props = ['font-size', 'line-height', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left',
   'margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'border-top-width', 'border-left-width',
   'border-top-left-radius', 'row-gap', 'column-gap', 'width', 'height', 'box-shadow', 'outline-width',
-  'letter-spacing', 'transform'];
+  'letter-spacing', 'transform', 'display', 'color', 'background-color', 'background-image', 'opacity',
+  'grid-template-columns'];
 
 const snapshot = props => page => page.evaluate(props => {
   const rows = [];
@@ -57,8 +58,11 @@ const snapshot = props => page => page.evaluate(props => {
 async function ab(origin, rev, sheets, views) {
   const {execFileSync} = await import('node:child_process');
   const {chromium} = await import('playwright-core');
-  const versions = Object.fromEntries(sheets.map(f => [f.split('/').at(-1), {
-    a: execFileSync('git', ['show', `${rev}:${f}`], {encoding: 'utf8'}), b: readFileSync(f, 'utf8')}]));
+  const names = sheets.map(f => f.split('/').at(-1));
+  if (new Set(names).size !== names.length) throw new Error(`sheet file names must be unique: ${names}`);
+  // rev:./path resolves against the current directory, like readFileSync.
+  const versions = Object.fromEntries(sheets.map((f, i) => [names[i], {
+    a: execFileSync('git', ['show', `${rev}:./${f.replace(/^\.\//, '')}`], {encoding: 'utf8'}), b: readFileSync(f, 'utf8')}]));
   const browser = await chromium.launch({executablePath: process.env.CHROMIUM_PATH || undefined});
   const take = snapshot(props);
   let total = 0;
@@ -73,15 +77,22 @@ async function ab(origin, rev, sheets, views) {
       });
       const page = await context.newPage();
       const use = async which => {
-        await page.evaluate(async ({names, which}) => {
+        // A sheet with no <link> (e.g. pulled in by @import) or one that fails
+        // to load would make A and B the same page: fail instead of passing.
+        const problem = await page.evaluate(async ({names, which}) => {
           const links = [...document.querySelectorAll('link[rel=stylesheet]')]
             .filter(l => names.includes(new URL(l.href).pathname.split('/').at(-1)));
-          await Promise.all(links.map(l => new Promise(ok => {
-            l.onload = ok; l.onerror = ok;
+          const found = new Set(links.map(l => new URL(l.href).pathname.split('/').at(-1)));
+          const missing = names.filter(n => !found.has(n));
+          if (missing.length) return `no <link> for ${missing.join(', ')}`;
+          const failed = await Promise.all(links.map(l => new Promise(ok => {
+            l.onload = () => ok(null); l.onerror = () => ok(l.href);
             l.href = new URL(l.href).pathname + '?ab=' + which;
           })));
           await new Promise(ok => requestAnimationFrame(() => requestAnimationFrame(ok)));
+          return failed.filter(Boolean).length ? `failed to load ${failed.filter(Boolean)}` : null;
         }, {names: Object.keys(versions), which});
+        if (problem) throw new Error(problem);
         return take(page);
       };
       for (const view of views) {
@@ -120,6 +131,9 @@ function abDiff(a1, b, a2, tol) {
       if (close(v, r2.style[i], tol) && !close(v, rb.style[i], tol)) diffs.push(`${props[i].padEnd(12)} ${name}: ${v} -> ${rb.style[i]}`);
     });
   }
+  // Elements only B renders (e.g. a rule that newly shows something).
+  const ma1 = new Map(a1.map(r => [r.path, r]));
+  for (const rb of b) if (!ma1.has(rb.path) && !ma2.has(rb.path)) diffs.push(`new  ${rb.cls || rb.path.split('>').at(-1)}`);
   return diffs;
 }
 
@@ -138,28 +152,7 @@ async function record(origin, out, views) {
         // Freeze CSS animation and transitions mid-flight so they can't differ.
         await page.addStyleTag({content: '*,*::before,*::after{animation-play-state:paused!important;transition:none!important;caret-color:transparent!important}'});
         await page.waitForTimeout(300);
-        result[`${vp.name}/${view}`] = await page.evaluate(props => {
-          const rows = [];
-          const path = el => {
-            const parts = [];
-            for (let e = el; e && e !== document.body; e = e.parentElement) {
-              const i = e.parentElement ? [...e.parentElement.children].indexOf(e) : 0;
-              parts.push(e.tagName.toLowerCase() + (e.id ? '#' + e.id : '') + ':' + i);
-            }
-            return parts.reverse().join('>');
-          };
-          for (const el of document.body.querySelectorAll('*')) {
-            if (el.closest('svg') && el.tagName.toLowerCase() !== 'svg') continue;
-            const r = el.getBoundingClientRect();
-            if (!r.width && !r.height) continue;
-            const cs = getComputedStyle(el);
-            if (cs.visibility === 'hidden') continue;
-            rows.push({path: path(el), cls: typeof el.className === 'string' ? el.className.slice(0, 80) : '',
-                       rect: [r.x + scrollX, r.y + scrollY, r.width, r.height].map(n => Math.round(n * 100) / 100),
-                       style: props.map(p => cs.getPropertyValue(p))});
-          }
-          return rows;
-        }, props);
+        result[`${vp.name}/${view}`] = await snapshot(props)(page);
       }
       await context.close();
     }
@@ -169,11 +162,13 @@ async function record(origin, out, views) {
 }
 
 // Resolved lengths in a style value, so 9.9998px and 10px compare equal.
+// Only px numbers get the tolerance; alpha, scale and the like must match.
+const numRe = /(-?\d*\.?\d+(?:e-?\d+)?)(px)?/g;
 const close = (a, b, tol) => {
   if (a === b) return true;
-  const na = a.match(/-?\d*\.?\d+/g) || [], nb = b.match(/-?\d*\.?\d+/g) || [];
-  if (na.length !== nb.length || a.replace(/-?\d*\.?\d+/g, '#') !== b.replace(/-?\d*\.?\d+/g, '#')) return false;
-  return na.every((n, i) => Math.abs(Number(n) - Number(nb[i])) <= tol);
+  const na = [...a.matchAll(numRe)], nb = [...b.matchAll(numRe)];
+  if (na.length !== nb.length || a.replace(numRe, '#$2') !== b.replace(numRe, '#$2')) return false;
+  return na.every((m, i) => Math.abs(Number(m[1]) - Number(nb[i][1])) <= (m[2] ? tol : 1e-4));
 };
 
 function compare(beforeFile, afterFile, tol) {

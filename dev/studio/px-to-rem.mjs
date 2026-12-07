@@ -15,11 +15,14 @@
 //
 // --check prints the count of px left per file and exits 1 if any remain.
 import {readFileSync, readdirSync, statSync, writeFileSync} from 'node:fs';
-import {join} from 'node:path';
+import {join, dirname} from 'node:path';
+import {fileURLToPath} from 'node:url';
+
+const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 // Custom properties that ClojureScript or JS read back as numbers
 // (getPropertyValue + parseFloat) keep px; the rest convert like any length.
-function scriptReadProps(roots = ['src/studio', 'js']) {
+function scriptReadProps(roots = ['src/studio', 'js'].map(d => join(repoRoot, d))) {
   const names = new Set();
   const walk = dir => {
     let entries = [];
@@ -66,16 +69,17 @@ function tokenFor(prop, rem) {
 const pxRe = /(^|[^\w.#-])(-?\d*\.?\d+)px\b/g;
 
 export function convertValue(prop, value) {
-  if (/url\(/.test(value)) return value;
-  // Quoted strings (content: "…") are text, not lengths.
-  if (/["']/.test(value)) {
-    return value.split(/("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')/)
+  // Quoted strings (content: "…") and url(…) are text, not lengths.
+  if (/["']|url\(/.test(value)) {
+    return value.split(/("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|url\([^)]*\))/)
       .map((part, i) => i % 2 ? part : convertValue(prop, part)).join('');
   }
   const single = value.trim().match(/^(-?\d*\.?\d+)px$/);
   return value.replace(pxRe, (whole, pre, n) => {
     const px = Number(n);
-    if (px === 0) return pre + '0';
+    // A bare 0 is only a length outside calc()/min()/… and custom properties:
+    // calc(100% - 0) and var(--x) where --x:0 feeds calc are invalid.
+    if (px === 0) return pre + (prop.startsWith('--') || /\(/.test(value) ? '0rem' : '0');
     if (borderWidthProps.test(prop) && lineWidths[px] && !/radius/.test(prop)) return pre + lineWidths[px];
     const rem = num(px / 14);
     const token = tokenFor(prop, rem.replace(/^-/, ''));
@@ -85,9 +89,15 @@ export function convertValue(prop, value) {
   });
 }
 
+const leadingTrivia = /^(?:\s|\/\*[\s\S]*?\*\/)*/;
+const atName = prelude => prelude.replace(leadingTrivia, '').match(/^@([-a-z]+)/)?.[1];
+
 export function convertPrelude(prelude) {
-  const divisor = /^\s*@media/.test(prelude) ? 16 : /^\s*@container/.test(prelude) ? 14 : null;
+  const at = atName(prelude);
+  const divisor = at === 'media' ? 16 : at === 'container' ? 14 : null;
   if (!divisor) return prelude;
+  // style() queries compare token text, not lengths.
+  if (/style\(/.test(prelude)) return prelude;
   return prelude.replace(pxRe, (whole, pre, n) => pre + (Number(n) === 0 ? '0' : num(Number(n) / divisor) + 'rem'));
 }
 
@@ -99,7 +109,7 @@ export function convert(css) {
   let buf = '';
   const flushDecl = () => {
     // buf holds "prop: value" text (possibly with leading whitespace).
-    const m = buf.match(/^(\s*)([-a-zA-Z]+)(\s*:)([\s\S]*)$/);
+    const m = buf.match(/^((?:\s|\/\*[\s\S]*?\*\/)*)(-?-?[a-zA-Z_][-\w]*)(\s*:)([\s\S]*)$/);
     readProps ??= scriptReadProps();
     if (m && !(m[2].startsWith('--') && readProps.has(m[2]))) out += m[1] + m[2] + m[3] + convertValue(m[2].toLowerCase(), m[4]);
     else out += buf;
@@ -120,7 +130,7 @@ export function convert(css) {
     if (c === '{') {
       // buf is a selector or an at-rule prelude.
       out += convertPrelude(buf) + '{';
-      stack.push(/^\s*@(media|container|supports|layer|starting-style)/.test(buf) ? 'group' : 'rule');
+      stack.push(['media', 'container', 'supports', 'layer', 'starting-style'].includes(atName(buf)) ? 'group' : 'rule');
       buf = ''; i++; continue;
     }
     if (c === ';') {
@@ -137,7 +147,12 @@ export function convert(css) {
 }
 
 export function remainingPx(css) {
-  return (css.replace(/\/\*[\s\S]*?\*\//g, '').match(/\d px\b|\dpx\b/g) || []).length;
+  readProps ??= scriptReadProps();
+  const kept = [...readProps].map(n => n.replace(/[-]/g, '\\-')).join('|');
+  return (css.replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|url\([^)]*\)/g, '')
+    .replace(kept ? new RegExp(`(${kept})\\s*:[^;}]*`, 'g') : /$^/, '')
+    .match(/\dpx\b/gi) || []).length;
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
