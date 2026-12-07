@@ -204,7 +204,7 @@
 }
 .expressive-error {
   border:var(--line-width-hair) solid var(--status-error-line);
-  background:var(--status-error-bg-hover);
+  background:var(--status-error-bg);
   border-radius:.5715rem;
   padding:.8572rem;
   color:var(--status-error);

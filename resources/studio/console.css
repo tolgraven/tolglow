@@ -72,10 +72,10 @@
 }
 .effect-selection-modes select { min-width:0; min-height:3.1429rem; }
 .effect-selection-action {
-  --selection-color:#c5d7a7;
+  --selection-color:var(--status-active);
   min-width:3.1429rem; min-height:3.1429rem; padding:0 .3572rem; font-size:.7858rem;
 }
-.effect-selection-action[data-selection-control=mute] { --selection-color:#e4bd96; }
+.effect-selection-action[data-selection-control=mute] { --selection-color:var(--status-warning); }
 #view-perform .live-effect-header-actions { gap:0; }
 #view-perform .live-effect-header-actions>.effect-selection-action {
   border-color:transparent; background:transparent; color:var(--muted);

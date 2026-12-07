@@ -10,7 +10,7 @@
 .video-source.selected { border-color: var(--accent) }
 .video-source .text-button { text-align: left; padding: 0 }
 .video-source p { grid-column: 1 / -1; margin: 0 }
-.video-state { font-size: .7143rem; letter-spacing: .0429rem; text-transform: uppercase; color: var(--status-active) }
+.video-state { font-size: .7143rem; letter-spacing: .0429rem; text-transform: uppercase; color: var(--status-running) }
 .video-state.stale { color: var(--status-warning) }
 .video-state.error { color: var(--status-error) }
 .video-state.frozen { color: var(--status-info) }
