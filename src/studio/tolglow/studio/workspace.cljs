@@ -433,8 +433,9 @@
                                      :aria-label "Filter loaded workspace files" :on-change #(set-field! [:filter] %)}]
      [error-box s [:tree id repo]]
      [:div.workspace-file-list
+      ^{:key (str id "/" (wire repo))}
       [file-tree/<file-tree>
-       {:entries entries :label "Workspace files"
+       {:entries entries :label "Workspace files" :filtered? (not (str/blank? term))
         :empty (if busy? "Loading files…" "No matching files in the loaded page.")
         :file-row (fn [file name style]
                     (let [key (file-key id repo (:path file)) draft (get-in s [:files key])]
@@ -520,8 +521,7 @@
      [error-box s [:diff id]]
      [:p.small.muted "Git reports saved worktree changes relative to HEAD. Unsaved editor buffers are not included."]
      (for [[repo changes] (sort-by (comp wire key) (:repositories diff))
-           :let [{:keys [files paths added removed untracked]} (change-summary changes)
-                 lines (str/split-lines (:diff changes ""))]]
+           :let [{:keys [files paths added removed untracked]} (change-summary changes)]]
        ^{:key (wire repo)}
        [:article.workspace-repo-diff
         [:h3 (wire repo)]
@@ -531,8 +531,7 @@
         (when-let [untracked (seq (keep #(when (str/starts-with? % "??") (str/trim (subs % 2))) paths))]
           [:div.workspace-untracked
            [:h4 "Untracked"]
-           [:ul.workspace-changed-paths (for [path untracked] ^{:key path} [:li [:span.icon {:data-icon "file-plus" :aria-hidden true}] [:code path]])]])
-        (when (> (count lines) 2000) [:p.small.muted "Files over 2,000 diff rows show their first 2,000. The full changes remain in the worktree."])])]))
+           [:ul.workspace-changed-paths (for [path untracked] ^{:key path} [:li [:span.icon {:data-icon "file-plus" :aria-hidden true}] [:code path]])]])])]))
 
 (defn- checks-panel [s]
   (let [id (:selected-id s) status (get-in s [:statuses id]) running (:running-checks status)

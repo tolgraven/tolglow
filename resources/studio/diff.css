@@ -146,3 +146,11 @@
   color: var(--status-info);
   padding: var(--space-3xs) var(--space-xs);
 }
+
+.diff-card__truncated {
+  border-top: var(--line-width-hair) solid var(--line);
+  color: var(--muted);
+  font-size: var(--font-xxs);
+  margin: 0;
+  padding: var(--space-xxs) var(--space-xs);
+}

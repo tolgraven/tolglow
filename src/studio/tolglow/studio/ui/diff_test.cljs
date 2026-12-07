@@ -50,3 +50,16 @@
   (is (= [] (diff/parse "")))
   (let [[file] (diff/parse "diff --git a/a.clj b/b.clj\nsimilarity index 100%\nrename from a.clj\nrename to b.clj")]
     (is (= ["a.clj" "b.clj" :renamed] [(:old file) (:new file) (:status file)]))))
+
+(deftest quoted-paths-decode
+  (is (= "café" (diff/unquote-path "\"caf\\303\\251\"")))
+  (is (= "a\tb \"c\"" (diff/unquote-path "\"a\\tb \\\"c\\\"\"")))
+  (is (= "plain/path" (diff/unquote-path "plain/path")))
+  (let [[file] (diff/parse (str/join "\n" ["diff --git \"a/caf\\303\\251.bin\" \"b/caf\\303\\251.bin\""
+                                           "index 1..2 100644"
+                                           "Binary files \"a/caf\\303\\251.bin\" and \"b/caf\\303\\251.bin\" differ"]))]
+    (is (= ["café.bin" "café.bin"] [(:old file) (:new file)]))
+    (is (:binary? file)))
+  (testing "a path containing \" b/\" splits at the first separator only until ---/+++ correct it"
+    (let [[file] (diff/parse "diff --git a/x b/y b/x b/y\nold mode 100644\nnew mode 100755")]
+      (is (string? (:new file))))))

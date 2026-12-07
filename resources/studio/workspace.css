@@ -23,9 +23,8 @@
 .workspace-tree { padding:.5715rem; border:0 }
 .workspace-browse { display:none }
 .workspace-tree-top,.workspace-file-search { margin-bottom:.2858rem }
-.workspace-tree-top>.text-button,.workspace-directory>summary,.workspace-file,.workspace-new-file>summary { min-height:3.1429rem }
-.workspace-directory { margin:0 }
-.workspace-directory>summary,.workspace-new-file>summary { align-content:center }
+.workspace-tree-top>.text-button,.workspace-file,.workspace-new-file>summary { min-height:3.1429rem }
+.workspace-new-file>summary { align-content:center }
 .workspace-file-list { max-height:min(58vh,46.4286rem) }
 .workspace-editor { padding:.5715rem }
 .workspace-editor-empty { min-height:14.2858rem; gap:.2858rem }
