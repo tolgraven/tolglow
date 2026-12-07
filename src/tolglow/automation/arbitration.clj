@@ -16,6 +16,9 @@
     [:variable <name>]      variable/set (due to window end)
     [:launch <cue>]         cue/launch on its line
     [:mood]                 auto/configure on its line
+    [:palette]              an auto/configure that sets a palette, to window end
+
+  Two palette changes in one window therefore conflict, and only one gets in.
 
   Two claims conflict when they name one resource over overlapping spans.
 
@@ -23,6 +26,9 @@
 
     1 :not-allowed      master, blackout or output ops; a muted source
     2 :human-held       a held destination or a lane kept by me or nobody
+                        (an optional event is :trimmed instead)
+    2 :palette-clash    under a locked palette: a predicted colour outside it,
+                        a colour that cannot be predicted, or a palette change
                         (an optional event is :trimmed instead)
     3 :human-scheduled  conflicts with a human's or a subscriber's scheduled
                         event, which is never displaced
@@ -34,12 +40,19 @@
                         alternative this window (by score, then seeded tie-break)
     8 :accepted         merged into the batch
 
-  Remaining (#827): fixture-head shadowing through outputs and targets,
-  palette clashes, hard limits and the full critic. The default score is the
-  proposer's own confidence; pass :score to supply a critic. Dominance is
-  #828's."
+  Predicted colours come from literal values: a colour parameter's set or
+  ramp target, and a launch's colour parameters (launch params, then the
+  cue's params, then the effect default). Anything else is unknown: never
+  penalised, never trusted under a locked palette.
+
+  The default score is the proposer's own confidence. `critic` builds the
+  deterministic critic (confidence, palette fit, novelty against what is on
+  stage, event cost); pass it as :score. Remaining (#827): fixture-head
+  shadowing through outputs and targets, hard limits, and brightness/activity
+  fit through the planner's forecast. Dominance is #828's."
   (:require [afterglow.time :as time]
             [tolglow.automation.launch-params :as launch-params]
+            [tolglow.automation.palette-fit :as palette-fit]
             [tolglow.automation.random :as random]
             [tolglow.event-subscribers :as subscribers]))
 
@@ -94,6 +107,15 @@
         meter (get-in model [:transport :meter])]
     (double (first (subscribers/step-due event beat beat meter)))))
 
+(defn palette-event?
+  "An auto change that sets a palette, as the scheduler's palette-change
+  limit counts it (#831): auto is not being stopped and the request carries
+  :randomize :palette."
+  [event]
+  (and (= "auto/configure" (id (:op event)))
+       (not (false? (get-in event [:request :enabled?])))
+       (some? (get-in event [:request :randomize :palette]))))
+
 (def ^:private cue-ops
   "Ops that act on the selected cues as a whole: claimed as their launch line."
   #{"cue/launch" "effect/launch" "instance/end" "instance/kill" "instance/retry"})
@@ -116,7 +138,8 @@
         (mapv #(claim % (until (when (= op "param/ramp") (:over event))))
               (destination-resources model (assoc event :target target) ids)))
       "variable/set" [(claim [:variable (id (:variable event))] (max due window-end))]
-      "auto/configure" [(claim [:mood] due)]
+      "auto/configure" (cond-> [(claim [:mood] due)]
+                         (palette-event? event) (conj (claim [:palette] (max due window-end))))
       (if (cue-ops op)
         (mapv #(claim [:launch %] due) ids)
         [(claim [:opaque op] (max due window-end))]))))
@@ -137,10 +160,12 @@
                              ("param/set" "param/ramp") (destination-resources model entry ids)
                              "instance/opacity" (destination-resources model (assoc entry :target :opacity) ids)
                              "variable/set" [[:variable (id (:variable entry))]]
-                             "auto/configure" [[:mood]]
+                             "auto/configure" (if (:palette? entry) [[:mood] [:palette]] [[:mood]])
                              (if (cue-ops op) (mapv (fn [c] [:launch c]) ids) [[:opaque op]]))]
            resource resources]
-       {:resource resource :from due-beat :to end :event-id event-id :source source})
+       {:resource resource :from due-beat :event-id event-id :source source
+        ;; A pending palette change holds the palette to the window's end.
+        :to (if (= [:palette] resource) (max due-beat window-end) end)})
      (for [{:keys [event-id destination start end source]} ramps
            resource (destination-resources model destination [])]
        {:resource resource :from start :to end :event-id event-id :source source}))))
@@ -184,6 +209,120 @@
         owners (set (map :owner touching))]
     (cond (owners :nobody) :nobody (owners :me) :me :else nil)))
 
+;; Colours --------------------------------------------------------------------------
+
+(defn- lookup
+  "A value under a keyword or string key."
+  [m k]
+  (when (map? m) (let [v (get m (keyword (id k)))] (if (some? v) v (get m (id k))))))
+
+(defn- registry-entry [model kind entry-id]
+  (some (fn [[k v]] (when (= (id k) (id entry-id)) v)) (get-in model [:registry kind])))
+
+(defn- colour-params
+  "[param-name schema] for an effect's colour parameters, in name order."
+  [effect]
+  (sort-by first (for [[k schema] (:params effect) :when (= :color (:type schema))] [(id k) schema])))
+
+(defn- judge
+  "Accumulate one predicted value: a literal colour or an unknown."
+  [acc value]
+  (cond (nil? value) acc
+        (palette-fit/rgb? value) (update acc :colors conj (mapv double value))
+        :else (update acc :unknown inc)))
+
+(defn predicted-colors
+  "{:colors [rgb …] :unknown n} an event would bring, from literal values
+  only. Events that touch no colour parameter bring none."
+  [model event]
+  (let [op (id (:op event))
+        empty-acc {:colors [] :unknown 0}]
+    (case op
+      ("param/set" "param/ramp")
+      (if (not= "param" (id (or (:target event) "param")))
+        empty-acc
+        (let [value (if (= op "param/ramp") (:to event) (:value event))
+              cues (if-let [instance (:instance-id event)] [(instance-cue model instance)] (selected-cues model (:select event)))]
+          (reduce (fn [acc cue-id]
+                    (let [cue (registry-entry model :cues cue-id)
+                          effect (when cue (get-in model [:registry :effects (:effect-id cue)]))
+                          schema (lookup (:params effect) (:param event))]
+                      (if (= :color (:type schema)) (judge acc value) acc)))
+                  empty-acc cues)))
+      ("cue/launch" "effect/launch")
+      (reduce (fn [acc entry-id]
+                (let [cue (when (= op "cue/launch") (registry-entry model :cues entry-id))
+                      effect (if (= op "cue/launch")
+                               (when cue (get-in model [:registry :effects (:effect-id cue)]))
+                               (registry-entry model :effects entry-id))]
+                  (reduce (fn [acc [param schema]]
+                            (let [launched (lookup (get-in event [:launch :params]) param)
+                                  authored (lookup (:params cue) param)]
+                              (judge acc (cond (some? launched) launched (some? authored) authored :else (:default schema)))))
+                          acc (colour-params effect))))
+              empty-acc (selected-cues model (:select event)))
+      empty-acc)))
+
+(defn active-palette
+  "The palette arbitration holds proposals to: :colors from the input's
+  :palette, else auto mode's randomize palette; :locked? only when the input
+  says so."
+  [model palette]
+  {:colors (palette-fit/palette-colors (or (:colors palette) (get-in model [:auto :config :randomize :palette])))
+   :locked? (true? (:locked? palette))
+   :tolerance-deg (double (or (:tolerance-deg palette) palette-fit/default-tolerance-deg))})
+
+(defn- palette-refusal
+  "Why a locked palette refuses event, or nil."
+  [model {:keys [colors locked? tolerance-deg]} event]
+  (when locked?
+    (let [{predicted :colors unknown :unknown} (predicted-colors model event)]
+      (cond (palette-event? event) :palette-change
+            (some #(not (palette-fit/fits? colors % tolerance-deg)) predicted) :outside-palette
+            (pos? unknown) :unknown-colour))))
+
+;; Critic ---------------------------------------------------------------------------
+
+(def critic-weights
+  "Weights of the critic's features, summing to 1."
+  {:confidence 0.4 :palette 0.3 :novelty 0.2 :cost 0.1})
+
+(defn- on-stage [model]
+  (into #{} (keep (fn [[_ instance]] (id (:cue-id instance)))) (:instances model)))
+
+(defn critic
+  "A deterministic critic for :options :score (docs/research/native-agent/
+  orchestration.md, step 5). Each feature is in [0,1]:
+
+    :confidence  the proposer's own confidence
+    :palette     share of predicted colours that fit the active palette
+                 (1.0 with none to judge; unknown colours are left out)
+    :novelty     Jaccard distance between the cues it launches and the cues
+                 on stage (0.5 when it launches none)
+    :cost        1 - events/16
+
+  Returns (fn [model proposal]) -> [score reasons], where reasons is
+  [[feature value] …] in a fixed order. palette is the arbitration :palette
+  input. Brightness and activity fit need the planner's forecast and are not
+  in it yet."
+  ([] (critic nil))
+  ([palette]
+   (fn [model proposal]
+     (let [{:keys [colors tolerance-deg]} (active-palette model palette)
+           events (:events proposal)
+           predicted (mapcat #(:colors (predicted-colors model %)) events)
+           launched (into #{} (mapcat #(when (#{"cue/launch" "effect/launch"} (id (:op %))) (selected-cues model (:select %)))) events)
+           stage (on-stage model)
+           union (into stage launched)
+           features {:confidence (max 0.0 (min 1.0 (double (or (:confidence proposal) 0.0))))
+                     :palette (palette-fit/fit-score colors predicted tolerance-deg)
+                     :novelty (if (empty? launched) 0.5
+                                  (- 1.0 (/ (double (count (filter stage launched))) (count union))))
+                     :cost (max 0.0 (- 1.0 (/ (count events) 16.0)))}
+           order [:confidence :palette :novelty :cost]]
+       [(reduce + (map #(* (critic-weights %) (features %)) order))
+        (mapv (fn [k] [k (features k)]) order)]))))
+
 ;; Scoring and order ----------------------------------------------------------------
 
 (defn- default-score [_model proposal]
@@ -210,18 +349,21 @@
     :muted      set of sources (by {:adapter :session-id}) to ignore
     :ledger     {event-id score} for agent incumbents still scheduled; an agent
                 incumbent missing from it counts as 0.5
+    :palette    {:colors <palette> :locked? bool :tolerance-deg 30}; colours
+                default to auto mode's randomize palette, unlocked
     :seed       integer; ties break on a seed derived from it and the window
     :options    overrides of `defaults`; :score (fn [model proposal]) -> [score reasons]
 
   Returns {:events [...] :cancel [event-id …] :ledger {...} :decisions [...]}.
   Each decision is {:source :proposal :code :score :reasons :conflicts :trimmed}.
   The result depends only on these inputs."
-  [{:keys [proposals model window lanes muted ledger seed options]
+  [{:keys [proposals model window lanes muted ledger seed options palette]
     :or {lanes [] muted #{} ledger {}}}]
   (let [{:keys [margin lock-beats floor score]} (merge defaults {:score default-score} options)
         beat (double (get-in model [:transport :beat] 0))
         window-end (double (or (:to-beat window) beat))
         held (held-resources model)
+        palette (active-palette model palette)
         incumbents (vec (incumbent-claims model window-end))
         tie-seed (random/derive-seed (long (or seed 0)) :arbitration (:show-id model) (:epoch model) window-end)
         tie (fn [p] (second (random/next-random (random/derive-seed tie-seed (id (get-in p [:source :adapter]))
@@ -249,13 +391,20 @@
                     lost (filter blocked (:events p))]
                 (if (or (some #(event-required? p %) lost) (and (seq lost) (empty? kept)))
                   (assoc base :code :human-held :conflicts (mapv #(select-keys % [:id :op]) lost))
+                  (let [refusals (into {} (keep (fn [e] (when-let [why (palette-refusal model palette e)] [e why]))) kept)
+                        clashed (filter refusals kept)
+                        kept (remove refusals kept)
+                        lost (concat lost clashed)]
+                  (if (or (some #(event-required? p %) clashed) (and (seq clashed) (empty? kept)))
+                    (assoc base :code :palette-clash :why (refusals (first clashed))
+                           :conflicts (mapv #(assoc (select-keys % [:id :op]) :why (refusals %)) clashed))
                   (assoc base :code :candidate
                          ;; The owner would number an ID-less event itself; naming
                          ;; it here lets the ledger follow it.
                          :p (assoc p :events (vec (map-indexed (fn [j e] (cond-> e (nil? (:id e)) (assoc :id (str (or (:id p) "proposal") "-" j))))
                                                                kept)))
                          :trimmed (mapv :id lost)
-                         :claims (vec (mapcat #(event-claims model window-end %) kept))))))))
+                         :claims (vec (mapcat #(event-claims model window-end %) kept))))))))))
         ;; Steps 3 and 4: incumbents.
         against-incumbents
         (for [d screened]

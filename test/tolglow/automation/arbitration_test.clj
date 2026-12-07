@@ -258,3 +258,113 @@
             (is (= [:accepted :outranked] (map :code (:decisions r))))
             (is (= :one-per-source (:why (second (:decisions r))))))))
       (finally (show/stop! rt)))))
+
+;; Palette claims and the critic -----------------------------------------------------
+
+(def ^:private tint-effect
+  {:id :tint :version 1 :category :light
+   :params {:level {:type :number :default 1.0 :bounds [0.0 1.0]}
+            :tint {:type :color :default [1.0 0.2 0.1]}}
+   :outputs {:dimmer {:op :param :key :level}}})
+
+(defn- colour-runtime []
+  (show/create-runtime
+   {:model (control/new-show
+            {:show-id :palette-test :transport {:playing? true :beat 0.0 :bpm 120.0}
+             :registry {:effects {:wash effect :tint tint-effect}
+                        :cues {:red {:id :red :effect-id :tint :version 1 :params {:tint [1.0 0.1 0.05]}}
+                               :green {:id :green :effect-id :tint :version 1 :params {:tint [0.0 1.0 0.1]}}
+                               :warm {:id :warm :effect-id :tint :version 1}
+                               :wash {:id :wash :effect-id :wash :version 1}}}
+             :rig {:fixtures [{:id :left :universe 1 :address 1 :channels {:dimmer 1}}]}})
+    :sink {:send! (fn [_ _])} :workspace-options nil}))
+
+(def ^:private reds {:colors [{:color [1.0 0.2 0.15] :weight 1} {:color [0.96 0.96 0.92] :weight 1}]})
+
+(defn- palette-change [id at-bar colour]
+  {:op "auto/configure" :id id :at {:bar at-bar} :request {:randomize {:palette [{:color colour :weight 1}]}}})
+
+(deftest colours-are-predicted-from-literal-values-only
+  (let [rt (colour-runtime) m (model rt)]
+    (try
+      (is (= {:colors [[1.0 0.1 0.05]] :unknown 0} (arbitration/predicted-colors m (launch "l" "red" 1))) "the cue's own params")
+      (is (= {:colors [[1.0 0.2 0.1]] :unknown 0} (arbitration/predicted-colors m (launch "l" "warm" 1))) "the effect default")
+      (is (= {:colors [[0.0 0.0 1.0]] :unknown 0}
+             (arbitration/predicted-colors m (assoc (launch "l" "red" 1) :launch {:params {"tint" [0 0 1]}})))
+          "launch params win, with string keys as a wire event has them")
+      (is (= {:colors [] :unknown 1}
+             (arbitration/predicted-colors m (assoc (launch "l" "red" 1) :launch {:params {:tint {:op :param :key :x}}})))
+          "an expression is unknown")
+      (is (= {:colors [] :unknown 0} (arbitration/predicted-colors m (launch "l" "wash" 1))) "no colour parameter, no colour")
+      (is (= {:colors [[0.0 1.0 0.0]] :unknown 0}
+             (arbitration/predicted-colors m {:op "param/set" :select {:ids ["red"]} :target "param" :param "tint" :value [0 1 0]})))
+      (is (= {:colors [] :unknown 0} (arbitration/predicted-colors m (setp "s" "red" 1 0.5))) "a level is not a colour")
+      (finally (show/stop! rt)))))
+
+(deftest a-locked-palette-refuses-outside-and-unknown-colours-and-palette-changes
+  (let [rt (colour-runtime) m (model rt)
+        proposals [(proposal "a" "green" 0.9 [(launch "g" "green" 1)])
+                   (proposal "b" "red" 0.5 [(launch "r" "red" 1)])
+                   (proposal "c" "expr" 0.7 [(assoc (launch "e" "warm" 2) :launch {:params {:tint {:op :param :key :x}}})])
+                   (proposal "d" "palette" 0.8 [(palette-change "p" 2 [0 0 1])])
+                   (proposal "e" "mixed" 0.6 [(launch "w" "wash" 3) (assoc (launch "g2" "green" 3) :label "extra")]
+                             [{:group "extra" :optional? true}])]
+        input {:proposals proposals :model m :window window :seed 3}]
+    (try
+      (testing "unlocked, colours only score"
+        (is (= {["a" "green"] :accepted ["b" "red"] :accepted ["c" "expr"] :accepted ["d" "palette"] :accepted ["e" "mixed"] :accepted}
+               (codes (arbitration/arbitrate (assoc input :palette reds))))))
+      (testing "locked"
+        (let [result (arbitration/arbitrate (assoc input :palette (assoc reds :locked? true)))
+              by-id (into {} (map (juxt :proposal identity)) (:decisions result))]
+          (is (= {["a" "green"] :palette-clash ["b" "red"] :accepted ["c" "expr"] :palette-clash
+                  ["d" "palette"] :palette-clash ["e" "mixed"] :accepted}
+                 (codes result)))
+          (is (= :outside-palette (:why (by-id "green"))))
+          (is (= :unknown-colour (:why (by-id "expr"))))
+          (is (= :palette-change (:why (by-id "palette"))))
+          (is (= ["g2"] (:trimmed (by-id "mixed"))) "an optional event outside the palette is trimmed")
+          (is (= ["r" "w"] (sort (map :id (:events result)))))
+          (is (= result (arbitration/arbitrate (assoc input :palette (assoc reds :locked? true)))))))
+      (testing "a wider tolerance takes green"
+        (is (= :accepted (get (codes (arbitration/arbitrate (assoc input :palette (assoc reds :locked? true :tolerance-deg 120.0))))
+                              ["a" "green"]))))
+      (finally (show/stop! rt)))))
+
+(deftest two-palette-changes-in-one-window-conflict
+  (let [rt (colour-runtime) m (model rt)
+        result (arbitration/arbitrate {:proposals [(proposal "a" "blue" 0.8 [(palette-change "p1" 2 [0 0 1])])
+                                                   (proposal "b" "green" 0.6 [(palette-change "p2" 5 [0 1 0])])]
+                                       :model m :window window :seed 1})]
+    (try
+      (is (= {["a" "blue"] :accepted ["b" "green"] :outranked} (codes result)))
+      (is (= ["blue"] (:conflicts (some #(when (= "green" (:proposal %)) %) (:decisions result)))))
+      (testing "the accepted change posts through the real owner"
+        (let [ack (settle! rt (show/submit! rt :command {:op :schedule/post :events (:events result)
+                                                         :source {:adapter :agent :session-id "orchestrator"}}))]
+          (is (= :accepted (:status ack)) (pr-str ack))))
+      (finally (show/stop! rt)))))
+
+(deftest the-critic-scores-confidence-palette-novelty-and-cost
+  (let [rt (colour-runtime) m (model rt)
+        score (arbitration/critic reds)
+        [red-score red-reasons] (score m (proposal "a" "red" 0.5 [(launch "r" "red" 1)]))
+        [green-score green-reasons] (score m (proposal "a" "green" 0.5 [(launch "g" "green" 1)]))
+        [_ empty-reasons] (score m (proposal "a" "none" 0.5 []))]
+    (try
+      (is (= [[:confidence 0.5] [:palette 1.0] [:novelty 1.0] [:cost 0.9375]] red-reasons))
+      (is (= [:confidence :palette :novelty :cost] (map first green-reasons)))
+      (is (= 0.0 (second (second green-reasons))) "green is outside the reds")
+      (is (< green-score red-score))
+      (is (= [[:confidence 0.5] [:palette 1.0] [:novelty 0.5] [:cost 1.0]] empty-reasons))
+      (is (= [red-score red-reasons] (score m (proposal "a" "red" 0.5 [(launch "r" "red" 1)]))) "deterministic")
+      (testing "as the arbitration score, a proposal outside the palette can fall under the floor"
+        (let [result (arbitration/arbitrate {:proposals [(proposal "a" "green" 0.0 [(launch "g" "green" 1)])]
+                                             :model m :window window :seed 1 :options {:score score}})]
+          ;; 0.4·0 + 0.3·0 + 0.2·1 + 0.1·0.9375 = 0.294 is over the 0.25 floor; raise it.
+          (is (= :accepted (get (codes result) ["a" "green"])))
+          (is (= :below-floor (get (codes (arbitration/arbitrate {:proposals [(proposal "a" "green" 0.0 [(launch "g" "green" 1)])]
+                                                                  :model m :window window :seed 1
+                                                                  :options {:score score :floor 0.3}}))
+                                   ["a" "green"])))))
+      (finally (show/stop! rt)))))
