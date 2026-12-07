@@ -6,6 +6,7 @@
             [reagent.core :as r]
             [tolglow.studio.events :as events]
             [tolglow.studio.application-agents :as application-agents]
+            [tolglow.studio.ui.code-area :as code-area]
             [tolglow.studio.ui.inputs :as inputs]
             [tolglow.studio.terminal :as terminal]))
 
@@ -493,11 +494,12 @@
           [:p.workspace-binary "This is a binary file. The workspace can include it, but this text editor cannot change it."]
           (if nvim?
             ^{:key (pr-str [key (:buffer-version file) t profile])} [neovim key file t profile]
-            [:textarea#workspace-source {:value (:source file "") :spell-check false :auto-capitalize "off" :auto-correct "off"
-                                          :aria-label (str "Source for " (:path file))
-                                          :on-change #(rf/dispatch-sync [:workspace/edit t key (.. % -target -value)])
-                                          :on-key-down #(when (and (or (.-ctrlKey %) (.-metaKey %)) (= "s" (str/lower-case (.-key %))))
-                                                          (.preventDefault %) (rf/dispatch [:workspace/save]))}]))
+            [code-area/<code-area> {:id "workspace-source" :language (file-type (:path file))
+                                    :value (:source file "") :auto-capitalize "off" :auto-correct "off"
+                                    :aria-label (str "Source for " (:path file))
+                                    :on-change #(rf/dispatch-sync [:workspace/edit t key (.. % -target -value)])
+                                    :on-key-down #(when (and (or (.-ctrlKey %) (.-metaKey %)) (= "s" (str/lower-case (.-key %))))
+                                                    (.preventDefault %) (rf/dispatch [:workspace/save]))}]))
         (when nvim?
           [:<> [:div.workspace-nvim-keys
                 ;; Touch keyboards have no Tab or Ctrl/Cmd-Z.

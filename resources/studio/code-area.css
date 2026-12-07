@@ -1,0 +1,34 @@
+/* The light code editor (ui/code_area.cljs): a transparent textarea over a
+   Highlight.js copy of its text. code_area.cljs copies the textarea's font,
+   padding and border widths onto the copy, so style the textarea alone.
+   Token colours follow tolgrAVen's Highlight.js theme in Bruvbox. */
+.code-area { position: relative; display: grid; min-height: 0; color: var(--bruvbox-fg); }
+.code-area__highlight {
+  position: absolute; inset: 0; margin: 0; overflow: hidden; pointer-events: none; background: var(--bruvbox-bg);
+  border-color: transparent; border-style: solid; box-sizing: border-box;
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.code-area__highlight > code { display: block; font: inherit; background: none; padding: 0; color: var(--bruvbox-fg); }
+textarea.code-area__input {
+  position: relative; resize: none; box-sizing: border-box;
+  white-space: pre-wrap; overflow-wrap: anywhere;
+  background: transparent !important; color: transparent !important;
+  caret-color: var(--bruvbox-fg); -webkit-text-fill-color: transparent;
+}
+textarea.code-area__input::selection { background: color-mix(in srgb, var(--bruvbox-bg3) 55%, transparent); color: transparent; }
+textarea.code-area__input::placeholder { color: var(--bruvbox-comment); -webkit-text-fill-color: var(--bruvbox-comment); }
+.code-area .hljs-comment, .code-area .hljs-quote { color: var(--bruvbox-comment); font-style: italic; }
+.code-area .hljs-keyword, .code-area .hljs-selector-tag { color: var(--bruvbox-keyword); }
+.code-area .hljs-name, .code-area .hljs-section { color: var(--bruvbox-symbol); }
+.code-area .hljs-variable, .code-area .hljs-params, .code-area .hljs-template-variable { color: var(--bruvbox-identifier); }
+.code-area .hljs-title, .code-area .hljs-title.function_ { color: var(--bruvbox-function); }
+.code-area .hljs-built_in { color: var(--bruvbox-orange); }
+.code-area .hljs-string, .code-area .hljs-addition { color: var(--bruvbox-green); }
+.code-area .hljs-literal, .code-area .hljs-deletion { color: var(--bruvbox-red); }
+.code-area .hljs-number { color: var(--bruvbox-purple); }
+.code-area .hljs-type { color: var(--bruvbox-type); }
+.code-area .hljs-title.class_, .code-area .hljs-class { color: var(--bruvbox-yellow); }
+.code-area .hljs-symbol, .code-area .hljs-attr, .code-area .hljs-attribute, .code-area .hljs-tag { color: var(--bruvbox-blue); }
+.code-area .hljs-regexp, .code-area .hljs-meta, .code-area .hljs-link { color: var(--bruvbox-aqua); }
+.code-area .hljs-emphasis { font-style: italic; }
+.code-area .hljs-strong { font-weight: bold; }

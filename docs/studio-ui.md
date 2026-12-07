@@ -169,6 +169,14 @@ edited file is made current again if the config opened another buffer. A config
 that waits for input (`getchar()`) stops the editor after 10 seconds with a message.
 Definitions and the REPL keep stock keys.
 
+"Plain text", and the Definitions source editor when it isn't using Neovim, use
+the light code editor (`tolglow.studio.ui.code-area`, `code-area.css`): the
+native textarea stays the input, drawn transparent over a Highlight.js copy of
+its text in Bruvbox token colours (tolgrAVen's theme). It serves short snippets
+and browsers where WASM Neovim can't run (no cross-origin isolation, such as
+plain HTTP from another machine). Text above 200,000 characters stays uncoloured.
+Style the textarea; the component copies its font, padding and borders onto the copy.
+
 A code-cue editor can construct the engine with `pinBuffer: true` (#311; no Studio
 view uses it yet). It pins the buffer current at start and keeps reading, writing
 and diagnosing that buffer when the user opens another file in the window. Each
