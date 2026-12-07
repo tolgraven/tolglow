@@ -73,6 +73,24 @@ failure (timeouts, build or setup errors) are listed with their last log lines.
 the report. Before chasing a listed test, check that its last failure is newer
 than the latest change to it; a fixed flake stays in the window until it ages out.
 
+## Studio browser QA scripts
+
+`dev/studio/qa-manifest.mjs` lists every browser script under `dev/studio/`
+and `test/studio/` and how it runs: a `dev/tolglow/qa/*` driver that starts its
+own show and runs the script, a host that serves until stopped, or `manual`
+with the reason it cannot run unattended yet (#1290). Build the optimized
+Studio (`npm run studio:build`), then:
+
+    bin/studio-qa                # every nightly entry, ~25 s each
+    bin/studio-qa knobs timeline # chosen entries
+    bin/studio-qa --check        # every script has an entry
+    bin/studio-qa --list
+
+Each entry gets a fresh JVM on a free port (one cached `lein classpath`), a
+timeout and `target/studio-qa/<name>/log.txt`; the run writes
+`target/studio-qa/report.json`. `CHROMIUM_PATH` names the browser. A new
+browser script needs a manifest entry.
+
 ## Dependency and loading policy
 
 The parity helper reads dependencies/repository URLs from Afterglow's

@@ -64,7 +64,9 @@
           (let [origin (str "http://127.0.0.1:" (get-in host [:application :modules :web-server :port]))
                 {:keys [exit out err]} (shell/sh "node" script origin (str directory))]
             (print out) (flush)
-            (when-not (zero? exit) (throw (ex-info "Studio browser check failed" {:script script :error err}))))
+            (when-not (zero? exit)
+              (binding [*out* *err*] (print err) (flush))
+              (throw (ex-info "Studio browser check failed" {:script script :error err}))))
           (finally (app/stop! host))))
       (finally
         (doseq [file (reverse (file-seq (.toFile store)))] (io/delete-file file))
