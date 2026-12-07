@@ -292,7 +292,7 @@ the engine's single pass. Spatial cue fields are the other input that can
 differ between the outcomes, and readers that commit before the engine
 (spatial cues, autopilot) take the last-good samples while a reload is
 pending ([effect failure isolation](effect-fault-isolation.md)). See Afterglow's
-[effect failure isolation](../../afterglow/doc/architecture/effect-fault-isolation.md#frame-inputs-that-follow-a-candidate).
+[effect failure isolation](https://github.com/tolgraven/afterglow/blob/master/doc/architecture/effect-fault-isolation.md#frame-inputs-that-follow-a-candidate).
 
 Beat-clock [ramp overlays](scheduler.md#ramp-semantics) do not follow a
 candidate. Both outcomes rest on the same ramp overlays, under the modulation
