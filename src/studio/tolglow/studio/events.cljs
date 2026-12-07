@@ -1309,7 +1309,9 @@
   [db slot]
   (let [composition (get-in db [:ui :composition])
         entry (some #(when (= (wire-id (:id %)) (wire-id (:id composition))) %) (get-in db [:show :compositions]))]
-    (when (and (:running? entry) (= "sequence" (some-> (:mode entry) name)) (some? (:id slot))
+    ;; Only the saved sequence this draft was opened as: an unsaved Identifier
+    ;; edit must not reach another sequence whose generated step IDs match.
+    (when (and (:running? entry) (= (wire-id (:id composition)) (some-> (get-in db [:ui :composition-saved-id]) wire-id)) (= "sequence" (some-> (:mode entry) name)) (some? (:id slot))
                (some #(= (wire-id %) (wire-id (:id slot))) (:member-slots entry)))
       entry)))
 (rf/reg-event-fx :studio/slot-muted
@@ -1319,10 +1321,18 @@
         (live-step db slot)
         (assoc :studio/http {:path "/api/composition/step"
                              :body {:id (get-in db [:ui :composition :id]) :op "set-muted" :step-id (:id slot) :muted? muted?}
-                             :on-success [:studio/slot-muted-live muted?]})))))
+                             :on-success [:studio/slot-muted-live muted?]
+                             :on-failure [:studio/slot-muted-failed index (:id slot) muted?]})))))
+(rf/reg-event-fx :studio/slot-muted-failed
+  (fn [{:keys [db]} [_ index step-id muted? message]]
+    ;; Playback did not change, so the button must not claim it did.
+    {:db (cond-> db
+           (= step-id (get-in db [:ui :composition :slots index :id]))
+           (update-in [:ui :composition :slots index] #(if muted? (dissoc % :muted?) (assoc % :muted? true))))
+     :dispatch [:studio/failure message]}))
 (rf/reg-event-fx :studio/slot-muted-live
   (fn [_ [_ muted? reply]]
-    {:dispatch [:studio/toast (cond (false? (:live? reply)) (str "Saved. Playback unchanged: " (:live-refusal reply "step not in the running sequence"))
+    {:dispatch [:studio/toast (cond (false? (:live? reply)) (str "Saved. Playback unchanged: " (:live-refusal reply "the sequence is no longer playing"))
                                     muted? "Step muted in playback." :else "Step unmuted in playback.")]}))
 (rf/reg-event-db :studio/composition-remove
   (fn [db [_ index]] (update-in db [:ui :composition :slots] #(vec (concat (subvec % 0 index) (subvec % (inc index)))))))
@@ -1342,9 +1352,11 @@
                           (some? (get-in typed [:slots i :transforms]))
                           (assoc :transforms (get-in typed [:slots i :transforms]))))
                       (range) (:slots composition))]
-      (assoc-in db [:ui :composition] (assoc (dissoc composition :running? :playback :layer-id :member-slots) :slots slots)))))
+      (-> db
+          (assoc-in [:ui :composition] (assoc (dissoc composition :running? :playback :layer-id :member-slots) :slots slots))
+          (assoc-in [:ui :composition-saved-id] (:id composition))))))
 (rf/reg-event-db :studio/composition-new [(rf/inject-cofx :studio/unique)]
-  (fn [db _] (assoc-in db [:ui :composition] {:id "new-composition" :name "New composition" :mode "sequence" :loop "once" :slots []})))
+  (fn [db _] (assoc-in (assoc-in db [:ui :composition-saved-id] nil) [:ui :composition] {:id "new-composition" :name "New composition" :mode "sequence" :loop "once" :slots []})))
 (rf/reg-event-fx :studio/composition-save
   (fn [{:keys [db]} [_ run?]]
     ;; The show keeps a macro's card arrangement when a save omits it (#795).
@@ -1353,9 +1365,11 @@
         {:studio/http {:path "/api/composition" :body composition :on-success [:studio/composition-saved (:id composition) run?]}}
         {:dispatch [:studio/failure "Add at least one cue to the composition."]}))))
 (rf/reg-event-fx :studio/composition-saved
-  (fn [_ [_ id run? _]]
-    (if run? {:studio/http {:path "/api/composition/run" :body {:id id} :on-success [:studio/success "Composition playing."]}}
-      {:dispatch [:studio/toast "Composition saved."]})))
+  (fn [{:keys [db]} [_ id run? _]]
+    (merge {:db (cond-> db (= (wire-id id) (wire-id (get-in db [:ui :composition :id])))
+                  (assoc-in [:ui :composition-saved-id] id))}
+     (if run? {:studio/http {:path "/api/composition/run" :body {:id id} :on-success [:studio/success "Composition playing."]}}
+      {:dispatch [:studio/toast "Composition saved."]}))))
 (rf/reg-event-fx :studio/composition-stop
   (fn [{:keys [db]} _] {:studio/http {:path "/api/composition/stop" :body {:id (get-in db [:ui :composition :id])}
                                     :on-success [:studio/success "Composition stopped."]}}))

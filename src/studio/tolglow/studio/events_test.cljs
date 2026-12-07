@@ -1667,6 +1667,7 @@
 (deftest step-mutes-reach-a-running-sequence-and-empty-steps-join-the-draft
   (let [db (-> base
                (assoc-in [:ui :composition] {:id "chase" :mode "sequence" :slots [{:id "a" :cue-id "ember"} {:cue-id "ember"}]})
+               (assoc-in [:ui :composition-saved-id] "chase")
                (assoc-in [:show :compositions] [{:id :chase :mode :sequence :running? true :member-slots ["a"]}]))
         live (transition db [:studio/slot-muted 0 true])
         request (:studio/http live)
@@ -1682,6 +1683,14 @@
     (is (nil? (:studio/http stopped)))
     (is (not (contains? (get-in unmuted [:db :ui :composition :slots 0]) :muted?)))
     (is (= {:kind "empty" :duration {:beats 1}} (peek (get-in added [:db :ui :composition :slots]))))
+    (is (nil? (:studio/http (transition (assoc-in db [:ui :composition :id] "renamed") [:studio/slot-muted 0 true])))
+        "An unsaved Identifier edit never reaches another running sequence")
+    (is (nil? (:studio/http (transition (assoc-in db [:ui :composition-saved-id] "other") [:studio/slot-muted 0 true]))))
+    (let [failed (transition (:db live) (conj (:on-failure request) "refused"))]
+      (is (not (contains? (get-in failed [:db :ui :composition :slots 0]) :muted?)) "A refused live mute reverts")
+      (is (= [:studio/failure "refused"] (:dispatch failed))))
+    (is (= "Saved. Playback unchanged: the sequence is no longer playing"
+           (get-in (transition db [:studio/slot-muted-live true {:live? false}]) [:dispatch 1])))
     (is (= "Saved. Playback unchanged: gone"
            (get-in (transition db [:studio/slot-muted-live true {:live? false :live-refusal "gone"}]) [:dispatch 1])))))
 
