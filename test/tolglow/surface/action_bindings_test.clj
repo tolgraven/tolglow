@@ -84,6 +84,39 @@
           (is (false? (blackout? runtime)))))
       (finally (show/stop! runtime)))))
 
+(deftest device-rebinding-matches-keyboard-rebinding
+  (let [stored {:push-2 {87 :show/play 89 [:show/blackout-set {:value true}]} :push-3 {:note :show/play}}]
+    (is (= {:push-2 {86 :show/play 89 [:show/blackout-set {:value true}]} :push-3 {:note :show/play}}
+           (actions/device-rebind stored :push-2 86 :show/play))
+        "The action's other control on that device is cleared, other devices keep theirs")
+    (is (= {:push-2 {87 :show/play 89 :show/pause} :push-3 {:note :show/play}}
+           (actions/device-rebind stored :push-2 89 :show/pause))
+        "A control taken from another action moves over")
+    (is (= {:push-2 {89 [:show/blackout-set {:value true}]} :push-3 {:note :show/play}}
+           (actions/device-unbind stored :push-2 :show/play)))
+    (is (= {:push-2 {87 :show/play 89 [:show/blackout-set {:value true}]}}
+           (actions/device-reset stored :push-3 :show/play)))
+    (is (= {:push-3 {:new :show/pause}} (actions/device-rebind nil :push-3 :new :show/pause)))))
+
+(deftest learn-names-the-next-push-press-instead-of-running-it
+  (let [{:keys [runtime input! tick!] :as h} (#'capture/harness)
+        learn #(get-in (show/snapshot runtime) [:status :controller-learn])]
+    (try
+      (#'capture/connect-2! h "learn" {:action-bindings {88 [:show/blackout-set {:value true}]}})
+      (is (= {:status :accepted :learning? true} (show/controller-learn! runtime {:on? true})))
+      (is (true? (:learning? (learn))))
+      (input! "learn" [0xb0 87 127] [0xb0 87 0]) (tick!)
+      (is (= {:device-kind :push-2 :control 87 :session-id "learn"}
+             (select-keys (:learned (learn)) [:device-kind :control :session-id])))
+      (is (nil? (:learning? (learn))) "One press ends learn")
+      (input! "learn" [0xb0 88 127] [0xb0 88 0]) (tick!)
+      (is (true? (blackout? runtime)) "After learn, bindings run again")
+      (show/controller-learn! runtime {:on? true})
+      (show/controller-learn! runtime {:on? false})
+      (is (nil? (:learning? (learn))) "Learn can be turned off")
+      (is (not (#'show/controller-learning? runtime (+ (#'show/now-ms runtime) show/controller-learn-ms 1))))
+      (finally (show/stop! runtime)))))
+
 (deftest push-buttons-run-their-bound-registry-actions
   (doseq [[device-family press release]
           [[:push-3 [0xb4 28 127] [0xb4 28 0]]

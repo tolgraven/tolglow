@@ -106,6 +106,10 @@
   [model kind free?]
   (into {} (filter (comp free? key)) (get-in model (conj settings-path kind))))
 
+(def learning-key
+  "The session option the show passes: time-ms -> whether it is learning."
+  ::learning?)
+
 (def held-key
   "The state key of the buttons whose press a binding took, so their
   release is swallowed even when the mode changed in between. Profiles list
@@ -115,13 +119,17 @@
 (defn wrap
   "Wrap a Push profile. button: event -> [button pressed?] for any button,
   else nil. mode: state -> the session's Push mode (default :push/live).
+  learning?: time-ms -> whether Studio is learning a control; then the next
+  press of a free button sends {:op :controllers/learned :device-kind
+  :control} instead of running anything.
   kind and free? read the show's stored bindings for this device kind on
   the buttons free? allows, live, under the session's own :bindings."
-  [profile {:keys [bindings button mode kind free?] :or {mode (constantly :push/live)}}]
+  [profile {:keys [bindings button mode kind free? learning?] :or {mode (constantly :push/live)}}]
   (let [underlying (:input profile)]
     (assoc profile
            :input (fn [state event model envelope]
                     (let [[id pressed?] (button event)
+                          learn? (and id pressed? kind free? learning? (free? id) (learning? (:time-ms envelope)))
                           binding (when id
                                     (if (contains? bindings id)
                                       (get bindings id)
@@ -129,6 +137,10 @@
                                         (get-in model (conj settings-path kind id)))))
                           target (when binding (actions/device-target binding (mode state)))]
                       (cond
+                        ;; Learning: the press names a control for Studio to bind, and runs nothing.
+                        learn?
+                        {:state (update state held-key (fnil conj #{}) id)
+                         :commands (push/fence model [{:op :controllers/learned :device-kind kind :control id}])}
                         (and id pressed? target)
                         {:state (update state held-key (fnil conj #{}) id)
                          :commands (let [command (actions/device-command target :push)]
