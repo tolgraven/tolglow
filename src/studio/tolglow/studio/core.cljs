@@ -45,7 +45,7 @@
                                  (rf/dispatch [:studio/gesture-cancel "keyboard"]))))
   (listen! js/document "keydown" palette/handle-keydown!)
   (listen! js/document "pointerdown" palette/reset-sequence!)
-  (palette/detect-keyboard!))
+  (palette/install!))
 
 (defn ^:export init! []
   (inputs/install-label-placement! js/document (.. js/window -location -search))

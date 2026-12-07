@@ -10,6 +10,8 @@
   keep their own validation and authority rules; :surfaces can only narrow
   where an action is offered, never grant something the owner refuses.
   :params declares the arguments a command action takes from its caller.
+  :continues? marks an event action whose event takes a trailing event to
+  dispatch once its owner command is acknowledged (a macro's next step).
 
   Bindings are a separate table from actions. A binding is a sequence of key
   steps separated by spaces: \"b\", \"mod+k\", \"shift shift\", \"@ @\". A
@@ -45,10 +47,19 @@
     {:id :action/repeat-last :title "Repeat last action" :category :studio
      :keywords ["again" "redo" "vim" "@@"] :run [:actions/repeat-last]
      :recordable? false :repeatable? false}
+    {:id :action-macro/record :title "Record macro" :category :macro
+     :keywords ["vim" "q" "record" "sequence"] :run [:action-macro/record]
+     :recordable? false :repeatable? false :requires #{:not-recording}}
+    {:id :action-macro/stop :title "Stop recording macro" :category :macro
+     :keywords ["vim" "q" "finish"] :run [:action-macro/stop]
+     :recordable? false :repeatable? false :requires #{:recording}}
+    {:id :action-macro/run :title "Run macro" :category :macro
+     :keywords ["vim" "@" "play" "replay"] :run [:action-macro/run]
+     :recordable? false :palette? false}
     {:id :show/blackout-toggle :title "Toggle blackout" :category :show
-     :keywords ["dark" "kill" "black"] :run [:studio/blackout-toggle] :requires #{:connected}}
+     :keywords ["dark" "kill" "black"] :run [:studio/blackout-toggle] :requires #{:connected} :continues? true}
     {:id :show/transport-toggle :title "Play or pause transport" :category :show
-     :keywords ["play" "pause" "stop" "start" "clock"] :run [:studio/transport-toggle] :requires #{:connected}}
+     :keywords ["play" "pause" "stop" "start" "clock"] :run [:studio/transport-toggle] :requires #{:connected} :continues? true}
     {:id :show/end-all :title "End every running cue" :category :show
      :keywords ["stop" "release" "clear" "instances"] :run [:studio/end-all] :requires #{:connected}}
     {:id :show/export :title "Export show" :category :show
@@ -133,7 +144,7 @@
     (:command action) (assoc :params (or (:params action) {}) :required (vec (:required action)))))
 
 (def category-labels
-  {:studio "Studio" :show "Show" :view "View" :perform "Perform" :develop "Develop"})
+  {:studio "Studio" :show "Show" :view "View" :perform "Perform" :develop "Develop" :macro "Macro"})
 
 (defn allowed?
   "Whether action may be offered from surface. Actions without :surfaces are
@@ -141,12 +152,17 @@
   [action surface]
   (and (some? action)
        (contains? (or (:surfaces action) surfaces) surface)
+       (not (and (= :palette surface) (false? (:palette? action))))
        (not (and (= :macro surface) (false? (:recordable? action))))))
 
 (defn available?
   "Whether action can run now, given context {:connected? bool}."
-  [action {:keys [connected?]}]
-  (every? (fn [requirement] (case requirement :connected connected? true))
+  [action {:keys [connected? recording]}]
+  (every? (fn [requirement] (case requirement
+                               :connected connected?
+                               :recording (some? recording)
+                               :not-recording (nil? recording)
+                               true))
           (:requires action)))
 
 ;; Keyboard bindings
@@ -204,8 +220,31 @@
        (= steps (subvec binding-steps 0 (count steps)))))
 
 (def sequence-timeout-ms
-  "How long a held prefix (the first Shift of Shift Shift) waits for its next step."
+  "How long a held Shift waits for the second Shift of Shift Shift: short,
+  since Shift is also held to type."
   400)
+
+(def register-timeout-ms
+  "How long other held prefixes (q, @) wait for their register."
+  1500)
+
+(def registers
+  "Vim-style macro registers: a to z."
+  (mapv str "abcdefghijklmnopqrstuvwxyz"))
+
+(defn mode-bindings
+  "Keyboard bindings in mode, binding -> action id or [id args].
+  :normal adds `q <register>` (record) and `@ <register>` (run) to the
+  defaults; :recording replaces the q-prefixes with a bare `q` that stops,
+  as in Vim."
+  [mode]
+  ;; @ <register> names the macro's own action, so running it is a step like
+  ;; any other when another macro records.
+  (let [runs (into {} (map (fn [r] [(str "@ " r) (keyword "action-macro" r)])) registers)]
+    (case mode
+      :recording (merge default-bindings runs {"q" :action-macro/stop})
+      (merge default-bindings runs
+             (into {} (map (fn [r] [(str "q " r) [:action-macro/record {:register r}]])) registers)))))
 
 (defn compile-bindings
   "Split each binding string into its vector of steps."
@@ -216,12 +255,13 @@
   "Feed one key step to the sequence resolver. state is {:pending [steps]
   :at ms} or nil; compiled is (compile-bindings bindings). Returns
   {:state next-state :action id-or-nil :binding string-or-nil}. An exact
-  match fires at once; a prefix of a longer binding is held for
-  `sequence-timeout-ms`; anything else drops the held prefix and is tried
-  on its own."
+  match fires at once; a prefix of a longer binding is held (Shift for
+  `sequence-timeout-ms`, others for `register-timeout-ms`); anything else
+  drops the held prefix and is tried on its own."
   [compiled state step now]
-  (let [held (when (and (seq (:pending state)) (<= (- now (:at state 0)) sequence-timeout-ms))
-               (:pending state))
+  (let [pending (:pending state)
+        timeout (if (= ["shift"] pending) sequence-timeout-ms register-timeout-ms)
+        held (when (and (seq pending) (<= (- now (:at state 0)) timeout)) pending)
         attempt (fn [steps]
                   (if-let [id (get compiled steps)]
                     {:state nil :action id :binding (str/join " " steps)}
@@ -257,7 +297,7 @@
 (defn bindings-for
   "Bindings that reach action id, shortest first."
   [bindings id]
-  (->> bindings (keep (fn [[binding target]] (when (= id target) binding)))
+  (->> bindings (keep (fn [[binding target]] (when (= id (if (vector? target) (first target) target)) binding)))
        (sort-by (juxt count identity)) vec))
 
 (defn footer-hints
@@ -305,17 +345,60 @@
                           (some #(subsequence-score q %) words)])]
         (when (seq scores) (apply max scores))))))
 
+;; Action macros
+
+(defn macro-title
+  "A readable default title from a macro's steps: \"Toggle blackout, then Go
+  to Rig\". Steps run N times read \"... (×N)\"."
+  [steps]
+  (let [titles (map (fn [{:keys [id title]}] (or title (:title (by-id id)) (str id))) steps)
+        runs (partition-by identity titles)
+        text (str/join ", then " (map (fn [run] (cond-> (first run) (< 1 (count run)) (str " ×" (count run)))) runs))]
+    (if (str/blank? text) "Empty macro" text)))
+
+(defn macro-action
+  "The palette action for the macro in register."
+  [register {:keys [steps title]}]
+  {:id (keyword "action-macro" register)
+   :title (or (not-empty title) (macro-title steps))
+   :category :macro
+   :register register
+   :keywords ["macro" (str "@" register) (str "register " register)]
+   :run [:action-macro/run {:register register}]
+   :surfaces #{:palette :keyboard :macro}})
+
+(defn record-step
+  "Append an invocation to a recording. A step keeps the action id, its args
+  and title (so a step whose action later disappears still reads)."
+  [recording action args]
+  (update recording :steps (fnil conj [])
+          (cond-> {:id (:id action) :title (:title action)} (seq args) (assoc :args args))))
+
+(defn expand-steps
+  "Steps of a macro run count times (at least once, at most 100)."
+  [steps count]
+  (vec (apply concat (repeat (max 1 (min 100 (or count 1))) steps))))
+
+(defn macro-scope
+  "Where a macro is saved (Joen, #1326): :show when any step names a show ID
+  (a cue, instance, fixture...), otherwise :user. No registry action takes a
+  show ID yet, so today every macro is :user."
+  [{:keys [steps]}]
+  (if (some (fn [{:keys [args]}] (some #{:cue-id :instance-id :fixture-id :effect-id :page-id} (keys args))) steps)
+    :show :user))
+
 (defn search
   "Actions offered on surface, ranked for query. context: {:view :connected?
-  :recent [ids] :bound-only? bool :bindings map}. The current view's actions
-  rank first, then recently used ones; unavailable actions stay listed,
-  marked, so the palette shows why they can't run."
-  [query {:keys [view recent bound-only? bindings] :as context}]
+  :recent [ids] :bound-only? bool :bindings map :extra [actions]}. :extra
+  adds actions that live in app state (recorded macros). The current view's
+  actions rank first, then recently used ones; unavailable actions stay
+  listed, marked, so the palette shows why they can't run."
+  [query {:keys [view recent bound-only? bindings extra] :as context}]
   (let [recent-rank (into {} (map-indexed (fn [i id] [id (- 20 i)])) (take 20 recent))
-        bound (when bound-only? (set (vals bindings)))]
-    (->> actions
+        bound (when bound-only? (set (map #(if (vector? %) (first %) %) (vals bindings))))]
+    (->> (concat actions extra)
          (filter #(allowed? % :palette))
-         (filter #(or (not bound-only?) (contains? bound (:id %))))
+         (filter #(or (not bound-only?) (contains? bound (:id %)) (:register %)))
          (keep (fn [action]
                  (when-let [score (match-score query action)]
                    (assoc action

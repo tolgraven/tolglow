@@ -15,3 +15,14 @@ dialog.command-palette{width:min(620px,calc(100vw - 32px));max-width:min(620px,c
 #shortcut-hint kbd{font-size:7px;padding:0 3px}
 .palette-empty{padding:16px 18px;margin:0;font-size:12px;color:var(--muted)}
 @media(pointer:coarse){.palette-list li{padding:12px 10px}}
+.palette-rename{flex:1;min-width:0;font:inherit;font-size:12px;color:var(--text);background:#151a14;border:1px solid #536348;border-radius:5px;padding:3px 6px}
+.palette-macro-controls{display:flex;gap:2px;opacity:0}
+.palette-list li.selected .palette-macro-controls,.palette-list li:hover .palette-macro-controls,.palette-macro-controls:focus-within{opacity:1}
+.palette-icon{border:0;background:none;color:var(--muted);border-radius:4px;padding:0 5px;font-size:12px;line-height:20px}
+.palette-icon:hover{color:var(--text);background:var(--raised)}
+@media(pointer:coarse){.palette-macro-controls{opacity:1}}
+.macro-recording{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:60;display:flex;align-items:center;gap:10px;padding:7px 8px 7px 12px;border:1px solid #7a4a3e;background:#2a1c18;border-radius:99px;font-size:11px;color:var(--text);box-shadow:0 8px 30px #0008}
+.macro-recording-dot{width:7px;height:7px;border-radius:50%;background:var(--danger);animation:macro-rec 1s ease-in-out infinite alternate}
+.macro-recording button{border:1px solid #7a4a3e;background:none;color:var(--text);border-radius:99px;font-size:10px;padding:3px 9px}
+@keyframes macro-rec{to{opacity:.3}}
+@media(prefers-reduced-motion:reduce){.macro-recording-dot{animation:none}}
