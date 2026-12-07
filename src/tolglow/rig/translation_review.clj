@@ -17,6 +17,13 @@
     decision's candidates, through `tolglow.rig.xrig/choose` and `refresh`,
     so its dependants are derived again). The edit is logged as a decision
     by a human actor and shown as feedback on the decision it replaced.
+  - `{:op :translation/audition :review-id … :cue-ids [...]}` stages the
+    translated show as an audition-only Room draft on the target rig, with
+    those cues (default: the cues running when it was planned) launched in
+    it. Live output keeps the committed frame. `:discard? true` ends it.
+  - `{:op :translation/apply :review-id … :path <file>}` writes the translated
+    show, with its record, as a new show document (REPL only: `:path`; Studio
+    downloads it). The running show is never replaced by apply.
 
   The review is a tolglow-xrig/1 record (`tolglow.rig.xrig`); a decision is
   named by its record ID.
@@ -28,7 +35,11 @@
     (def reply (review/operate! runtime {:op :translation/plan :target :pars-strip}))
     (review/await-ready runtime (:review-id reply) 5000)
     (review/projection runtime (:review-id reply))"
-  (:require [tolglow.rig.xrig :as xrig])
+  (:require [tolglow.persistence :as persistence]
+            [tolglow.rig.translate :as translate]
+            [tolglow.rig.xrig :as xrig]
+            [tolglow.show :as show]
+            [tolglow.show.recovery :as recovery])
   (:import (java.util Collections Map UUID WeakHashMap)
            (java.util.concurrent ExecutorService Executors Future ThreadFactory TimeUnit TimeoutException)))
 
@@ -105,7 +116,15 @@
     (let [items (mapv #(item edits log %) (get record "decisions"))
           lost (vec (get-in record ["report" "lost"]))]
       (cond-> (merge (select-keys review [:review-id :target :source :requested-at-ms :planned-at-ms])
-                     {:status status :log log})
+                     {:status status :log log}
+                     (select-keys review [:applied]))
+        ;; The Room draft is the show's: another draft, a discard or a new
+        ;; show session ends the audition whatever the review last did.
+        (:audition review)
+        (as-> p (let [live (show/scene-draft runtime)]
+                  (cond-> p
+                    (= review-id (get-in live [:draft :preview :review-id]))
+                    (assoc :audition (assoc (:audition review) :status (:status live))))))
         error (assoc :error error)
         record (assoc :record-id (get record "id")
                       :digest (get-in record ["result" "digest"])
@@ -210,6 +229,96 @@
               {:status :accepted :review-id review-id :decision decision}
               (rejected :unknown-review "The review was replaced by a newer one"))))))))
 
+(defn- ready-review
+  "The review, or a refusal when it is unknown or not planned yet."
+  [runtime review-id]
+  (let [review (get @(held runtime) review-id)]
+    (cond
+      (nil? review) (rejected :unknown-review "No translation review with this ID")
+      (not= :ready (:status review)) (rejected :review-not-ready "The translation is still being planned"
+                                               {:review-status (:status review)})
+      :else review)))
+
+(defn- translated-show
+  "The show the review's record describes, with the record saved beside it."
+  [{:keys [source-model target-spec record]}]
+  (assoc-in (:model (xrig/apply-record source-model target-spec record))
+            [:extensions translate/record-key] record))
+
+(defn- running-cues
+  "Cues running in the source show when it was planned that the translated
+  show still defines, in launch order."
+  [{:keys [source-model]} translated]
+  (->> (vals (:instances source-model))
+       (sort-by :order)
+       (keep :cue-id)
+       (filter #(contains? (get-in translated [:registry :cues]) %))
+       distinct vec))
+
+(def audition-timeout-ms
+  "How long an audition waits for the show owner to stage it."
+  5000)
+
+(defn- audition-now
+  "Stage or discard the translated show as an audition-only Room draft. The
+  translation runs here, on the review worker; the show owner only stages
+  the finished show on its audition worker."
+  [runtime {:keys [review-id cue-ids discard? actor]} now-ms]
+  (let [review (ready-review runtime review-id)]
+    (if (= :rejected (:status review))
+      review
+      (let [translated (when-not discard? (translated-show review))
+            cue-ids (if discard? [] (vec (or (seq cue-ids) (running-cues review translated))))
+            payload (if discard?
+                      {:op :discard}
+                      {:op :stage :model translated :cue-ids cue-ids
+                       :source (merge {:adapter :repl} (select-keys actor [:adapter :session-id]))
+                       :preview {:kind :translation :review-id review-id :target (:target review)
+                                 :digest (get-in review [:record "result" "digest"]) :cue-ids cue-ids}})
+            ack (deref (show/submit! runtime :translation-audition payload) audition-timeout-ms
+                       {:status :rejected :code :audition-timeout :message "The show did not stage the audition in time"})]
+        (when (= :accepted (:status ack))
+          (finish! runtime review-id
+                   #(if discard?
+                      (dissoc % :audition)
+                      (assoc % :audition {:cue-ids cue-ids :draft-id (:draft-id ack)
+                                          :draft-revision (:draft-revision ack) :at-ms now-ms
+                                          :actor (merge {:type :human} actor)}))))
+        (merge (select-keys ack [:status :code :message :draft-id :draft-revision :discarded?])
+               {:review-id review-id} (when-not discard? {:cue-ids cue-ids}))))))
+
+(defn- apply-now
+  "Write the translated show as a new show document: Transit, with the record
+  in its extensions. A :path writes it there; the document is also kept for
+  Studio to download. The running show is not touched: opening the document
+  is the ordinary show restore, which asks the operator first."
+  [runtime {:keys [review-id path actor]} now-ms]
+  (let [review (ready-review runtime review-id)]
+    (if (= :rejected (:status review))
+      review
+      (try
+        (let [translated (translated-show review)
+              document (persistence/write-string translated)
+              saved (when path (str (recovery/write-source! path document)))
+              applied {:digest (get-in review [:record "result" "digest"]) :bytes (count document)
+                       :at-ms now-ms :actor (merge {:type :human} actor) :path saved}]
+          (finish! runtime review-id #(assoc % :applied applied :document document))
+          (merge {:status :accepted :review-id review-id} (dissoc applied :actor)))
+        (catch Exception error
+          (rejected :apply-failed (or (ex-message error) (str (class error)))))))))
+
+(defn document
+  "The show document the review's last apply wrote, or nil."
+  [runtime review-id]
+  (get-in @(held runtime) [review-id :document]))
+
+(defn- on-worker
+  "Run f on the review worker and wait for it, or reply :queued."
+  [f queued]
+  (let [^Future future (.submit worker ^java.util.concurrent.Callable f)]
+    (try (.get future (+ decide-timeout-ms audition-timeout-ms) TimeUnit/MILLISECONDS)
+         (catch TimeoutException _ queued))))
+
 (defn- decide! [runtime operation now-ms]
   (let [^Future future (.submit worker ^java.util.concurrent.Callable #(decide-now runtime operation now-ms))]
     (try (.get future decide-timeout-ms TimeUnit/MILLISECONDS)
@@ -224,7 +333,11 @@
    (case op
      :translation/plan (plan! runtime operation now-ms)
      :translation/decide (decide! runtime operation now-ms)
-     (rejected :unknown-operation "Supported: :translation/plan and :translation/decide" {:op op}))))
+     :translation/audition (on-worker #(audition-now runtime operation now-ms)
+                                      {:status :queued :review-id (:review-id operation)})
+     :translation/apply (on-worker #(apply-now runtime operation now-ms)
+                                   {:status :queued :review-id (:review-id operation)})
+     (rejected :unknown-operation "Supported: :translation/plan, :decide, :audition and :apply" {:op op}))))
 
 (defn await-ready
   "Wait up to timeout-ms for a review to leave :planning, for the REPL and
@@ -240,7 +353,7 @@
 (defn request
   "One Studio request: a review operation, or `{:op :translation/projection
   :review-id …}` to read a review (`{:op :translation/reviews}` lists the
-  held ones, newest last). Every edit is the Studio operator's: a client
+  held ones, newest last). Every operation is the Studio operator's: a client
   cannot name another actor. Studio plans onto named reference rigs only."
   [runtime {:keys [op review-id target] :as operation}]
   (case op
@@ -249,4 +362,5 @@
     :translation/reviews {:reviews (mapv #(projection-summary runtime %) (reviews-of runtime))}
     (if (and (= :translation/plan op) (not (keyword? target)))
       (rejected :invalid-target "Studio plans onto a named reference rig")
-      (operate! runtime (assoc operation :actor {:adapter :studio})))))
+      ;; A Studio apply keeps the document for download; only the REPL writes files.
+      (operate! runtime (-> operation (dissoc :path) (assoc :actor {:adapter :studio}))))))

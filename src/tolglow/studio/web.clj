@@ -448,7 +448,7 @@
    (available service message (fn [request] (ok (service operation (params request)))))))
 
 (defn- get-routes
-  [{:keys [snapshot! materials! definition! export! heartbeat! provider-get! chat-history! patch! checkpoint!
+  [{:keys [snapshot! materials! definition! export! translation-document! heartbeat! provider-get! chat-history! patch! checkpoint!
            app-agent! fixture! rdm! audio! video! sync! section-reference! waveform! workspace! terminal! sensor! repl! calibration! photometry! fog-calibration! event-subscribers! show-identity!
            capture! live-runs! live-launcher! run-signals! parameter-frames! agent-observation! rehearsal!]}]
   (merge
@@ -489,6 +489,14 @@
     "/api/export" (fn [_] {:status 200 :headers {"Content-Type" transit-type
                                                  "Content-Disposition" "attachment; filename=tolglow-show.transit"}
                            :body (export!)})
+    "/api/translation/review/document"
+    (available translation-document! "Translation review unavailable"
+               (fn [{:keys [query-params]}]
+                 (if-let [document (translation-document! (get query-params "review-id"))]
+                   {:status 200 :headers {"Content-Type" transit-type "Cache-Control" "no-store"
+                                          "Content-Disposition" "attachment; filename=tolglow-translated-show.transit"}
+                    :body document}
+                   (data-response 404 {:message "Apply the translation first"}))))
     "/api/providers" (available provider-get! "Provider service unavailable" (fn [_] (ok (provider-get!))))
     "/api/chat/history" (available chat-history! "Chat history unavailable" (fn [_] (ok (chat-history!))))
     "/api/patch" (available patch! "Routing unavailable" (fn [_] (ok (patch!))))
