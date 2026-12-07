@@ -56,14 +56,20 @@ system hostname resolution occurs before that setup and can take longer.
 `{:sacn {...}}` opens Afterglow's direct sACN sink (`afterglow.output.sacn/open-sacn!`).
 Without `:host` each universe goes to its standard multicast group
 239.255.hi.lo on UDP port 5568; with `:host` every universe is unicast there.
-Options: `:port`, `:priority` (0..200, default 100), `:source-name` (the CLI
-uses "Tolglow"), `:cid` (a `#uuid`; set a stable one so receivers and mergers
+Options: `:port` (CLI `--sacn-port`), `:priority` (0..200, default 100),
+`:source-name` (default "Tolglow"), `:cid` (a `#uuid`; set a stable one so receivers and mergers
 recognise this source across restarts, otherwise each start gets a new one),
 `:interface` (network interface name for multicast) and `:ttl`. Universes are
 1..63999 and each keeps its own sequence number. Stopping the show sends the
 stream-terminated option three times for every universe sent, so receivers
 release the source at once instead of waiting out their timeout. Synchronization
 packets and universe discovery are not sent.
+
+A plain `:sacn` sink skips rig universes outside 1..63999 (such as universe 0,
+which OLA accepts) and logs a warning once for each, so the rest still go out.
+Renumber them with an `:outputs` route. When the CLI chooses sACN, the config
+file's `:show :sacn` map still supplies `:cid`, `:priority`, `:interface` and
+the rest; the CLI's host and port win.
 
 ## Several outputs at once
 

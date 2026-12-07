@@ -2,7 +2,8 @@
   "Select physical sinks from a Tolglow show's startup options."
   (:require [afterglow.output.artnet :as artnet]
             [afterglow.output.ola :as ola]
-            [afterglow.output.sacn :as sacn]))
+            [afterglow.output.sacn :as sacn]
+            [taoensso.timbre :as log]))
 
 (def output-keys
   "Show option keys that open physical output. Callers that must start a show
@@ -59,7 +60,27 @@
   (case kind
     :ola (ola/open-ola! options)
     :artnet (artnet/open-artnet! options)
-    :sacn (sacn/open-sacn! options)))
+    :sacn (sacn/open-sacn! (merge {:source-name "Tolglow"} options))))
+
+(defn- sacn-universes-only
+  "A plain :sacn sink sends rig universes 1..63999 and skips the others (such
+  as universe 0, valid for OLA), warning once for each, so one unaddressable
+  universe cannot stop the rest. Use an :outputs route to renumber them."
+  [sink]
+  (let [warned (atom #{})
+        [low high] (device-universe-range :sacn)]
+    (assoc sink :send!
+           (fn [universes frame-number]
+             (let [sendable (if (map? universes)
+                              (into {} (filter (fn [[u]] (and (integer? u) (<= low u high)))) universes)
+                              universes)]
+               (when (map? universes)
+                 (doseq [u (keys universes) :when (not (contains? sendable u))]
+                   (when-not (contains? @warned u)
+                     (swap! warned conj u)
+                     (log/warn "sACN cannot address rig universe" u "- it is not sent; renumber it with an :outputs route"))))
+               (when (seq sendable)
+                 ((:send! sink) sendable frame-number)))))))
 
 (defn- add-failure [error failure]
   (if error (doto ^Throwable error (.addSuppressed failure)) failure))
@@ -141,4 +162,5 @@
       (let [kind (first chosen) driver-options (get options kind)]
         (when-not (map? driver-options)
           (throw (ex-info "Output configuration must be a map" {})))
-        (open-driver! kind driver-options)))))
+        (cond-> (open-driver! kind driver-options)
+          (= :sacn kind) sacn-universes-only)))))

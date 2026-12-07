@@ -21,7 +21,7 @@
 
 (deftest invalid-routes-are-refused-before-any-transport-opens
   (let [opened (atom []) opener (capture-opener opened)]
-    (with-redefs [ola/open-ola! (opener :ola) artnet/open-artnet! (opener :artnet)]
+    (with-redefs [ola/open-ola! (opener :ola) artnet/open-artnet! (opener :artnet) sacn/open-sacn! (opener :sacn)]
       (doseq [options [{:outputs []}
                        {:outputs {:ola {}}}
                        {:outputs [{:ola {}}]}
@@ -146,3 +146,16 @@
             (is (= [1 44] (subvec data 113 115)) "show universe 5 goes out as sACN universe 300")
             (is (= [0 9 8 7] (subvec data 125)) "start code then slots")))
         (finally ((:close! sink)))))))
+
+(deftest plain-sacn-skips-universes-it-cannot-address-and-names-the-source
+  (let [sent (atom []) options (atom nil)]
+    (with-redefs [sacn/open-sacn! (fn [o] (reset! options o)
+                                    {:send! (fn [u f] (swap! sent conj [f (sort (keys u))])) :close! (fn [])})]
+      (let [sink (output/open-sink! {:sacn {}})]
+        (is (= "Tolglow" (:source-name @options)) "Tolglow names the source unless configured")
+        ((:send! sink) {0 (buffer 0 0) 1 (buffer 1 1) 64000 (buffer 2 2)} 3)
+        ((:send! sink) {0 (buffer 0 0)} 4)
+        (is (= [[3 [1]]] @sent) "universe 0 and 64000 are skipped instead of failing the frame; an empty frame is not sent")))
+    (with-redefs [sacn/open-sacn! (fn [o] (reset! options o) {:send! (fn [_ _]) :close! (fn [])})]
+      (output/open-sink! {:outputs [{:sacn {:source-name "Club"} :universes [1]}]})
+      (is (= "Club" (:source-name @options))))))
