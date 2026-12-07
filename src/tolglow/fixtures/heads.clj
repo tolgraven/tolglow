@@ -76,6 +76,10 @@
             _ (when (seq diagnostics)
                 (throw (ex-info "Invalid grouped fixture" {:id (:id options) :diagnostics (vec diagnostics)})))
             sorted (vec (sort-by :first parts))
+            ;; OFL perChannel modes and master channels on both sides of a pixel
+            ;; block interleave the parts. Contiguous footprints cannot express
+            ;; that, so such targets reserve only their own slots.
+            interleaved? (boolean (some (fn [[a b]] (>= (:last a) (:first b))) (partition 2 1 sorted)))
             _ (when (and (or (:fogger definition) (:fogger options))
                          (not-any? #(contains? (:channels %) :fog) sorted))
                 (throw (ex-info "Grouped fogger needs a target with a fog channel" {:id (:id options)})))
@@ -92,10 +96,12 @@
         {:footprint footprint
          :fixtures
          (mapv (fn [i {:keys [id local channels optics head-bounds pixel? first] :as part}]
-                 (let [start (if (zero? i) 1 first)
+                 (let [start (if (and (zero? i) (not interleaved?)) 1 first)
                        delta (dec start)
                        address (+ slot delta)
-                       end (get-in sorted [(inc i) :first] (inc footprint))
+                       end (if interleaved?
+                             (inc (:last part))
+                             (get-in sorted [(inc i) :first] (inc footprint)))
                        owns-fog? (contains? channels :fog)
                        authored (-> definition (dissoc :channel-definitions :heads)
                                     (cond-> (not owns-fog?) (dissoc :fogger))
@@ -109,6 +115,7 @@
                                local (assoc :position (bounds/world-position (:position placement)
                                                                              (:rotation-deg placement) local)))]
                    (cond-> (instance authored where)
+                     interleaved? (dissoc :footprint)
                      (pos? emitters) (assoc :emission-share (if (emits? part) (/ 1.0 emitters) 0.0))
                      local (assoc :fixture-id (:id options))
                      pixel? (assoc :pixel? true)

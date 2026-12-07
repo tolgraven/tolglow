@@ -8618,7 +8618,7 @@
   (tick! runtime nil slot))
 
 (defn start!
-  "Start the scheduled show in preview or with :ola, :artnet or :outputs. An embedded
+  "Start the scheduled show in preview or with :ola, :artnet, :sacn or :outputs. An embedded
   host may supply its own sink opener. Set :recovery false to disable the
   automatic working checkpoint, or supply :interval-ms and :directory. An opt-in
   :timeline map under :recovery independently defines its :interval-ms and :retain."
