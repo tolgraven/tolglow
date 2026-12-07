@@ -3,6 +3,13 @@ on:
   push:
     branches: [master, effects]
   pull_request:
+    # Markdown-only PRs skip this workflow, except docs that tests or
+    # check-requests read. Later patterns override earlier ones.
+    paths:
+      - '**'
+      - '!**/*.md'
+      - 'docs/research/native-agent/**'
+      - 'docs/request-coverage.md'
 concurrency:
   group: architecture-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
