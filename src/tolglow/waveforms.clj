@@ -482,7 +482,8 @@
 
 (defn- display-parameter-value [parameter id instance displayed stale?]
   (cond-> parameter
-    stale? (dissoc :value :base-value :effective-value :source-state :source-types :source-error :sample-fixture :source-period-beats)
+    stale? (dissoc :value :base-value :effective-value :source-state :source-types :source-error :sample-fixture :source-period-beats
+                   :source-stand-in :source-resting?)
     instance (assoc :value (get-in instance [:params id])
                     :base-value (get-in instance [:params id])
                     :effective-value (get displayed id))))
@@ -492,7 +493,11 @@
     (let [id (:param parameter (:id parameter))
           value (get displayed id)
           active? (contains? overrides id)
-          period (get-in samples [id :period-beats])]
+          period (get-in samples [id :period-beats])
+          ;; Only a driving waveform labels the row; a held one leaves it.
+          waveform (when-not (get-in samples [id :held?]) (get samples id))
+          stand-in (:stand-in waveform)
+          gate (:gate waveform)]
       (cond-> (-> (select-keys parameter [:id :param :name :schema :component :component-label :vector-component?])
                   (update :schema select-keys
                           [:name :type :semantic/type :bounds :unit :units :dmx-bits :size
@@ -500,7 +505,9 @@
                   (display-parameter-value id instance displayed false))
         (and (= :beat-ratio (get-in parameter [:schema :semantic/type])) (ratio? value)) (assoc :ratio-label (str value))
         active? (assoc :source-state :active)
-        (and active? period) (assoc :source-period-beats period)))))
+        (and active? period) (assoc :source-period-beats period)
+        (and active? stand-in) (assoc :source-stand-in (select-keys stand-in [:track-id :signal]))
+        (and active? gate (not (:open? gate))) (assoc :source-resting? true)))))
 
 (defn project-room-display
   "Read the visible controller bank from the Room capture's committed snapshot.
