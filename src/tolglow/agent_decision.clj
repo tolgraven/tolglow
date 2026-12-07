@@ -1,0 +1,104 @@
+(ns tolglow.agent-decision
+  "Accept one agent decision (#853) as a single owner command.
+
+  A decision is {:id :cancel :move :events} in domain form: :cancel is a
+  vector of selections ({:event-ids [..]} or {:label ..}), :move a vector of
+  {:event-id .. :at|:in|:grid ..}, :events schedule_events events. The owner
+  applies them in that order against one model and refuses the whole
+  decision when any part fails (event-subscribers/decide). This namespace
+  checks what only the host knows first: the session's scopes, musical
+  timing, and whether the decision's basis still holds.
+
+      (agent-decision/decide! runtime
+                              {:id \"d1\" :events [{:id \"lift\" :op :cue/launch :cue-id :wash :at {:bar 4}}]}
+                              {:session \"chat-1\" :scopes #{:control}})
+
+  The command ID is <session>/<decision id>, so the owner answers a repeated
+  delivery with its first receipt and applies nothing twice."
+  (:require [clojure.string :as str]
+            [tolglow.integrations.agent-wire :as wire]
+            [tolglow.show :as show]))
+
+(def scopes
+  "Capability scopes a session may hold. :control posts, moves and cancels
+  with musical timing; :immediate also allows events with no timing key."
+  #{:control :immediate :configure :author-data :author-code})
+
+(def ^:private timing-keys [:at :in :grid :delay])
+
+(def ^:private timing-fields
+  "Where an event or part gives a duration or position."
+  #{:at :in :grid :delay :over :duration})
+
+(defn- ms-paths
+  "Paths in a decision whose timing (a position, length or launch duration)
+  is in milliseconds. Free-form values such as a variable's are not timing."
+  [decision]
+  (for [part [:move :events]
+        [i item] (map-indexed vector (get decision part))
+        :when (map? item)
+        [k v] (concat (select-keys item timing-fields)
+                      (map (fn [[k v]] [[:launch k] v]) (select-keys (:launch item) [:duration])))
+        :when (and (map? v) (contains? v :ms))]
+    (into [part i] (if (vector? k) k [k]))))
+
+(defn refusals
+  "Host checks for decision from session with scope set, against the model,
+  before the owner sees it: each is {:path :code :message}. record, when
+  given, is the agent-wire request record the decision answers; its basis is
+  checked with agent-wire/check-basis."
+  [model decision {:keys [scopes record]}]
+  (let [scopes (set scopes)
+        {:keys [id events]} decision]
+    (vec
+     (concat
+      (when-not (and (string? id) (re-matches #"[A-Za-z0-9_.:-]{1,64}" id))
+        [{:path [:id] :code :invalid-decision
+          :message "A decision ID is 1 to 64 letters, digits, '.', ':', '_' or '-'"}])
+      (when-not (contains? scopes :control)
+        [{:path [] :code :out-of-scope :message "This session does not hold the control scope"}])
+      (when-not (contains? scopes :immediate)
+        (for [[i e] (map-indexed vector events) :when (not-any? #(contains? e %) timing-keys)]
+          {:path [:events i] :code :out-of-scope
+           :message "An event without :at, :in, :grid or :delay needs the immediate scope"}))
+      (for [path (ms-paths decision)]
+        {:path path :code :milliseconds :message "Decisions use musical time (beats, bars, phrases), not milliseconds"})
+      (when record
+        (for [e (wire/check-basis record model)] (update e :code #(or % :stale-basis))))))))
+
+(defn decide!
+  "Check decision for session and submit it as one :schedule/decide owner
+  command. Returns the owner's receipt, or {:status :rejected :code ..
+  :errors [..]} when a host check refuses it (nothing reaches the owner).
+  opts: :session (required), :scopes, :record (the request record it answers),
+  :timeout-ms (default 2000)."
+  [runtime decision {:keys [session timeout-ms] :or {timeout-ms 2000} :as opts}]
+  (when (or (nil? session) (and (string? session) (str/blank? session)))
+    (throw (ex-info "agent-decision/decide! needs a :session" {})))
+  (let [model (:model @(:state runtime))
+        session (if (keyword? session) (name session) (str session))
+        command-id (str session "/" (:id decision))
+        command (cond-> {:op :schedule/decide :command-id command-id
+                         :source {:adapter :agent :session-id session}}
+                  (seq (:cancel decision)) (assoc :cancel (vec (:cancel decision)))
+                  (seq (:move decision)) (assoc :move (vec (:move decision)))
+                  (seq (:events decision)) (assoc :events (vec (:events decision))))
+        cached (get-in model [:control :history command-id])
+        refused (when-not cached (refusals model decision opts))]
+    (cond
+      ;; A repeated delivery: its basis has moved on because of the decision
+      ;; itself, so answer from the owner's history before any host check.
+      cached
+      (if (= (select-keys command [:op :source :cancel :move :events])
+             (select-keys (:command cached) [:op :source :cancel :move :events]))
+        (:ack cached)
+        {:status :rejected :code :command-id-conflict :command-id command-id
+         :message "Decision ID reused with different parts"})
+      (seq refused)
+      {:status :rejected :code (:code (first refused)) :errors refused :message (:message (first refused))}
+      :else
+      ;; With a basis, the owner refuses the decision if anything committed
+      ;; after the revision these checks saw.
+      (let [reply (show/submit! runtime :command
+                                (cond-> command (:record opts) (assoc :expected-revision (:revision model))))]
+        (deref reply timeout-ms {:status :rejected :code :timeout :message "The show owner did not answer in time"})))))

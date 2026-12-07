@@ -77,6 +77,7 @@
             [tolglow.knob-presets :as knob-presets]
             [tolglow.agent-goals :as agent-goals]
             [tolglow.agent-launch-budget :as launch-budget]
+            [tolglow.agent-event-limits :as event-limits]
             [tolglow.agent-retargets :as retargets]
             [tolglow.lighting-capacity :as capacity]
             [tolglow.lighting-scenes :as lighting-scenes]
@@ -395,6 +396,7 @@
             :knob-presets (knob-presets/projection model) ; knob looks (#547)
             :agent-goals (agent-goals/projection model) ; operator goals for the agent (#857)
             :agent-rate-limits (retargets/projection model)
+            :agent-event-limits (event-limits/projection model) ; per-bar events, pending, cancels (#831)
             :agent-launches-per-beat (launch-budget/setting-value model)
             :operator-history (operator-history/project (:id runtime) model)
             :staged-cues (cue-staging/projection model) ; staged cue launches (#477)
@@ -1147,6 +1149,7 @@
     (cond-> (-> model
                 subscribers/restart
                 retargets/clear
+                event-limits/clear
                 spatial/clear-session
                 ;; A candidate (#667) was drafted from launches the restart ends.
                 knob-candidates/restart
@@ -2128,6 +2131,11 @@
     (= :schedule/post (:op payload))
     (command model (prepare-auto-events model payload) time-ms authority)
 
+    ;; One agent decision (#853): its post part gets the same auto preparation.
+    (= :schedule/decide (:op payload))
+    (command model (assoc (prepare-auto-events model (assoc payload :op :schedule/post)) :op :schedule/decide)
+             time-ms authority)
+
     (= :cue/cancel-launch (:op payload))
     (cue-timing/cancel-owned model (cue-clock-identity runtime model) time-ms payload command)
 
@@ -2590,6 +2598,16 @@
                   (human-holds/validate-settings! settings))
               _ (when (= scope retargets/settings-scope) (retargets/validate-settings! settings))
               _ (when (= scope launch-budget/settings-scope) (launch-budget/validate-settings! settings))
+              _ (when (= scope event-limits/settings-scope)
+                  (when (human-holds/agent-source? (:source payload))
+                    (throw (ex-info "Agent rate limits are operator settings" {:code :operator-required})))
+                  ;; A Studio edit names the values it was made against (#831).
+                  (when-let [expected (:expected-event-limits payload)]
+                    (let [current (event-limits/settings model)]
+                      (when-not (and (map? expected) (= expected (select-keys current (keys expected))))
+                        (throw (ex-info "Another operator changed this limit. Review the current value before applying."
+                                        {:code :stale-agent-event-limits :current current})))))
+                  (event-limits/validate-settings! settings))
               _ (when (= scope :audio-returns) (audio-return/validate-config model settings))
               settings (if (= scope :expressive) (expressive-mapping/normalize-config settings) settings)
               model (cond-> model
