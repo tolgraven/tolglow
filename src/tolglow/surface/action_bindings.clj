@@ -129,7 +129,8 @@
     (assoc profile
            :input (fn [state event model envelope]
                     (let [[id pressed?] (button event)
-                          learn? (and id pressed? kind free? learning? (free? id) (learning? (:time-ms envelope)))
+                          learn? (and id pressed? kind free? learning? (free? id) (not (contains? bindings id))
+                                      (learning? (:time-ms envelope)))
                           binding (when id
                                     (if (contains? bindings id)
                                       (get bindings id)

@@ -6851,7 +6851,7 @@
 
 (defn- controller-learning? [runtime time-ms]
   (when-let [learn (:controller-learn runtime)]
-    (let [{:keys [until]} @learn] (and until (< time-ms until)))))
+    (let [{:keys [until]} @learn] (and until (< (or time-ms (now-ms runtime)) until)))))
 
 (defn controller-learn!
   "Turn learn on ({:on? true}) or off (#1326). While it is on, for

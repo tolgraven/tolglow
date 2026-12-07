@@ -105,6 +105,10 @@
       (#'capture/connect-2! h "learn" {:action-bindings {88 [:show/blackout-set {:value true}]}})
       (is (= {:status :accepted :learning? true} (show/controller-learn! runtime {:on? true})))
       (is (true? (:learning? (learn))))
+      (input! "learn" [0xb0 88 127] [0xb0 88 0]) (tick!)
+      (is (true? (blackout? runtime)) "A button the session binds itself still runs while learning")
+      (is (true? (:learning? (learn))))
+      (#'capture/submit! h {:op :blackout/set :value false})
       (input! "learn" [0xb0 87 127] [0xb0 87 0]) (tick!)
       (is (= {:device-kind :push-2 :control 87 :session-id "learn"}
              (select-keys (:learned (learn)) [:device-kind :control :session-id])))
