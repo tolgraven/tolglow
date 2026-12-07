@@ -121,8 +121,8 @@ workspace changes still need their selected runs; pending results must not be in
 
 ## CI lanes
 
-`tests.yml` runs the full suite (what plain `lein test` runs) once per JVM
-(17, 21, 25), split into three shards with
+`tests.yml` runs the full suite (what plain `lein test` runs) on Java 21 for
+pull requests and on Java 17, 21 and 25 for pushes to master, split into three shards with
 `lein run -m tolglow.test-runner N/3` (or `bin/test N/3`). Shards are balanced
 by `dev/tolglow/test_timings.edn`; a namespace missing from it counts as two
 seconds, so a stale file only costs balance. Pure and parity are subsets of the
