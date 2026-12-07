@@ -168,6 +168,17 @@ With `:step-editor`, a Push 3 shows a sequence's steps on its captured pads:
   without a paste duplicates the picked step right after itself. Copies keep
   the cue, duration and mute, and go through the `:composition-step` `:copy` op. As with
   Mute, the pads keep their steps while Copy is held, and paging waits.
+- Hold the optional `:delete-button` and tap a step to delete it through the
+  `:composition-step` `:delete` op. The pads keep their steps while Delete is
+  held. A sequence keeps its last step: tapping it with Delete held does
+  nothing.
+- The optional `:duration-encoder` names a captured encoder with no parameter
+  binding. Turning it changes the picked step's length by one note value per
+  detent, also on a fast turn: 1/4, 1/2, 3/4, 1, 3/2, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48 or 64
+  beats. A length between two of these moves to the nearer one in the turn's
+  direction. The new length is saved in beats. Bars and phrases count as
+  4/4. Sequences that count milliseconds ignore it, and without a picked
+  step it does nothing.
 - A plain tap picks a step, and the display shows it: cue, duration, mute,
   whether it is playing, and its parameter values by name. A second tap clears
   it. The display also names the sequence, its step count and the page.
@@ -176,7 +187,7 @@ With `:step-editor`, a Push 3 shows a sequence's steps on its captured pads:
 
 The LED bytes follow the unverified Push 2 scheme, like the cue grid
 ([#545](https://github.com/tolgraven/tolglow/issues/545)), and need a hardware check.
-Editing step parameters and extending a step from Push are still to come. Code-authored steps need declared typed
+Editing step parameters from Push is still to come. Code-authored steps need declared typed
 bindings with source provenance validated through the cue publication path before
 the overlay exposes those values to performance controls.
 

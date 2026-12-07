@@ -88,7 +88,7 @@
                                          :cells (mapv #(select-keys % [:position :color :order]) (take 64 cells))))
                                 ;; The step editor (#554): the sequence page and the picked step.
                                 (#{:step-editor "step-editor"} (:layout overlay))
-                                (cond-> (select-keys overlay [:layout :title :page :pages :count :copy?])
+                                (cond-> (select-keys overlay [:layout :title :page :pages :count :copy? :delete? :duration?])
                                   (map? (:selected overlay))
                                   (assoc :selected (assoc (select-keys (:selected overlay) [:index :name :duration :muted? :playing?])
                                                           :params (mapv #(select-keys % [:name :value])
@@ -629,17 +629,19 @@
 (defn- step-editor-overlay
   "The Push step editor (#554): which sequence and page the pads show, and
   the step a plain tap picked."
-  [{:keys [title page pages count selected copy?]}]
+  [{:keys [title page pages count selected copy? delete? duration?]}]
   [:section.push-targets.push-macro-draft.push-step-editor {:aria-label "Step editor"}
    [:div.push-targets-heading
     [:strong title]
     [:span (str count (if (= 1 count) " step" " steps") (when (> pages 1) (str " · page " page "/" pages)))]
-    [:small (str "Tap a step to inspect · Mute + tap mutes" (when copy? " · Copy + tap copies"))]]
+    [:small (str "Tap a step to inspect · Mute + tap mutes" (when copy? " · Copy + tap copies")
+                 (when delete? " · Delete + tap deletes"))]]
    (if selected
      [:div.push-macro-draft-inspect
       [:strong (str (inc (:index selected)) " · " (:name selected)
                     (when (:duration selected) (str " · " (:duration selected)))
                     (when (:muted? selected) " · muted") (when (:playing? selected) " · playing"))]
+      (when duration? [:small "Turn the length encoder to change its length"])
       (if (seq (:params selected))
         [:dl (for [[i {:keys [name value]}] (map-indexed vector (:params selected))]
                ^{:key i} [:<> [:dt name] [:dd (draft-value value)]])]

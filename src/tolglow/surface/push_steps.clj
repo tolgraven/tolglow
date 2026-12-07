@@ -16,6 +16,7 @@
   the caller passes in (see tolglow.surface.push-3)."
   (:require [taoensso.timbre :as timbre]
             [tolglow.composition.sequence :as sequence]
+            [tolglow.composition.sequence-edit :as sequence-edit]
             [tolglow.registry :as registry]
             [tolglow.surface.pad-takeover :as takeover]
             [tolglow.surface.push :as push]))
@@ -26,8 +27,27 @@
   :sequence-id fixes the sequence (else the most recently started run). The
   optional :copy-button is held to copy steps: tap a source step, then tap
   each step to paste a copy after it; releasing without a paste duplicates
-  the source in place."
-  #{:button :mute-button :page-buttons :sequence-id :copy-button})
+  the source in place. The optional :delete-button is held to delete each
+  tapped step. The optional :duration-encoder, an unbound encoder, lengthens
+  or shortens the picked step one note value per detent (duration-ladder),
+  in sequences that count beats."
+  #{:button :mute-button :page-buttons :sequence-id :copy-button :delete-button :duration-encoder})
+
+(def duration-ladder
+  "Step durations in beats the duration encoder moves through: a sixteenth
+  note up to sixteen bars of 4/4."
+  [1/4 1/2 3/4 1 3/2 2 3 4 6 8 12 16 24 32 48 64])
+
+(defn next-duration
+  "The ladder value delta rungs above beats (below for a negative delta),
+  stopping at either end; nil when already there. A duration between two
+  rungs counts the nearer rung on that side as the first."
+  [beats delta]
+  (let [rung (fn [beats] (if (pos? delta)
+                           (first (filter #(> % beats) duration-ladder))
+                           (last (filter #(< % beats) duration-ladder))))
+        moved (last (take-while some? (take (inc (Math/abs (long delta))) (iterate #(some-> % rung) beats))))]
+    (when (not= moved beats) moved)))
 
 (def step-colors
   "Pad colours: a cue step grey, an empty step dim, a muted step red. The
@@ -37,7 +57,8 @@
 (defn target
   "The sequence the overlay edits: :sequence-id when it names a saved
   sequence, else the most recently started running sequence. Returns
-  {:id :slots :run} with the slots playback uses, or nil."
+  {:id :slots :run :definition} with the definition and slots playback
+  uses, or nil."
   [model sequence-id]
   (let [runs (filter (fn [[_ run]] (and (:spec run) (= (:epoch run) (:epoch model))))
                      (:composition-runs model))
@@ -49,7 +70,7 @@
         run (get (into {} runs) id)
         definition (or (:definition run) (get-in model [:compositions id]))]
     (when (and (some? id) (saved? id) (= :sequence (:mode definition)))
-      {:id id :slots (:slots definition) :run run})))
+      {:id id :slots (:slots definition) :run run :definition definition})))
 
 (defn reading-order
   "Captured pad positions ordered top row first, left to right, given the
@@ -102,6 +123,16 @@
                         (:slots (target model sequence-id)))]
     (boolean (:muted? step))))
 
+(defn- step-beats
+  "The step's duration in beats in the definition the overlay shows (the
+  run's while it plays), or nil when the sequence counts milliseconds or no
+  longer has the step."
+  [model sequence step-id]
+  (when-let [definition (:definition (target model sequence))]
+    (try (let [{:keys [unit value]} (sequence-edit/step-duration definition step-id)]
+           (when (= :beats unit) value))
+         (catch clojure.lang.ExceptionInfo _ nil))))
+
 (defn- copy-command [model sequence step-id after-id]
   (push/fence model [(cond-> {:op :composition/step :id sequence :step-op :copy :step-id step-id}
                        after-id (assoc :after-id after-id))]))
@@ -119,14 +150,15 @@
   "The display's :pad-overlay while the overlay is open: the sequence, its
   page, and the step a plain tap picked (cue, duration, mute, whether it is
   playing and its parameter values by name)."
-  [model {:keys [id slots run]} {:keys [selected page pages copy?]}]
+  [model {:keys [id slots run]} {:keys [selected page pages copy? delete? duration?]}]
   (let [cue (fn [cue-id] (get-in model [:registry :cues cue-id]))
         index (when selected (first (keep-indexed #(when (= (sequence/step-key selected) (sequence/step-key (:id %2))) %1) slots)))
         step (when index (nth slots index))
         schemas (when (:cue-id step) (:params (registry/cue-effect (:registry model) (cue (:cue-id step)))))
         label #(if (keyword? %) (name %) (str %))]
     (cond-> {:layout :step-editor :title (or (get-in model [:compositions id :name]) (label id))
-             :page (inc (or page 0)) :pages (or pages 1) :count (count slots) :copy? (boolean copy?)}
+             :page (inc (or page 0)) :pages (or pages 1) :count (count slots) :copy? (boolean copy?)
+             :delete? (boolean delete?) :duration? (boolean duration?)}
       step (assoc :selected
                   {:index index
                    :name (if (= "empty" (some-> (:kind step) name)) "Empty step"
@@ -136,11 +168,14 @@
                    :params (vec (for [[param value] (sort-by (comp str key) (:params step))]
                                   {:name (or (get-in schemas [param :name]) (label param)) :value value}))}))))
 
-(defn- step-input [{:keys [button mute-button page-buttons copy-button]} underlying state event model envelope]
-  (let [{:keys [type control-id pressed?]} event
+(defn- step-input [{:keys [button mute-button page-buttons copy-button delete-button duration-encoder]}
+                   underlying state event model envelope]
+  (let [{:keys [type control-id pressed? delta]} event
         steps (::steps state)
         [previous next] page-buttons
-        own-button? (and (= :button type) (contains? (set (remove nil? [button mute-button copy-button previous next])) control-id))
+        own-button? (and (= :button type)
+                         (contains? (set (remove nil? [button mute-button copy-button delete-button previous next])) control-id))
+        duration? (and (some? duration-encoder) (= duration-encoder control-id) (#{:encoder :encoder-touch} type))
         [route takeover] (takeover/route (:takeover steps) (:open? steps) event)
         below (fn [steps]
                 (let [result (or (underlying state event model envelope) {:state state})]
@@ -156,6 +191,23 @@
       (and own-button? (= mute-button control-id))
       {:state (assoc-in state [::steps :mute-held?] (boolean pressed?))}
 
+      (and own-button? (= delete-button control-id))
+      {:state (assoc-in state [::steps :delete-held?] (boolean pressed?))}
+
+      ;; Open, the duration encoder edits only the picked step; it never reaches the show.
+      (and duration? (:open? steps))
+      {:state state
+       :commands (let [sequence (:sequence-id steps)
+                       step-id (:selected steps)
+                       beats (when (and (= :encoder type) (number? delta) (not (zero? delta)) step-id
+                                        (= sequence (:selected-sequence steps)))
+                               (step-beats model sequence step-id))
+                       duration (when beats (next-duration beats delta))]
+                   (if duration
+                     (push/fence model [{:op :composition/step :id sequence :step-op :set-duration
+                                         :step-id step-id :duration {:beats duration}}])
+                     []))}
+
       (and own-button? (= copy-button control-id))
       (let [{:keys [copy-source copy-sequence pasted?]} steps]
         {:state (update state ::steps assoc :copy-held? (boolean pressed?) :copy-source nil :copy-sequence nil :pasted? false)
@@ -168,8 +220,8 @@
 
       own-button?
       {:state (cond-> state
-                ;; Paging waits for Mute's or Copy's release: held pads keep their steps.
-                (and pressed? (:open? steps) (not (:mute-held? steps)) (not (:copy-held? steps)))
+                ;; Paging waits for Mute's, Delete's or Copy's release: held pads keep their steps.
+                (and pressed? (:open? steps) (not (:mute-held? steps)) (not (:delete-held? steps)) (not (:copy-held? steps)))
                 (update-in [::steps :page] #(max 0 (min (+ (or % 0) (if (= previous control-id) -1 1))
                                                         (dec (:pages steps 1))))))}
 
@@ -192,6 +244,18 @@
                          (push/fence model [{:op :composition/step :id sequence :step-op :set-muted
                                              :step-id step-id :muted? (not current)}])))}
 
+          ;; A sequence keeps its last step, so that tap sends nothing.
+          (:delete-held? steps)
+          (let [deletable? (and (some? (muted? model sequence step-id)) (< 1 (count (:slots (target model sequence)))))]
+            {:state (cond-> (assoc-in state [::steps :takeover] takeover)
+                      ;; A deleted step no longer shows on the display.
+                      (and deletable? (= sequence (:selected-sequence steps))
+                           (= (sequence/step-key step-id) (some-> (:selected steps) sequence/step-key)))
+                      (update ::steps assoc :selected nil :selected-sequence nil))
+             :commands (if deletable?
+                         (push/fence model [{:op :composition/step :id sequence :step-op :delete :step-id step-id}])
+                         [])})
+
           ;; Copy held: the first tap picks the source, each later tap pastes after its step.
           (and (:copy-held? steps) (nil? (:copy-source steps)))
           {:state (update state ::steps assoc :takeover takeover :copy-source step-id :copy-sequence sequence) :commands []}
@@ -213,7 +277,8 @@
 
       :else (below steps))))
 
-(defn- step-feedback [{:keys [layout leds button page-buttons copy-button sequence-id pad-message button-message
+(defn- step-feedback [{:keys [layout leds button page-buttons copy-button delete-button duration-encoder sequence-id
+                             pad-message button-message
                              viewport-position pad-caches]}
                       underlying state model envelope]
   (let [base (if underlying (or (underlying state model envelope) {:state state}) {:state state})
@@ -226,8 +291,9 @@
                       (update :slots (partial mapv #(cond-> % (= source (sequence/step-key (:id %))) (assoc :copy-source? true)))))
         {:keys [page pages pads]} (cond
                                     (nil? found) {:page 0 :pages 1 :pads {}}
-                                    ;; Held Mute or Copy: pads keep their steps, so a tap lands where the finger aims.
-                                    (and (or (:mute-held? steps) (:copy-held? steps)) (= (:id found) (:sequence-id steps))
+                                    ;; Held Mute, Delete or Copy: pads keep their steps, so a tap lands where the finger aims.
+                                    (and (or (:mute-held? steps) (:delete-held? steps) (:copy-held? steps))
+                                         (= (:id found) (:sequence-id steps))
                                          (seq (:pads steps)))
                                     (held-view found (:pads steps) (:page steps 0) (:pages steps 1))
                                     :else
@@ -241,7 +307,7 @@
                                (when (or open? (contains? sent [:pad xy]))
                                  [[:pad xy] (pad-message leds note (get-in pads [xy :intent]))]))
                              (:pads layout))
-                       (for [[id on?] [[button open?] [copy-button open?] [previous (and open? (pos? page))]
+                       (for [[id on?] [[button open?] [copy-button open?] [delete-button open?] [previous (and open? (pos? page))]
                                        [next (and open? (< page (dec pages)))]]
                              :when id]
                          [[:button id] (button-message leds (get-in layout [:buttons id]) on?)])))
@@ -256,11 +322,15 @@
         ;; The display shows the sequence and the picked step over the device's last view.
         view (or (:display base) (get-in current [:controls :last-display]) (:last-display current))
         shown (:shown steps)
+        picked (when (and found (= (:id found) (:selected-sequence steps))) (:selected steps))
         decorated (when (and open? found view)
-                    (assoc view :pad-overlay (display-overlay model found {:selected (when (= (:id found) (:selected-sequence steps))
-                                                                                                  (:selected steps))
+                    (assoc view :pad-overlay (display-overlay model found {:selected picked
                                                                                        :page page :pages pages
-                                                                                       :copy? (some? copy-button)})))
+                                                                                       :copy? (some? copy-button)
+                                                                                       :delete? (some? delete-button)
+                                                                                       ;; Only where a turn would act.
+                                                                                       :duration? (and (some? duration-encoder) (some? picked)
+                                                                                                       (some? (step-beats model (:id found) picked)))})))
         display (cond decorated (when (or (:display base) (not= decorated shown)) decorated)
                       shown view)]
     (cond-> (-> base
@@ -274,7 +344,8 @@
         (update :midi (fnil into []) messages))
       display (assoc :display display))))
 
-(def initial-state {:open? false :page 0 :pages 1 :mute-held? false :copy-held? false :copy-source nil :copy-sequence nil
+(def initial-state {:open? false :page 0 :pages 1 :mute-held? false :delete-held? false :copy-held? false
+                    :copy-source nil :copy-sequence nil
                     :pasted? false :selected nil :selected-sequence nil :shown nil
                     :pads {} :sent {} :takeover takeover/initial})
 
@@ -311,6 +382,8 @@
                                 state (cond
                                         (and (= :button type) (= (:mute-button options) control-id) (not pressed?))
                                         (assoc-in state [::steps :mute-held?] false)
+                                        (and (= :button type) (= (:delete-button options) control-id) (not pressed?))
+                                        (assoc-in state [::steps :delete-held?] false)
                                         ;; A lost Copy release drops the source without pasting.
                                         (and (= :button type) (= (:copy-button options) control-id) (not pressed?))
                                         (update state ::steps assoc :copy-held? false :copy-source nil :copy-sequence nil :pasted? false)
