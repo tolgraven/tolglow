@@ -286,7 +286,7 @@
 
 (def ^:private dependent-ops
   #{:registry/publish :cue/put :cue/save-params :cue/clear-saved-params :cue/delete :instance/retry
-    :page/put :page/delete :show/restart :schedule/post :schedule/cancel :schedule/move :macro/run :macro/stop
+    :page/put :page/delete :show/restart :schedule/post :schedule/cancel :schedule/move :schedule/decide :macro/run :macro/stop
     :cue-variation/append :cue-variation/apply :cue-variation/overwrite :cue-variation/ratio-mode
     :cue-variation/ratio-set :scene-draft/apply :scene-draft/discard :scene-draft/stage
     :knob-candidate/discard :knob-candidate/generate :knob-candidate/keep :knob-candidate/link
