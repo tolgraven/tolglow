@@ -5025,7 +5025,12 @@
                          hdr? (assoc :hdr hdr-opts)
                          (:observe-hdr? space) (assoc :observe-hdr? true)
                          (false? (:typed-layers? runtime)) (assoc :typed-layers? false)
-                         (post-effects/masks? model) (assoc :blackout-ids (post-effects/blackout-ids model)))
+                         (post-effects/masks? model) (assoc :blackout-ids (post-effects/blackout-ids model))
+                         ;; The effect workers are idle once advance returns, so a large rig
+                         ;; packs its DMX in fixture ranges on them.
+                         (not (or audition? (:serial-effects? runtime)))
+                         (assoc :pack-mapper (executor/mapper (:executor runtime))
+                                :pack-workers (executor/workers (:executor runtime))))
         followers (into #{} (keep :follower) (get-in model [:rig :edge-tracking]))
         resolved (effect-faults/resolve-output result
                    ;; A head no effect positions this frame holds its last committed pose.
