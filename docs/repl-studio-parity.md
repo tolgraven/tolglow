@@ -939,7 +939,11 @@ they fall due: 16 per bar from all agents and 8 per agent session, 4 looks
 cancellations per phrase (standing down is never refused). An agent cannot
 end a look another agent launched until a bar after it started. A batch over
 any limit is refused whole as `:rate-limited`, naming the limit. Human
-sources are never counted. A changed per-bar limit applies from the next bar.
+sources are never counted. A mood change is an `auto/configure` that starts or
+reconfigures auto, scheduled or applied at once through `configure_auto`;
+pending and applied changes count, a withdrawn one does not, and stopping
+auto is never limited. A changed per-bar limit applies from the next bar, a
+per-phrase one from the next phrase.
 
 ```clojure
 (:agent-event-limits (show/snapshot runtime))   ; limits in force, next limits, this bar's counts

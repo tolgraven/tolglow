@@ -5,6 +5,7 @@
   next bar line."
   (:require [afterglow.control.model :as control]
             [clojure.test :refer [deftest is testing]]
+            [tolglow.agent-event-limits :as event-limits]
             [tolglow.show :as show]))
 
 (def ^:private repl {:adapter :repl :session-id "repl"})
@@ -171,7 +172,7 @@
   (let [rt (runtime)
         mood (fn [id bar & [palette?]]
                {:op "auto/configure" :id id :at {:bar bar}
-                :request (cond-> {:enabled? false} palette? (assoc :randomize {:params :none :palette [{:color [1 0 0]}]}))})
+                :request (cond-> {:enabled? true :scope {:cue-ids [:wash]}} palette? (assoc :randomize {:params :none :palette [{:color [1 0 0]}]}))})
         post (fn [time-ms session events] (submit-at! rt time-ms :command {:op :schedule/post :source (agent-src session) :events events}))]
     (try
       (is (= [:rejected :rate-limited :moods-per-bar] (refusal (post 10 "a" [(mood "m1" 8) (mood "m2" 8)])))
@@ -188,4 +189,31 @@
       (is (= :accepted (:status (submit-at! rt 60 :command {:op :schedule/post :source repl
                                                             :events [(mood "h1" 8) (mood "h2" 8)]})))
           "a human is never limited")
+      (is (= :accepted (:status (post 70 "a" [{:op "auto/configure" :id "s1" :at {:bar 8} :request {:enabled? false}}
+                                              {:op "auto/configure" :id "s2" :at {:bar 9} :request {:enabled? false}}])))
+          "stopping auto is standing down, never limited")
       (finally (show/stop! rt)))))
+
+(deftest agent-auto-changes-applied-now-count
+  (let [rt (runtime)
+        configure (fn [time-ms source]
+                    (submit-at! rt time-ms :auto (cond-> {:enabled? true :seed 1 :interval {:beats 1} :scope {:cue-ids [:wash]}}
+                                                   source (assoc :source source))))]
+    (try
+      (is (= :accepted (:status (configure 10 (agent-src "a")))))
+      (let [ack (configure 20 (agent-src "b"))]
+        (is (= [:rejected :rate-limited :moods-per-bar] (refusal ack)) "a change applied now counts like a posted one"))
+      (is (= :accepted (:status (configure 30 nil))) "a human is never limited")
+      (finally (show/stop! rt)))))
+
+(deftest applied-changes-outlast-recent-and-bar-checks-only-new-moods
+  (let [model {:transport {:beat 0.0 :playing? true :meter {:beats-per-bar 4 :bars-per-phrase 4}}}
+        a (agent-src "a")]
+    (testing "applied changes are kept for the phrase, whatever else fires"
+      (let [m (-> model (event-limits/record-change a 1.0 false) (event-limits/record-change repl 2.0 true))]
+        (is (= [[1.0 false]] (event-limits/applied-changes m)) "human changes are not counted")
+        (is (= [] (event-limits/applied-changes (assoc-in m [:transport :beat] 16.0))) "the next phrase starts clean")
+        (is (= [] (event-limits/applied-changes (assoc-in m [:transport :meter :bars-per-phrase] 8)))
+            "a meter change renumbers phrases")))
+    (is (nil? (:refusal (event-limits/admit-events model a [] [4.0] [] {:moods [4.0 4.0] :palettes [] :new-changes []})))
+        "an event that is not a mood change is not refused for the moods already in its bar")))

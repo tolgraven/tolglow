@@ -3,7 +3,8 @@
   accepted events due in one bar, in total and per source, pending agent events, and
   an agent's cancellations of its own events per phrase. Counts follow the
   transport bar and phrase, so they scale with tempo. Human sources are never
-  counted. A changed per-bar or per-phrase setting applies from the next bar
+  counted. Agent mood and palette changes count per bar and phrase too,
+  pending and applied. A changed per-bar or per-phrase setting applies from the next bar
   (or phrase) line: the limits in force are captured when a window opens. The
   pending ceiling applies at once. Pure functions of the model."
   (:require [afterglow.time :as time]
@@ -50,6 +51,8 @@
 
 (def ^:private bar-limit 512)
 
+(def ^:private change-limit 256)
+
 (defn- source-key
   "An agent's conversation across runs, as scheduler ownership counts it:
   keyword and string IDs alike, a long ID by its hash."
@@ -90,6 +93,32 @@
   (let [period (rationalize (time/duration->beats {:bars 1} (get-in model [:transport :meter])))]
     (long (Math/floor (double (/ (rationalize beat) period))))))
 
+(defn- phrase-start-beat [model]
+  (let [[period n] (index model :phrases)] (* period n)))
+
+(defn applied-changes
+  "Agent mood changes that have applied in the current phrase, as
+  [due-beat palette?]: kept here, not read back from the scheduler's recent
+  outcomes, so a busy schedule cannot push them out of the phrase count. A
+  meter change renumbers phrases, so it forgets them."
+  [model]
+  (let [{:keys [changes changes-meter]} (get-in model state-path)
+        start (phrase-start-beat model)]
+    (if (= changes-meter (get-in model [:transport :meter]))
+      (filterv #(>= (rationalize (first %)) start) changes)
+      [])))
+
+(defn record-change
+  "Remember an agent mood change (palette? when it sets the palette) that
+  applied, by its due beat. Human changes are not counted."
+  [model source due palette?]
+  (if-not (holds/agent-source? source)
+    model
+    (-> model
+        (assoc-in (conj state-path :changes)
+                  (vec (take-last change-limit (conj (applied-changes model) [(double due) (boolean palette?)]))))
+        (assoc-in (conj state-path :changes-meter) (get-in model [:transport :meter])))))
+
 (defn admit-events
   "Admit a whole batch of agent events, or refuse it. dues are the events'
   due beats in request order; runs is the scheduler's pending run list.
@@ -105,8 +134,9 @@
   (if-not (holds/agent-source? source)
     {:model model}
     (let [current (window model :bars)
-          {:keys [events-per-bar events-per-bar-per-source looks-per-bar moods-per-bar moods-per-phrase
-                  palettes-per-phrase]} (merge defaults (:limits current))
+          {:keys [events-per-bar events-per-bar-per-source looks-per-bar moods-per-bar]} (merge defaults (:limits current))
+          ;; Per-phrase limits change on the phrase line, like cancels-per-phrase.
+          {:keys [moods-per-phrase palettes-per-phrase]} (merge defaults (:limits (window model :phrases)))
           bars-per-phrase (long (get-in model [:transport :meter :bars-per-phrase] 4))
           phrase-of (fn [bar] (Math/floorDiv (long bar) bars-per-phrase))
           pending-limit (:pending-events (settings model))
@@ -133,10 +163,13 @@
                                     (> (in-phrase :palettes p) palettes-per-phrase)
                                     {:limit :palettes-per-phrase :max palettes-per-phrase :phrase p}))
                             (sort (distinct (map #(phrase-of (bar-of model %)) new-changes))))
+          new-bars (set (map #(bar-of model %) new-changes))
+          mood-over (some (fn [b] (when (> (get-in changes [b :moods] 0) moods-per-bar)
+                                    {:limit :moods-per-bar :max moods-per-bar :bar b}))
+                          (sort new-bars))
           over (some (fn [[b w]]
                        (cond (> (:total w) events-per-bar) {:limit :events-per-bar :max events-per-bar :bar b}
                              (> (:looks w 0) looks-per-bar) {:limit :looks-per-bar :max looks-per-bar :bar b}
-                             (> (get-in changes [b :moods] 0) moods-per-bar) {:limit :moods-per-bar :max moods-per-bar :bar b}
                              (> (get-in w [:sources (tracked-key w source)] 0) events-per-bar-per-source)
                              {:limit :events-per-bar-per-source :max events-per-bar-per-source :bar b}))
                      (sort-by key (select-keys charged (map #(bar-of model %) dues))))]
@@ -144,11 +177,13 @@
         (> (+ pending (count dues)) pending-limit)
         {:refusal {:limit :pending-events :max pending-limit :pending pending :requested (count dues)}}
         over {:refusal over}
+        mood-over {:refusal mood-over}
         phrase-over {:refusal phrase-over}
         ;; Bounded without forgetting: a bar's charge is never dropped early.
         (> (count charged) bar-limit) {:refusal {:limit :tracked-bars :max bar-limit}}
         :else {:model (-> model
                           (assoc-in (conj state-path :bars) current)
+                          (assoc-in (conj state-path :phrases) (window model :phrases))
                           (assoc-in (conj state-path :due-bars) charged)
                           (assoc-in (conj state-path :due-meter) meter))})))))
 
@@ -207,5 +242,5 @@
      :events-by-source (rows bar)
      :phrase (:n phrase)
      :cancels-by-source (rows phrase)
-     :limits (merge (:limits bar) (select-keys (:limits phrase) [:cancels-per-phrase]))
+     :limits (merge (:limits bar) (select-keys (:limits phrase) [:cancels-per-phrase :moods-per-phrase :palettes-per-phrase]))
      :next-limits (settings model)}))

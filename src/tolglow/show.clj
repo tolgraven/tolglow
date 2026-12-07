@@ -2660,12 +2660,18 @@
     ;; An agent's suggestion whose basis or beat window has passed (#670).
     (suggestion/refusal model (:suggestion payload))
     {:model model :ack (suggestion/refusal-ack (suggestion/refusal model (:suggestion payload)) (:command-id payload) model)}
+    ;; An agent's change now counts against the mood and palette limits like a posted one (#831).
+    (:refusal (subscribers/admit-immediate-auto model (:source payload) (apply dissoc payload auto-envelope-keys)))
+    (let [refusal (:refusal (subscribers/admit-immediate-auto model (:source payload) (apply dissoc payload auto-envelope-keys)))]
+      {:model model :ack {:status :rejected :code :rate-limited :details refusal
+                          :message (str "Agent event limit reached (" (name (:limit refusal)) " " (:max refusal) ")")}})
     :else
     (let [request (apply dissoc payload auto-envelope-keys)
           ;; The epoch and revision name the session: unique within a show
           ;; session and the same on replay.
           owner-id (str "auto/" (:epoch model) "/" (:revision model))
           replay-session (when (:capture-auto-turns? runtime) [:configure (or (:command-id payload) owner-id)])
+          model (:model (subscribers/admit-immediate-auto model (:source payload) request))
           {:keys [model enabled?]} (configure-auto model request time-ms owner-id replay-session)
           ;; Stop auto means stop: a change still waiting on its line would start it again.
           {model :model withdrawn :event-ids} (if enabled? {:model model}

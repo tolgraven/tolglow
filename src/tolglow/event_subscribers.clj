@@ -1561,6 +1561,15 @@
              (assoc :palette? true))
            extra)))
 
+(defn- mood-action?
+  "An auto change agents are limited on (#831): one that starts or
+  reconfigures auto. Stopping auto is standing down, never limited."
+  [action]
+  (and (= :auto/configure (:op action)) (not (false? (get-in action [:request :enabled?])))))
+
+(defn- palette-action? [action]
+  (and (mood-action? action) (some? (get-in action [:request :randomize :palette]))))
+
 (defn- record-fired
   "Record a scheduled run's outcome. An agent run whose every target yielded
   (yields, from guarded) records :cancelled with the first yield's reason; one
@@ -1568,9 +1577,9 @@
   [model before run now yields]
   (if (:scheduled run)
     (let [error (get-in model [:event-subscribers :last-error])
-          entries (:entries yields)]
-      (remember model
-                (cond
+          entries (:entries yields)
+          action (get (:steps run) (:index run))
+          entry (cond
                   (and (identical? error before) (seq entries) (= (count entries) (:targets yields)))
                   (let [entry (first entries)]
                     (run-entry model run :cancelled
@@ -1581,7 +1590,11 @@
                              (cond-> nil
                                (not (identical? error before)) (merge (select-keys error [:message :code]))
                                (seq entries) (assoc :yielded entries))
-                             now))))
+                             now))]
+      (cond-> (remember model entry)
+        ;; Kept apart from recent, which a busy schedule turns over within a phrase.
+        (and (= :fired (:status entry)) (mood-action? action))
+        (event-limits/record-change (:source entry) (:due-beat entry) (palette-action? action))))
     model))
 
 (defn- merge-yields [a b]
@@ -1895,6 +1908,42 @@
                 label (assoc :label label)
                 late (assoc :late-beats (double late)))})
 
+(defn- rate-limited! [refusal]
+  (throw (ex-info (str "Agent event limit reached (" (name (:limit refusal)) " " (:max refusal)
+                       (when (:bar refusal) (str " in bar " (inc (:bar refusal)))) ")")
+                  {:control/error :rate-limited :details refusal})))
+
+(defn- agent-mood-changes
+  "[due-beat palette?] for every agent mood change pending or applied this
+  phrase. A withdrawn change does not count: an agent may revise a change
+  that has not happened (#831)."
+  [model runs]
+  (concat (for [r runs
+                :let [action (get (:steps r) (:index r 0))]
+                :when (and (:scheduled r) (agent-source? (get-in r [:scheduled :source])) (mood-action? action))]
+            [(:due-beat r) (palette-action? action)])
+          (event-limits/applied-changes model)))
+
+(defn admit-immediate-auto
+  "Charge an agent's auto request that applies now (no :at) against the mood
+  and palette limits, as if posted for this beat, and record it. Returns
+  {:model} or {:refusal}. Human requests and stops pass untouched."
+  [model source request]
+  (let [action {:op :auto/configure :request request}]
+    (if-not (and (agent-source? source) (mood-action? action))
+      {:model model}
+      (let [due (get-in model [:transport :beat] 0)
+            palette? (palette-action? action)
+            changes (agent-mood-changes model (:runs (state model)))
+            {:keys [refusal]} (event-limits/admit-events
+                               model source (:runs (state model)) [] []
+                               {:moods (cons due (map first changes))
+                                :palettes (cond->> (map first (filter second changes)) palette? (cons due))
+                                :new-changes [due]})]
+        (if refusal
+          {:refusal refusal}
+          {:model (event-limits/record-change model source due palette?)})))))
+
 (defn post
   "Validate a batch atomically, then reserve its launch slots in request order.
   Append the admitted events as one-step runs and return per-event refusals."
@@ -1925,21 +1974,12 @@
           ;; Agent allowances (#831) admit or refuse the batch as a whole;
           ;; only events the launch budget then keeps are charged.
           look? (fn [{:keys [action]}] (and (launch-ops (:op action)) (not= :one-shot (:mode (launch-options action)))))
-          mood? (fn [{:keys [action]}] (= :auto/configure (:op action)))
-          palette? (fn [{:keys [action] :as e}] (and (mood? e) (some? (get-in action [:request :randomize :palette]))))
-          ;; Mood and palette changes count when pending or applied, not when
-          ;; withdrawn: an agent may revise a change that has not happened.
-          agent-auto (concat (for [r (:runs s)
-                                   :let [action (get (:steps r) (:index r 0))]
-                                   :when (and (:scheduled r) (agent-source? (get-in r [:scheduled :source]))
-                                              (= :auto/configure (:op action)))]
-                               [(:due-beat r) (some? (get-in action [:request :randomize :palette]))])
-                             (for [e (:recent s)
-                                   :when (and (= :auto/configure (:op e)) (= :fired (:status e)) (agent-source? (:source e)))]
-                               [(:at-beat e) (boolean (:palette? e))]))
+          mood? (comp mood-action? :action)
+          palette? (comp palette-action? :action)
+          agent-auto (agent-mood-changes model (:runs s))
           kinds (fn [events] {:moods (concat (map :due (filter mood? events)) (map first agent-auto))
                               :palettes (concat (map :due (filter palette? events)) (map first (filter second agent-auto)))
-:new-changes (map :due (filter mood? events))})
+                              :new-changes (map :due (filter mood? events))})
           {rate-limit :refusal} (event-limits/admit-events model source (:runs s) (map :due prepared)
                                                            (map :due (filter look? prepared)) (kinds prepared))
           rate-limit (or rate-limit
@@ -1947,10 +1987,7 @@
                                  (when (#{:instance/end :instance/kill} (:op action))
                                    (event-limits/dwell-refusal model source due (get-in action [:select :ids]))))
                                prepared))
-          _ (when rate-limit
-              (throw (ex-info (str "Agent event limit reached (" (name (:limit rate-limit)) " " (:max rate-limit)
-                                   (when (:bar rate-limit) (str " in bar " (inc (:bar rate-limit)))) ")")
-                              {:control/error :rate-limited :details rate-limit})))
+          _ (when rate-limit (rate-limited! rate-limit))
           posted (reduce (fn [{:keys [model counts] :as posted} event]
                            (let [serial (inc (get-in model [:event-subscribers :next-run]))
                                  run (cond-> (posted-run serial source command-id beat event)
