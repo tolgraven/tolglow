@@ -688,6 +688,50 @@
             (is (= :cancelled (:status (last (:recent (show/schedule rt)))))))))
       (finally (show/stop! rt)))))
 
+(deftest registry-actions-reach-agents-and-the-scheduler
+  ;; #1326: run_action and {:op :action/run} resolve through the action registry
+  ;; and keep the owner's authority rules.
+  (let [{:keys [rt]} (harness)
+        tool! (partial agent-tool! rt)
+        post! (fn [source events]
+                (at! rt (inc (get-in @(:state rt) [:model :time-ms])) {:op :schedule/post :source source :events events}))]
+    (try
+      (testing "agents can start and stop the clock through run_action"
+        (let [played (tool! "run_action" {:id "show/play"} "play")]
+          (is (= :accepted (:status played)) (pr-str played))
+          (is (true? (get-in @(:state rt) [:model :transport :playing?]))))
+        (let [paused (tool! "run_action" {:id "show/pause"} "pause")]
+          (is (= :accepted (:status paused)) (pr-str paused))
+          (is (false? (get-in @(:state rt) [:model :transport :playing?])))))
+      (testing "human master, blackout and holds stay with people"
+        (doseq [[id args] [["show/blackout-set" {:value true}] ["show/master-set" {:value 0.1}] ["show/clear-holds" nil]]]
+          (let [refused (tool! "run_action" (cond-> {:id id} args (assoc :args args)) (str "refuse-" id))]
+            (is (= :rejected (:status refused)) id)
+            (is (= :action-refused (:code refused)) id))))
+      (testing "unknown ids, Studio-only actions and bad args are refused with the reason"
+        (is (re-find #"Unknown action" (:message (tool! "run_action" {:id "show/nope"} "unknown"))))
+        (is (re-find #"only in Studio" (:message (tool! "run_action" {:id "palette/open"} "studio-only"))))
+        (is (re-find #"Unknown argument" (:message (tool! "run_action" {:id "show/pause" :args {:op "master/set"}} "smuggle")))))
+      (testing "the scheduler lowers :action/run to the action it runs"
+        (let [posted (post! {:adapter :repl :session-id "fod"}
+                            [{:id "dark" :op "action/run" :action "show/blackout-set" :args {:value true} :in {:bars 4}}])
+              event (first (filter #(= "dark" (:event-id %)) (:upcoming (show/schedule rt))))]
+          (is (= :accepted (:status posted)) (pr-str posted))
+          (is (= :blackout/set (:op event)))
+          (is (true? (:value event))))
+        (show/cancel-events! rt {:event-ids ["dark"]})
+        (testing "an agent's :action/run meets the same authority check"
+          (let [refused (tool! "schedule_events" {:events [{:id "a" :op "action/run" :action "show/blackout-set"
+                                                            :args {:value true} :in {:bars 1}}]} "agent-registry-blackout")]
+            (is (= :rejected (:status refused)))
+            (is (re-find #"authoritative" (:message refused)))))
+        (testing "actions the scheduler can't run are refused"
+          (is (= :rejected (:status (post! {:adapter :repl :session-id "fod"}
+                                           [{:id "p" :op :action/run :action :show/pause :in {:bars 1}}]))))
+          (is (= :rejected (:status (post! {:adapter :repl :session-id "fod"}
+                                           [{:id "x" :op :action/run :action :show/blackout-set :args {:value true} :extra 1}]))))))
+      (finally (show/stop! rt)))))
+
 (deftest committed-agent-cue-launch-forecast-follows-due-beats-without-playing-the-queue
   (let [model (-> (live-model)
                   (assoc-in [:registry :effects :wash :version] 2)

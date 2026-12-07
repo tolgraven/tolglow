@@ -5,6 +5,7 @@
   owner's frozen frame transport; no timers or callbacks run here."
   (:require [clojure.string :as str]
             [tolglow.spatial :as spatial]
+            [tolglow.studio.actions :as registry-actions]
             [tolglow.spatial.targets :as targets]
             [afterglow.reactive.registry :as reactive]
             [afterglow.time :as time]
@@ -265,13 +266,29 @@
 
 (defn- textual-keyword [v] (if (string? v) (keyword v) v))
 
+(defn- registry-action
+  "Lower {:op :action/run :action id :args} to the scheduled action that registry
+  action runs (#1326), keeping its timing. Only actions offered to the
+  scheduler whose op is a scheduled-event action qualify, so the lowered
+  action passes the same checks (authority, holds, budget) as one written
+  directly; :action/run itself is never stored."
+  [action]
+  (check (only-keys? action (into timing-keys #{:op :action :args})) "An :action/run takes :action, :args and timing" {})
+  (let [id (:action action)
+        {:keys [error] :as command} (registry-actions/surface-command id (:args action) :scheduler)]
+    (check (nil? error) (or error "") {:action id})
+    (check (some #{(:op command)} actions) (str id " can't be scheduled") {:action id :op (:op command)})
+    (merge (select-keys action timing-keys) command)))
+
 (defn normalize-action
   "Expand agent shorthands to the canonical action vocabulary. :cue-id,
   :effect-id and :instance-id become selectors, a ramp's :start {:in|:at|:grid}
-  becomes the action's own timing and textual enum choices become keywords."
+  becomes the action's own timing and textual enum choices become keywords.
+  {:op :action/run} names a registry action and becomes the action it runs."
   [action]
   (check (map? action) "An action must be a map" {})
-  (let [{:keys [cue-id effect-id instance-id start]} action
+  (let [action (cond-> action (= :action/run (textual-keyword (:op action))) registry-action)
+        {:keys [cue-id effect-id instance-id start]} action
         action (update action :op textual-keyword)
         ;; A cue or effect ID on an instance action addresses every running instance of it.
         pick (if (instance-target? (cond-> action (contains? action :target) (update :target textual-keyword)))
