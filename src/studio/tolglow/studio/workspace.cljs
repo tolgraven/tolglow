@@ -569,7 +569,8 @@
         create? (and (not= pane :agent) (or create-open? (empty? workspaces)))
         repo (keyword (:repo s))]
     [:div.workspace-view {:data-pane (name pane)}
-     [:header.workspace-header [:h1 "Develop"]]
+     ;; The view tab and sidebar already name the view; keep the heading for assistive tech.
+     [:h1.sr-only "Develop"]
      [error-box s :list]
      [error-box s [:status selected-id]]
      (when (:notice s) [:p.workspace-notice {:role "status"} (:notice s)])

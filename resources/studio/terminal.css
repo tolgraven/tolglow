@@ -41,6 +41,23 @@
   background-color: var(--bruvbox-bg);
 }
 
+.studio-terminal {
+  position: relative;
+}
+
+.studio-terminal__idle {
+  color: var(--muted);
+  display: grid;
+  font-size: var(--font-s);
+  inset: 0;
+  margin: 0;
+  place-content: center;
+  pointer-events: none;
+  position: absolute;
+  text-align: center;
+  z-index: var(--z-raised);
+}
+
 .studio-terminal__note {
   background: var(--bruvbox-bg-hard2);
   border-bottom: var(--line-width-hair) solid var(--line);
@@ -67,7 +84,7 @@
 }
 
 .studio-terminal__title {
-  align-items: center;
+  align-items: baseline;
   display: flex;
   font-size: var(--font-xs);
   gap: var(--space-xs);
@@ -88,6 +105,7 @@
 }
 
 .studio-terminal__state {
+  align-self: center;
   background: var(--muted);
   block-size: .5em;
   border-radius: 50%;

@@ -245,7 +245,9 @@ async function verifyShellActions(page,profile,touch) {
   await play.focus();
   await play.press('Enter');
   await pause.locator('.transport-symbol.pause').waitFor();
-  const files=page.locator(profile==='phone'?'.mobile-file-actions':'.sidebar-bottom');
+  // Off phones the show file actions live in the sidebar's Show files popover.
+  if(profile!=='phone') await page.locator('.show-files__open').click();
+  const files=page.locator(profile==='phone'?'.mobile-file-actions':'#show-files');
   const upload=files.getByLabel('Import show',{exact:true});
   const download=files.getByRole('button',{name:'Export show',exact:true});
   await upload.scrollIntoViewIfNeeded();

@@ -117,6 +117,19 @@
     [:input.studio-file-input {:id (if mobile? "mobile-import-show" "import-show") :type "file"
                                :accept ".transit,.edn,application/transit+json" :on-change import-selection!}]]])
 
+(defn- show-files
+  "The sidebar's show file actions, behind one button: Studio autosaves the
+  open show, so these are for moving a show between hosts and for restoring a
+  checkpoint, not routine saving."
+  []
+  [:<>
+   [:button.text-button.show-files__open {:type "button" :popover-target "show-files"}
+    [:span.show-files__icon {:aria-hidden true}] "Show files"]
+   [:div#show-files.show-files {:popover "auto" :role "group" :aria-label "Show files"}
+    [file-actions false]
+    [:p.show-files__about "Studio saves this show automatically and keeps recent checkpoints. "
+     "Export downloads a portable copy to open on another host; Restore show opens a checkpoint."]]])
+
 (defn- reveal-nav-link! [^js link]
   (when link
     (let [rail (.-parentElement link)]
@@ -192,7 +205,7 @@
          "sacn" "sACN output enabled"
          "routes" "Routed output enabled"
          "Local studio · preview")]
-      [file-actions false]]]))
+      [show-files]]]))
 
 (def ^:private topbar-paths [[:ui :view] [:show :transport] [:show :master] [:show :blackout?] [:show :rig :name]])
 
