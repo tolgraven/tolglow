@@ -22,6 +22,27 @@ The aggregate query `[:spatial/scene]` returns signals by volume. `[:spatial/bod
 
 Open **Rig → Spatial** to edit, throw and inspect. The subscriptions guide covers linked query lifetimes, immutable Transit projections and resynchronization. The cue inspector shows the affected instance and effect inputs. [Spatial Studio](spatial-studio.md) · [Studio subscriptions](studio-subscriptions.md) · [Cue inspector](cue-inspector.md)
 
+## Light heads by where they point
+
+To give everything pointing one way one look and everything pointing the other
+way another, place two volumes over the two halves of the room with
+`:selection #{:beam}` (#483). Each volume selects the heads whose lit beams
+enter it, from the last committed fixture output, so a moving head changes look
+as its beam sweeps across the boundary. Paint each half, or give it
+`:members` to run whole cues there:
+
+```clojure
+(doseq [[id cell x paint] [[:left-look [2 1] -2.0 {:red 1.0}] [:right-look [3 1] 2.0 {:blue 1.0}]]]
+  (show/submit! runtime :spatial-cue
+    {:op :spawn :id id :page-id :main :cell cell :paint paint
+     :volume {:shape :rounded-box :position [x 1.0 3.0] :size [3.9 4.0 3.0] :rounding 0.0
+              :selection #{:beam}}}))
+```
+
+A head joins a half one frame after its beam enters it, because membership
+reads committed output. A dark beam selects nothing, and a beam that misses
+both volumes keeps whatever runs beneath. [Sweep regression](../test/tolglow/spatial_cues_test.clj)
+
 ## Match a strip to a fixture's extent
 
 Declare `:bounds-m {:min [0 -0.2 -1] :max [0 0.2 1]}` on a fixture type, a patch placement or a builder head. These are metre coordinates in the fixture or head's local space. In Studio, add the field in **Fixture Library → Advanced definition · EDN** before publishing and patching the type.
