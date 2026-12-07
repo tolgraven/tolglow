@@ -1,0 +1,149 @@
+name: Bench on a quiet hosted runner
+run-name: ${{ inputs.main || 'bench self-check' }} ${{ inputs.args }} @ ${{ inputs.tolglow_ref || github.head_ref }}${{ inputs.baseline_ref && format(' vs {0}', inputs.baseline_ref) || '' }}
+# Runs one dev/ benchmark main on a dedicated GitHub-hosted runner, nothing
+# else on the box, with the load average sampled throughout. Use it for
+# quiet-host gates (load < 4) and for paired A/B runs: with baseline_ref
+# set, baseline and candidate alternate on the same runner `repeats` times.
+# Results belong on the matching `benchmark` issue, not in the repository.
+on:
+  workflow_dispatch:
+    inputs:
+      tolglow_ref:
+        description: Candidate Tolglow revision (its checkouts/afterglow pin is used)
+        type: string
+        default: master
+      baseline_ref:
+        description: Optional baseline Tolglow revision, alternated with the candidate
+        type: string
+        default: ''
+      main:
+        description: Benchmark namespace, e.g. tolglow.bench-reload-takeover
+        type: string
+        required: true
+      args:
+        description: Arguments passed to the main
+        type: string
+        default: ''
+      repeats:
+        description: Runs per revision (1-5)
+        type: choice
+        options: ['1', '2', '3', '4', '5']
+        default: '1'
+      java:
+        type: choice
+        options: ['21', '25', '17']
+        default: '21'
+  # A pull request touching this file runs a short self-check of the workflow.
+  pull_request:
+    branches: [master]
+    paths: ['.github/workflows/bench.yml']
+permissions:
+  contents: read
+concurrency:
+  group: bench-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      MAIN: ${{ inputs.main || 'tolglow.bench-reload-takeover' }}
+      ARGS: ${{ github.event_name == 'pull_request' && '3 mixed inline background bursts' || inputs.args }}
+      REPEATS: ${{ inputs.repeats || '1' }}
+      HAS_BASELINE: ${{ inputs.baseline_ref != '' }}
+    steps:
+      - name: Validate inputs
+        run: |
+          set -eu
+          [[ "$MAIN" =~ ^tolglow\.[a-z0-9.-]+$ ]] || { echo "::error::bad main"; exit 1; }
+          [[ "$ARGS" =~ ^[A-Za-z0-9\ ._:,=/-]*$ ]] || { echo "::error::bad args"; exit 1; }
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || inputs.tolglow_ref }}
+          path: candidate
+          submodules: true
+      - uses: actions/checkout@v7.0.1
+        if: inputs.baseline_ref != ''
+        with:
+          ref: ${{ inputs.baseline_ref }}
+          path: baseline
+          submodules: true
+      - uses: actions/setup-java@v6.3.0
+        with:
+          distribution: temurin
+          java-version: ${{ inputs.java || '21' }}
+      - name: Install the verified Leiningen release
+        working-directory: candidate
+        run: .github/scripts/install-lein
+      - name: Restore Maven dependencies
+        uses: actions/cache@v6.1.0
+        with:
+          path: |
+            ~/.m2/repository
+            !~/.m2/repository/**/*.lastUpdated
+          key: bench-maven-${{ runner.os }}-${{ hashFiles('candidate/project.clj', 'candidate/checkouts/afterglow/project.clj') }}
+          restore-keys: |
+            bench-maven-${{ runner.os }}-
+            performance-maven-${{ runner.os }}-
+      - name: Fetch dependencies and compile before measuring
+        run: |
+          set -eu
+          for tree in candidate baseline; do
+            [[ -d "$tree" ]] || continue
+            (cd "$tree" && lein with-profile +benchmark deps)
+          done
+      - name: Run interleaved on one runner with load sampled
+        run: |
+          set -euo pipefail
+          out="$GITHUB_WORKSPACE/bench-artifact"
+          mkdir -p "$out"
+          {
+            echo "runner_image=${ImageOS:-} ${ImageVersion:-}"
+            echo "nproc=$(nproc)"
+            grep -m1 'model name' /proc/cpuinfo || true
+            free -m
+          } > "$out/environment.txt"
+          for tree in candidate baseline; do
+            [[ -d "$tree" ]] && git -C "$tree" rev-parse HEAD > "$out/$tree-commit.txt" \
+              && git -C "$tree" rev-parse HEAD:checkouts/afterglow > "$out/$tree-afterglow-commit.txt"
+          done
+          printf 'utc\tload1\tload5\tload15\n' > "$out/load.tsv"
+          ( while :; do
+              read -r l1 l5 l15 _ < /proc/loadavg
+              printf '%s\t%s\t%s\t%s\n' "$(date -u +%FT%TZ)" "$l1" "$l5" "$l15" >> "$out/load.tsv"
+              sleep 5
+            done ) &
+          sampler=$!
+          trap 'kill $sampler 2>/dev/null || true' EXIT
+          read -ra argv <<< "$ARGS"
+          order=(candidate)
+          [[ "$HAS_BASELINE" == true ]] && order=(baseline candidate)
+          printf 'run\ttree\tstarted\tended\tload1_before\tload1_after\texit\n' > "$out/runs.tsv"
+          for i in $(seq 1 "$REPEATS"); do
+            for tree in "${order[@]}"; do
+              before=$(cut -d' ' -f1 /proc/loadavg)
+              started=$(date -u +%FT%TZ)
+              set +e
+              (cd "$tree" && lein with-profile +benchmark run -m "$MAIN" "${argv[@]}") \
+                > "$out/$tree-$i.edn" 2> "$out/$tree-$i.log"
+              code=$?
+              set -e
+              printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$i" "$tree" "$started" "$(date -u +%FT%TZ)" \
+                "$before" "$(cut -d' ' -f1 /proc/loadavg)" "$code" >> "$out/runs.tsv"
+              [[ "$code" == 0 ]] || { tail -40 "$out/$tree-$i.log"; exit "$code"; }
+            done
+          done
+          {
+            echo '### Bench runs'
+            echo '```'
+            column -t -s $'\t' "$out/runs.tsv"
+            echo '```'
+            echo "Load average (1 min) over the job: max $(tail -n +2 "$out/load.tsv" | cut -f2 | sort -g | tail -1)"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Retain evidence including failures
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: bench-${{ github.run_id }}${{ github.run_attempt != '1' && format('-attempt-{0}', github.run_attempt) || '' }}
+          path: bench-artifact/
+          retention-days: 90
