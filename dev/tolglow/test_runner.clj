@@ -85,7 +85,7 @@
     tolglow.knobs-test tolglow.knob-sweep-test tolglow.controllers.push-knobs-test tolglow.knob-presets-test tolglow.agent-goals-test
     tolglow.knob-candidates.generate-test tolglow.knob-candidates.golden-test tolglow.knob-candidates-test tolglow.knob-typed-destinations-test
     tolglow.event-subscribers-test tolglow.beat-scheduler-test tolglow.studio.projection-test tolglow.studio.active-preview-test tolglow.push-scene-test
-    tolglow.show.scene-draft-test tolglow.lighting-budget-bound-test
+    tolglow.show.scene-draft-test tolglow.lighting-budget-bound-test tolglow.preference-test
     tolglow.human-holds-test tolglow.agent-retarget-rate-test
     tolglow.controllers.content-browser-test tolglow.controllers.content-browser-host-test
     tolglow.controllers.content-browser-display-test tolglow.controllers.content-browser-registration-test

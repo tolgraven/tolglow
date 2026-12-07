@@ -109,7 +109,25 @@
     :command {:op :transport/set :fields {:transport {:playing? false}}} :requires #{:connected}}
    {:id :show/clear-holds :title "Clear performer holds" :category :show
     :keywords ["release" "agents" "holds" "override"]
-    :command {:op :holds/clear} :requires #{:connected}}])
+    :command {:op :holds/clear} :requires #{:connected}}
+   ;; Operator reactions to the last agent change (#838). An agent may not
+   ;; rate its own work, so these are never offered to agents or the scheduler.
+   {:id :agent/like :title "Like the last agent change" :category :show
+    :keywords ["agent" "good" "thumbs up" "preference"]
+    :command {:op :preference/signal :fields {:signal :like}} :requires #{:connected}
+    :params {:decision-id {:type "string"}}
+    :surfaces #{:palette :keyboard :midi :push :api :macro}}
+   {:id :agent/dislike :title "Dislike the last agent change" :category :show
+    :keywords ["agent" "bad" "thumbs down" "preference"]
+    :command {:op :preference/signal :fields {:signal :dislike}} :requires #{:connected}
+    ;; The owner checks the reason against tolglow.preference/reasons.
+    :params {:reason {:type "string"} :decision-id {:type "string"}}
+    :surfaces #{:palette :keyboard :midi :push :api :macro}}
+   {:id :agent/keep :title "Keep the last agent change" :category :show
+    :keywords ["agent" "keep" "pin" "preference"]
+    :command {:op :preference/signal :fields {:signal :keep}} :requires #{:connected}
+    :params {:decision-id {:type "string"}}
+    :surfaces #{:palette :keyboard :midi :push :api :macro}}])
 
 (def actions
   "Every action: client actions, then owner-command actions."

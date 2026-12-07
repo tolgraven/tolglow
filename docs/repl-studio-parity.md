@@ -1140,6 +1140,41 @@ its card. Whether Push 3 and X-Touch encoders send gestures, so that a hold
 lasts while touched rather than for a grace after each value, has not been
 checked on hardware.
 
+## Rate the last agent change
+
+A like, dislike or keep is one owner command, `:preference/signal`
+([#838](https://github.com/tolgraven/tolglow/issues/838)). The owner binds the
+press to the newest agent change in its credit window, which is the current and
+previous bar, or the phrase for a section-level change. It counts beats, so a
+tempo change between the change and the press keeps the credit. A press with no
+other operator input in the last 4 bars is kept with weight 0. Accepted presses
+are appended to the `tolglow-preference/1` ledger. `start!` writes to
+`~/Library/Application Support/Tolglow/Preferences/ledger.jsonl` on macOS, or
+`$XDG_STATE_HOME/tolglow/preferences/ledger.jsonl` elsewhere. Set
+`:preference-ledger` to choose another file, or to false to keep none.
+
+```clojure
+(show/preference! runtime :dislike {:reason :too-busy})
+;; => {:status :accepted :event-id "pref/…" :weight 1.0
+;;     :bound {:command-id "…" :op :cue/launch :bar 12 :beat 49.0}}
+(show/preference-ledger runtime)   ; path and writer counts
+```
+
+Studio's command palette and the HTTP API (`POST /api/actions/invoke` with
+`agent/like`, `agent/dislike` with an optional `reason`, or `agent/keep`, each
+with an optional `decision-id`) send the same command. A Push
+or MIDI button bound to those registry actions sends it too. An agent's own
+press is refused (`:operator-only`).
+
+A quantised launch is credited from the beat it starts. A seek or loop back
+clears the earlier changes. While the transport is stopped the beat stands
+still, so the last change and the last input stay current until it plays.
+
+Gaps: Studio has no confirmation of which change a press bound to. The receipt
+carries `:bound`, but no view shows it yet. Undo, override, reroll and survival
+events, and moving the #840 blind choices onto this ledger, are later slices of
+#838. Real Push qualification is open.
+
 ## Play the showcase timeline
 
 The [showcase show](showcase-show.md) plays its recorded timeline through the
