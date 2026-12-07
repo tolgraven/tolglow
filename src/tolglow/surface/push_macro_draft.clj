@@ -8,7 +8,13 @@
   through the owner's :composition-draft command, and Cancel discards it;
   both close the overlay. Closing with :button keeps the draft for later.
 
-  The pads never launch or audition a cue while the overlay is open. Every
+  While the overlay is open and the draft has slots, the Room auditions it
+  (a :scene-draft staged as preview-draft-id: the slots launched on a
+  private copy of the show), restaged on every change and discarded when
+  the overlay closes. Live output never changes until a saved macro is
+  launched.
+
+  The pads never launch a cue on the live show while the overlay is open. Every
   other control passes through, so the page buttons still browse pages. A
   pad with a cue lights dim, and one whose cue is in the draft lights white
   (every pad of that cue, when a page shows it more than once).
@@ -29,7 +35,43 @@
 
 (def draft-colors {:cue [0.2 0.2 0.2] :member [1 1 1]})
 
-(def initial-state {:open? false :slots [] :saving nil :sent {} :takeover takeover/initial})
+(def initial-state {:open? false :slots [] :saving nil :previewed nil :sent {} :takeover takeover/initial})
+
+(def preview-draft-id
+  "The Room draft the overlay auditions in. The Room holds one draft at a
+  time, so while Studio stages its own the preview is refused (and logged)."
+  "push-macro-draft")
+
+(def ^:private max-preview-slots
+  "A Room draft stages at most 32 operations; a longer draft is not previewed."
+  32)
+
+(defn- preview-commands
+  "Keep the Room audition on the open draft: restage it whenever its slots
+  change, discard it when the overlay closes or empties. Returns [draft
+  commands]. The audition renders privately; live output never changes."
+  [identity draft]
+  (let [wanted (when (and (:open? draft) (seq (:slots draft)) (<= (count (:slots draft)) max-preview-slots))
+                 (:slots draft))]
+    (cond
+      (= wanted (:previewed draft)) [draft []]
+      wanted [(assoc draft :previewed wanted)
+              (push/fence identity [{:op :scene-draft/stage :draft-id preview-draft-id
+                                  :operations (mapv (fn [{:keys [cue-id params]}]
+                                                      {:op :cue/launch :cue-id cue-id
+                                                       :launch {:mode :persistent :params (or params {})}})
+                                                    wanted)}])]
+      :else [(assoc draft :previewed nil)
+             (push/fence identity [{:op :scene-draft/discard :draft-id preview-draft-id}])])))
+
+(defn- with-preview
+  "Add the Room preview commands to a result. identity holds the :show-id and
+  :epoch to fence them with: the model, or the command being acknowledged."
+  [identity result]
+  (if (and result (contains? result :state) (get-in result [:state ::draft]))
+    (let [[draft commands] (preview-commands identity (get-in result [:state ::draft]))]
+      (-> result (assoc-in [:state ::draft] draft) (update :commands (fnil into []) commands)))
+    result))
 
 (defn captured
   "The draft Capture makes: the running cues in render order, one slot per
@@ -143,14 +185,17 @@
         (update :midi (fnil into []) messages))))
 
 (defn- draft-stop [{:keys [leds]} state result disconnected?]
-  (let [lit (keep (fn [[k message]]
+  (let [previewed? (some? (get-in state [::draft :previewed]))
+        lit (keep (fn [[k message]]
                     (when-not (or (= 0x80 (first message)) (= (:button-off leds) (peek message)))
                       (case (first k)
                         :pad [0x80 (second message) 0]
                         :button [(first message) (second message) (:button-off leds)])))
                   (sort-by (comp pr-str key) (get-in state [::draft :sent])))]
     (cond-> (update result :state assoc ::draft initial-state)
-      (not disconnected?) (update :midi (fnil into []) lit))))
+      (not disconnected?) (update :midi (fnil into []) lit)
+      ;; The Room drops the audition whichever way the session ends.
+      previewed? (update :commands (fnil into []) [{:op :scene-draft/discard :draft-id preview-draft-id}]))))
 
 (defn with-macro-draft
   "Wrap a Push profile with the macro draft overlay. options: the
@@ -162,7 +207,8 @@
   (let [{:keys [input feedback stop reset-model stale-input ack initial-state]} profile]
     (assoc profile
            :initial-state (assoc (or initial-state {}) ::draft tolglow.surface.push-macro-draft/initial-state)
-           :input (partial draft-input options input)
+           :input (fn [state event model envelope]
+                    (with-preview model (draft-input options input state event model envelope)))
            :feedback (partial draft-feedback options feedback)
            :stop (push/guarded-stop stop (partial draft-stop options)
                                     #(assoc % ::draft tolglow.surface.push-macro-draft/initial-state))
@@ -176,8 +222,19 @@
                           (let [state (if (= :pad (:type event)) (update-in state [::draft :takeover] takeover/stale event) state)]
                             (if stale-input (stale-input state event envelope) state)))
            :ack (fn [state command receipt]
-                  (if (= :composition/save-draft (:op command))
-                    (let [sent (get-in state [::draft :saving])
+                  (cond
+                    (and (#{:scene-draft/stage :scene-draft/discard} (:op command))
+                         (= preview-draft-id (:draft-id command)))
+                    (do (when (= :scene-draft/stage (:op command))
+                          (when-not (= :accepted (:status receipt))
+                            (timbre/info "Push macro draft preview not staged" (select-keys receipt [:code :message]))))
+                        {:state state :commands []})
+
+                    (= :composition/save-draft (:op command))
+                    ;; Closing on a save also ends the Room preview.
+                    (with-preview
+                     command
+                     (let [sent (get-in state [::draft :saving])
                           state (assoc-in state [::draft :saving] nil)]
                       (if (#{:accepted :pending} (:status receipt))
                         ;; A pending receipt timed out waiting; the owner still saves it, so
@@ -190,5 +247,6 @@
                              :commands []})
                         ;; A refused save keeps the draft open to fix or cancel.
                         (do (timbre/warn "Push macro draft was not saved" (select-keys receipt [:status :code :message]))
-                            {:state state :commands []})))
-                    (if ack (ack state command receipt) {:state state :commands []}))))))
+                            {:state state :commands []}))))
+
+                    :else (if ack (ack state command receipt) {:state state :commands []}))))))

@@ -196,11 +196,15 @@ With `:macro-editor`, a Push 3 composes a macro on its pads without playing it
   free `:push-macro-N` ("Push macro N") and launches nothing. A cue deleted
   since it was drafted is left out. A refused save keeps the overlay open.
 - `:cancel-button` discards the draft and closes the overlay.
-- While the overlay is open, pads never launch or audition a cue. It has the
+- While the overlay is open and the draft has slots, the Room auditions it as
+  the scene draft `push-macro-draft`: the slots launched on a private copy of
+  the show, restaged on every change and discarded when the overlay closes or
+  the session ends. The Room holds one draft, so a draft Studio staged first
+  keeps the Room and the Push preview waits.
+- Pads never launch a cue on the live show while the overlay is open. It has the
   same pad limits as the step editor, and it sits above it when both are configured.
 
-The draft is not yet shown in the Room preview or on the display, and the
-encoders don't inspect it yet. The LEDs need the same hardware check as the step editor.
+The draft is not yet shown on the display, and the encoders don't inspect it yet. The LEDs need the same hardware check as the step editor.
 
 ## Planned blackout and master-scale steps
 

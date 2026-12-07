@@ -53,13 +53,16 @@
         (let [leds (pad-leds (#'capture/take-sent! h "push3"))]
           (is (= (peek (get leds 92)) (peek (get leds 94))) "Every pad of a drafted cue lights alike")
           (is (not= (peek (get leds 92)) (peek (get leds 93))) "An undrafted cue lights dim"))
+        (is (= "push-macro-draft" (get-in (show/scene-draft runtime) [:draft :id])) "The Room auditions the draft")
         ;; c1 joins; the second c0 pad removes c0; tapping c0 again re-adds it last.
         (input-all! (tap [1 7]) (tap [2 7]) (tap [0 7]))
-        (is (= before (instances)) "Draft taps never launch")
+        (is (= before (instances)) "Draft taps never launch on the live show")
+        (is (= 3 (get-in (show/scene-draft runtime) [:draft :revision])) "Each change restages the preview")
         (input-all! (press 41))
         (is (= [:c1 :c0] (saved h :push-macro-1)))
         (is (= "Push macro 1" (get-in (current h) [:compositions :push-macro-1 :name])))
         (is (= before (instances)) "Saving launches nothing")
+        (is (nil? (show/scene-draft runtime)) "Closing ends the Room preview")
         (refresh!)
         (is (every? #(= 0x80 (first %)) (vals (pad-leds (#'capture/take-sent! h "push3"))))
             "Save closes the overlay and turns off what it lit")
@@ -95,6 +98,14 @@
                     (step (pad [0 7] false)))]    ; its release still goes below
       (is (= [{:type :pad :pressed? true} {:type :pad :pressed? false}] @seen))
       (is (= [] (get-in state [::draft/draft :slots])) "A held pad's release drafts nothing")
+      (testing "the Room preview follows the open draft"
+        (let [tapped (run state (pad [0 7] true))]
+          (is (= [[:scene-draft/stage "push-macro-draft" [:c0]]]
+                 (mapv (juxt :op :draft-id #(mapv :cue-id (:operations %))) (:commands tapped))))
+          (is (= [:scene-draft/discard] (mapv :op (:commands (run (:state tapped) (button :draft true)))))
+              "Closing discards it")
+          (is (= [:scene-draft/discard] (mapv :op (:commands ((:stop profile) (:state tapped) model {} true))))
+              "So does ending the session")))
       (let [drafted (-> state (step (pad [0 7] true)) (step (pad [0 7] false)))]
         (is (= [{:cue-id :c0 :params {}}] (get-in drafted [::draft/draft :slots])))
         (is (= [{:op :composition/save-draft :slots [{:cue-id :c0 :params {}}] :show-id :s :epoch 0}]
