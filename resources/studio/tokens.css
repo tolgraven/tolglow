@@ -1,0 +1,74 @@
+/* Studio design tokens (docs/style-guide.md, sections 1-9). Loaded before
+   every other sheet. Sizes are rem/em; 1rem is the 14px root. The only px is
+   the hairline. Breakpoints can't be custom properties, so they are listed
+   here for reference (@media rem is /16, @container rem is /14):
+   xxs 400px 25rem 28.57rem, xs 600px 37.5rem 42.86rem, s 750px 46.875rem 53.57rem,
+   m 900px 56.25rem 64.29rem, l 1200px 75rem 85.71rem, xl 1400px 87.5rem 100rem,
+   xxl 1600px 100rem 114.29rem. */
+:root {
+  --control-h: 2.75rem;
+  --control-h-dense: var(--control-h);
+  --control-pad-x: .625rem;
+  --control-pad-y: .5rem;
+  --duration: 180ms;
+  --duration-fast: 100ms;
+  --duration-slow: 420ms;
+  --ease-out: cubic-bezier(.22, 1, .36, 1);
+  --font-3xs: .625rem;
+  --font-xxs: .7rem;
+  --font-xs: .8rem;
+  --font-s: .9rem;
+  --font-m: 1rem;
+  --font-l: 1.15rem;
+  --font-xl: 1.5rem;
+  --font-xxl: 2rem;
+  --font-3xl: 2.5rem;
+  --line-width-hair: 1px;
+  --line-width: calc(2 * var(--line-width-hair));
+  --line-width-lg: calc(3 * var(--line-width-hair));
+  --radius-xxs: .1rem;
+  --radius-xs: .2rem;
+  --radius-s: .4rem;
+  --radius-m: .6rem;
+  --radius-l: 1rem;
+  --radius-xl: 1.5rem;
+  --radius-xxl: 2rem;
+  --space-3xs: .125rem;
+  --space-xxs: .25rem;
+  --space-xs: .5rem;
+  --space-s: .75rem;
+  --space-m: 1rem;
+  --space-l: 1.5rem;
+  --space-xl: 2rem;
+  --space-xxl: 2.5rem;
+  --space-3xl: 3rem;
+  --z-base: 0;
+  --z-raised: 1;
+  --z-sticky: 10;
+  --z-sidebar: 20;
+  --z-overlay: 50;
+  --z-toast: 100;
+}
+
+/* Any touch pointer (iPad, phone, touch-screen laptop) keeps the ~44px
+   target; dense controls exist only for a fine pointer with no touch. */
+@media (any-pointer: coarse) {
+  :root {
+    --control-h: 3.125rem;
+    --control-pad-y: .65rem;
+  }
+}
+
+@media (pointer: fine) and (not (any-pointer: coarse)) {
+  :root {
+    --control-h-dense: 1.8rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --duration: .01ms;
+    --duration-fast: .01ms;
+    --duration-slow: .01ms;
+  }
+}
