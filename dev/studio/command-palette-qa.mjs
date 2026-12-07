@@ -44,7 +44,10 @@ try {
   await palette.waitFor();
   await page.keyboard.type('blackout');
   const first = palette.locator('[role=option]').first();
-  assert.equal(await first.locator('.palette-title').innerText(), 'Toggle blackout');
+  // Reagent renders on the next animation frame; wait for the filtered list.
+  await waitFor(async () => (await first.locator('.palette-title').innerText()) === 'Toggle blackout',
+                'blackout query did not rank Toggle blackout first');
+  assert.equal(await palette.locator('input').inputValue(), 'blackout');
   assert.equal(await first.getAttribute('aria-selected'), 'true');
   assert.equal(await blackout(), false, 'typing b in the palette must not toggle blackout');
   await page.screenshot({path: join(directory, 'palette-desktop.png')});
@@ -72,6 +75,8 @@ try {
   assert.equal(await palette.count(), 0, 'slow Shift Shift opened the palette');
 
   // A click between the Shifts (Shift-click twice to add to a selection) is not Shift Shift.
+  // (Wait out the held second Shift of the slow pair first.)
+  await page.waitForTimeout(500);
   await page.keyboard.press('Shift');
   await page.mouse.click(700, 20);
   await page.keyboard.press('Shift');
@@ -82,6 +87,7 @@ try {
   await page.keyboard.press('?');
   await palette.waitFor();
   assert.equal(await palette.locator('.palette-mode').getAttribute('aria-pressed'), 'true');
+  await page.waitForTimeout(100);
   const titles = await palette.locator('.palette-title').allInnerTexts();
   assert.ok(titles.includes('Toggle blackout'), titles.join());
   assert.ok(!titles.includes('Export show'), 'unbound action listed in shortcut mode');
@@ -89,12 +95,17 @@ try {
   assert.deepEqual(keys, ['B']);
   await page.screenshot({path: join(directory, 'palette-shortcuts.png')});
   await page.keyboard.press('Escape');
+  await palette.waitFor({state: 'detached'});
 
   // Navigating from the palette, by keyword, and the view numbers.
+  // Keys typed straight after Ctrl-K land in the palette: it renders synchronously.
   await page.keyboard.press('Control+k');
   await page.keyboard.type('rig');
+  assert.equal(await palette.locator('input').inputValue(), 'rig');
+  await waitFor(async () => /Rig/.test(await first.locator('.palette-title').innerText()), 'rig query did not rank Go to Rig first');
   await page.keyboard.press('Enter');
   await page.waitForURL(/\/rig$/);
+  await page.waitForTimeout(300);
   await page.keyboard.press('1');
   await page.waitForURL(/\/perform$/);
 
@@ -115,6 +126,23 @@ try {
     await palette.waitFor();
     await page.keyboard.press('Escape');
   }
+
+  // The HTTP API lists owner-command actions and runs one through /api/command.
+  const catalog = await (await fetch(origin + '/api/actions', {headers: {accept: 'application/json'}})).json();
+  const ids = catalog.actions.map(a => a.id);
+  assert.ok(ids.includes('show/blackout-set') && !ids.includes('palette/open'), ids.join());
+  const live = await state();
+  const invoke = body => fetch(origin + '/api/actions/invoke', {method: 'POST',
+    headers: {accept: 'application/json', 'content-type': 'application/json'},
+    body: JSON.stringify({epoch: live.epoch, 'show-id': live['show-id'], 'command-id': crypto.randomUUID(),
+                          source: {adapter: 'web', 'session-id': 'palette-qa'}, ...body})});
+  assert.equal((await invoke({id: 'show/blackout-set', args: {value: true}})).status, 200);
+  await waitFor(blackout, 'API invoke did not set blackout');
+  await waitFor(async () => (await page.locator('#blackout').getAttribute('aria-pressed')) === 'true', 'Studio did not show the API blackout');
+  assert.equal((await invoke({id: 'show/blackout-set', args: {value: false}})).status, 200);
+  await waitFor(async () => !(await blackout()), 'API invoke did not clear blackout');
+  assert.equal((await invoke({id: 'palette/open'})).status, 403);
+  assert.equal((await invoke({id: 'show/master-set', args: {value: 3}})).status, 422);
 
   // A phone with no keyboard shows no key hints.
   const phone = await browser.newPage({viewport: {width: 390, height: 844}, hasTouch: true, isMobile: true});

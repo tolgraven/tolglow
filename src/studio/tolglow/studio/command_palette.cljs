@@ -4,6 +4,7 @@
   runs through :actions/invoke, which records the last action for `@ @`."
   (:require [clojure.string :as str]
             [re-frame.core :as rf]
+            [reagent.core :as r]
             [tolglow.studio.actions :as actions]))
 
 (def ^:private compiled-bindings (actions/compile-bindings actions/default-bindings))
@@ -109,6 +110,14 @@
 (defn- text-target? [target]
   (some? (.closest target "input,textarea,select,[contenteditable=true],.cue-cell")))
 
+(defn- sync-action?
+  "Actions :actions/invoke would only forward: not recorded, not repeatable,
+  bound to no view and needing nothing. The listener runs these directly."
+  [{:keys [run view requires] :as action}]
+  (and (vector? run) (nil? view) (empty? requires)
+       (false? (:recordable? action)) (false? (:repeatable? action))
+       (actions/allowed? action :keyboard)))
+
 (defn reset-sequence!
   "Drop a held key prefix. A pointer press between two Shifts (Shift-click
   twice to add to a selection) is not Shift Shift."
@@ -139,7 +148,12 @@
                        ;; Space on a focused button presses the button.
                        (not (and (= "space" binding) (.closest target "button,[role=button]"))))
               (.preventDefault event)
-              (rf/dispatch [:actions/invoke action :keyboard]))))))))
+              (let [{:keys [run] :as definition} (actions/by-id action)]
+                (if (sync-action? definition)
+                  ;; Synchronously, and rendered at once, so the palette's input
+                  ;; has focus before the next key arrives (type straight after Cmd-K).
+                  (do (rf/dispatch-sync run) (r/flush))
+                  (rf/dispatch [:actions/invoke action :keyboard]))))))))))
 
 ;; View
 

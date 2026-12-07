@@ -286,7 +286,8 @@
 
 (defn match-score
   "How well query matches action, or nil. Title matches beat keyword matches;
-  a title starting with the query beats one containing it."
+  a title starting with the query beats a title word starting with it, which
+  beats one merely containing it (\"rig\" finds Rig before grid)."
   [query action]
   (let [q (str/lower-case (str/trim query))
         title (str/lower-case (:title action))
@@ -295,6 +296,7 @@
       0
       (let [scores (keep identity
                          [(when (str/starts-with? title q) 100)
+                          (when (some #(str/starts-with? % q) (str/split title #"[\s&/-]+")) 80)
                           (when (str/includes? title q) 60)
                           (when (some #(str/starts-with? % q) words) 40)
                           (some-> (subsequence-score q title) (+ 10))

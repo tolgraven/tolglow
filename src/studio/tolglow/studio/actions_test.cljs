@@ -80,6 +80,8 @@
 (deftest search
   (testing "title prefix wins over keyword matches"
     (is (= :show/blackout-toggle (:id (first (actions/search "toggle bl" {:connected? true}))))))
+  (testing "a title word starting with the query beats a mid-word match, even with the view boost"
+    (is (= :view/rig (:id (first (actions/search "rig" {:view :perform}))))))
   (testing "keywords and fuzzy subsequences match"
     (is (some #{:show/blackout-toggle} (map :id (actions/search "dark" {}))))
     (is (some #{:repl/toggle} (map :id (actions/search "trepl" {})))))
