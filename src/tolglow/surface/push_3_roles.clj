@@ -19,8 +19,9 @@
     (#1326) or another part takes is not given its role.
 
   Role buttons light in their role colour, the palette entry nearest it
-  (:pad-leds :palette); other factory buttons no part uses get a dim
-  backlight so the operator sees the surface."
+  (:pad-leds :palette); other buttons no part uses get the backlight, a
+  dim blue written into palette slot backlight-slot at connect (#1439), so
+  the operator sees the surface."
   (:require [tolglow.surface.action-bindings :as action-bindings]
             [tolglow.surface.push :as push]))
 
@@ -56,7 +57,25 @@
 
 (def colors
   "Role colours [r g b], 0-1."
-  {:danger [1 0 0] :transport [0 1 0] :idle [0.12 0.15 0.18]})
+  {:danger [1 0 0] :transport [0 1 0]})
+
+(def backlight-slot
+  "The Push 3 palette slot the backlight uses (#1439, Joen approved 121)."
+  121)
+
+(def backlight-rgbw
+  "The backlight's 8-bit [r g b w]: dim Bruvbox blue, #7692ab at about a
+  sixth, as tried on naut."
+  [20 25 30 12])
+
+(defn palette-write
+  "SysEx messages that write [r g b w] (0-255) into Push 3 palette slot
+  index and apply the palette (the Push 2/3 MIDI interface: command 0x03,
+  then 0x05)."
+  [index rgbw]
+  [(into [0xf0 0x00 0x21 0x1d 0x01 0x01 0x03 index]
+         (concat (mapcat (fn [v] [(bit-and v 0x7f) (bit-shift-right v 7)]) rgbw) [0xf7]))
+   [0xf0 0x00 0x21 0x1d 0x01 0x01 0x05 0xf7]])
 
 (def roles
   "Each role: :command (model -> owner command or nil) or :commands (model
@@ -144,7 +163,9 @@
         sent (::sent state {})
         message (fn [id value] (let [{:keys [channel controller]} (get-in layout [:buttons id])]
                                  [(bit-or 0xb0 (or channel 0)) controller value]))
-        idle-value (push/nearest-palette-index palette (:idle colors))
+        idle-value backlight-slot
+        ;; The backlight slot is written once per connection, before any button uses it.
+        palette-messages (when-not (::palette-written state) (palette-write backlight-slot backlight-rgbw))
         stored (stored-bindings model)
         ;; A stored binding replaces a role; its button shows the backlight.
         bound (filter #(contains? stored %) (keys roles-by-button))
@@ -157,18 +178,20 @@
         ready? (and (:ready? current true) (nil? (:fault current)))
         messages (when ready? (mapv val (filter (fn [[id m]] (not= m (get sent id))) (sort-by key desired))))]
     (-> base
-        (assoc :state (assoc current ::sent (if ready? (merge sent desired) sent)))
-        (update :midi (fnil into []) messages))))
+        (assoc :state (cond-> (assoc current ::sent (if ready? (merge sent desired) sent))
+                        ready? (assoc ::palette-written true)))
+        (update :midi (fnil into []) (concat (when ready? palette-messages) messages)))))
 
 (defn- role-stop [_ state result disconnected?]
   (let [dark (keep (fn [[_ [status controller value]]] (when-not (zero? value) [status controller 0]))
                    (sort-by key (::sent state)))]
-    (cond-> (update result :state dissoc ::sent ::asked)
+    (cond-> (update result :state dissoc ::sent ::asked ::palette-written)
       (not disconnected?) (update :midi (fnil into []) dark))))
 
 (def own-keys
-  "The state keys of the role LEDs sent and the toggles asked for."
-  [::sent ::asked])
+  "The state keys of the role LEDs sent, the toggles asked for and whether
+  the backlight slot is written."
+  [::sent ::asked ::palette-written])
 
 (defn with-roles
   "Wrap a Push 3 profile with factory roles. options: :roles-by-button
@@ -178,7 +201,7 @@
     (assoc profile
            :input (partial role-input options input)
            :feedback (partial role-feedback options feedback)
-           :stop (push/guarded-stop stop (partial role-stop options) #(dissoc % ::sent ::asked)))))
+           :stop (push/guarded-stop stop (partial role-stop options) #(dissoc % ::sent ::asked ::palette-written)))))
 
 (defn button-at
   "The layout's name for the button at channel-0 CC cc, or nil."

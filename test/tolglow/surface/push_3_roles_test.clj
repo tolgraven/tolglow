@@ -35,9 +35,11 @@
     (try
       (let [device (#'capture/connect-3! h "p3" {:layout layout :vector-encoders nil :encoder-bindings {}})
             refresh! #(#'capture/refresh-3! h device)
-            idle (push/nearest-palette-index palette (:idle roles/colors))]
+            idle roles/backlight-slot]
         (refresh!)
         (let [sent (#'capture/take-sent! h "p3")]
+          (is (= [0xf0 0x00 0x21 0x1d 0x01 0x01 0x03 121 20 0 25 0 30 0 12 0 0xf7] (first (filter #(= 0xf0 (first %)) sent)))
+              "The backlight slot is written first")
           (is (= [0xb0 83 127] (last-cc sent 83)) "Lock waits in red")
           (is (= [0xb0 85 (if (playing? runtime) 126 (push/nearest-palette-index palette [0 0.35 0]))] (last-cc sent 85))
               "Play in green, bright while playing")

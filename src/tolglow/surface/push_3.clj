@@ -94,7 +94,7 @@
   velocity button ::velocity-held and its LED ::velocity-sent."
   [::push/grid ::sent ::overlay-sent ::push/capture ::push/vector ::vector-sent ::vector-shown ::period-sent
    ::steps/steps ::macro-draft/draft ::studio/studio ::velocity-held ::velocity-sent action-bindings/held-key
-   ::roles/sent ::roles/asked])
+   ::roles/sent ::roles/asked ::roles/palette-written])
 
 (defn mode
   "The Push mode of tolglow.studio.actions/modes this session is in."
