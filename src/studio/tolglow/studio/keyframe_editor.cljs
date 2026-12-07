@@ -150,9 +150,9 @@
        [:div.keyframe-fields
         [:label [:span label]
          [knob/<step-knob> {:value (knob/number-value amount) :unit (name unit)
-                            :steps (get sample-steps unit) :min (if (= :ms unit) 1 (/ 1 64))
+                            :steps (get sample-steps unit) :positive? true
                             :label label :entry-label (str label " value")
-                            :on-change #(change (assoc spec key {unit (parse-interval (knob/amount-text %))}))}]]
+                            :on-change (fn [_ text] (when-let [v (parse-interval text)] (change (assoc spec key {unit v}))))}]]
         [select unit-label unit [:beats :bars :phrases :ms] #(change (assoc spec key {% amount}))]])]))
 
 (defn editor [spec params change]

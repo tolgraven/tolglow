@@ -143,4 +143,4 @@
           [knob/<step-knob> {:value (if (str/blank? transition) 0 (or (knob/number-value transition) 0))
                              :unit "beats" :steps (into [0] (knob/musical-steps "beats")) :min 0
                              :label "Transition" :entry-label "Transition value"
-                             :on-change (fn [n] (edit! #(assoc % :transition (if (zero? n) "" (knob/amount-text n)))))}]]]])]))
+                             :on-change (fn [n text] (edit! #(assoc % :transition (if (zero? n) "" text))))}]]]])]))

@@ -133,10 +133,10 @@
   [label unit amount change]
   [:div.subscriber-interval
    [:span label]
-   [knob/<step-knob> {:value (knob/number-value amount) :unit (name unit) :min (/ 1 64)
+   [knob/<step-knob> {:value (knob/number-value amount) :unit (name unit) :positive? true
                       :steps (when (= :beats unit) beat-steps)
                       :label label :entry-label (str label " value")
-                      :on-change #(change (knob/amount-text %))}]])
+                      :on-change (fn [_ text] (change text))}]])
 
 (defn- interval-value [source]
   (if-let [[_ n d] (re-matches #"([1-9][0-9]*)/([1-9][0-9]*)" source)]

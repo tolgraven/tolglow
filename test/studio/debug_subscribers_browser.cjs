@@ -30,6 +30,12 @@ const {chromium} = require('playwright-core');
     await step.getByLabel('Opacity',{exact:true}).fill('1');
     await step.getByLabel('Run after',{exact:true}).selectOption('beats');
     await step.getByLabel('Interval value',{exact:true}).fill('1/8');
+    // Invalid text reverts on blur and leaves no error to block Save.
+    await step.getByLabel('Interval value',{exact:true}).fill('abc');
+    await step.getByLabel('Interval value',{exact:true}).blur();
+    await step.getByLabel('Interval value',{exact:true}).evaluate(e=>new Promise(done=>{
+      const check=()=>e.value==='1/8'?done():requestAnimationFrame(check); check();}));
+    assert.equal(await step.getByLabel('Interval value',{exact:true}).evaluate(e=>e.validity.valid),true);
     await step.getByRole('button',{name:'Move up step 2'}).click();
     await root.getByLabel('Enabled',{exact:true}).click();
     await page.waitForFunction(()=>!document.querySelector('.debug-check input').checked);
