@@ -8,7 +8,8 @@
 // Translation review, plans the running show onto the movers-and-pars
 // reference rig, reads the decision list and the lost cue, picks another
 // candidate for the back pixel role and sees it logged as the operator's
-// choice, auditions the translation as a Room draft, ends it, and applies it
+// choice, auditions the translation as a Room draft, ends it, auditions a
+// recorded passage of the run record, ends it, and applies it
 // as a new show document it downloads. The live show's captured packets are
 // compared before, during the audition and after: none of it may change them. Writes stills and report.json, then stops
 // the show. Headless desktop Chrome is not evidence for iPad Safari.
@@ -99,6 +100,26 @@ try {
   await panel.getByRole('button', {name: 'End audition', exact: true}).click();
   await panel.getByRole('button', {name: 'Audition', exact: true}).waitFor({timeout: 15000});
   pass('audition-ended');
+
+  // A recorded passage: the run record's takes in beats 0-16, translated.
+  const passage = panel.getByRole('form', {name: 'Recorded passage'});
+  await passage.getByLabel('From beat', {exact: true}).fill('0');
+  await passage.getByLabel('to', {exact: true}).fill('16');
+  const beforePassage = await sample();
+  await passage.getByRole('button', {name: 'Audition passage', exact: true}).click();
+  // The run record also holds the take of the cue launched at startup.
+  await panel.getByText(/^Auditioning beats 0–16 |The request failed|No take/).first().waitFor({timeout: 15000});
+  const passageText = await panel.innerText();
+  assert.match(passageText, /Auditioning beats 0–16 of the run record \(\d+ takes?, looping\) on movers pars\. Live output is unchanged\./, passageText);
+  await sleep(2500);
+  const duringPassage = await sample();
+  const passageLook = await lit('target');
+  assert.ok(passageLook.sum > 0, 'the passage lights the target rig: ' + JSON.stringify(passageLook));
+  assert.equal(duringPassage.hash, beforePassage.hash, 'live packets unchanged while the passage plays');
+  await panel.screenshot({path: join(output, 'passage.png')});
+  await panel.getByRole('button', {name: 'End audition', exact: true}).click();
+  await panel.getByRole('button', {name: 'Audition', exact: true}).waitFor({timeout: 15000});
+  pass('passage-audition', {before: beforePassage, during: duringPassage, look: passageLook});
 
   await panel.getByRole('button', {name: 'Apply as new show', exact: true}).click();
   const link = panel.getByRole('link', {name: 'Download translated show'});
