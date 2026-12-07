@@ -419,6 +419,17 @@ variant to the primitive.
   placement (`:dir`), flip or shrink on overflow and an optional arrow
   (polytope's `<popup>`), on the native Popover API or `<dialog>`. Escape and
   an outside click close it; focus returns to the opener (tolgrAVen).
+- **Glass**: translucent overlay surfaces use `.glass` (`glass.css`, tokens
+  `--glass-*` in `tokens.css`) or `tolglow.studio.ui.glass`: `[<glass> {:variant
+  :clear|:solid} …]`, or `glass/attach!` on an element a component already
+  owns (call its return value on unmount). Everywhere it is a tint over a
+  blurred, saturated backdrop with a hairline, a top rim highlight and a light
+  shadow; on Chromium it also refracts through the bezel (an SVG displacement
+  map as `backdrop-filter: url(#…)`, after kube.io's liquid glass), which no
+  other engine supports. Tiny radius (`--radius-xxs`). Reduced transparency
+  makes it opaque. Tune tokens on `/lab/glass`, which also times map draws
+  and frames against the blur fallback (chosen here; Joen asked for the
+  liquid glass look on popups).
 - **Tooltips**: `--font-xs`, `--shadow-thick`, mounted only while hovered or
   focused, listeners released on exit (tolgrAVen, polytope).
 - **Tabs**: underline tabs with the active indicator sliding between tabs; a
