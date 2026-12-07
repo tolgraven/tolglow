@@ -533,8 +533,32 @@ before the committed state streams back; a refused toggle keeps that intent
 for the same 1.5 s.
 
 Owner commands keep their own validation and authority rules; an action's
-surfaces only narrow where it is offered. Counts (`3@a`), MIDI/Push bindings, agent tools and the scheduler follow in the
+surfaces only narrow where it is offered. Counts (`3@a`), agent tools and the scheduler follow in the
 later phases of #1326.
+
+### Controller bindings
+
+A Push 2 or Push 3 button can run a registry action. Pass `:action-bindings`
+to `show/connect-device!`: a map from a captured button ID (Push 3) or a
+channel 0 CC (Push 2) to an action ID or `[id args]`.
+
+```clojure
+(show/connect-device! runtime :push-3
+  {:session-id "push" :layout my-capture
+   :action-bindings {:note [:show/blackout-set {:value true}] :new :show/play}})
+```
+
+A press sends the action's owner command (`actions/device-command`), the same
+command the palette and `/api/actions/invoke` send. A release sends nothing.
+Only owner-command actions whose `:surfaces` include `:push` can be bound,
+because Studio's own actions run in the browser. Each argument must be given
+and valid. A bound button belongs to its action, so no other Push part takes
+it, and a button another part already owns is refused before the port opens.
+Default Period, Undo and pad-overlay buttons stay where they are unless you
+disable them; on Push 2 so do Mute and Solo (`:effect-selection? false`
+frees them), and encoder CCs cannot be bound. `device-control-label` names a binding for hints ("Push 3:
+Note"). Storing bindings per show, generic MIDI devices, Push overlays as
+actions and Push modes follow in later slices.
 
 ## Windows and tabs
 

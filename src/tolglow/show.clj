@@ -6994,6 +6994,9 @@
             push-period? (or (some? period-button) (and (#{:push-2 :push-3} kind) (some? (:period-buttons options))))
             _ (when (and (some? (:period-buttons options)) (not (#{:push-2 :push-3} kind)))
                 (throw (ex-info "Period buttons are available on Push 2 and Push 3 only" {:kind kind :code :invalid-period-buttons})))
+            ;; Buttons bound to registry actions (#1326).
+            _ (when (and (some? (:action-bindings options)) (not (#{:push-2 :push-3} kind)))
+                (throw (ex-info "Action bindings are available on Push 2 and Push 3 only" {:kind kind :code :invalid-action-bindings})))
             _ (when (and (some? (:step-editor options)) (not= :push-3 kind))
                 (throw (ex-info "The step editor is available on Push 3 only" {:kind kind :code :invalid-step-editor})))
             _ (when (= :push-3 kind) (push-3-surface/validate-step-editor! options))
@@ -7007,7 +7010,7 @@
                                  (or push-3-grid? push-period? (some? (:capture-button options)) (true? (:cue-variation-pads? options))
                                      (some? (:vector-encoders options)) (some? (:staged-cue-launch options))
                                      (some? (:period-buttons options)) (some? (:step-editor options))
-                                     (some? (:macro-editor options))
+                                     (some? (:macro-editor options)) (some? (:action-bindings options))
                                      (push-3-surface/timeline-encoder! options)))
             push-3-history? (and (= :push-3 kind) (push-3-surface/history-button! options))
             surface-grid? (or push-2-grid? push-3-grid?)

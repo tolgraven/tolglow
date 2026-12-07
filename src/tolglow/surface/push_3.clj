@@ -49,6 +49,7 @@
             [afterglow.control.devices.push-launch :as launch]
             [afterglow.control.views :as views]
             [tolglow.controllers.push-variations :as push-variations]
+            [tolglow.surface.action-bindings :as action-bindings]
             [tolglow.surface.cue-grid :as cue-grid]
             [tolglow.surface.descriptor :as descriptor]
             [tolglow.surface.push :as push]
@@ -131,10 +132,12 @@
 
 (defn- free-button?
   "A captured User Mode button the profile does not already use."
-  [{:keys [layout button-bindings temporary-encoder-modifier]} id]
+  [{:keys [layout button-bindings temporary-encoder-modifier action-bindings]} id]
   (let [captured (:buttons layout)]
     (and (contains? captured id)
          (not (contains? button-bindings id))
+         ;; A button bound to a registry action (#1326) is taken.
+         (not (contains? action-bindings id))
          (not (contains? #{:accent :shift temporary-encoder-modifier} id))
          (not (contains? factory-buttons (get captured id))))))
 
@@ -850,9 +853,16 @@
                                  (:cancel-button staging-config) (:undo-button staging-config) period-button)
                        (concat (keys buttons) (:buttons vector-encoders) (keys period-buttons)
                                (step-editor-buttons step-editor) (vals macro-editor)))
+        action-bindings (action-bindings/validate! (:action-bindings options)
+                                                   #(and (free-button? (dissoc options :action-bindings) %)
+                                                         (not (contains? reserved %))
+                                                         ;; Undo keeps history and the overlay host its overlay, as on Push 2.
+                                                         (not= % (history-button! (dissoc options :action-bindings)))
+                                                         (not= % (:host-button (:pad-overlay options))))
+                                                   :push-3/error)
         afterglow-options (cond-> (-> (dissoc options :vector-encoders :staged-cue-launch :history-button :timeline-zoom-encoder
-                                             :period-button :period-buttons :step-editor :macro-editor)
-                                      (assoc :effect-selection-reserved-buttons reserved))
+                                             :period-button :period-buttons :step-editor :macro-editor :action-bindings)
+                                      (assoc :effect-selection-reserved-buttons (into reserved (keys action-bindings))))
                             host (assoc :pad-overlay host)
                             timeline-encoder (bind-timeline-encoder timeline-encoder))]
     (cond-> (push/isolate own-keys (push-3/profile afterglow-options))
@@ -902,7 +912,12 @@
       history-button
       (history/with-navigation (partial history-event options history-button)
                                (partial button-message default-leds (get-in options [:layout :buttons history-button]))
-                               (= history-button (:undo-button staging-config))))))
+                               (= history-button (:undo-button staging-config)))
+      ;; Outermost: a bound button runs its registry action and nothing else.
+      action-bindings
+      (action-bindings/wrap {:bindings action-bindings
+                             :button (fn [{:keys [type control-id pressed?]}]
+                                       (when (= :button type) [control-id (boolean pressed?)]))}))))
 
 (def grid-state
   "This session's cue grid state: :mode, :source, :shown and held pads."
