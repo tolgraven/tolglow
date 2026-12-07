@@ -197,6 +197,26 @@
       (is (nil? (transition db [:action-macro/titled "a" [{:id :tabs/next}] {:status "accepted" :title "Old"}])))
       (is (nil? (transition db [:action-macro/titled "a" steps {:status "unavailable" :message "No AI provider"}]))))))
 
+(deftest rebinding-from-the-palette
+  (let [captured (:db (transition connected [:palette/capture :show/blackout-toggle]))]
+    (is (= :show/blackout-toggle (get-in captured [:ui :palette :capturing])))
+    (testing "a key binds, is stored, recompiled and leaves capture"
+      (let [fx (transition captured [:actions/rebind :show/blackout-toggle "x"])]
+        (is (= {"b" nil "x" :show/blackout-toggle} (get-in fx [:db :actions :key-overrides])))
+        (is (= {"b" nil "x" :show/blackout-toggle} (:actions/store-bindings fx)))
+        (is (= {"b" nil "x" :show/blackout-toggle} (:actions/bindings fx)))
+        (is (nil? (get-in fx [:db :ui :palette :capturing])))))
+    (testing "a reserved key keeps capture open"
+      (let [fx (transition captured [:actions/rebind :show/blackout-toggle "q"])]
+        (is (nil? (:db fx)))))
+    (testing "stealing a key names its previous action"
+      (let [fx (transition captured [:actions/rebind :show/blackout-toggle "space"])
+            toast (some (fn [[k v]] (when (= :dispatch k) v)) (:fx fx))]
+        (is (re-find #"\(was " (second toast)))))
+    (testing "reset drops the overrides"
+      (let [db (assoc-in captured [:actions :key-overrides] {"b" nil "x" :show/blackout-toggle})]
+        (is (= {} (:actions/store-bindings (transition db [:actions/reset-binding :show/blackout-toggle]))))))))
+
 (defn- key-event [key & {:keys [prevented?]}]
   #js {:key key :shiftKey true :ctrlKey false :metaKey false :altKey false :repeat false
        :defaultPrevented (boolean prevented?) :target #js {:closest (fn [_] nil)} :preventDefault (fn [])})
