@@ -371,3 +371,33 @@
             (is (nil? (:applied (review/projection runtime id))))
             (.delete file))))
       (finally (show/stop! runtime)))))
+
+(deftest an-audition-replays-a-recorded-passage-on-the-target-rig
+  (let [runtime (show/create-runtime {:model (source-model) :workspace-options nil :audition {:max-live-share ##Inf}})]
+    (try
+      (swap! (:live-runs runtime) assoc :record translate-test/run-record)
+      (let [[id ready] (planned runtime)
+            audition #(ticking runtime %1 (fn [] (review/operate! runtime (merge {:op :translation/audition :review-id id
+                                                                                 :actor {:adapter :repl :session-id "t"}} %2))))]
+        (is (= :ready (:status ready)))
+        (is (= :invalid-passage (:code (review/operate! runtime {:op :translation/audition :review-id id
+                                                                 :passage {:from-beat 8 :to-beat 4}}))))
+        (is (= :empty-passage (:code (review/operate! runtime {:op :translation/audition :review-id id
+                                                               :passage {:from-beat 100 :to-beat 110}}))))
+        (is (= :empty-passage (:code (review/operate! runtime {:op :translation/audition :review-id id
+                                                               :passage {:from-beat 9 :to-beat 12}})))
+            "the only take there is of a cue the show does not have")
+        (let [[staged t] (audition 100.0 {:passage {:from-beat 4 :to-beat 12}})]
+          (is (= :accepted (:status staged)) (pr-str staged))
+          (is (= [] (:cue-ids staged)) "nothing launched but the passage")
+          (is (= ["r.1"] (get-in staged [:passage :take-ids])))
+          (dotimes [i 4] (show/tick! runtime (+ t (* 25 i))) (show/await-audition runtime 5000))
+          (let [draft-model (get-in @(:scene-draft runtime) [:frame :model])
+                running (filter #(= :pair (:cue-id %)) (vals (:instances draft-model)))
+                heads (set (map :id (get-in (reference/model :movers-pars) [:rig :fixtures])))]
+            (is (= 1 (count running)) "the take's cue runs in the audition")
+            (is (= heads (set (map :id (get-in draft-model [:rig :fixtures])))) "on the target rig")
+            (is (empty? (filter #(= :pair (:cue-id %)) (vals (:instances (:model @(:state runtime)))))) "not in the live show"))
+          (is (= {:from-beat 4 :to-beat 12 :take-ids ["r.1"]}
+                 (select-keys (get-in (review/projection runtime id) [:audition :passage]) [:from-beat :to-beat :take-ids])))))
+      (finally (show/stop! runtime)))))

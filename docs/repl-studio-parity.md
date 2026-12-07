@@ -2222,13 +2222,20 @@ audition, Apply as new show, Download translated show):
 ```clojure
 (review/operate! runtime {:op :translation/audition :review-id id})   ; cues running at plan time
 (review/operate! runtime {:op :translation/audition :review-id id :cue-ids [:wave]})
+(review/operate! runtime {:op :translation/audition :review-id id    ; a recorded passage
+                          :passage {:from-beat 16 :to-beat 48}})
 (show/scene-draft runtime)                        ; :preview {:kind :translation …}, frames rendered
 (review/operate! runtime {:op :translation/audition :review-id id :discard? true})
 (review/operate! runtime {:op :translation/apply :review-id id :path "/tmp/on-movers.transit"})
 ```
 
 The audition is an audition-only Room draft whose private show is the
-translation on the target rig; live output keeps the committed frame. Apply
+translation on the target rig; live output keeps the committed frame. A
+`:passage` replays the run record's takes launched in that beat range
+(`show/live-runs-record`), translated with the review's choices, on the
+audition's private timeline from the current beat, looping the range; takes
+of cues the translation lost or dropped are listed under `:lost-takes`. Gap:
+Studio's review panel has no passage picker yet; the route takes the same map. Apply
 writes a new show document with the record in its extensions (Studio cannot
 name a path; it downloads `GET /api/translation/review/document`). Opening it
 is the ordinary show restore.

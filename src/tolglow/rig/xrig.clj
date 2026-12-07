@@ -259,6 +259,22 @@
          {:keys [model]} (translated source-model target {:rules rules :choices (choices record)})]
      {:model model :digest (result-digest model)})))
 
+(defn translate-run-record
+  "run-record (tolglow.integrations.live-runs) translated as record says:
+  its rules and choices, so a take's launch follows the same role
+  assignment as the show apply-record gives. A take whose cue the record
+  drops or loses is removed and listed. Returns {:run-record :decisions :lost}."
+  [source-model target record run-record]
+  (let [rules (rule-table record nil)
+        cues (set (keys (get-in (:model (translated source-model target {:rules rules :choices (choices record)}))
+                                [:registry :cues])))
+        result (translate/translate-run-record source-model target run-record {:rules rules :choices (choices record)})
+        dropped (into (sorted-map) (remove (comp cues :cue-id val)) (get-in result [:run-record :takes]))]
+    (-> result
+        (update-in [:run-record :takes] #(apply dissoc % (keys dropped)))
+        (update-in [:run-record :take-order] #(if (map? %) (into (empty %) (remove (comp (set (keys dropped)) val)) %) %))
+        (update :lost into (for [[id t] dropped] {:kind :take :id id :cue-id (:cue-id t) :reason :cue-dropped})))))
+
 (defn- by-id [record] (into {} (map (juxt #(get % "id") identity)) (get record "decisions")))
 
 (defn- dependants
