@@ -10,6 +10,7 @@ import TolglowSensorCore
     let relay = WatchRelay()
     let studio = StudioClient()
     let rigCalibration = RigCalibrationClient()
+    let qualification = QualificationSession()
     private var phoneToken: SensorCredential?
     private var watchToken: SensorCredential?
     @Published var relayArmed = false
@@ -20,9 +21,12 @@ import TolglowSensorCore
         motion.onObservation = { [weak self] observation in
             guard let self, let token = self.phoneToken else { self?.motion.disarm(); return }
             self.osc.send(observation, credential: token)
+            self.qualification.record(observation, source: "iphone")
         }
-        osc.onFailure = { [weak self] in self?.disarmPhone(); self?.disarmRelay() }
-        relay.onFailure = { [weak self] in self?.disarmRelay() }
+        osc.onFailure = { [weak self] in
+            self?.qualification.note("OSC failure: disarmed"); self?.disarmPhone(); self?.disarmRelay()
+        }
+        relay.onFailure = { [weak self] in self?.qualification.note("Watch relay failure"); self?.disarmRelay() }
         relay.audienceReceive = { [weak self] sample, measured, sent in
             self?.audience.receiveWatch(sample, motionTime: measured, sent: sent) ?? false
         }
@@ -41,8 +45,22 @@ import TolglowSensorCore
                   observation.deviceID == self.pairedWatchID,
                   let token = self.watchToken else { return false }
             self.osc.send(observation, credential: token)
+            self.qualification.record(observation, source: "watch")
             return self.osc.ready
         }
+    }
+    func qualificationMetadata() -> [String: String] {
+        var system = utsname(); uname(&system)
+        let machine = withUnsafeBytes(of: &system.machine) { String(decoding: $0.prefix(while: { $0 != 0 }), as: UTF8.self) }
+        let info = Bundle.main.infoDictionary ?? [:]
+        func thresholds(_ value: MotionGestureThresholds) -> String {
+            (try? JSONEncoder().encode(value)).map { String(decoding: $0, as: UTF8.self) } ?? "?"
+        }
+        return ["app-version": "\(info["CFBundleShortVersionString"] ?? "?") (\(info["CFBundleVersion"] ?? "?"))",
+                "os": ProcessInfo.processInfo.operatingSystemVersionString, "iphone-model": machine,
+                "iphone-motion-gestures": motion.motionGestures ? "on" : "off",
+                "watch-relay": relayArmed ? "armed" : "off",
+                "iphone-thresholds": thresholds(.phone), "watch-thresholds": thresholds(.watch)]
     }
     func savePairing(device: String, token: String, host: String, port: UInt16) {
         guard let destination = PairingDestination(host: host, port: port) else {
@@ -62,6 +80,7 @@ import TolglowSensorCore
             status = "Connect OSC and enroll this iPhone first"; return
         }
         phoneToken = token; motion.arm()
+        qualification.note("iPhone armed: \(motion.status)")
     }
     func armRelay() {
         guard osc.ready, let destination = osc.destination, !pairedWatchID.isEmpty,
@@ -70,13 +89,21 @@ import TolglowSensorCore
         }
         UserDefaults.standard.set(pairedWatchID, forKey: "paired-watch-id")
         watchToken = token; relayArmed = true; status = "Watch relay armed for the selected device"
+        qualification.note("Watch relay armed")
     }
-    func disarmPhone() { motion.disarm(); phoneToken = nil; osc.discardPending() }
-    func disarmRelay() { relayArmed = false; watchToken = nil; osc.discardPending() }
+    func disarmPhone() {
+        if motion.armed { qualification.note("iPhone disarmed") }
+        motion.disarm(); phoneToken = nil; osc.discardPending()
+    }
+    func disarmRelay() {
+        if relayArmed { qualification.note("Watch relay disarmed") }
+        relayArmed = false; watchToken = nil; osc.discardPending()
+    }
     func suspend() {
         audience.enterBackground()
         rigCalibration.suspend()
-        disarmPhone(); disarmRelay(); motion.stop(); relay.cancelPending(); osc.close(); studio.disconnect()
+        disarmPhone(); disarmRelay(); qualification.note("app backgrounded"); qualification.stop()
+        motion.stop(); relay.cancelPending(); osc.close(); studio.disconnect()
         status = "Backgrounded: disarmed and disconnected"
     }
 }
@@ -211,6 +238,7 @@ struct PhoneMotionView: View {
                     LabeledContent("UDP sends / coalesced", value: "\(osc.sent) / \(osc.dropped)")
                     Text(model.status).font(.caption)
                 }
+                QualificationView(session: model.qualification, metadata: model.qualificationMetadata)
             }.navigationTitle("Conduct")
         }
     }

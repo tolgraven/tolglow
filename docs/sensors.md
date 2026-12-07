@@ -262,6 +262,26 @@ performance load; readable calibration/arming UI; and host Ring/tick/persistence
 integration. Native source parse checks, a browser viewport and loopback UDP do
 not substitute for these gates.
 
+### Recording device evidence
+
+The iPhone **Conduct** tab ends with **Qualification recording**. Start it,
+arm the phone and/or Watch relay, then tap a mark (Primary, Shake, Twist +,
+Twist −) just before performing each gesture. Stop, choose **Prepare report**
+and share the JSON to the matching issue (#313 for conductor gestures).
+
+The pure `QualificationRecorder` in `native/Core` produces it. Per source and
+arm session it counts samples, missing, reordered and duplicate sample IDs,
+the acquisition cadence and the *relative* transit (receipt on the iPhone
+minus source acquisition, less the fastest sample). Clocks differ between
+devices, so this measures queueing and jitter, not absolute latency. Each mark
+matches the first same-type gesture within 1 s after it. The report lists
+detected/missed marks, detection delay and gestures without a mark (false
+positives, if every intended gesture was marked). Metadata names the app build,
+OS, iPhone model and the gesture thresholds in effect. It holds no pairing
+token. The log is bounded (50,000 entries) and reports truncation. Recording
+stops when the app leaves the foreground. Host receipt and cue timing are not
+included; measure those on the host.
+
 ## Sources inspected on 2026-11-21
 
 - [Official Capacitor Motion source and README](https://github.com/ionic-team/capacitor-plugins/tree/87c0bb8045db2b4560d3db4b7d8e565c23ec1736/motion)

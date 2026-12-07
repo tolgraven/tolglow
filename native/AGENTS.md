@@ -23,5 +23,7 @@ Ordinary constructors do not start motion, networking, or a show.
   relay may forward an explicitly opted-in Watch session while the iPhone locks.
   Use HealthKit workout processing on Watch and Bluetooth central delivery on
   iPhone. The App Clip supports foreground inputs.
+- Device evidence for the conductor comes from the iPhone's Qualification
+  recording (Core `QualificationRecorder`); keep its report token-free.
 - Physical iPhone/Watch motion, WCSession relay, local-network permission, Double
   Tap, signing, battery/latency and host acceptance all need device evidence.
