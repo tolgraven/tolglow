@@ -110,7 +110,7 @@
 .cue-fault,.cue-fault-log{min-width:0}.cue-fault>code,.cue-fault>span{display:block}
 .axis-trigger{display:flex;flex-wrap:wrap;gap:.55rem;align-items:center;min-height:3.1429rem;width:100%;border-radius:.5rem;padding:.4rem .65rem;color:inherit;background:#252d29;border:var(--line-width-hair) solid #58685e}
 .axis-trigger span{font-variant-numeric:tabular-nums}.axis-trigger b{color:#a1c9b9;margin-right:.3rem}
-.axis-popover{width:24rem;max-width:92vw;max-height:80dvh;overflow:auto;border:var(--line-width-hair) solid #607268;border-radius:var(--popover-radius);box-shadow:var(--popover-shadow);background:#202723;color:#e5eae3;padding:1rem}
+.axis-popover{width:24rem;max-width:92vw;max-height:80dvh;overflow:auto;padding:1rem}
 .axis-popover::backdrop{background:rgba(8,13,10,.45)}
 .axis-dials{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(4.75rem,100%),1fr));gap:.25rem .6rem;margin-top:.5rem}
 .axis-component{display:grid;grid-row:span 3;grid-template-rows:subgrid;min-width:0;text-align:center}

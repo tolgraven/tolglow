@@ -4,6 +4,7 @@
             [reagent.core :as r]
             [tolglow.authoring.parameter-controls :as controls]
             [tolglow.studio.numeric-display :as numeric]
+            [tolglow.studio.ui.glass :as glass]
             [tolglow.visualization.control-geometry :as geometry]
             [tolglow.visualization.musical-grid :as musical-grid]
             [tolglow.visualization.parameter-views :as views]
@@ -536,7 +537,7 @@
                             :aria-label (str "Edit " title " components")}
       (for [[i schema] (map-indexed vector schemas)]
         ^{:key i} [:span [:b (:axis-label schema)] (number-label schema (get values i))])]
-     [:div.axis-popover {:id popover-id :popover "auto" :role "dialog" :aria-label (str title " components")}
+     [glass/<glass> {:class "axis-popover" :props {:id popover-id :popover "auto" :role "dialog" :aria-label (str title " components")}}
       [:header [:strong title]
        [:button.text-button {:data-icon "check" :type "button" :popoverTarget popover-id :popoverTargetAction "hide"} "Done"]]
       [:div.axis-dials

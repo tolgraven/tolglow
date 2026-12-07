@@ -145,13 +145,9 @@
 }
 
 /* Top-layer popover; anchored under its button where anchor positioning
-   exists, centred by the browser otherwise. */
+   exists, centred by the browser otherwise. Surface, rim and shadow come
+   from .glass. */
 .studio-terminal__popover {
-  background: var(--bruvbox-bg-medium);
-  border: var(--line-width-hair) solid var(--line);
-  border-radius: var(--popover-radius);
-  box-shadow: var(--popover-shadow);
-  color: var(--text);
   gap: var(--space-xs);
   inline-size: min(34rem, calc(100vw - 2 * var(--space-m)));
   padding: var(--space-s);
