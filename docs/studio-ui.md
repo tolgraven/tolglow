@@ -1025,7 +1025,9 @@ do not redraw unrelated editors. Standard command/gesture events remain queued.
 Studio navigation takes its order, titles and named Lucide icons from the shared
 Reitit page routes. The sidebar and phone navigation use the same links. The
 view keys Cmd/Ctrl+1–8 follow their displayed order (bare digits are Vim
-counts for macros, see the action palette section). Short labels fit the phone bar,
+counts for macros, see the action palette section). A browser can keep
+Cmd/Ctrl+1–8 for switching its own tabs before Studio sees them (not yet
+checked per browser); the palette and sidebar reach the same views. Short labels fit the phone bar,
 while each link keeps its full accessible name. Icons ship with the application
 and work offline. On phones all eight cue columns fit across the page, and the
 transport includes the file controls.

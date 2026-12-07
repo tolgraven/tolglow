@@ -217,6 +217,21 @@ try {
   assert.equal(await blackout(), true, '3@d toggled an even number of times');
   await page.keyboard.press('b');
   await waitFor(async () => !(await blackout()), 'blackout stuck after 3@d');
+  // 2@@ repeats b twice, the second after the first one's ack (on, then off).
+  // A Shift pressed and abandoned before the count doesn't swallow it.
+  await page.waitForTimeout(1600);
+  await page.keyboard.press('Shift');
+  await page.waitForTimeout(600);
+  sawOn = false;
+  const watchRepeat = setInterval(async () => { if (await blackout()) sawOn = true; }, 20);
+  await page.keyboard.press('2');
+  await page.keyboard.press('@');
+  await page.keyboard.press('@');
+  await waitFor(async () => sawOn, '2@@ never turned blackout on');
+  await waitFor(async () => !(await blackout()), '2@@ did not toggle back off');
+  clearInterval(watchRepeat);
+  await page.waitForTimeout(500);
+  assert.equal(await blackout(), false, '2@@ toggled an odd number of times');
 
   // A REPL evaluation while recording is a step; replay evaluates it in the background.
   const replHistory = async () => (await (await fetch(origin + '/api/repl?session-id=main', {headers: {accept: 'application/json'}})).json()).history || [];

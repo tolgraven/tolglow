@@ -284,9 +284,25 @@
     (testing "3@a runs the steps three times"
       (let [fx (transition db [:action-macro/run {:register "a"} {:count 3}])]
         (is (= 3 (count (nth (:dispatch fx) 2))))))
-    (testing "3@@ after a plain action invokes it three times"
-      (let [db (assoc-in connected [:actions :last] {:id :show/blackout-toggle :surface :keyboard})]
-        (is (= 3 (count (:fx (transition db [:actions/repeat-last {:count 3}])))))))
+    (testing "3@@ after a plain action runs it three times, one after another"
+      (let [db (assoc-in connected [:actions :last] {:id :show/blackout-toggle :surface :keyboard})
+            {:keys [db dispatch]} (transition db [:actions/repeat-last {:count 3}])
+            [_ run-id steps index] dispatch]
+        (is (= [:action-macro/step 0] [(first dispatch) index]))
+        (is (= {:run-id run-id :surface :keyboard} (get-in db [:actions :running])))
+        (is (= (repeat 3 {:id :show/blackout-toggle :args nil}) steps))
+        (testing "each step continues only after the one before"
+          (let [[_ id surface _ then] (:dispatch (transition db dispatch))]
+            (is (= [:show/blackout-toggle :keyboard] [id surface]))
+            (is (= [:action-macro/step run-id steps 1] then))
+            (testing "an owner ack appended to the continuation doesn't change the surface"
+              (is (= :keyboard (nth (:dispatch (transition db (conj then {:status "accepted"}))) 2))))))))
+    (testing "a recorded 3@a inside another macro keeps its count"
+      (let [db (assoc-in db [:actions :macros :b] {:steps [{:id :action-macro/a :args {:count 3}}]})]
+        (is (= 3 (count (nth (:dispatch (transition db [:action-macro/run {:register "b"}])) 2))))))
+    (testing "@@ after 3@a runs it once"
+      (let [db (:db (transition db [:actions/invoke :action-macro/a :keyboard {:count 3}]))]
+        (is (= {:id :action-macro/a :surface :keyboard :args {}} (get-in db [:actions :last])))))
     (testing "3@@ after a macro passes the count on"
       (let [db (assoc-in db [:actions :last] {:id :action-macro/a :surface :keyboard})]
         (is (= [:actions/invoke :action-macro/a :keyboard {:count 3}] (:dispatch (transition db [:actions/repeat-last {:count 3}]))))))))

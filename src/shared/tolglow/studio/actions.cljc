@@ -554,6 +554,15 @@
   [bindings]
   (into {} (map (fn [[binding id]] [(str/split binding #" ") id])) bindings))
 
+(defn held-prefix
+  "The steps of sequence state still held at now (Shift for
+  `sequence-timeout-ms`, others for `register-timeout-ms`), or nil once
+  it has expired."
+  [state now]
+  (let [pending (:pending state)
+        timeout (if (= ["shift"] pending) sequence-timeout-ms register-timeout-ms)]
+    (when (and (seq pending) (<= (- now (:at state 0)) timeout)) pending)))
+
 (defn resolve-key
   "Feed one key step to the sequence resolver. state is {:pending [steps]
   :at ms} or nil; compiled is (compile-bindings bindings). Returns
@@ -562,9 +571,7 @@
   `sequence-timeout-ms`, others for `register-timeout-ms`); anything else
   drops the held prefix and is tried on its own."
   [compiled state step now]
-  (let [pending (:pending state)
-        timeout (if (= ["shift"] pending) sequence-timeout-ms register-timeout-ms)
-        held (when (and (seq pending) (<= (- now (:at state 0)) timeout)) pending)
+  (let [held (held-prefix state now)
         attempt (fn [steps]
                   (if-let [id (get compiled steps)]
                     {:state nil :action id :binding (str/join " " steps)}

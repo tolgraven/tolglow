@@ -242,4 +242,8 @@
       (is (nil? (actions/count-digit normal nil "b" 0)))
       (is (actions/count-applies? :action-macro/a))
       (is (actions/count-applies? :action/repeat-last))
-      (is (not (actions/count-applies? :show/blackout-toggle))))))
+      (is (not (actions/count-applies? :show/blackout-toggle))))
+    (testing "an abandoned prefix stops being held after its timeout"
+      (is (= ["q"] (actions/held-prefix {:pending ["q"] :at 0} actions/register-timeout-ms)))
+      (is (nil? (actions/held-prefix {:pending ["q"] :at 0} (inc actions/register-timeout-ms))))
+      (is (nil? (actions/held-prefix {:pending ["shift"] :at 0} (inc actions/sequence-timeout-ms)))))))

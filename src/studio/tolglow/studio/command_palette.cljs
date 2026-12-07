@@ -107,7 +107,9 @@
            (and (not= :macro surface) (not (false? (:recordable? action))))
            (update-in [:actions :recent] #(vec (take 20 (cons id (remove #{id} %)))))
            (and (not= :macro surface) (not (false? (:repeatable? action))))
-           (assoc-in [:actions :last] {:id id :surface surface :args args})
+           (assoc-in [:actions :last] {:id id :surface surface
+                                        ;; 3@a then @@ runs @a once, as in Vim.
+                                        :args (cond-> args (= "action-macro" (namespace id)) (dissoc :count))})
            record? (update-in [:actions :recording] actions/record-step action args))
      :fx (cond-> []
            (and view (not= view here)) (conj [:dispatch [:studio/set-view view]])
@@ -151,7 +153,11 @@
       (cond
         (nil? count) {:dispatch [:actions/invoke id surface args]}
         (= "action-macro" (namespace id)) {:dispatch [:actions/invoke id surface (assoc args :count count)]}
-        :else {:fx (vec (repeat (min 100 count) [:dispatch [:actions/invoke id surface args]]))})
+        ;; Through the macro step runner: each waits for the one before (an
+        ;; owner command for its ack) and a refusal stops the rest.
+        :else (let [run-id (str (random-uuid))]
+                {:db (assoc-in db [:actions :running] {:run-id run-id :surface surface})
+                 :dispatch [:action-macro/step run-id (actions/expand-steps [{:id id :args args}] count) 0]}))
       {:dispatch [:studio/toast "No action to repeat yet."]})))
 
 ;; Action macros (vim q / @)
@@ -356,7 +362,10 @@
                  (let [register (when (= "action-macro" (namespace id)) (keyword (name id)))]
                    (cond (nil? register) [step]
                          (contains? expanding register) []
-                         :else (inline-steps db (get-in (macros db) [register :steps]) (conj expanding register)))))
+                         ;; A recorded 3@a runs a's steps three times.
+                         :else (actions/expand-steps
+                                (inline-steps db (get-in (macros db) [register :steps]) (conj expanding register))
+                                (get-in step [:args :count])))))
                steps)))
 
 (rf/reg-event-fx :action-macro/run
@@ -373,6 +382,9 @@
       {:dispatch [:studio/toast (str "@" register " is empty.")]}))))
 
 (rf/reg-event-fx :action-macro/step
+  ;; Steps run from :macro; a repeat (3@@) keeps the surface of the action it
+  ;; repeats (in the run state: an owner ack is appended to this event), so
+  ;; recording and @@ see it as before.
   (fn [{:keys [db]} [_ run-id steps index]]
     (when (= run-id (get-in db [:actions :running :run-id]))
       (if-let [{:keys [id args]} (get steps index)]
@@ -380,7 +392,8 @@
           ;; A step the registry no longer records (an older macro's console
           ;; toggle) is skipped, not a reason to stop.
           {:dispatch [:action-macro/step run-id steps (inc index)]}
-          {:dispatch [:actions/invoke id :macro args [:action-macro/step run-id steps (inc index)]]})
+          {:dispatch [:actions/invoke id (get-in db [:actions :running :surface] :macro) args
+                      [:action-macro/step run-id steps (inc index)]]})
         {:db (update db :actions dissoc :running)}))))
 
 (rf/reg-event-fx :action-macro/rename
@@ -494,7 +507,7 @@
         (when step
           (let [compiled (get @compiled-modes @key-mode)
                 now (.now js/Date)
-                counting (when-not (or editor? typing? (seq (:pending @sequence-state)))
+                counting (when-not (or editor? typing? (actions/held-prefix @sequence-state now))
                            (actions/count-digit compiled @count-state step now))]
             (if counting
               ;; A Vim count (3@a): held until the action it multiplies.
@@ -507,7 +520,10 @@
                 args (if (and n action (actions/count-applies? action)) (assoc args :count n) args)]
             (reset! sequence-state state)
             ;; A count lasts through a prefix (3 @ a) and ends with the action.
-            (when-not (:pending state) (reset! count-state nil))
+            ;; Its timeout runs from the last key of the prefix, like the prefix's own.
+            (if (:pending state)
+              (swap! count-state #(when % (assoc % :at now)))
+              (reset! count-state nil))
             (when (and action
                        (if editor?
                          (actions/editor-binding? binding action)
