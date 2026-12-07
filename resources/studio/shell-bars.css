@@ -1,0 +1,232 @@
+/* Bar controls: a control in the top bar or a Develop bar fills the bar's
+   height as a segment with side hairlines and no top or bottom border, like
+   the repository tabs. Loaded last so it wins over the per-view sheets. */
+
+@media (width > 37.5rem) {
+  .workspace .topbar {
+    gap: 0;
+    padding-right: 0;
+  }
+
+  .topbar > :is(.transport-group, .master-control) {
+    padding-inline: var(--space-m);
+  }
+
+  .topbar > .transport-group {
+    align-self: stretch;
+  }
+
+  .topbar :is(#transport, .operator-history-open, .repl-open, .blackout) {
+    align-self: stretch;
+    border-block: 0;
+    border-inline: var(--line-width-hair) solid var(--line);
+    border-radius: 0;
+    height: auto;
+    margin: 0;
+    min-height: 0;
+    padding-inline: var(--space-m);
+  }
+
+  /* The pause button keeps a square-ish hit area around its glyph. */
+  .topbar #transport {
+    min-inline-size: var(--control-h);
+    padding-inline: var(--space-xs);
+    width: auto;
+  }
+
+  /* Adjacent segments share one hairline. */
+  .topbar :is(.operator-history-open, .repl-open, .blackout) + :is(.repl-open, .blackout) {
+    border-left: 0;
+  }
+
+  .topbar .blackout {
+    border-right: 0;
+  }
+}
+
+/* Develop is a full-bleed work surface: no page padding, no outer box. */
+.workspace main:has(.workspace-view) > .workspace-footer {
+  padding-inline: var(--space-m);
+}
+
+.workspace main:has(.workspace-view) {
+  max-width: none;
+  padding: 0;
+}
+
+.workspace-view {
+  gap: 0;
+}
+
+.workspace-tabs__bar {
+  align-items: stretch;
+  border: 0;
+  border-bottom: var(--line-width-hair) solid var(--line);
+  border-radius: 0;
+  gap: 0;
+  padding: 0;
+}
+
+.workspace-tabs__body {
+  border: 0;
+  border-radius: 0;
+}
+
+.workspace-tabs__bar > .workspace-panes {
+  align-items: stretch;
+  gap: 0;
+}
+
+.workspace-tabs__bar > .workspace-panes > button {
+  border-radius: 0;
+  padding-inline: var(--space-m);
+}
+
+.workspace-tabs__bar .workspace-selection {
+  align-items: stretch;
+  align-self: stretch;
+  gap: 0;
+}
+
+.workspace-tabs__bar :is(.workspace-selection select, .workspace-selection .button),
+.studio-terminal__toolbar > .button {
+  border-block: 0;
+  border-left: var(--line-width-hair) solid var(--line);
+  border-radius: 0;
+  border-right: 0;
+  height: 100%;
+}
+
+.workspace-tabs__bar .workspace-selection > .field {
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+}
+
+.workspace-tabs__bar .workspace-selection > .field > select {
+  flex: 1;
+}
+
+.studio-terminal__toolbar {
+  align-self: stretch;
+  padding-block: 0;
+  padding-right: 0;
+}
+
+.sidebar-bottom > .show-files__open {
+  anchor-name: --show-files;
+  justify-content: flex-start;
+  width: 100%;
+}
+
+.show-files__icon {
+  background-color: currentColor;
+  block-size: 1.15em;
+  flex: none;
+  inline-size: 1.15em;
+  -webkit-mask: url("/studio/icons/lucide/folder.svg") center / contain no-repeat;
+  mask: url("/studio/icons/lucide/folder.svg") center / contain no-repeat;
+}
+
+/* Top-layer popover; opens beside the button where anchor positioning exists. */
+.show-files {
+  background: var(--raised);
+  border: var(--line-width-hair) solid var(--line);
+  border-radius: var(--radius-m);
+  box-shadow: 0 .85rem 2.85rem rgb(0 0 0 / 65%);
+  color: var(--text);
+  inline-size: min(20rem, calc(100vw - 2 * var(--space-m)));
+  padding: var(--space-s);
+}
+
+.show-files:popover-open {
+  display: grid;
+  gap: var(--space-xxs);
+}
+
+.show-files > :is(.text-button, .file-label) {
+  justify-content: flex-start;
+  min-height: var(--control-h-dense);
+}
+
+.show-files__about {
+  color: var(--muted);
+  font-size: var(--font-xs);
+  line-height: 1.5;
+  margin: var(--space-xxs) 0 0;
+}
+
+@supports (anchor-name: --a) {
+  .sidebar {
+    anchor-name: --sidebar;
+  }
+
+  .show-files {
+    /* Longhands only: an `inset` shorthand after them would reset the anchors. */
+    bottom: anchor(bottom);
+    /* Opens beside the sidebar, level with its button. */
+    left: anchor(--sidebar right);
+    margin: 0 0 0 var(--space-xs);
+    position-anchor: --show-files;
+    position-try-fallbacks: flip-inline;
+    right: auto;
+    top: auto;
+  }
+}
+
+/* Develop fills the viewport below the bars: the open pane grows to the bottom edge. */
+@media (width > 45rem) {
+  .workspace:has(.workspace-view) {
+    display: flex;
+    flex-direction: column;
+    min-block-size: 100vh;
+    min-block-size: 100dvh;
+  }
+
+  .workspace:has(.workspace-view) > main {
+    align-self: stretch;
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    margin-inline: 0;
+  }
+
+  .workspace-view {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+  }
+
+  .workspace-view > .workspace-tabs,
+  .workspace-tabs__body,
+  .workspace-tabs__body > .workspace-main {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+  }
+
+  .workspace-main > .workspace-file-layout {
+    flex: 1;
+  }
+
+  .workspace-file-layout > .workspace-editor {
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* Grow from the natural height so the textarea's resize handle still works. */
+  .workspace-editor > #workspace-source,
+  .workspace-editor > .workspace-neovim {
+    flex: 1 0 auto;
+  }
+
+  .workspace-editor > .workspace-neovim {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .workspace-neovim > .nvim-screen {
+    flex: 1;
+    height: auto;
+  }
+}

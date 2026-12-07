@@ -16,6 +16,7 @@
   flex-direction: column;
   min-width: 0;
   overflow: hidden;
+  position: relative;
 }
 
 /* The xterm theme background is --bruvbox-bg too, so the part of the box
@@ -39,6 +40,19 @@
 /* xterm.css paints the viewport black, which shows around the cell grid. */
 .studio-terminal .xterm .xterm-viewport {
   background-color: var(--bruvbox-bg);
+}
+
+.studio-terminal__idle {
+  color: var(--muted);
+  display: grid;
+  font-size: var(--font-s);
+  inset: 0;
+  margin: 0;
+  place-content: center;
+  pointer-events: none;
+  position: absolute;
+  text-align: center;
+  z-index: var(--z-raised);
 }
 
 .studio-terminal__note {
@@ -67,7 +81,7 @@
 }
 
 .studio-terminal__title {
-  align-items: center;
+  align-items: baseline;
   display: flex;
   font-size: var(--font-xs);
   gap: var(--space-xs);
@@ -88,6 +102,7 @@
 }
 
 .studio-terminal__state {
+  align-self: center;
   background: var(--muted);
   block-size: .5em;
   border-radius: 50%;

@@ -104,7 +104,7 @@ try {
   assert.ok((await state()).instances.some(i => i['cue-id'] === id));
   console.log('desktop: path creation, saved editing and explicit one-shot run passed');
 
-  const downloadPromise = page.waitForEvent('download'); await page.locator('#export-show').click();
+  const downloadPromise = page.waitForEvent('download'); await page.locator('.show-files__open').click(); await page.locator('#export-show').click(); await page.keyboard.press('Escape');
   const download = await downloadPromise; await download.saveAs(`${directory}/show.edn`);
   const exported = await readFile(`${directory}/show.edn`), exportState = await state();
   assert.ok(exported.includes(id));

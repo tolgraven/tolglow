@@ -147,7 +147,10 @@ try {
   await waitForIntensity(desktop, 0.3125);
 
   const downloadPending = desktop.waitForEvent('download');
+  // Show file actions sit in the sidebar's Show files popover.
+  await desktop.locator('.show-files__open').click();
   await desktop.locator('#export-show').click();
+  await desktop.keyboard.press('Escape');
   const checkpoint = await downloadPending;
   await loadEffect(desktop, 3);
   await desktop.getByLabel('Transition (beats)').fill('1/2');
