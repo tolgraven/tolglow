@@ -44,7 +44,7 @@
 
 (def draft-colors {:cue [0.2 0.2 0.2] :member [1 1 1]})
 
-(def initial-state {:open? false :slots [] :saving nil :previewed nil :touched nil :shown nil :sent {}
+(def initial-state {:open? false :slots [] :saving nil :previewed nil :touched nil :encoders-held #{} :shown nil :sent {}
                     :takeover takeover/initial})
 
 (def preview-draft-id
@@ -99,7 +99,7 @@
         [left bottom] (:origin controls [0 0])]
     (pages/cue-id-at model (:page-id controls) [(+ left x) (+ bottom y)])))
 
-(defn- param-label [schema param] (or (:name schema) (name param)))
+(defn- param-label [schema param] (or (:name schema) (if (keyword? param) (name param) (str param))))
 
 (defn display-overlay
   "The display's :pad-overlay for an open draft: up to shown-slots slots (cue
@@ -147,11 +147,23 @@
     (cond
       (and own-button? (not pressed?)) {:state state :commands []}
 
-      ;; Open, the encoders inspect draft slots and never edit the live show.
-      (and open? (some? column))
-      {:state (cond-> state
-                (= :encoder-touch type) (assoc-in [::draft :touched] (when pressed? column)))
+      ;; Open, the encoders inspect draft slots and never edit the live show. A
+      ;; touch begun before opening releases below; one begun here stays here.
+      (and (some? column) (= :encoder-touch type) (not pressed?)
+           (not (contains? (:encoders-held draft) control-id)))
+      (below draft)
+
+      (and (some? column) (= :encoder-touch type) (not pressed?))
+      {:state (update state ::draft #(-> % (update :encoders-held disj control-id)
+                                         (cond-> (= column (:touched %)) (assoc :touched nil))))
        :commands []}
+
+      (and open? (some? column) (= :encoder-touch type))
+      {:state (update state ::draft #(-> % (update :encoders-held conj control-id) (assoc :touched column)))
+       :commands []}
+
+      (and (some? column) (or open? (contains? (:encoders-held draft) control-id)))
+      {:state state :commands []}
 
       (and own-button? (= button control-id))
       {:state (if open?
@@ -220,7 +232,7 @@
                   closing? (#(reduce (fn [state k] (if (vector? k) (assoc-in state k {}) (assoc state k {}))) % pad-caches)))
         kept (if closing? (into {} (remove (comp #{:pad} first key)) (merge sent desired)) (merge sent desired))
         ;; The display shows the draft over whatever view the device last drew.
-        view (or (:display base) (:last-display current))
+        view (or (:display base) (get-in current [:controls :last-display]) (:last-display current))
         shown (:shown draft)
         decorated (when (and open? view) (assoc view :pad-overlay (display-overlay model draft)))
         display (cond decorated (when (or (:display base) (not= decorated shown)) decorated)
@@ -266,7 +278,7 @@
            :reset-model (fn [state]
                           (assoc (if reset-model (reset-model state) state)
                                  ::draft (merge tolglow.surface.push-macro-draft/initial-state
-                                                (select-keys (::draft state) [:sent :takeover :shown]))))
+                                                (select-keys (::draft state) [:sent :takeover :shown :encoders-held]))))
            :stale-input (fn [state event envelope]
                           (let [state (if (= :pad (:type event)) (update-in state [::draft :takeover] takeover/stale event) state)]
                             (if stale-input (stale-input state event envelope) state)))

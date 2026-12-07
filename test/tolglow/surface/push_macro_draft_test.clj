@@ -155,6 +155,25 @@
              (get-in ((:feedback profile) touched model {}) [:display :pad-overlay :inspect])))
       (is (= [] (:commands turned)))
       (is (= [] @seen) "Open, the encoders reach nothing below")
+      (testing "releasing another encoder keeps the inspected slot"
+        (let [both (-> touched (step {:type :encoder-touch :control-id :e1 :pressed? true})
+                       (step {:type :encoder-touch :control-id :e0 :pressed? false}))]
+          (is (= 1 (get-in both [::draft/draft :touched])))))
+      (testing "an encoder touch releases where it began"
+        (reset! seen [])
+        (let [held-below (-> (:initial-state profile)
+                             (step {:type :encoder-touch :control-id :e0 :pressed? true})
+                             (step {:type :button :control-id :draft :pressed? true})
+                             (step {:type :encoder-touch :control-id :e0 :pressed? false}))]
+          (is (= [:encoder-touch :encoder-touch] @seen))
+          (reset! seen [])
+          (-> held-below
+              (step {:type :encoder-touch :control-id :e1 :pressed? true})
+              (step {:type :button :control-id :draft :pressed? true})
+              (step {:type :encoder :control-id :e1 :delta 1})
+              (step {:type :encoder-touch :control-id :e1 :pressed? false}))
+          (is (= [] @seen) "A touch begun in the draft keeps its turns and release after closing")))
+      (reset! seen [])
       (let [closed (step touched {:type :button :control-id :draft :pressed? true})
             {:keys [display state]} ((:feedback profile) (assoc-in closed [::draft/draft :shown] (:display ((:feedback profile) touched model {})))
                                      model {})]

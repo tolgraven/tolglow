@@ -599,8 +599,8 @@
      [:div.push-macro-draft-inspect
       [:strong (str (inc (:index inspect)) " · " (:name inspect))]
       (if (seq (:params inspect))
-        [:dl (for [{:keys [name value]} (:params inspect)]
-               ^{:key name} [:<> [:dt name] [:dd (draft-value value)]])]
+        [:dl (for [[i {:keys [name value]}] (map-indexed vector (:params inspect))]
+               ^{:key i} [:<> [:dt name] [:dd (draft-value value)]])]
         [:span "Cue defaults"])]
      [:div.push-target-columns
       (for [i (range 8) :let [{:keys [name color param-count touched?] :as slot} (get slots i)]]
