@@ -487,7 +487,10 @@
            (cond-> reports (not lit?) (conj (assoc where :reason :all-slots-dark)))])))))
 
 (defn- instance-addressed? [event]
-  (events/instance-target? (events/normalize-action (select-keys event [:op :target]))))
+  ;; A registry :action/run addresses no instance (#1326); lowering it here,
+  ;; without its :action, would throw.
+  (and (not (#{:action/run "action/run"} (:op event)))
+       (events/instance-target? (events/normalize-action (select-keys event [:op :target])))))
 
 (defn- source-instance-reference?
   [ctx event]
@@ -653,6 +656,8 @@
                                [nil [(assoc where :reason :instance-reference)]]
                                [arguments []])
           ("stop_instance" "set_parameter") [nil [(assoc where :reason :instance-reference)]]
+          ;; A registry action carries no show IDs (#1326).
+          "run_action" [arguments []]
           (if (read-only-tools name)
             (if (and (= "inspect_lighting" name) (some? (:group-id arguments)))
               [(dissoc arguments :group-id) [(assoc where :reason :group-filter-dropped)]]

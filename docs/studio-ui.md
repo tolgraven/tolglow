@@ -501,6 +501,19 @@ the checked args; other request fields are dropped. The op-specific input
 fixes `/api/command` applies by URI do not run for invoke, so a new command
 action whose op needs one must add `/api/actions/invoke` there.
 
+Agents reach the same table through the `run_action` tool (`{"id":
+"show/pause"}`, surface `:agent`), and the scheduler through an event
+`{:op :action/run :action :show/blackout-set :args {:value true} :in {:bars 4}}`
+(surface `:scheduler`), both via `actions/surface-command`. The scheduler
+lowers `:action/run` to the action it runs when the event is posted, so the
+stored event is a plain `:blackout/set` and passes the usual authority, hold
+and budget checks; only actions whose op is a scheduled-event action are
+offered to it (blackout, master). Agents may run play and pause: master,
+blackout and holds (`actions/human-only-ops`) stay with people whatever an
+action's `:surfaces` say, matching the scheduler's refusal of agent master and
+blackout plans. `lighting-budget-bound-test` fails if a new agent-reachable op
+appears without a bound-limit regression.
+
 **Action macros** (Vim `q`/`@`): `q` then a register letter starts recording,
 `q` alone stops; the chip at the bottom shows the register and step count.
 A recording collects registry invocations (action, args), not keys, so palette

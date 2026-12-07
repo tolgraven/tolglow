@@ -11,6 +11,7 @@
             [clojure.test :refer [deftest is testing]]
             [tolglow.composition :as composition]
             [tolglow.event-subscribers :as subscribers]
+            [tolglow.studio.actions :as registry-actions]
             [tolglow.knob-candidates :as knob-candidates]
             [tolglow.knob-presets :as knob-presets]
             [tolglow.knobs :as knobs]
@@ -564,6 +565,20 @@
         clauses (drop 2 found)]
     (into #{} (mapcat (fn [k] (if (seq? k) k [k]))) (take-nth 2 (if (odd? (count clauses)) (butlast clauses) clauses)))))
 
+(deftest run-action-cannot-raise-a-bound-limit
+  ;; #1326: an agent's run_action reaches only registry actions offered to
+  ;; :agent, and never master, blackout or holds; what remains moves no light.
+  (let [sample-args (fn [{:keys [params]}]
+                      (into {} (map (fn [[k {:keys [type]}]] [k (if (= "boolean" type) true 0.5)])) params))
+        agent-ops (set (keep (fn [action]
+                               (when (registry-actions/allowed? action :agent)
+                                 (:op (registry-actions/surface-command (:id action) (sample-args action) :agent))))
+                             registry-actions/command-actions))]
+    (is (= #{:transport/set} agent-ops)
+        "A new agent-reachable registry op needs a bound-limit regression here")
+    (doseq [id [:show/master-set :show/blackout-set :show/clear-holds]]
+      (is (:error (registry-actions/surface-command id {:value 1} :agent)) (str id)))))
+
 (def ^:private tool-coverage
   "How each agent tool meets the bound-limit check: the regression that
   drives it, or why it cannot move a bound limit. :policy-gap names a tool
@@ -585,7 +600,8 @@
    "set_lighting_scene" :admit-scene
    "configure_energy_scene" :policy-gap
    "configure_energy_autopilot" :policy-gap
-   "configure_auto" `auto-an-agent-configured-cannot-raise-a-bound-limit})
+   "configure_auto" `auto-an-agent-configured-cannot-raise-a-bound-limit
+   "run_action" `run-action-cannot-raise-a-bound-limit})
 
 (def ^:private action-coverage
   "How each scheduled action meets the check when it fires."

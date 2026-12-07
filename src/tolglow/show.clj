@@ -6,6 +6,7 @@
             [afterglow.control.edit-history :as edit-history]
             [afterglow.control.instance-order :as instance-order]
             [afterglow.control.pages :as cue-pages]
+            [tolglow.studio.actions :as actions]
             [tolglow.studio.parameter-precision :as precision]
             [afterglow.control.categories :as categories]
             [afterglow.control.effect-selection :as effect-selection]
@@ -6524,6 +6525,13 @@
                                               (when (:mine? arguments) {:posted-by (select-keys (:source envelope) [:adapter :session-id])})
                                               {:op :schedule/cancel})]
           "inspect_schedule" [:inspect-schedule nil]
+          ;; The registry resolves the command; the envelope goes last, so an
+          ;; argument cannot replace its source or command ID (#1326).
+          "run_action" (let [command (actions/surface-command (:id arguments) (:args arguments) :agent)]
+                         (if-let [error (:error command)]
+                           [:refusal (merge {:status :rejected :code :action-refused :message error}
+                                            (select-keys envelope [:command-id]))]
+                           [:command (merge command envelope)]))
           "set_lighting_scene" [:lighting-scene (merge envelope arguments)]
           "configure_energy_autopilot" [:settings (merge (venue-tools/autopilot-request model arguments)
                                                          (select-keys envelope [:expected-epoch :source]))]
@@ -6533,6 +6541,7 @@
                                          (select-keys envelope [:expected-epoch :command-id :source]))]
           (throw (ex-info "Unknown studio tool" {:tool tool})))]
     (case type
+      :refusal payload
       :inspect (agent-inspection runtime state #(agent-snapshot runtime state))
       :inspect-schedule (agent-inspection runtime state #(subscribers/compact-view model))
       :inspect-lighting (agent-inspection runtime state

@@ -101,15 +101,21 @@
     :keywords ["grand master" "dimmer" "level"]
     :command {:op :master/set} :params {:value {:type "number" :minimum 0 :maximum 1}} :required [:value]
     :surfaces #{:api :mcp :scheduler :macro :midi :push}}
+   ;; Transport is not a scheduled-event action, so these are not offered to
+   ;; the scheduler; agents (run_action) may start and stop the clock.
    {:id :show/play :title "Play transport" :category :show
     :keywords ["start" "clock" "transport"]
-    :command {:op :transport/set :fields {:transport {:playing? true}}} :requires #{:connected}}
+    :command {:op :transport/set :fields {:transport {:playing? true}}} :requires #{:connected}
+    :surfaces (disj surfaces :scheduler)}
    {:id :show/pause :title "Pause transport" :category :show
     :keywords ["stop" "clock" "transport"]
-    :command {:op :transport/set :fields {:transport {:playing? false}}} :requires #{:connected}}
+    :command {:op :transport/set :fields {:transport {:playing? false}}} :requires #{:connected}
+    :surfaces (disj surfaces :scheduler)}
+   ;; Holds protect performers from agents: only people clear them.
    {:id :show/clear-holds :title "Clear performer holds" :category :show
     :keywords ["release" "agents" "holds" "override"]
-    :command {:op :holds/clear} :requires #{:connected}}])
+    :command {:op :holds/clear} :requires #{:connected}
+    :surfaces (disj surfaces :scheduler :agent)}])
 
 (def actions
   "Every action: client actions, then owner-command actions."
@@ -159,6 +165,28 @@
        (contains? (or (:surfaces action) surfaces) surface)
        (not (and (= :palette surface) (false? (:palette? action))))
        (not (and (= :macro surface) (false? (:recordable? action))))))
+
+(def human-only-ops
+  "Owner ops an agent never runs through the registry, whatever an action's
+  :surfaces say: human master, blackout and holds stay authoritative (as
+  the scheduler's check-authority keeps them for agent plans)."
+  #{:master/set :blackout/set :holds/clear :holds/release-session})
+
+(defn surface-command
+  "The owner command {:op ...} that registry action id runs with args from
+  surface, or {:error message}: unknown id, not an owner command, not
+  offered on surface, bad args, or (surface :agent) a human-only op."
+  [id args surface]
+  (let [action (by-id (if (string? id) (keyword id) id))
+        command (when action (command-for action args))]
+    (cond
+      (nil? action) {:error (str "Unknown action " id)}
+      (not (:command action)) {:error (str (subs (str (:id action)) 1) " runs only in Studio")}
+      (not (allowed? action surface)) {:error (str (subs (str (:id action)) 1) " is not offered to " (name surface))}
+      (:error command) command
+      (and (= :agent surface) (human-only-ops (:op command)))
+      {:error "Human master, blackout and holds stay authoritative: agents cannot run that action"}
+      :else command)))
 
 (defn available?
   "Whether action can run now, given context {:connected? bool}."
