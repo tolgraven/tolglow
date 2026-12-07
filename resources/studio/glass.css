@@ -45,6 +45,7 @@
 
 @media (forced-colors: active) {
   .glass {
+    -webkit-backdrop-filter: none;
     backdrop-filter: none;
     background-color: Canvas;
     border-color: CanvasText;

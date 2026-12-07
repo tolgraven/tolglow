@@ -2,6 +2,7 @@
 .glass-lab {
   background-color: var(--bg-0);
   block-size: 100vh;
+  block-size: 100dvh;
   overflow: hidden;
   position: relative;
 }
@@ -137,4 +138,11 @@
   color: var(--fg-4);
   font-size: var(--font-xs);
   margin: 0;
+}
+
+.glass-lab__switch {
+  align-items: center;
+  display: flex;
+  font-size: var(--font-s);
+  gap: var(--space-xs);
 }

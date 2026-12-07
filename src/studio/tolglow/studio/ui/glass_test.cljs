@@ -47,3 +47,11 @@
   (is (= 3 (glass/length->px "3px" 14 16)))
   (is (= 1.5 (glass/length->px "1.5" 14 16)))
   (is (= 0 (glass/length->px "" 14 16))))
+
+(deftest round-corners-refract-along-the-curve
+  (let [w 40 h 30
+        data (js/Uint8ClampedArray. (* 4 w h))
+        profile (glass/displacement-profile {:bezel 4 :depth 6 :ior 1.5})
+        _ (glass/fill-map! data w h {:radius 10 :bezel 4 :profile profile})
+        [r g] (pixel data w 4 4)]
+    (is (and (> r 128) (> g 128)) "the curve sits further than the bezel from both straight edges")))

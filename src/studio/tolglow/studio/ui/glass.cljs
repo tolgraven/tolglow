@@ -82,7 +82,8 @@
     ;; full rows top and bottom, the two side strips in between.
     (.fill (js/Uint32Array. (.-buffer data) (.-byteOffset data) (* w h))
            (if little-endian? 0xFF808080 0x808080FF))
-    (let [band (js/Math.ceil bezel)
+    ;; A corner curve bulges past the straight-edge band when r > bezel.
+    (let [band (js/Math.ceil (+ bezel r))
           px! (fn [x y]
                 (let [i (* 4 (+ x (* y w)))
                       px (- (+ x 0.5) cx)
@@ -120,14 +121,15 @@
   backdrop-filter, unless the user asked for reduced transparency or the page
   set `data-glass=\"blur\"` on the root (a review and profiling switch).
   `userAgentData` exists only in secure contexts, so plain-http LAN hosts fall
-  back to the user-agent string; iOS browsers are all WebKit and say CriOS."
+  back to the user-agent string (iOS Chrome is WebKit and says CriOS, not
+  Chrome/)."
   []
   (let [nav js/navigator
-        brands (some-> ^js nav .-userAgentData .-brands)
+        brands (some-> (unchecked-get nav "userAgentData") (unchecked-get "brands"))
         chromium? (if brands
-                    (boolean (some #(= "Chromium" (.-brand ^js %)) brands))
+                    (boolean (some #(= "Chromium" (unchecked-get % "brand")) brands))
                     (let [ua (.-userAgent nav)]
-                      (and (re-find #"\bChrome/\d" ua) (not (re-find #"Firefox|CriOS" ua)))))]
+                      (and (re-find #"\bChrome/\d" ua) (not (re-find #"Firefox" ua)))))]
     (and chromium?
          (not (.-matches (js/matchMedia "(prefers-reduced-transparency: reduce)")))
          (not= "blur" (.. js/document -documentElement (getAttribute "data-glass"))))))
@@ -175,7 +177,10 @@
      :ior (max 1.01 (js/parseFloat (prop "--glass-ior")))
      :blur (len "--glass-blur")
      :saturate (js/parseFloat (prop "--glass-saturate"))
-     :radius (js/parseFloat (.-borderTopLeftRadius cs))}))
+     ;; Computed radii are px unless given in % (or elliptical); treat
+     ;; those as square rather than misread them.
+     :radius (let [v (.-borderTopLeftRadius cs)]
+               (if (re-find #"%| " v) 0 (js/parseFloat v)))}))
 
 (def ^:private max-map-side
   "Longest map side in px. Larger surfaces get a scaled map; the bezel is the
@@ -262,15 +267,20 @@
   [& _]
   (let [node (atom nil)
         detach (atom nil)
+        attached (atom nil)
+        release! #(when-let [d @detach] (d) (reset! detach nil) (reset! attached nil))
         sync! (fn [refract?]
-                (when (and refract? (not @detach) @node) (reset! detach (attach! @node)))
-                (when (and (not refract?) @detach) (@detach) (reset! detach nil)))
+                ;; A changed :as gives a new element; move the filter to it.
+                (when (not= @attached @node) (release!))
+                (if (and refract? @node)
+                  (when-not @detach (reset! detach (attach! @node)) (reset! attached @node))
+                  (release!)))
         opts #(let [a (r/argv %)] (when (map? (second a)) (second a)))]
     (r/create-class
      {:display-name "glass"
       :component-did-mount #(sync! (:refract? (opts %) true))
       :component-did-update #(sync! (:refract? (opts %) true))
-      :component-will-unmount #(when-let [d @detach] (d) (reset! detach nil))
+      :component-will-unmount release!
       :reagent-render
       (fn [& args]
         (let [[{:keys [as variant class props]} children]
