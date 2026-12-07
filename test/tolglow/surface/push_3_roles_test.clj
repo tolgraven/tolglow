@@ -137,3 +137,18 @@
         (is (nil? (:studio-mode (roles/with-default-modes {:layout named} ok {:browse :show/pause})))
             "A stored binding keeps its button")
         (is (:cue-grid (roles/with-default-modes {:layout named :staged-cue-launch false} ok)) "A disabled part is no pad user")))))
+
+(deftest tap-tempo-sets-the-tempo-from-three-taps
+  (is (= [[0] nil] (roles/tap [] 0)))
+  (is (= [[0 500] nil] (roles/tap [0] 500)) "Two taps are not enough")
+  (is (= [[0 500 1000] 120.0] (roles/tap [0 500] 1000)))
+  (is (= [[5000] nil] (roles/tap [0 500 1000] 5000)) "A long pause starts over")
+  (is (= [[500 1000 1500 2000] 120.0] (roles/tap [0 500 1000 1500] 2000)) "The last four taps count")
+  (let [{:keys [input! runtime tick! time] :as h} (#'capture/harness)]
+    (try
+      (#'capture/connect-3! h "p3" {:layout layout :vector-encoders nil :encoder-bindings {}})
+      (doseq [t [10000 10400 10800]]
+        (reset! time t)
+        (apply input! "p3" (press 3)) (tick!))
+      (is (= 150.0 (get-in @(:state runtime) [:model :transport :bpm])))
+      (finally (show/stop! runtime)))))

@@ -12,7 +12,8 @@
   - roles are the buttons' default behaviour: :lock toggles blackout, red,
     blinking while blacked out (Joen's pick, #1447); :play starts and pauses
     the transport, green while playing; :stop-clip ends every running
-    launch, orange while anything runs.
+    launch, orange while anything runs; :tap-tempo sets the tempo from
+    three or more taps and pulses amber on the beat.
   - with-default-modes gives Session the cue grid and Browse the Studio
     mode when the session sets neither and the buttons are free. :button-roles {id role-or-false} on the
     session replaces or turns off a default; a button an action binding
@@ -94,13 +95,30 @@
                                               (when-not (= :releasing (:phase instance)) {:op :instance/end :instance-id id})))
                                    (sort-by key (:instances model))))
                  :on? #(boolean (some (fn [i] (not= :releasing (:phase i))) (vals (:instances %))))}
+   :tap-tempo {:color [1 0.6 0] :off-color (mapv #(* 0.35 %) [1 0.6 0]) :tap? true}
    :transport {:color (:transport colors) :off-color (mapv #(* 0.35 %) (:transport colors))
                :command (fn [model] {:op :transport/set :transport {:playing? (not (get-in model [:transport :playing?]))}})
                :on? #(boolean (get-in % [:transport :playing?])) :path [:transport :playing?]}})
 
 (def default-roles
   "Factory button -> role."
-  {:lock :blackout :play :transport :stop-clip :release-all})
+  {:lock :blackout :play :transport :stop-clip :release-all :tap-tempo :tap-tempo})
+
+(def tap-window-ms
+  "Taps further apart than this start a new count."
+  2000)
+
+(defn tap
+  "[taps bpm] after a tap at time-ms: the recent taps (the last four within
+  tap-window-ms of each other) and, from the third tap on, their tempo
+  rounded to 0.1 BPM, else nil."
+  [taps time-ms]
+  (let [recent (if (and (seq taps) (< (- time-ms (peek taps)) tap-window-ms)) taps [])
+        taps (vec (take-last 4 (conj recent time-ms)))
+        n (dec (count taps))]
+    [taps (when (>= n 2)
+            (let [bpm (/ 60000.0 (/ (- (peek taps) (first taps)) n))]
+              (when (<= 20 bpm 300) (/ (Math/round (* 10 bpm)) 10.0))))]))
 
 (def blink-ms
   "Half a blink period."
@@ -136,6 +154,10 @@
     (cond
       (not pressed?) {:state state :commands []}
       (:commands role) {:state state :commands (push/fence model ((:commands role) model))}
+      (:tap? role)
+      (let [[taps bpm] (tap (get-in state [::taps control-id] []) (:time-ms envelope 0))]
+        {:state (assoc-in state [::taps control-id] taps)
+         :commands (if bpm (push/fence model [{:op :transport/set :transport {:bpm bpm}}]) [])})
       :else
       ;; A second press before the owner applied the first toggles from what the first asked for.
       (let [[asked asked-for] (get-in state [::asked control-id])
@@ -149,7 +171,11 @@
 (defn- role-value
   "The palette value role's button shows now."
   [palette role model time]
-  (let [on? (boolean ((:on? role (constantly false)) model))
+  (let [on? (if (:tap? role)
+              ;; A pulse at the show's tempo, the first fifth of each beat.
+              (let [bpm (get-in model [:transport :bpm])]
+                (and (number? bpm) (pos? bpm) (< (mod (/ (* (double (or time 0)) bpm) 60000.0) 1.0) 0.2)))
+              (boolean ((:on? role (constantly false)) model)))
         blink? (boolean ((:blink? role (constantly false)) model))
         dark? (and blink? (odd? (quot (long (or time 0)) blink-ms)))]
     (cond
@@ -185,13 +211,13 @@
 (defn- role-stop [_ state result disconnected?]
   (let [dark (keep (fn [[_ [status controller value]]] (when-not (zero? value) [status controller 0]))
                    (sort-by key (::sent state)))]
-    (cond-> (update result :state dissoc ::sent ::asked ::palette-written)
+    (cond-> (update result :state dissoc ::sent ::asked ::palette-written ::taps)
       (not disconnected?) (update :midi (fnil into []) dark))))
 
 (def own-keys
   "The state keys of the role LEDs sent, the toggles asked for and whether
   the backlight slot is written."
-  [::sent ::asked ::palette-written])
+  [::sent ::asked ::palette-written ::taps])
 
 (defn with-roles
   "Wrap a Push 3 profile with factory roles. options: :roles-by-button
@@ -201,7 +227,7 @@
     (assoc profile
            :input (partial role-input options input)
            :feedback (partial role-feedback options feedback)
-           :stop (push/guarded-stop stop (partial role-stop options) #(dissoc % ::sent ::asked ::palette-written)))))
+           :stop (push/guarded-stop stop (partial role-stop options) #(dissoc % ::sent ::asked ::palette-written ::taps)))))
 
 (defn button-at
   "The layout's name for the button at channel-0 CC cc, or nil."
