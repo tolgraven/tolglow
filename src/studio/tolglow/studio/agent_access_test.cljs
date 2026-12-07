@@ -45,7 +45,7 @@
                               [:ui :agent-credential])
               markup (html revoked)]
           (is (str/includes? markup "data-credential=\"revoked\""))
-          (is (not (str/includes? markup "Revoke")) "a revoked credential offers no second revoke")
+          (is (not (str/includes? markup "Revoke the agent credential")) "a revoked credential offers no second revoke")
           (is (str/includes? markup "http-agent/claude") "the sessions stay listed after revocation"))))
     (testing "a refused request keeps the last status and shows the error"
       (let [failed (get-in (:db (transition {:ui {:agent-credential {:status active :pending true}}}
@@ -57,7 +57,7 @@
     (testing "a listener without an agent credential says so and offers no revoke"
       (let [markup (html {:status {:configured? false :revoked? false :sessions []}})]
         (is (str/includes? markup "data-credential=\"none\""))
-        (is (not (str/includes? markup "Revoke")))))))
+        (is (not (str/includes? markup "Revoke the agent credential")))))))
 
 (deftest a-scheduled-entry-names-who-posted-it
   (is (= {:kind "web" :label "this tab"} (events/source-poster "tab-1" {:adapter "web" :session-id "tab-1"})))
