@@ -201,8 +201,7 @@
   ([record source-model target] (refresh record source-model target {}))
   ([record source-model target {:keys [rules] :as opts}]
    (let [rules (rule-table record rules)
-         {fresh :record} (derive-record source-model target {:rules rules :choices (choices record)
-                                                             :policy (get record "policy")})
+         {fresh :record} (derive-record source-model target {:rules rules :choices (choices record)})
          old (by-id record)
          again (set (stale record source-model target opts))]
      (assoc fresh
