@@ -60,13 +60,12 @@
 (def priority-param
   "Reserved waveform destination for an instance's render layer priority. It is
   not an effect parameter, so it never enters effect parameter overlays."
-  :layer/priority)
+  modulation/priority-param)
 
 (def priority-schema
   "Typed destination for modulated layer priority: integer render tiers within
   explicit bounds, in the priority category."
-  {:type :integer :bounds [-1000 1000] :default 0 :category :priority
-   :unit :layer-priority :name "Layer priority"})
+  modulation/priority-schema)
 
 (def default-hysteresis
   "A sampled priority must pass a tier boundary by a quarter tier before it
@@ -544,9 +543,21 @@
                           out fields))
              sources (or overrides {})))
 
-(defn source-index [model {:keys [sources spatial-overrides live-routing diagnostics]}]
+(defn- with-drawn-priorities
+  "Give each random entry on a launch's layer priority the tier it drew."
+  [index drawn]
+  (reduce-kv (fn [result id tier]
+               (if (get-in result [id priority-param])
+                 (update-in result [id priority-param]
+                            (fn [entries] (mapv #(cond-> % (= :random (:type %)) (assoc :priority tier)) entries)))
+                 result))
+             index (or drawn {})))
+
+(defn source-index [model {:keys [sources spatial-overrides live-routing diagnostics random-priority-overrides]}]
   (let [writers (-> {} (patch-sources model) (live-destinations model live-routing))
-        random (merge-with (partial merge-with into) writers (modulation/source-index model diagnostics))
+        random (merge-with (partial merge-with into) writers
+                           (with-drawn-priorities (modulation/source-index model diagnostics)
+                                                  random-priority-overrides))
         waveforms (reduce-kv (fn [result id inputs]
                                (reduce-kv (fn [out param entry] (append out id param entry)) result inputs))
                              random (or sources {}))]
@@ -564,7 +575,10 @@
 
 (defn- priority-reading [instance entries]
   (let [base (instance-order/effective-priority instance)
-        driving (some #(when-not (or (:held? %) (:error %)) %) entries)]
+        live? #(and (not (or (:held? %) (:error %) (:pending? %))) (some? (:priority %)))
+        ;; A waveform tier wins over a random one, as in the frame.
+        driving (or (some #(when (and (live? %) (not= :random (:type %))) %) entries)
+                    (some #(when (live? %) %) entries))]
     {:base-value base :effective-value (if driving (:priority driving) base)
      :schema priority-schema :sources entries}))
 

@@ -562,6 +562,19 @@ compound native layer, because its members share one priority. A move between
 `:layer/priority` and an effect parameter drops the hysteresis on the way out
 and uses the default band on the way in.
 
+A random controller can draw layer tiers too (#480). Name `:layer/priority`
+explicitly in its `:params`; `:all` never selects it. Give it a range, for
+example `{:params [:layer/priority] :ranges {:layer/priority [-2 2]}}`, or it
+draws across the whole −1000 to 1000 schema. Sample-hold changes the tier only
+at the controller's boundaries, so it needs no hysteresis; glide rounds to the
+nearest tier. `modulation/advance` returns the tiers under
+`:priority-overrides`, never in the effect parameter `:overrides`, and the
+frame adds them to the same `::engine/priority-overrides` as waveform tiers.
+A waveform bound to the same launch's priority wins over the random tier.
+Members of a compound native layer are skipped, as for waveforms. Holds,
+saved controller cells (`modulation/captured-priority-overrides`), the
+rejected-reload fallback and forecasts follow the same rule.
+
 Registered waveform values are normalized from their declared range, clamped to 0–1, and interpolated between the two typed endpoints. Colors, coordinates and ranges interpolate component-wise. Integers round to the nearest value and boolean or enum inputs select the second endpoint at halfway. Live revisions of the selected waveform recompile its plan. A composite authored with `signals/sample` captures the nested expression at publication. Republishing the composite picks up a new constituent waveform. An incompatible destination or waveform input is reported on that source while the underlying parameter remains usable. Show files retain bindings, original schema, waveform registry and manual holds across instance-ID changes.
 
 Committed Studio snapshots include the registered waveform choices in `:parameter-waveforms`. Each bound entry under `[:instances n :parameter-sources param]` exposes its base value, effective input and sources, including held and constant-valued sources. A random controller waiting for its next legal sample is marked pending. A rejected sample carries a diagnostic on that frame. The input pipeline applies the random controller, instance waveform, spatial overrides and response middleware in order. Parameter blocks inside an effect can yield a different result per fixture. Live destinations list the MIDI controller and current ports while the lighting bridge owns them. Handing the device back to Live or stopping the input removes that source. Patch destinations include their captured route and source IDs, including audio pitch or level. A spatial field reports its configured variable, cue parameter or volume control. Their authored block source contains the path for `:runtime/block-trace`, which returns the committed result for the requested fixture.

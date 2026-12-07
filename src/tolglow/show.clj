@@ -1176,11 +1176,13 @@
 
 (defn- hold-manual-priority
   "A manual priority or reorder command takes precedence over a waveform bound
-  to that launch's layer priority, as a parameter edit does over its source.
+  to, or a random controller drawing, that launch's layer priority, as a
+  parameter edit does over its source.
   The hold records why, and the operator resumes the waveform explicitly."
   [model result {:keys [op instance-id]}]
   (if (and (manual-priority-ops op)
-           (get-in model [:instances instance-id :parameter-bindings parameter-sources/priority-param]))
+           (or (get-in model [:instances instance-id :parameter-bindings parameter-sources/priority-param])
+               (modulation/priority-targeted? model instance-id)))
     (update-in result [:model :modulation] (fnil modulation/hold (modulation/new-state))
                {:instance-id instance-id :params [parameter-sources/priority-param] :until-beat nil
                 :reason :manual-priority})
@@ -4323,6 +4325,17 @@
                                    options (or (pause-look/blackout? model) (zero? (:master model)))
                                    (assoc slot :timeline-id clock-id :output-context @(:patch runtime)))))
 
+(defn- with-random-priorities
+  "Add the layer tiers random modulation controllers drew this frame to the
+  waveform samples' frame-local priority overrides. A waveform binding on the
+  same instance's priority wins. Hysteresis state (:priorities) is untouched."
+  [samples modulation-result]
+  (if-let [drawn (not-empty (:priority-overrides modulation-result))]
+    (-> samples
+        (update :priority-overrides #(merge drawn %))
+        (assoc :random-priority-overrides drawn))
+    samples))
+
 (defn- last-good-inputs
   "Sample modulation for the frame that rejects a pending hot reload, from the
   same prior controller state as the candidate samples. Return the engine's
@@ -4339,9 +4352,11 @@
         sampled #(select-keys % [:overrides :priorities :priority-overrides])
         modulation-differs? (and result
                                  (or (not= (:state result) (:state candidate)) (not= (:overrides result) (:overrides candidate))
+                                     (not= (:priority-overrides result) (:priority-overrides candidate))
                                      (not= (sampled samples) (sampled candidate-samples))))]
     (when (or modulation-differs? spatial-differs?)
       (let [[result samples] (if modulation-differs? [result samples] [candidate candidate-samples])
+            samples (with-random-priorities samples result)
             overrides (merge-with merge ramp-params (:overrides result) (:overrides samples) spatial-overrides)]
         {:modulation result :parameter-samples samples :overrides overrides
          :frame (assoc modulation/last-good-frame
@@ -4801,6 +4816,9 @@
                     (last-good-inputs model modulation-result parameter-samples last-good-samples
                                       (:params ramp-frame) (:overrides committed-fields) (some? candidate-fields) time-ms))
         model (assoc model :modulation (:state modulation-result))
+        ;; Random controllers can draw layer tiers too; a waveform bound to
+        ;; the same instance's priority wins.
+        parameter-samples (with-random-priorities parameter-samples modulation-result)
         ;; Active modulation and waveform bindings take precedence over a ramp overlay.
         ;; A ramp does not follow a pending reload: its candidate reads only
         ;; the ramped parameters its schemas still accept.
@@ -5611,7 +5629,8 @@
                  started (System/nanoTime)
                  next-state
                  (if restored?
-                   (let [params (parameter-sources/sample model {:time-ms time-ms :transport (:transport model)} {})
+                   (let [params (-> (parameter-sources/sample model {:time-ms time-ms :transport (:transport model)} {})
+                                    (with-random-priorities {:priority-overrides (modulation/captured-priority-overrides model)}))
                          random (modulation/captured-overrides model)]
                      {:parameter-samples params :modulation-view {:overrides random}
                       :resolved-param-overrides (merge-with merge random (:overrides params))
