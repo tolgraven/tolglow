@@ -70,8 +70,13 @@
      :keywords ["undo" "redo" "history" "changes"] :run [:operator-history/open] :repeatable? false}
     {:id :perform/toggle-edit :title "Toggle cue grid editing" :category :perform :view :perform
      :keywords ["edit" "grid" "arrange" "cells"] :run [:studio/toggle-edit]}
+    {:id :repl/eval :title "Evaluate in the REPL" :category :develop
+     :keywords ["clojure" "eval" "code"] :run [:repl/background-eval] :continues? true
+     ;; A macro step: what you evaluate in the REPL while recording.
+     :surfaces #{:macro} :repeatable? false}
     {:id :repl/toggle :title "Toggle REPL console" :category :develop
-     :keywords ["console" "clojure" "eval" "quake"] :run [:repl/toggle] :repeatable? false}
+     ;; Opening the console is how you reach the REPL; what you evaluate is the step.
+     :keywords ["console" "clojure" "eval" "quake"] :run [:repl/toggle] :repeatable? false :recordable? false}
     {:id :tabs/next :title "Next view tab" :category :studio
      :keywords ["tab" "switch"] :run [:view-tabs/step 1 true]}
     {:id :tabs/previous :title "Previous view tab" :category :studio

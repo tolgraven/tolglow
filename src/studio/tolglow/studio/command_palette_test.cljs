@@ -9,7 +9,8 @@
             [re-frame.registrar :as registrar]
             [tolglow.studio.actions]
             [tolglow.studio.command-palette]
-            [tolglow.studio.events]))
+            [tolglow.studio.events]
+            [tolglow.studio.repl]))
 
 (defn- transition [db event]
   (reset! rf-db/app-db db)
@@ -134,3 +135,23 @@
         ;; Long after, the projection is believed again.
         [third-value _] (tolglow.studio.events/toggled db :blackout? true 5000)]
     (is (= [true false false] [first-value second-value third-value]))))
+
+(deftest repl-evaluations-become-macro-steps
+  (testing "an evaluation is noted only while recording"
+    (is (= connected (:db (transition connected [:actions/note :repl/eval {:source "(+ 1 2)"} "Evaluate (+ 1 2)"]))))
+    (let [db (assoc-in connected [:actions :recording] {:register "r" :steps []})
+          noted (:db (transition db [:actions/note :repl/eval {:source "(+ 1 2)" :session-id "main"} "Evaluate (+ 1 2)"]))]
+      (is (= [{:id :repl/eval :title "Evaluate (+ 1 2)" :args {:source "(+ 1 2)" :session-id "main"}}]
+             (get-in noted [:actions :recording :steps])))))
+  (testing "replaying the step evaluates in the background and continues when done"
+    (let [then [:action-macro/step "run" [] 1]
+          invoked (transition connected [:actions/invoke :repl/eval :macro {:source "(+ 1 2)" :session-id "main"} then])
+          [[_ event]] (:fx invoked)]
+      (is (= [:repl/background-eval {:source "(+ 1 2)" :session-id "main"} then] event))
+      (let [{:keys [body] :as stream} (:repl/background-stream (transition connected event))]
+        (is (= {:session-id "main" :source "(+ 1 2)" :runtime-id "rt" :expected-epoch 1}
+               (dissoc body :request-id)))
+        (is (= then (:then stream))))))
+  (testing "the REPL step is only a macro step, not a palette row or an API action"
+    (is (not (tolglow.studio.actions/allowed? (tolglow.studio.actions/by-id :repl/eval) :palette)))
+    (is (not (tolglow.studio.actions/allowed? (tolglow.studio.actions/by-id :repl/eval) :api)))))

@@ -162,7 +162,11 @@
         {:db (set-state db (-> s (assoc :run unique :running? true :error nil) (update :activity (fnil inc 0))
                                 (update :entries #(vec (take-last 100 (conj % {:request-id unique :source source :events []}))))))
          :repl/scroll true
-         :repl/stream {:body (guard s {:source source :request-id unique}) :run unique :token (token db)}}))))
+         :repl/stream {:body (guard s {:source source :request-id unique}) :run unique :token (token db)}
+         ;; While a macro records, this evaluation becomes a step (#1326).
+         :dispatch [:actions/note :repl/eval {:source source :session-id (:session-id s)}
+                    (str "Evaluate " (let [line (first (str/split-lines (str/trim source)))]
+                                       (if (> (count line) 48) (str (subs line 0 47) "…") line)))]}))))
 (rf/reg-event-fx :repl/event
   (fn [{:keys [db]} [_ captured run event]]
     (let [s (state db)]
@@ -172,6 +176,53 @@
                             (= "done" (:type event)) (update :activity (fnil inc 0))))
          :repl/scroll true
          :dispatch (when (= "done" (:type event)) [:repl/poll])}))))
+(defn- read-events!
+  "Read a REPL server-sent event stream to its end; resolve with the last
+  done event."
+  [response]
+  (let [reader (.getReader (.-body response)) decoder (js/TextDecoder.) buffer (atom "") done (atom nil)]
+    (letfn [(consume [chunk]
+              (let [parts (str/split (str/replace (str @buffer chunk) #"\r\n" "\n") #"\n\n" -1)]
+                (reset! buffer (last parts))
+                (doseq [block (butlast parts)
+                        :let [data (->> (str/split-lines block) (filter #(str/starts-with? % "data:"))
+                                        (map #(str/triml (subs % 5))) (str/join "\n"))] :when (seq data)]
+                  (let [event (js->clj (js/JSON.parse data) :keywordize-keys true)]
+                    (when (= "done" (:type event)) (reset! done event))))))
+            (read-next []
+              (-> (.read reader)
+                  (.then (fn [part]
+                           (if (.-done part)
+                             (do (consume (.decode decoder)) @done)
+                             (do (consume (.decode decoder (.-value part) #js {:stream true})) (read-next)))))))]
+      (read-next))))
+
+(defn- post-json [path body]
+  (js/fetch path #js {:method "POST" :headers #js {"Content-Type" "application/json"}
+                      :body (js/JSON.stringify (clj->js body))}))
+
+(rf/reg-fx :repl/background-stream
+  ;; A macro's REPL step: open the session, evaluate, wait for done, without
+  ;; the console. A failure or error result stops the macro.
+  (fn [{:keys [body then]}]
+    (-> (post-json "/api/repl/session" (select-keys body [:session-id :runtime-id :expected-epoch]))
+        (.then (fn [response] (if (.-ok response) (post-json "/api/repl/eval" body)
+                                (-> (.text response) (.then #(throw (js/Error. %)))))))
+        (.then (fn [response] (if (.-ok response) (read-events! response)
+                                (-> (.text response) (.then #(throw (js/Error. %)))))))
+        (.then (fn [done]
+                 (if (= "completed" (:status done))
+                   (when then (rf/dispatch then))
+                   (rf/dispatch [:studio/failure (str "Macro stopped: REPL step "
+                                                      (or (get-in done [:error :message]) (:reason done) (:status done) "did not finish"))]))))
+        (.catch #(rf/dispatch [:studio/failure (str "Macro stopped: REPL step failed: " (.-message %))])))))
+
+(rf/reg-event-fx :repl/background-eval [(rf/inject-cofx :studio/unique)]
+  (fn [{:keys [db unique]} [_ {:keys [source session-id]} then]]
+    {:repl/background-stream {:body {:session-id (or session-id "main") :source (str source) :request-id unique
+                                     :runtime-id (get-in db [:show :runtime-id]) :expected-epoch (get-in db [:show :epoch])}
+                              :then then}}))
+
 (rf/reg-event-db :repl/closed
   (fn [db [_ captured run]]
     (let [s (state db)] (if (and (current? db captured) (= run (:run s)))

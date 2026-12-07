@@ -113,6 +113,14 @@
                                                :else ": wait for the studio to connect."))]}
         :else (run-fx db action surface args then)))))
 
+(rf/reg-event-db :actions/note
+  ;; Record an invocation that happened outside the registry (an evaluation
+  ;; typed in the REPL console) as a step of the recording macro, if any.
+  (fn [db [_ id args title]]
+    (if (and (get-in db [:actions :recording]) (actions/by-id id))
+      (update-in db [:actions :recording] actions/record-step (cond-> (actions/by-id id) title (assoc :title title)) args)
+      db)))
+
 (rf/reg-event-fx :actions/repeat-last
   (fn [{:keys [db]} _]
     (if-let [{:keys [id surface args]} (get-in db [:actions :last])]
