@@ -11,7 +11,8 @@
 (def ^:private layout
   (-> @#'capture/push-3-layout
       (assoc :pads pads)
-      (update :buttons merge {:studio {:channel 4 :controller 50}})))
+      (update :buttons merge {:studio {:channel 4 :controller 50}
+                              :v0 {:channel 4 :controller 51} :v1 {:channel 4 :controller 52}})))
 
 (defn- press [controller] [[0xb4 controller 127] [0xb4 controller 0]])
 
@@ -63,4 +64,46 @@
         (is (thrown? clojure.lang.ExceptionInfo
                      (#'capture/connect-3! h "bad" (merge {:layout layout :vector-encoders nil} options)))
             (pr-str options)))
+      (finally (show/stop! runtime)))))
+
+(deftest a-claiming-studio-tab-runs-what-the-push-asks
+  (let [{:keys [input! runtime tick!] :as h} (#'capture/harness)
+        intent #(get-in (show/snapshot runtime) [:status :studio-intent])]
+    (try
+      (testing "claims, renewals, reports and acks"
+        (is (nil? (intent)) "No claim, nothing published")
+        (is (= :rejected (:status (show/studio-intent! runtime {:action :view/compose}))) "No Studio tab")
+        (is (= :accepted (:status (show/studio-claim! runtime {:tab-id "a"}))))
+        (is (= {:tab-id "a" :seq nil :action nil :args nil} (dissoc (intent) :runtime-id)) "The claimant is published before any intent")
+        (is (= :rejected (:status (show/studio-claim! runtime {:tab-id "b" :renew? true}))) "A renewal never takes over")
+        (is (= :rejected (:status (show/studio-report! runtime {:tab-id "b" :view "perform" :actions []}))))
+        (is (= :accepted (:status (show/studio-report! runtime {:tab-id "a" :view "compose"
+                                                                :actions [{:id "view/rig" :title "Go to Rig" :category "view"}
+                                                                          {:id "show/play" :title "Play" :category "show"}
+                                                                          {:id "nope/nope" :title "Unknown"}]}))))
+        (is (= [:view/rig :show/play] (mapv :id (studio/shown-actions (show/studio-report runtime))))
+            "Pads follow the report, without actions a Push can't run")
+        (is (= :rejected (:status (show/studio-intent! runtime {:action :view/rig :source {:adapter :agent}}))))
+        (is (= :rejected (:status (show/studio-intent! runtime {:action :view/rig :source {:adapter :autopilot}}))) "Only people's controllers")
+        (is (= :accepted (:status (show/studio-ack! runtime {:tab-id "a" :seq 1 :status "accepted"})))))
+      (let [device (#'capture/connect-3! h "push3" {:layout layout :vector-encoders nil
+                                                    :studio-mode {:button :studio :view-buttons [:v0 :v1]}})
+            refresh! #(#'capture/refresh-3! h device)]
+        (apply input! "push3" (press 50))
+        (testing "a view button asks the tab for that view"
+          (apply input! "push3" (press 52)) (tick!)
+          (is (= {:tab-id "a" :seq 1 :action :view/compose :args nil} (dissoc (intent) :runtime-id)))
+          (is (= (:id runtime) (:runtime-id (intent)))))
+        (testing "the current view's button is lit"
+          (refresh!)
+          (let [sent (#'capture/take-sent! h "push3")
+                last-of (fn [cc] (last (filter #(= [0xb4 cc] (subvec % 0 2)) sent)))]
+            (is (pos? (peek (last-of 52))) "Compose is lit")
+            (is (= 0 (peek (last-of 51))) "Perform is dark")))
+        (testing "a Studio action pad becomes an intent, an owner action runs directly"
+          (apply input! "push3" (tap [0 7])) (tick!)
+          (is (= {:seq 2 :action :view/rig} (select-keys (intent) [:seq :action])))
+          (apply input! "push3" (tap [1 7])) (tick!)
+          (is (true? (playing? h)))
+          (is (= 2 (:seq (intent))) "An owner action sends no intent")))
       (finally (show/stop! runtime)))))

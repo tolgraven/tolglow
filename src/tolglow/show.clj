@@ -327,7 +327,7 @@
         held (into #{} (remove #(contains? admitted %)) (keys configs))]
     (cond-> video (seq held) (assoc :held-sources held))))
 
-(declare device-reconnect-view push-mode-view controller-session-view controller-learn-view controller-learning? controller-learned!)
+(declare device-reconnect-view push-mode-view controller-session-view controller-learn-view controller-learning? controller-learned! studio-intent-view)
 
 (defn project-snapshot [runtime {:keys [model output status modulation-view parameter-samples] :as snapshot}]
   (let [sources (parameter-sources/source-index model (assoc parameter-samples :diagnostics (:diagnostics modulation-view)))
@@ -478,6 +478,7 @@
                                    :device-retirement (some-> (:device-retirement-state runtime) deref)
                                    :device-reconnect (device-reconnect-view runtime)
                                    :push-modes (push-mode-view runtime)
+                                   :studio-intent (studio-intent-view runtime)
                                    :controller-sessions (controller-session-view runtime)
                                    :controller-learn (controller-learn-view runtime (now-ms runtime))
                                    :output (or (get-in runtime [:sink :description]) {:type :preview})})})))
@@ -1076,7 +1077,7 @@
       ;; Shared parameter-visualization frames (#625), started by the first view.
       :parameter-frames (delay (parameter-frames/create (merge {:snapshot! #(deref (:state @runtime-ref))}
                                                                (:parameter-frames options))))
-      :connections owned :midi-provider midi-provider :devices (atom {}) :device-reconnects (atom {}) :controller-learn (atom {})
+      :connections owned :midi-provider midi-provider :devices (atom {}) :device-reconnects (atom {}) :controller-learn (atom {}) :studio-link (atom {})
       ;; Studio reconnect of MIDI controller sessions (#928).
       :device-recipes (atom {}) :device-reconnect-state (atom {:connecting #{}})
       ;; Session IDs whose ports are opening, outside the device monitor (#1318).
@@ -6086,12 +6087,23 @@
 
 (declare ^:private check-restored-signal-save!)
 
-(declare push-mode-set! enqueue-owner!)
+(declare push-mode-set! enqueue-owner! studio-intent! studio-report)
 
 (defonce ^:private push-mode-queue (agent nil))
 
 (defn- enqueue! [runtime type payload authority {:keys [checkpoint-request staged-outcome? sidecar-directory timeline-restore?] :as options}]
-   (if (and (= :command type) (= :push/mode-set (keyword (:op payload))))
+   (cond
+     (and (= :command type) (= :studio/intent (keyword (:op payload))))
+     ;; Studio intents are runtime state for the claiming tab, not the model (#1415).
+     (let [epoch (get payload :expected-epoch (:epoch (:model @(:state runtime))))
+           current? (and @(:running runtime) (= epoch (:epoch (:model @(:state runtime))))
+                         (or (nil? (:runtime-id payload)) (= (:id runtime) (:runtime-id payload))))]
+       (doto (promise) (deliver (cond-> (if current?
+                                          (studio-intent! runtime payload)
+                                          {:status :rejected :code :stale-epoch :message "Show stopped or session changed"})
+                                  (:command-id payload) (assoc :command-id (:command-id payload))))))
+
+     (and (= :command type) (= :push/mode-set (keyword (:op payload))))
      ;; Push modes live in device sessions, not the model (#1326). Off the
      ;; caller's thread: a bound Push button arrives holding its session lock.
      (let [reply (promise)
@@ -6106,7 +6118,8 @@
                                       :command-id (:command-id payload)})
                                    (catch Exception error {:status :rejected :message (.getMessage error)})))))
        reply)
-     (enqueue-owner! runtime type payload authority options)))
+
+     :else (enqueue-owner! runtime type payload authority options)))
 
 (defn- enqueue-owner! [runtime type payload authority {:keys [checkpoint-request staged-outcome? sidecar-directory timeline-restore?]}]
    (let [reply (promise) candidate (volatile! nil)]
@@ -6955,6 +6968,109 @@
                              [id (mode-of (:local @(:state device)))])))
                    @(:devices runtime))))
 
+(def studio-claim-ms
+  "How long a Studio tab's claim lasts without a renewal (#1415)."
+  30000)
+
+(defn- studio-claimant [runtime]
+  (when-let [{:keys [tab-id at]} (:claim (some-> (:studio-link runtime) deref))]
+    (when (< (- (now-ms runtime) at) studio-claim-ms) tab-id)))
+
+(defn- studio-intent-view
+  "The live claimant and the last Studio action a Push asked for (#1415):
+  {:tab-id :runtime-id :seq :action :args}, :seq nil before the first
+  intent. The tab runs an intent once, when :seq is above the last it ran
+  for that :runtime-id. nil without a live claim."
+  [runtime]
+  (when-let [tab-id (studio-claimant runtime)]
+    (let [{:keys [intent]} @(:studio-link runtime)]
+      ;; :runtime-id tells a tab that outlived a show restart to reset its last :seq.
+      (merge {:tab-id tab-id :runtime-id (:id runtime) :seq nil :action nil :args nil}
+             (when (= tab-id (:tab-id intent)) (select-keys intent [:seq :action :args]))))))
+
+(defn studio-claim!
+  "A Studio tab claims Push intents (#1415). Studio posts a claim on
+  pointerdown or keydown, at most once a second, so the tab the operator
+  touched last runs what a Push asks for. With :renew? true it only
+  refreshes a claim the tab already holds (the claimant renews every 10 s),
+  so a renewal never takes over. A claim lasts studio-claim-ms."
+  [runtime {:keys [tab-id renew?]}]
+  (cond
+    (not (and (string? tab-id) (seq tab-id) (<= (count tab-id) 128)))
+    {:status :rejected :code :invalid-tab-id :message "A claim needs a tab-id"}
+    (and (true? renew?) (not= tab-id (studio-claimant runtime)))
+    {:status :rejected :code :not-claimant :message "Another tab holds the claim"}
+    :else
+    (do (swap! (:studio-link runtime) assoc :claim {:tab-id tab-id :at (now-ms runtime)})
+        {:status :accepted :tab-id tab-id})))
+
+(defn- report-action [{:keys [id title category available? running?]}]
+  (let [id (cond-> id (string? id) keyword)]
+    (when (keyword? id)
+      {:id id :title (if (string? title) (subs title 0 (min 80 (count title))) (name id))
+       :category (cond-> category (string? category) keyword)
+       :available? (not (false? available?)) :running? (true? running?)})))
+
+(defn studio-report!
+  "The claiming tab reports its view and the actions available there, in
+  palette order (#1415), for the Push Studio mode's pads and display.
+  Another tab's report is refused."
+  [runtime {:keys [tab-id view actions]}]
+  (if (and tab-id (= tab-id (studio-claimant runtime)))
+    (let [report {:tab-id tab-id :view (cond-> view (string? view) keyword)
+                  :actions (into [] (comp (keep report-action) (take 64)) (when (sequential? actions) actions))}]
+      (swap! (:studio-link runtime) assoc :report report)
+      {:status :accepted :count (count (:actions report))})
+    {:status :rejected :code :not-claimant :message "Only the tab that claimed Push intents reports"}))
+
+(defn studio-report
+  "The live claimant's latest report {:tab-id :view :actions}, or nil."
+  [runtime]
+  (let [{:keys [report]} (some-> (:studio-link runtime) deref)]
+    (when (and report (= (:tab-id report) (studio-claimant runtime))) report)))
+
+(def ^:private studio-intent-adapters
+  #{:push-2 :push-3 :x-touch :midi :seaboard :web :studio :repl})
+
+(defn studio-intent!
+  "Ask the claiming Studio tab to run a registry action offered on :push
+  (#1415): published at [:status :studio-intent] with the next :seq. The
+  Push Studio mode sends {:op :studio/intent :action :args}. Refused
+  without a live Studio claim, and from agents and the scheduler."
+  [runtime {:keys [action args source]}]
+  (let [action (cond-> action (string? action) keyword)
+        entry (actions/by-id action)
+        tab-id (studio-claimant runtime)]
+    (cond
+      ;; People's controllers and UIs only: never automation, agents or the scheduler.
+      (not (or (nil? source) (studio-intent-adapters (keyword (:adapter source)))))
+      {:status :rejected :code :human-only :message "Studio intents come from people's controllers"}
+      (not (and entry (actions/allowed? entry :push)))
+      {:status :rejected :code :unknown-action :message (str action " is not an action offered on push")}
+      (nil? tab-id)
+      {:status :rejected :code :no-studio :message "No Studio tab has claimed Push intents"}
+      :else
+      (let [{:keys [intent]} (swap! (:studio-link runtime) update :intent
+                                    (fn [{:keys [seq]}]
+                                      (cond-> {:seq (inc (or seq 0)) :tab-id tab-id :action action}
+                                        (map? args) (assoc :args args))))]
+        {:status :accepted :seq (:seq intent) :tab-id tab-id}))))
+
+(defn studio-ack!
+  "The claiming tab ran (or refused) intent :seq (#1415); the last ack is
+  kept for the Push to show."
+  [runtime {:keys [tab-id seq status message]}]
+  (if (and (integer? seq) (= tab-id (studio-claimant runtime)))
+    (do (swap! (:studio-link runtime) assoc :ack (cond-> {:seq seq :status (cond-> status (string? status) keyword)}
+                                                   (string? message) (assoc :message message)))
+        {:status :accepted})
+    {:status :rejected :code :invalid-ack :message "An ack comes from the claimant and names the intent's :seq"}))
+
+(defn studio-ack
+  "The last ack {:seq :status :message}, or nil."
+  [runtime]
+  (:ack (some-> (:studio-link runtime) deref)))
+
 (defn push-mode-set!
   "Move connected Push sessions to a mode of tolglow.studio.actions/modes
   (#1326) by pressing their overlay buttons, as a player would: the open
@@ -7260,6 +7376,9 @@
                       ;; A selection the Push picks itself is published without waiting on the owner.
                       surface-grid? (assoc :surface-id id :publish! #(surface-command! runtime epoch id %))
                       ;; Studio's learn (#1326): the next free button press names a control.
+                      ;; The Push Studio mode reads the claiming tab's report (#1415).
+                      (and (= :push-3 kind) (some? (:studio-mode options)))
+                      (assoc-in [:studio-mode :report] #(studio-report runtime))
                       (or push-2-surface? push-3-surface? (= :midi kind))
                       (assoc action-bindings/learning-key (fn [time-ms] (controller-learning? runtime time-ms)))
                       ;; Capture runs outside the session lock, after the press (#671).

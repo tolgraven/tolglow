@@ -1,21 +1,37 @@
 (ns tolglow.surface.push-studio
-  "Push 3 Studio mode (#1415, slice 1): the pads run registry actions.
-  Open it with :button (or the registry action :push/open-studio); while
-  open, each pad is one owner-command action offered on :push, in the
-  registry's (palette) order from the top-left pad, and a press runs it
-  through the device's command path, as action bindings do. Actions that
-  need arguments, and Studio-only actions, are left out until Studio relays
-  them (slice 2). Pads light in their category's colour; the rest are dark.
-  Closing gives the pads back to the layers below.
+  "Push 3 Studio mode (#1415): the pads and view buttons drive Studio.
+  Open it with :button (or the registry action :push/open-studio). While
+  open:
 
-  Every other control passes through while the mode is open."
+  - :view-buttons (up to 8 captured buttons, usually the upper display
+    row) switch Studio's views in navigation order; the current view's
+    button is lit.
+  - Each pad is one action, from the top-left pad. With a Studio tab
+    claiming Push intents (tolglow.show/studio-claim!), the pads follow its
+    report: the actions of the view it shows, in palette order. Without
+    one, they are the owner-command actions offered on :push that need no
+    arguments, in registry order.
+  - An owner-command action runs through the device's command path, as
+    action bindings do; a Studio action becomes {:op :studio/intent} for
+    the claiming tab to run.
+
+  Pads light in their category's colour; unavailable ones are dark.
+  Closing gives the pads back to the layers below. Every other control
+  passes through while the mode is open."
   (:require [tolglow.studio.actions :as actions]
+            [tolglow.studio.page-routes :as page-routes]
             [tolglow.surface.pad-takeover :as takeover]
             [tolglow.surface.push :as push]))
 
 (def option-keys
-  "The keys of :studio-mode: :button opens and closes it."
-  #{:button})
+  "The keys of :studio-mode: :button opens and closes it, and the optional
+  :view-buttons switch views. The show adds :report, a fn returning the
+  claiming tab's report."
+  #{:button :view-buttons :report})
+
+(def view-actions
+  "The view actions the view buttons run, in Studio's navigation order."
+  (mapv #(keyword "view" (name (:route %))) page-routes/navigation))
 
 (def category-colors
   "Pad colours by registry category."
@@ -44,16 +60,52 @@
   [[x y]]
   (+ x (* 8 (- 7 y))))
 
+(defn- runnable? [{:keys [id]}]
+  (let [action (actions/by-id id)]
+    (and action (actions/allowed? action :push)
+         (or (not (:command action)) (not (:error (actions/device-command id :push)))))))
+
+(def ^:private shown-cache
+  "[report actions] of the last report filtered: it changes only when the
+  tab reports again, and feedback reads it every frame."
+  (atom [nil []]))
+
+(defn shown-actions
+  "The pads' actions for report (the claiming tab's, or nil): its actions
+  that can run from a Push, else pad-actions."
+  [report]
+  (if (seq (:actions report))
+    (let [[cached actions] @shown-cache]
+      (if (identical? cached report)
+        actions
+        (let [actions (filterv runnable? (:actions report))]
+          (reset! shown-cache [report actions])
+          actions)))
+    (pad-actions)))
+
 (defn pad-action
   "The action under pad xy, or nil."
-  [xy]
-  (get (pad-actions) (pad-index xy)))
+  ([xy] (pad-action nil xy))
+  ([report xy] (get (shown-actions report) (pad-index xy))))
 
-(defn- studio-input [{:keys [button session-id]} underlying state event model envelope]
+(defn- run-command
+  "The command a Push press of action id sends: its owner command, or a
+  Studio intent."
+  [id session-id]
+  (let [action (actions/by-id id)]
+    (if (:command action)
+      (let [command (actions/device-command id :push)]
+        (when-not (:error command)
+          ;; A Push overlay pad switches this Push only.
+          (cond-> command (and session-id (= :push/mode-set (:op command))) (assoc :session-id session-id))))
+      {:op :studio/intent :action id})))
+
+(defn- studio-input [{:keys [button view-buttons session-id report]} underlying state event model envelope]
   (let [{:keys [type control-id pressed?]} event
         studio (::studio state)
         open? (:open? studio)
         own-button? (and (= :button type) (= button control-id))
+        view-index (when (and open? (= :button type)) (first (keep-indexed #(when (= %2 control-id) %1) view-buttons)))
         [route takeover] (takeover/route (:takeover studio) open? event)
         below (fn [studio]
                 (let [result (or (underlying state event model envelope) {:state state})]
@@ -61,6 +113,12 @@
                   (cond-> result (contains? result :state) (assoc-in [:state ::studio] studio))))]
     (cond
       (and own-button? (not pressed?)) {:state state :commands []}
+
+      (some? view-index)
+      {:state state
+       :commands (if-let [view (and pressed? (get view-actions view-index))]
+                   (push/fence model [{:op :studio/intent :action view}])
+                   [])}
 
       own-button?
       {:state (if open?
@@ -74,25 +132,29 @@
       (= :swallow route) {:state (assoc-in state [::studio :takeover] takeover) :commands []}
 
       (= :mine route)
-      (let [action (when (and (= :pad type) pressed?) (pad-action control-id))
-            command (when action (actions/device-command (:id action) :push))
-            ;; A Push overlay pad switches this Push only.
-            command (cond-> command (and session-id (= :push/mode-set (:op command))) (assoc :session-id session-id))]
+      (let [;; The actions the pads showed at the last frame, so a press runs what its LED shows.
+            shown (or (:shown studio) (shown-actions (when report (report))))
+            action (when (and (= :pad type) pressed?) (get shown (pad-index control-id)))
+            command (when (and action (:available? action true)) (run-command (:id action) session-id))]
         {:state (assoc-in state [::studio :takeover] takeover)
-         :commands (if (and command (not (:error command))) (push/fence model [command]) [])})
+         :commands (if command (push/fence model [command]) [])})
 
       :else (below studio))))
 
-(defn- studio-feedback [{:keys [layout leds button pad-message button-message pad-caches]}
+(defn- studio-feedback [{:keys [layout leds button view-buttons report pad-message button-message pad-caches]}
                         underlying state model envelope]
   (let [base (if underlying (or (underlying state model envelope) {:state state}) {:state state})
         current (:state base state)
         studio (::studio state)
         open? (:open? studio)
         sent (:sent studio {})
+        report (when (and open? report) (report))
+        shown (when open? (shown-actions report))
+        current-view (some->> (:view report) name (keyword "view"))
         intent (fn [xy]
-                 (when-let [action (and open? (pad-action xy))]
-                   {:color (get category-colors (:category action) [0.3 0.3 0.3]) :animation :static}))
+                 (when-let [action (get shown (pad-index xy))]
+                   (when (:available? action true)
+                     {:color (get category-colors (:category action) [0.3 0.3 0.3]) :animation :static})))
         desired (into {}
                       (concat
                        (keep (fn [[xy {:keys [note]}]]
@@ -101,7 +163,11 @@
                                  [[:pad xy] (pad-message leds note (intent xy))]))
                              (:pads layout))
                        (when button
-                         [[[:button button] (button-message leds (get-in layout [:buttons button]) (boolean open?))]])))
+                         [[[:button button] (button-message leds (get-in layout [:buttons button]) (boolean open?))]])
+                       (for [[i id] (map-indexed vector view-buttons)
+                             :when (or open? (contains? sent [:button id]))]
+                         [[:button id] (button-message leds (get-in layout [:buttons id])
+                                                       (boolean (and open? (= current-view (get view-actions i)))))])))
         messages (mapv val (filter (fn [[k message]] (not= message (get sent k))) (sort-by (comp pr-str key) desired)))
         pad-notes (set (map :note (vals (:pads layout))))
         pad-led? (fn [[status note]] (and (#{0x80 0x90} (bit-and status 0xf0)) (contains? pad-notes note)))
@@ -113,7 +179,7 @@
     (-> base
         ;; While open the mode owns every pad LED.
         (cond-> open? (update :midi #(into [] (remove pad-led?) %)))
-        (assoc :state (assoc current ::studio (assoc studio :sent kept)))
+        (assoc :state (assoc current ::studio (assoc studio :sent kept :shown shown)))
         (update :midi (fnil into []) messages))))
 
 (defn- studio-stop [{:keys [leds]} state result disconnected?]

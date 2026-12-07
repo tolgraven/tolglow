@@ -741,9 +741,35 @@ back to whatever was open below. "Close the Push overlay" closes every overlay
 and returns the Push to live. The button can't be one the cue grid or another
 part already uses, and the mode needs an aftertouch expression mode.
 
-This is slice 1 of #1415. Later slices add view switching from the upper
-display buttons, Studio-only actions run through the Studio tab you used last,
-a palette list on the display, and per-view pad arranging.
+Add `:view-buttons`, up to 8 captured buttons (usually the upper display
+row), to switch Studio views in navigation order: Perform, Compose, Rig,
+Defs, Assistant, Connect, Develop, Debug. The button for the view Studio is
+showing is lit.
+
+Studio-only actions, such as views, tabs and macros, run in a browser tab.
+The tab the operator used last claims Push intents, and the Push sends it the
+action. This is the server side. Studio's side (claim, renew, report, run and
+ack) is being built in the palette code (#1415), and until it lands the view
+buttons and Studio-action pads are refused with `:no-studio`.
+
+| Call | Body | What it does |
+|---|---|---|
+| `POST /api/studio/claim` | `{tab-id, renew?}` | The tab claims Push intents on pointerdown or keydown. With `renew? true`, it only refreshes a claim it already holds; the claimant renews every 10 s. A claim lasts 30 s (`show/studio-claim-ms`). |
+| `POST /api/studio/report` | `{tab-id, view, actions: [{id, title, category, available?, running?}]}` | The claimant reports its view and that view's actions in palette order, up to 64. The pads follow the report. |
+| `POST /api/studio/ack` | `{tab-id, seq, status, message}` | The claimant ran, or refused, intent `seq`. |
+
+The snapshot publishes `[:status :studio-intent]` as `{:tab-id :runtime-id
+:seq :action :args}` while a claim is live. `:seq` is nil until the first
+intent. The tab runs an intent once, when `:seq` is above the last one it ran
+for that `:runtime-id`, which changes when the show restarts. A pad or view
+button sends `{:op :studio/intent :action id}`, which `show/studio-intent!`
+publishes. The command never reaches the owner. It is refused when no claim is
+live, when the show has changed, and from any source other than people's
+controllers and UIs. With no claiming tab, the pads show
+owner-command actions only, as described above.
+
+Later slices add a palette list on the display, flashing a pad when its
+action is refused, Push 2 support, and per-view pad arranging.
 
 ## Windows and tabs
 

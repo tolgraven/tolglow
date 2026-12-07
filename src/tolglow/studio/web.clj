@@ -660,7 +660,7 @@
                              translation-review!
                              sensor! terminal! workspace! repl! repl-eval! waveform! expressive! fixture! rdm! audio! sync! section-reference!
                              capture! video! live-launcher! live-runs! run-signals! parameter-frames! rehearsal!
-                             device!]
+                             device! studio-link!]
                      :or {material-preview! materials/preview}}]
   (merge
    (into {} (for [[path op] operations]
@@ -710,6 +710,9 @@
                  {"reconnect" :reconnect "select-profile" :select-profile})
    ;; Reopen a retired MIDI controller session (#928), as show/reconnect-device! does.
    (post-actions "/api/devices/" device! acknowledgement {"reconnect" :reconnect "learn" :learn} "Device sessions unavailable")
+   ;; Push Studio mode (#1415): the tab the operator touched last claims Push
+   ;; intents, reports its view and actions, and acks what it ran.
+   (post-actions "/api/studio/" studio-link! acknowledgement {"claim" :claim "report" :report "ack" :ack} "Studio link unavailable")
    ;; Studio uses the host's checkpoint store and returns without waiting for arming.
    (post-actions "/api/rehearsal/"
                  (when rehearsal! (fn [op request] (rehearsal! op (dissoc request :checkpoint-path :wait-ms))))
