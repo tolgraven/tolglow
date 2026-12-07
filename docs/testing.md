@@ -118,8 +118,20 @@ workspace changes still need their selected runs; pending results must not be in
 | Browser interaction | Actual9 session+6 authoring,6 Connections,6 modulation,9 REPL,4 patchbay,3 waveform flows passed; physical Safari remains separate |
 | Historical request index | `lein check-requests` checks the archived request IDs and the format of their issue links offline. |
 
-CI defines Java 17/21 lanes, but hosted CI and local Java 17 execution have not
-been observed here. Cross-repository CI must check out the reviewed new
+## CI lanes
+
+`tests.yml` runs the full suite (what plain `lein test` runs) once per JVM
+(17, 21, 25), split into three shards with
+`lein run -m tolglow.test-runner N/3` (or `bin/test N/3`). Shards are balanced
+by `dev/tolglow/test_timings.edn`; a namespace missing from it counts as two
+seconds, so a stale file only costs balance. Pure and parity are subsets of the
+full suite, so CI does not run them separately. Every runner mode prints the
+slowest namespaces and tests; Java 21 shards upload `test-timings-java21-*`
+artifacts. To refresh the balance, merge those EDN maps into the timings file.
+Each shard should finish in about five minutes; on 2026-12-07 the whole
+workflow took 13 minutes against 18–23 before sharding (#1249).
+
+Cross-repository CI must check out the reviewed new
 Afterglow revision in every lane that consumes its APIs. A green old-master
 fixture baseline cannot validate the new application.
 
