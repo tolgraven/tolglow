@@ -18,13 +18,16 @@
 (defonce resources (atom {}))
 
 (def ^:private editor-storage-key "tolglow.editor.engine")
+
 (def ^:private keymap-storage-key "tolglow.editor.keymap")
+
 (def keymaps
   "Neovim key profiles (neovim-engine.js). Easy starts in insert mode with the
   Ctrl/Cmd keys other editors use; default is stock Neovim."
   [["easy" "Easy"] ["default" "Neovim defaults"]])
 
 (defn- stored [k] (try (.getItem js/localStorage k) (catch :default _ nil)))
+
 (defn- store-setting! [k v] (try (.setItem js/localStorage k v) (catch :default _ nil)))
 
 (defn neovim-capable?
