@@ -382,6 +382,22 @@
     (is (thrown? clojure.lang.ExceptionInfo (live-edit started {:op :set-duration :step-id :a :duration {:beats 1}} 10))
         "Durations stay in the sequence's clock domain")))
 
+(deftest copied-steps-keep-their-content-and-land-after-the-target
+  (let [started (-> (show) (composition/save live-loop) (composition/start :chase 0) (composition/advance 0))
+        muted (live-edit started {:op :set-muted :step-id :b :muted? true} 5)
+        duplicated (composition/edit-step muted :chase {:op :copy :step-id :b} 10)
+        pasted (composition/edit-step (:model duplicated) :chase {:op :copy :step-id :c :after-id :a} 20)
+        model (:model pasted)]
+    (is (= "step-3" (:step-id duplicated)) "A copy gets the first free step ID")
+    (is (= [:a "step-4" :b "step-3" :c] (slot-ids model)))
+    (is (= [:a "step-4" :b "step-3" :c] (mapv :id (get-in model [:composition-runs :chase :definition :slots])))
+        "The running sequence takes the copy too")
+    (is (= (dissoc (get-in model [:compositions :chase :slots 2]) :id)
+           (dissoc (get-in model [:compositions :chase :slots 3]) :id))
+        "A duplicate keeps the step's cue, duration and mute")
+    (is (= :spot (get-in model [:compositions :chase :slots 1 :cue-id])) "A paste copies the source step")
+    (is (thrown? clojure.lang.ExceptionInfo (live-edit started {:op :copy :step-id :zz} 10)))))
+
 (deftest the-run-takes-the-edit-on-its-own-captured-definition
   (let [started (-> (show) (composition/save live-loop) (composition/start :chase 0) (composition/advance 0))
         diverged (composition/save started (update live-loop :slots conj {:id :d :cue-id :red :duration-ms 100}))

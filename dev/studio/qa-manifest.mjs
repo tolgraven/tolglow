@@ -151,5 +151,8 @@ export const entries = [
   {name: 'card-grid-checks', status: 'helper', script: studio('card-grid-checks.mjs')},
   {name: 'live-card-alignment', status: 'helper', script: studio('live-card-alignment.mjs')},
   {name: 'timeline-tests', status: 'helper', script: studio('timeline-desktop-diagnostics.test.mjs'),
-   covers: [studio('timeline-frame-cost.test.mjs')]}
+   covers: [studio('timeline-frame-cost.test.mjs')]},
+  // Style-guide migration tools (docs/style-guide.md): run by hand.
+  {name: 'px-to-rem', status: 'helper', script: studio('px-to-rem.mjs')},
+  {name: 'layout-snapshot', status: 'helper', script: studio('layout-snapshot.mjs')},
 ];
