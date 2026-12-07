@@ -174,7 +174,7 @@ the light code editor (`tolglow.studio.ui.code-area`, `code-area.css`): the
 native textarea stays the input, drawn transparent over a Highlight.js copy of
 its text in Bruvbox token colours (tolgrAVen's theme). It serves short snippets
 and browsers where WASM Neovim can't run (no cross-origin isolation, such as
-plain HTTP from another machine). Text above 200,000 characters stays uncoloured.
+plain HTTP from another machine). Text above 50,000 characters stays uncoloured (highlighting runs on every keystroke).
 Style the textarea; the component copies its font, padding and borders onto the copy.
 
 A code-cue editor can construct the engine with `pinBuffer: true` (#311; no Studio

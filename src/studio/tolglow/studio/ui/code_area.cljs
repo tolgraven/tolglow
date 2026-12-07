@@ -34,8 +34,9 @@
    "sh" "bash" "bash" "bash" "yaml" "yaml" "toml" "ini" "glsl" "glsl"})
 
 (def max-highlighted
-  "Longer text stays plain: highlighting runs on every keystroke."
-  200000)
+  "Longer text stays plain: highlighting runs on every keystroke, about 12 ms
+  for 50,000 characters of Clojure on an M-class laptop."
+  50000)
 
 (defn- escape [text]
   (-> text (str/replace "&" "&amp;") (str/replace "<" "&lt;") (str/replace ">" "&gt;")))
@@ -51,43 +52,62 @@
 (def ^:private mirrored
   ;; Everything that decides where a glyph lands, copied from the textarea so
   ;; callers keep styling the textarea alone.
-  ["fontFamily" "fontSize" "fontWeight" "lineHeight" "letterSpacing" "tabSize"
+  ["fontFamily" "fontSize" "fontWeight" "fontStyle" "fontStretch" "fontVariant"
+   "fontVariantLigatures" "fontFeatureSettings" "fontKerning" "lineHeight"
+   "letterSpacing" "wordSpacing" "tabSize" "textIndent" "textTransform"
+   "textRendering" "direction"
    "paddingTop" "paddingRight" "paddingBottom" "paddingLeft"
    "borderTopWidth" "borderRightWidth" "borderBottomWidth" "borderLeftWidth"
    "borderRadius" "whiteSpace" "overflowWrap" "wordBreak"])
 
+(defn- scroll! [^js code ^js area]
+  ;; Translate rather than scroll the copy: a scrolled <pre> can stop short of
+  ;; the textarea's last scroll position (end padding isn't scrollable everywhere).
+  (set! (.. code -style -transform)
+        (str "translate(" (- (.-scrollLeft area)) "px," (- (.-scrollTop area)) "px)")))
+
+(defn- mirror! [^js pre ^js code ^js area]
+  (let [^js style (.getComputedStyle (.-defaultView (.-ownerDocument area)) area)
+        px #(js/parseFloat (aget style %))]
+    (doseq [k mirrored] (aset (.-style pre) k (aget style k)))
+    ;; The textarea's scrollbars narrow its text box; pad the copy by the same
+    ;; measured amount so lines wrap alike.
+    (let [right (- (.-offsetWidth area) (.-clientWidth area) (px "borderLeftWidth") (px "borderRightWidth"))
+          bottom (- (.-offsetHeight area) (.-clientHeight area) (px "borderTopWidth") (px "borderBottomWidth"))]
+      (set! (.. pre -style -paddingRight) (str (+ (px "paddingRight") (max 0 right)) "px"))
+      (set! (.. pre -style -paddingBottom) (str (+ (px "paddingBottom") (max 0 bottom)) "px")))
+    (scroll! code area)))
+
+(defn- classes [class]
+  (str/join " " (remove nil? (flatten ["code-area__input" class]))))
+
 (defn <code-area>
   "Takes textarea attributes plus :language (a key of `languages`)."
   [_attrs]
-  (let [highlight (atom nil) input (atom nil)
-        sync! (fn []
-                (when-let [^js pre @highlight]
-                  (when-let [^js area @input]
-                    (let [^js style (.getComputedStyle (.-defaultView (.-ownerDocument area)) area)]
-                      (doseq [k mirrored] (aset (.-style pre) k (aget style k)))
-                      ;; The textarea's scrollbars narrow its text box; pad the
-                      ;; copy by the same measured amount so lines wrap and
-                      ;; scroll alike.
-                      (let [px #(js/parseFloat (aget style %))
-                            right (- (.-offsetWidth area) (.-clientWidth area) (px "borderLeftWidth") (px "borderRightWidth"))
-                            bottom (- (.-offsetHeight area) (.-clientHeight area) (px "borderTopWidth") (px "borderBottomWidth"))]
-                        (set! (.. pre -style -paddingRight) (str (+ (px "paddingRight") (max 0 right)) "px"))
-                        (set! (.. pre -style -paddingBottom) (str (+ (px "paddingBottom") (max 0 bottom)) "px")))
-                      (set! (.-scrollTop pre) (.-scrollTop area))
-                      (set! (.-scrollLeft pre) (.-scrollLeft area))))))]
+  (let [nodes (atom {}) observer (atom nil)
+        sync! #(let [{:keys [pre code area]} @nodes] (when (and pre code area) (mirror! pre code area)))]
     (r/create-class
      {:display-name "code-area"
-      :component-did-mount sync!
+      :component-did-mount
+      (fn [_]
+        (sync!)
+        ;; A resize (drag handle, viewport units) changes the scrollbar gutter.
+        (when (and (:area @nodes) (exists? js/ResizeObserver))
+          (reset! observer (doto (js/ResizeObserver. sync!) (.observe (:area @nodes))))))
       :component-did-update sync!
+      :component-will-unmount #(some-> @observer .disconnect)
       :reagent-render
       (fn [{:keys [value language on-scroll class] :as attrs}]
         [:div.code-area
-         [:pre.code-area__highlight {:ref #(reset! highlight %) :aria-hidden true}
+         [:pre.code-area__highlight {:ref #(swap! nodes assoc :pre %) :aria-hidden true}
           ;; The trailing newline keeps a final empty line as tall as the textarea's.
-          [:code.hljs {:dangerouslySetInnerHTML {:__html (str (highlight-html (str value) language) "\n")}}]]
+          [:code.hljs {:ref #(swap! nodes assoc :code %)
+                       :dangerouslySetInnerHTML {:__html (str (highlight-html (str value) language) "\n")}}]]
          [:textarea (-> attrs
                         (dissoc :language)
-                        (assoc :ref #(reset! input %)
-                               :class (str/join " " (remove nil? ["code-area__input" class]))
+                        (assoc :ref #(swap! nodes assoc :area %)
+                               :class (classes class)
                                :spell-check false
-                               :on-scroll (fn [e] (sync!) (when on-scroll (on-scroll e)))))]])})))
+                               :on-scroll (fn [e]
+                                            (let [{:keys [code area]} @nodes] (when (and code area) (scroll! code area)))
+                                            (when on-scroll (on-scroll e)))))]])})))

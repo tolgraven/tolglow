@@ -8,9 +8,9 @@
   border-color: transparent; border-style: solid; box-sizing: border-box;
   white-space: pre-wrap; overflow-wrap: anywhere;
 }
-.code-area__highlight > code { display: block; font: inherit; background: none; padding: 0; color: var(--bruvbox-fg); }
+.code-area__highlight > code { display: block; will-change: transform; font: inherit; background: none; padding: 0; color: var(--bruvbox-fg); }
 textarea.code-area__input {
-  position: relative; resize: none; box-sizing: border-box;
+  position: relative; resize: none; box-sizing: border-box; margin: 0;
   white-space: pre-wrap; overflow-wrap: anywhere;
   background: transparent !important; color: transparent !important;
   caret-color: var(--bruvbox-fg); -webkit-text-fill-color: transparent;

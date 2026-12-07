@@ -74,7 +74,7 @@
     ("clj" "cljs" "cljc" "edn") "clojure" ("js" "mjs" "cjs" "jsx") "javascript"
     ("ts" "tsx") "typescript" "css" "css" "html" "html" "json" "json"
     ("md" "markdown") "markdown" "py" "python" ("sh" "bash") "sh"
-    ("yaml" "yml") "yaml" "xml" "xml" "toml" "toml" "text"))
+    ("yaml" "yml") "yaml" "xml" "xml" "toml" "toml" ("glsl" "frag" "vert") "glsl" "text"))
 
 (defn relative-path [raw]
   (let [path (str/trim raw) parts (str/split path #"/" -1)]
