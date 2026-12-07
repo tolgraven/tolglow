@@ -306,19 +306,18 @@
             period-buttons (:period-buttons options)
             used (cond-> (into (into occupied profile-ccs) selection-ccs)
                    period (conj period)
-                   (:host-button pad-overlay) (conj (:host-button pad-overlay)))]
+                   (:host-button pad-overlay) (conj (:host-button pad-overlay)))
+            ;; Buttons only: an encoder CC would fire on every detent.
+            binding-free? #(and (cc? %) (not (used %)) (not (contains? period-buttons %))
+                                (not (contains? push-2-encoder-ccs %))
+                                (not= % (:velocity-button options)))]
         (let [b (:velocity-button options)]
           (when (and (some? b) (not (and (cc? b) (not (used b)) (not (contains? period-buttons b))
                                          (not (contains? push-2-encoder-ccs b))
                                          (not (contains? (:action-bindings options) b)))))
             (throw (ex-info "Push 2 :velocity-button needs a button CC no other Push 2 control uses"
                             {:push-2/error :invalid-velocity-button :velocity-button b}))))
-        (action-bindings/validate! (:action-bindings options)
-                                   ;; Buttons only: an encoder CC would fire on every detent.
-                                   #(and (cc? %) (not (used %)) (not (contains? period-buttons %))
-                                         (not (contains? push-2-encoder-ccs %))
-                                         (not= % (:velocity-button options)))
-                                   :push-2/error)
+        (action-bindings/validate! (:action-bindings options) binding-free? :push-2/error)
         (when (and (some? period-buttons)
                    (not (and (map? period-buttons) (seq period-buttons)
                              (every? (fn [[cc beats]] (and (cc? cc) (not (used cc)) (period-buttons/beats? beats)))
@@ -328,7 +327,8 @@
                           {:push-2/error :invalid-period-buttons :period-buttons period-buttons})))
         {:grid grid :capture capture-button :knob-button knob-button
          :vectors vectors :history-button history-button :timeline-encoder timeline-encoder
-         :selection-ccs selection-ccs :period-button period :period-buttons period-buttons}))))
+         :selection-ccs selection-ccs :period-button period :period-buttons period-buttons
+         :binding-free? binding-free?}))))
 
 (defn period-button!
   "Fixed Length (CC 90) when free on a displayed session, or an explicit free CC."
@@ -813,7 +813,7 @@
   runs the Tolglow grid instead."
   [options]
   (let [{:keys [grid capture knob-button vectors history-button timeline-encoder selection-ccs period-button
-                period-buttons]}
+                period-buttons binding-free?]}
         (validate-options! options)
         surface-id (:surface-id options (:session-id options))
         grid-config {:surface-id surface-id :content (content options)}
@@ -863,8 +863,10 @@
                                             (when (and instance-id param) {:instance-id instance-id :param param}))))
                              :led (partial button-message default-leds (:velocity-button options))})
       ;; Outermost: a bound button runs its registry action and nothing else.
-      (:action-bindings options)
-      (action-bindings/wrap {:bindings (:action-bindings options)
+      ;; The show's stored bindings apply live, so the wrap is always there.
+      true
+      (action-bindings/wrap {:bindings (or (:action-bindings options) {})
+                             :kind :push-2 :free? binding-free?
                              :mode mode
                              :button (fn [{:keys [type channel controller value]}]
                                        (when (and (= :control-change type) (= 0 channel))
