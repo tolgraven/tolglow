@@ -24,7 +24,11 @@ fi
 root=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$root"
 export CHROMIUM_PATH=${CHROMIUM_PATH:-/Applications/Google Chrome.app/Contents/MacOS/Google Chrome}
-[[ -x "$CHROMIUM_PATH" ]] || { echo "::error::Chrome is missing at $CHROMIUM_PATH"; exit 69; }
+[[ -x "$CHROMIUM_PATH" ]] || { echo "::error::No Chrome at $CHROMIUM_PATH: install Google Chrome or set CHROMIUM_PATH"; exit 69; }
+# The pinned Node (make init) when this checkout has one; a node already on PATH
+# (the tolglow-ci lane puts the same pinned version there) is kept.
+[[ -f bin/lib/env.sh ]] && source bin/lib/env.sh && set +e
+if declare -F ensure >/dev/null; then ensure node npm || exit 69; fi
 command -v node >/dev/null || { echo "::error::node is missing"; exit 69; }
 [[ -z "$base" || -d "$base/js/preview" ]] || { echo "::error::$base has no js/preview"; exit 69; }
 rm -rf "$out/profile" "$out/look" "$out/base.txt"
