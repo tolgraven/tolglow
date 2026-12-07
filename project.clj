@@ -20,6 +20,10 @@
   :resource-paths ["resources" ~(tolglow.build-manifest/fork-source "resources")]
   :repositories ~(merge {"central" "https://repo.maven.apache.org/maven2/"}
                         (:repositories (tolglow.build-manifest/paired-project ".")))
+  ;; checkouts/afterglow is the pinned submodule. Its sources reach the classpath
+  ;; and the uberjar through the fork-source paths above (or AFTERGLOW_ROOT);
+  ;; Lein's own checkout sharing would add a second copy plus its :dev paths.
+  :checkout-deps-shares ^:replace []
   :test-paths ["test"]
   :main tolglow.application
   :target-path "target/%s"

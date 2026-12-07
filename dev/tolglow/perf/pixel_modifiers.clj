@@ -13,7 +13,7 @@
   general path in both lanes. The translucent case launches the keyhole at
   instance opacity 0.6; the HDR case measures the guard against an HDR wash.
 
-    AFTERGLOW_ROOT=../afterglow lein with-profile +benchmark run -m tolglow.perf.pixel-modifiers [warmup samples [pixels]]"
+    lein with-profile +benchmark run -m tolglow.perf.pixel-modifiers [warmup samples [pixels]]"
   (:require [afterglow.control.model :as control]
             [afterglow.output.artnet :as artnet]
             [clojure.java.io :as io]
@@ -388,7 +388,7 @@
       (let [load-before (load-average)
             result (profile warmup samples n true)]
         (prn (merge {:tolglow (bench/revision ".")
-                     :afterglow (bench/revision (or (System/getenv "AFTERGLOW_ROOT") "../afterglow"))
+                     :afterglow (bench/revision ((requiring-resolve 'tolglow.build-manifest/fork-path)))
                      :java (System/getProperty "java.version") :vm (System/getProperty "java.vm.name")
                      :cpu (bench/cpu-model) :os (str (System/getProperty "os.name") " " (System/getProperty "os.version"))
                      :processors (.availableProcessors (Runtime/getRuntime)) :max-heap (.maxMemory (Runtime/getRuntime))

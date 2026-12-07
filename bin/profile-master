@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-afterglow_profile_root=$(cd "${AFTERGLOW_ROOT:-../afterglow}" && pwd)
+afterglow_profile_root=$(cd "${AFTERGLOW_ROOT:-$([[ -f checkouts/afterglow/project.clj ]] && echo checkouts/afterglow || echo ../afterglow)}" && pwd)
 export AFTERGLOW_ROOT="$afterglow_profile_root"
 exec lein with-profile +benchmark run -m tolglow.bench-show "$@"

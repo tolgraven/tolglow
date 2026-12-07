@@ -22,9 +22,27 @@ musical Live patchbay, dual-host Link/AbleSet, rich device widgets and sharing.
   `resources/`, `test/`, `dev/`, `bin/`, and a root `project.clj` application
   manifest. `src/` is the JVM classpath source root; the repository root is not.
   The browser source is under `src/studio/`. `project.clj` is the canonical
-  application/test manifest, including paired `../afterglow` sources (override
-  with `AFTERGLOW_ROOT`). Both test
+  application/test manifest, including the paired Afterglow sources. Both test
   lanes consume new fork APIs; the old default-master pin is not sufficient.
+
+## Afterglow pin
+
+- The pin is the `checkouts/afterglow` git submodule (tracks `master`). Clone
+  with `--recurse-submodules` or run `git submodule update --init`.
+  `dev/tolglow/build_manifest.clj` reads its dependencies and puts its `src`
+  and `resources` on the classpath and in the uberjar; Lein's own checkout
+  sharing is off (`:checkout-deps-shares`) so only one copy loads. Resolution
+  order: `AFTERGLOW_ROOT`, then `checkouts/afterglow`, then `../afterglow`
+  (what app-owned workspaces put beside each Tolglow worktree).
+- `checkouts/afterglow` is used exactly as it sits on disk, whatever its git
+  state. Never develop in it: do Afterglow work in an Afterglow worktree
+  (`git -C checkouts/afterglow worktree add ../../../afterglow-<topic>`) and
+  point Tolglow at it with `AFTERGLOW_ROOT=<that worktree>`.
+- After each Afterglow PR merges, run
+  `git -C checkouts/afterglow pull --ff-only origin master` (or
+  `git submodule update --remote checkouts/afterglow`), then commit the new
+  gitlink in a Tolglow PR to move the pin. CI checks out the committed gitlink
+  (`submodules: true`); nothing else in CI names an Afterglow SHA.
 - The studio frontend is **ClojureScript with re-frame and Reagent**. The backend
   is **Ring**, with a separate Jetty server adapter. Keep domain transitions in
   the common model; re-frame app-db owns client projections/interaction state.
