@@ -602,6 +602,42 @@ Owner commands keep their own validation and authority rules; an action's
 surfaces only narrow where it is offered. Counts (`3@a`), agent tools and the scheduler follow in the
 later phases of #1326.
 
+### Vim-style keys
+
+"Use vim-style keys" in the palette (`:vim/style`, saved in this browser as
+`tolglow.vim-style`) turns on two modes (#1424). **Control** plays the show and
+keeps every key; Escape goes to **Normal**, where keys edit and never touch
+the lights: the bindings of `actions/control-actions` (blackout, transport,
+end all) and every owner command on the show (blackout, master, transport,
+holds) are dropped, a macro or `@ @` that
+would run one is refused, and `i` goes back to Control, as Insert in Vim.
+Escape, `i`, `\` and `,` can't be rebound while vim-style keys are on. Escape into
+Normal still reaches other Escape handlers, so it also cancels a panel drag. Views, the palette, counts and `q`/`@`
+macros work in both. Turning it on starts in Control, so nothing changes until
+you press Escape. Each mode has its own colour (Normal `--status-info`,
+Control `--status-success`), set as `--accent` from the root's
+`data-vim-mode`, so focus rings, accent borders, the header underline and the
+mode line in the bottom-right corner all follow the mode; pressing the mode
+line switches modes. `actions/vim-bindings` derives each mode's table from
+the user's bindings.
+
+Both modes add mnemonic **Leader** maps (`actions/leader-maps`, Leader is
+`\`) and the current view's **LocalLeader** maps (`actions/local-leader-maps`,
+LocalLeader is `,`); Normal still drops the ones that play the show. `\ g`
+plus a letter goes to a view (p Perform, c Compose, r Rig, d Definitions, a
+Assistant, n Connections, e Develop, b Debug); `\ s` is the show (b blackout,
+t transport, p play, s pause, e end all, h clear holds, x export, c
+checkpoints, o operator history); `\ a` the agent (l like, d dislike, k keep);
+`\ m` macros (r record, s stop); `\ t` tabs (n next, p previous, u reopen);
+`\ p` the Push (c cue grid, s step editor, m macro draft, o Studio, x close);
+`\ d r` the REPL; `\ \` the palette, `\ ?` the shortcut list (which lists
+every map), `\ .` repeat and `\ v` vim-style keys. `, e` toggles cue grid
+editing on Perform. Agent and Push maps work in Normal too; show maps only in
+Control. Unbinding an action's keys removes its maps as well, `\` and `,`
+can't be bound alone while vim-style keys are on, and hints list a direct
+key before a map. A unit test fails when an action a key can run has no
+map. Visual mode on the timeline, `.` and `:` follow in later slices.
+
 ### Controller bindings
 
 A Push 2 or Push 3 button can run a registry action. Pass `:action-bindings`
@@ -789,6 +825,23 @@ button is lit white, and the other view buttons are dark grey.
   {:session-id "push2" :vector-encoders false
    :studio-mode {:button 30 :view-buttons [102 103 104 105 106 107 108 109]}})
 ```
+
+Studio's end of the relay is `tolglow.studio.studio-intent`. A pointer or key
+press in a Studio tab posts `POST /api/studio/claim {:tab-id}` (at most once a
+second; the tab ID is the page load's session). The claimant renews every
+10 s with `:renew? true`, which never takes the claim from another tab, so a
+session driven only from the Push keeps its tab. The owner publishes
+`[:status :studio-intent] {:tab-id :runtime-id :seq :action :args}` (`:seq` restarts with the runtime); the claimant runs
+each new `:seq` through `:actions/invoke` from surface `:push`, so a macro
+being recorded records it, and answers `POST /api/studio/ack {:tab-id :seq
+:status "accepted"|"refused" :message}`. Actions not offered on `:push`, or not
+available now (Stop with nothing recording), are refused without running.
+Whenever its view or available actions change, the claimant posts `POST
+/api/studio/report {:tab-id :view :actions}`, debounced 100 ms;
+`actions/studio-report` lists up to 64 actions offered on `:push` in palette
+order, each with `:available?`, `:running?` (a macro replaying, or recording
+for Record/Stop) and `:command?` (the owner runs it, not the tab). Until the
+owner serves these endpoints the calls fail quietly.
 
 Studio's end of the relay is `tolglow.studio.studio-intent`. A pointer or key
 press in a Studio tab posts `POST /api/studio/claim {:tab-id}` (at most once a

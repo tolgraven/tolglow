@@ -6,13 +6,30 @@
             [clojure.string :as str]
             [re-frame.core :as rf]
             [reagent.core :as r]
+            [re-frame.db :as rf-db]
             [tolglow.studio.actions :as actions]
-            [tolglow.studio.events :as events]))
+            [tolglow.studio.events :as events]
+            [tolglow.studio.page-routes :as pages]))
 
-(defn- compile-modes [overrides]
+(def ^:private vim-modes
+  "Keyboard tables by vim-style mode; nil is vim-style keys off (#1424)."
+  [nil :vim/normal :vim/control])
+
+(defn- compile-modes
+  "Compiled binding tables keyed by [recording-mode vim-mode view]; view is
+  nil with vim-style keys off (only LocalLeader maps depend on it)."
+  [overrides]
   (let [base (actions/effective-bindings overrides)]
-    {:normal (actions/compile-bindings (actions/mode-bindings :normal base))
-     :recording (actions/compile-bindings (actions/mode-bindings :recording base))}))
+    (into {} (for [mode [:normal :recording] vim vim-modes view (if vim (cons nil pages/views) [nil])]
+               [[mode vim view] (actions/compile-bindings (actions/mode-bindings mode (actions/vim-bindings vim base view)))]))))
+
+(defn key-bindings
+  "The keyboard bindings db's current vim-style mode offers (for hints and the
+  palette), outside recording."
+  [db]
+  (actions/mode-bindings :normal (actions/vim-bindings (get-in db [:actions :vim-mode])
+                                                       (actions/effective-bindings (get-in db [:actions :key-overrides]))
+                                                       (get-in db [:ui :view]))))
 
 (defonce ^:private compiled-modes
   ;; The binding tables the listener resolves against, recompiled by the
@@ -29,6 +46,42 @@
 
 (rf/reg-fx :actions/key-mode (fn [mode] (reset! key-mode mode)))
 
+(defonce ^:private vim-mode
+  ;; The vim-style mode the listener resolves against, nil when off. Mirrors
+  ;; [:actions :vim-mode] (set by the :actions/vim-mode effect).
+  (atom nil))
+
+(def ^:private vim-storage-key "tolglow.vim-style")
+
+(rf/reg-fx :actions/vim-mode
+  (fn [mode]
+    (reset! vim-mode mode)
+    ;; The mode colour: tokens set --accent from the root's data-vim-mode.
+    (when-let [root (some-> js/globalThis .-document .-documentElement)]
+      (if mode
+        (.setAttribute root "data-vim-mode" (name mode))
+        (.removeAttribute root "data-vim-mode")))))
+
+(rf/reg-fx :actions/store-vim-style
+  (fn [on?] (try (some-> (try (.-localStorage js/window) (catch :default _ nil)) (.setItem vim-storage-key (str (boolean on?))))
+                 (catch :default _ nil))))
+
+(rf/reg-event-fx :vim/set-style
+  ;; No argument toggles. Turning vim-style keys on starts in Control mode,
+  ;; where every key works as before.
+  (fn [{:keys [db]} [_ on?]]
+    (let [on? (if (nil? on?) (not (get-in db [:actions :vim?])) (boolean on?))
+          mode (when on? :vim/control)]
+      {:db (-> db (assoc-in [:actions :vim?] on?) (assoc-in [:actions :vim-mode] mode))
+       :actions/vim-mode mode
+       :actions/store-vim-style on?
+       :dispatch [:studio/toast (if on? "Vim-style keys on: Control mode. Escape for Normal." "Vim-style keys off.")]})))
+
+(rf/reg-event-fx :vim/set-mode
+  (fn [{:keys [db]} [_ mode]]
+    (when (and (get-in db [:actions :vim?]) (contains? #{:vim/normal :vim/control} mode))
+      {:db (assoc-in db [:actions :vim-mode] mode) :actions/vim-mode mode})))
+
 (def ^:private storage-key "tolglow.action-macros")
 
 (def ^:private bindings-storage-key "tolglow.key-bindings")
@@ -43,7 +96,8 @@
                 (catch :default _ nil))
            :stored-bindings
            (try (some-> (storage) (.getItem bindings-storage-key) reader/read-string)
-                (catch :default _ nil)))))
+                (catch :default _ nil))
+           :stored-vim? (try (= "true" (some-> (storage) (.getItem vim-storage-key))) (catch :default _ false)))))
 
 (rf/reg-fx :actions/store-bindings
   (fn [overrides]
@@ -84,7 +138,8 @@
    :connected? (some? (:show db))
    :recording (get-in db [:actions :recording])
    :recent (get-in db [:actions :recent])
-   :bindings (actions/mode-bindings :normal (actions/effective-bindings (get-in db [:actions :key-overrides])))
+   :vim? (get-in db [:actions :vim?])
+   :bindings (key-bindings db)
    :extra (macro-actions db)})
 
 (defn- store-fx [db] [:action-macro/store (into {} (filter #(= :user (actions/macro-scope (val %)))) (macros db))])
@@ -120,12 +175,29 @@
            :always (conj step)
            (and then (:run action) (not (:continues? action))) (conj [:dispatch then]))}))
 
+(declare inline-steps)
+
+(defn- plays-show?
+  "Whether running id in db would play the show: a control action, or a
+  macro or @@ whose steps include one."
+  [db id]
+  (let [ids (cond
+              (= :action/repeat-last id) [(get-in db [:actions :last :id])]
+              (= "action-macro" (namespace id))
+              (map :id (inline-steps db (get-in (macros db) [(keyword (name id)) :steps]) #{(keyword (name id))}))
+              :else [id])]
+    (boolean (some #(and % (actions/control-action? %)) ids))))
+
 (rf/reg-event-fx :actions/invoke
   (fn [{:keys [db]} [_ id surface args then]]
     (let [action (lookup db id)
           surface (or surface :palette)
           problem (when (:command action) (:error (actions/command-for action args)))]
       (cond
+        ;; Keys typed in vim Normal mode never touch the lights, through a
+        ;; macro or @@ either (#1424).
+        (and (= :keyboard surface) (= :vim/normal (get-in db [:actions :vim-mode])) (plays-show? db id))
+        {:dispatch [:studio/toast (str (:title action) " plays the show: press i for Control mode.")]}
         (and (nil? action) (= "action-macro" (namespace id)))
         {:dispatch [:studio/toast (str "@" (name id) " is empty.")]}
         (not (actions/allowed? action surface))
@@ -167,7 +239,7 @@
 ;; Action macros (vim q / @)
 
 (rf/reg-event-fx :action-macro/load [(rf/inject-cofx :action-macro/stored)]
-  (fn [{:keys [db stored-macros stored-bindings]} _]
+  (fn [{:keys [db stored-macros stored-bindings stored-vim?]} _]
     (let [overrides (when (map? stored-bindings)
                       ;; Only valid keys with a rebindable action or nil (an unbound
                       ;; default): drops entries left by older builds.
@@ -177,8 +249,10 @@
                             stored-bindings))]
       (cond-> {:db (cond-> db
                      (map? stored-macros) (update-in [:actions :macros] #(merge stored-macros %))
-                     (seq overrides) (assoc-in [:actions :key-overrides] overrides))}
-        (seq overrides) (assoc :actions/bindings overrides)))))
+                     (seq overrides) (assoc-in [:actions :key-overrides] overrides)
+                     stored-vim? (update :actions assoc :vim? true :vim-mode :vim/control))}
+        (seq overrides) (assoc :actions/bindings overrides)
+        stored-vim? (assoc :actions/vim-mode :vim/control)))))
 
 ;; Push state comes from the exact decoded projection: [:show] presents
 ;; keywords as strings.
@@ -305,6 +379,9 @@
 
         (actions/binding-problem step)
         {:dispatch [:studio/toast (actions/binding-problem step)]}
+
+        (and (get-in db [:actions :vim?]) (contains? actions/vim-mode-keys step))
+        {:dispatch [:studio/toast (str step " switches vim modes while vim-style keys are on.")]}
 
         :else
         (update (bindings-fx db (actions/rebind overrides id step))
@@ -524,8 +601,14 @@
                                     :alt? (.-altKey event) :shift? (.-shiftKey event)})]
         ;; Only a physical keyboard reaches non-text targets; a soft keyboard types into fields.
         (when-not (or editor? (text-target? target)) (rf/dispatch [:actions/keyboard-present true]))
-        (when step
-          (let [compiled (get @compiled-modes @key-mode)
+        ;; Typing in a field holds no prefix: a \ or , typed in text must not
+        ;; start a Leader map that a key outside the field completes. Only
+        ;; Cmd/Ctrl chords go on from there.
+        (when (and step (or editor? typing?) (not (str/starts-with? step "mod+"))) (reset-sequence!))
+        (when (and step (or (not (or editor? typing?)) (str/starts-with? step "mod+")))
+          (let [compiled (let [modes @compiled-modes vim @vim-mode]
+                           (or (get modes [@key-mode vim (when vim (get-in @rf-db/app-db [:ui :view]))])
+                               (get modes [@key-mode vim nil])))
                 now (.now js/Date)
                 counting (when-not (or editor? typing? (actions/held-prefix @sequence-state now))
                            (actions/count-digit compiled @count-state step now))]
@@ -550,7 +633,9 @@
                          (or (not typing?) (actions/global-binding? binding action)))
                        ;; Space on a focused button presses the button.
                        (not (and (= "space" binding) (.closest target "button,[role=button]"))))
-              (.preventDefault event)
+              ;; Escape into Normal still reaches other Escape handlers (cancel a
+              ;; panel drag), as Escape in Vim both cancels and leaves Insert.
+              (when-not (= :vim/normal action) (.preventDefault event))
               (let [{:keys [run] :as definition} (actions/by-id action)]
                 (if (sync-action? definition)
                   ;; Synchronously, and rendered at once, so the palette's input
@@ -562,8 +647,12 @@
 
 (rf/reg-sub ::overrides (fn [db _] (get-in db [:actions :key-overrides])))
 
-(rf/reg-sub ::bindings :<- [::overrides]
-  (fn [overrides _] (actions/mode-bindings :normal (actions/effective-bindings overrides))))
+(rf/reg-sub ::vim-mode (fn [db _] (get-in db [:actions :vim-mode])))
+
+(rf/reg-sub ::current-view (fn [db _] (get-in db [:ui :view])))
+
+(rf/reg-sub ::bindings :<- [::overrides] :<- [::vim-mode] :<- [::current-view]
+  (fn [[overrides mode view] _] (actions/mode-bindings :normal (actions/vim-bindings mode (actions/effective-bindings overrides) view))))
 
 (rf/reg-sub ::push-modes (fn [db _] (get-in (view db) [:status :push-modes])))
 (rf/reg-sub ::controller-connected? (fn [db _] (boolean (controller-connected? db))))
@@ -684,6 +773,20 @@
      [:span.macro-recording-dot {:aria-hidden true}]
      (str "Recording @" register " · " (count steps) (if (= 1 (count steps)) " step" " steps"))
      [:button {:data-icon "square" :type "button" :on-click #(rf/dispatch [:actions/invoke :action-macro/stop :palette])} "Stop (q)"]]))
+
+(defn vim-mode-line
+  "With vim-style keys on, the mode line: the current mode in its colour.
+  Pressing it switches between Normal and Control (#1424)."
+  []
+  (when-let [mode @(rf/subscribe [::vim-mode])]
+    (let [normal? (= :vim/normal mode)]
+      [:button#vim-mode.vim-mode {:type "button" :aria-live "polite"
+                                  ;; Keeps focus where it was: Space on a focused
+                                  ;; button would press it, not play the show.
+                                  :on-mouse-down #(.preventDefault %)
+                                  :title (if normal? "Normal mode: keys edit. Press i (or here) for Control." "Control mode: keys play the show. Press Escape (or here) for Normal.")
+                                  :on-click #(rf/dispatch [:vim/set-mode (if normal? :vim/control :vim/normal)])}
+       (str/upper-case (get-in actions/modes [mode :title]))])))
 
 (defn push-mode-indicator
   "A chip naming the mode of each connected Push that is not in live mode."

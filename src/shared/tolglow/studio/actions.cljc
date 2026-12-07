@@ -77,6 +77,15 @@
     {:id :repl/toggle :title "Toggle REPL console" :category :develop
      ;; Opening the console is how you reach the REPL; what you evaluate is the step.
      :keywords ["console" "clojure" "eval" "quake"] :run [:repl/toggle] :repeatable? false :recordable? false}
+    {:id :vim/style :title "Use vim-style keys" :category :studio
+     :keywords ["vim" "modal" "normal" "control" "leader" "setting"] :run [:vim/set-style]
+     :recordable? false :repeatable? false}
+    {:id :vim/normal :title "Normal mode (edit)" :category :studio
+     :keywords ["vim" "mode" "edit" "escape"] :run [:vim/set-mode :vim/normal]
+     :recordable? false :repeatable? false :requires #{:vim}}
+    {:id :vim/control :title "Control mode (play the show)" :category :studio
+     :keywords ["vim" "mode" "insert" "play" "perform"] :run [:vim/set-mode :vim/control]
+     :recordable? false :repeatable? false :requires #{:vim}}
     {:id :tabs/next :title "Next view tab" :category :studio
      :keywords ["tab" "switch"] :run [:view-tabs/step 1 true]}
     {:id :tabs/previous :title "Previous view tab" :category :studio
@@ -254,9 +263,10 @@
 
 (defn available?
   "Whether action can run now, given context {:connected? bool}."
-  [action {:keys [connected? recording]}]
+  [action {:keys [connected? recording vim?]}]
   (every? (fn [requirement] (case requirement
                                :connected connected?
+                               :vim (boolean vim?)
                                :recording (some? recording)
                                :not-recording (nil? recording)
                                true))
@@ -274,7 +284,10 @@
    :push/cue-grid {:title "Push: cue grid (Select or Reorder)" :source :push}
    :push/step-editor {:title "Push: step editor" :source :push}
    :push/macro-draft {:title "Push: macro draft" :source :push}
-   :push/studio {:title "Push: Studio" :source :push}})
+   :push/studio {:title "Push: Studio" :source :push}
+   ;; Vim-style keys (#1424): Normal edits, Control plays the show.
+   :vim/normal {:title "Normal" :source :studio}
+   :vim/control {:title "Control" :source :studio}})
 
 ;; MIDI and controller bindings
 
@@ -416,6 +429,92 @@
         ;; Cmd/Ctrl+digit: a bare digit is a Vim count (3@a) (Joen, Dec 7).
         (map (fn [{:keys [shortcut route]}] [(str "mod+" shortcut) (keyword "view" (name route))]))
         pages/navigation))
+
+(def control-actions
+  "Client actions that play the show. With vim-style keys they fire only in
+  Control mode (#1424), so keys typed in Normal mode never change the
+  lights; owner-command actions count too."
+  #{:show/blackout-toggle :show/transport-toggle :show/end-all})
+
+(def vim-mode-keys
+  "Keys that switch vim modes or start Leader maps while vim-style keys are
+  on, so they can't be rebound then: i, Escape, Leader (\\) and
+  LocalLeader (,)."
+  #{"i" "escape" "\\" ","})
+
+(defn control-action?
+  "Whether action id plays the show (see `control-actions`): also every
+  owner command on the show itself (blackout, master, transport, holds);
+  agent preferences and Push overlays don't change the lights."
+  [id]
+  (or (contains? control-actions id)
+      (and (some? (:command (by-id id))) (= "show" (namespace id)))))
+
+(def leader
+  "The vim-style <Leader> key step (#1424)."
+  "\\")
+
+(def local-leader
+  "The vim-style <LocalLeader> key step: maps for the current view."
+  ",")
+
+(def ^:private view-letters
+  "The letter after <Leader> g that goes to each view."
+  {:perform "p" :compose "c" :rig "r" :library "d" :assistant "a" :connections "n" :develop "e" :debug "b"})
+
+(def leader-maps
+  "Mnemonic <Leader> maps (key steps after Leader) -> action id (#1424):
+  g go to a view, s show, a agent, m macro, t tab, p Push, d develop;
+  Leader Leader opens the palette, as in many Vim setups."
+  (into {"\\" :palette/open "?" :palette/shortcuts "." :action/repeat-last "v" :vim/style
+         "s b" :show/blackout-toggle "s t" :show/transport-toggle "s p" :show/play "s s" :show/pause
+         "s e" :show/end-all "s h" :show/clear-holds "s x" :show/export "s c" :show/checkpoints
+         "s o" :show/operator-history
+         "a l" :agent/like "a d" :agent/dislike "a k" :agent/keep
+         "m r" :action-macro/record "m s" :action-macro/stop
+         "t n" :tabs/next "t p" :tabs/previous "t u" :tabs/reopen
+         "p c" :push/open-cue-grid "p s" :push/open-step-editor "p m" :push/open-macro-draft
+         "p o" :push/open-studio "p x" :push/close-overlay
+         "d r" :repl/toggle}
+        (for [{:keys [route]} pages/navigation :let [letter (view-letters route)] :when letter]
+          [(str "g " letter) (keyword "view" (name route))])))
+
+(def local-leader-maps
+  "Mnemonic <LocalLeader> maps per view: view -> {key steps -> action id}."
+  {:perform {"e" :perform/toggle-edit}})
+
+(defn leader-bindings
+  "Keyboard bindings of the Leader maps, plus view's LocalLeader maps."
+  [view]
+  (merge (into {} (map (fn [[keys id]] [(str leader " " keys) id])) leader-maps)
+         (into {} (map (fn [[keys id]] [(str local-leader " " keys) id])) (get local-leader-maps view))))
+
+(defn leader-mappable?
+  "Whether action should have a Leader or LocalLeader map: offered on the
+  keyboard, needing no arguments, and not a mode switch (i, Escape)."
+  [action]
+  (and (allowed? action :keyboard) (not (false? (:palette? action))) (empty? (:required action))
+       (not (#{:vim/normal :vim/control} (:id action)))))
+
+(defn vim-bindings
+  "base (keyboard bindings, binding -> target) for vim-style mode in view,
+  or base itself when vim-style keys are off (mode nil). Both modes add the
+  Leader maps and view's LocalLeader maps. Control keeps every binding and
+  adds Escape for Normal; Normal drops the bindings that play the show and
+  adds i for Control, as Insert in Vim (#1424)."
+  ([mode base] (vim-bindings mode base nil))
+  ([mode base view]
+   (let [target-ids (fn [bindings] (set (map (comp first binding-target) (vals bindings))))
+         ;; An action the user unbound (a default key, now none) loses its maps too.
+         unbound (remove (target-ids base) (target-ids default-bindings))
+         leaders (into {} (remove (fn [[_ id]] (some #{id} unbound))) (leader-bindings view))
+         ;; A key bound alone to Leader or LocalLeader would end every map at once.
+         with-leaders (merge leaders (apply dissoc base vim-mode-keys))]
+     (case mode
+       :vim/control (assoc with-leaders "escape" :vim/normal)
+       :vim/normal (-> (into {} (remove (fn [[_ target]] (control-action? (first (binding-target target))))) with-leaders)
+                       (assoc "i" :vim/control))
+       base))))
 
 (def global-actions
   "Actions whose Cmd/Ctrl chords also work while typing in a field (mod+k,
@@ -649,11 +748,15 @@
   [binding mac?]
   (str/join " " (map #(step-label % mac?) (str/split binding #" "))))
 
+(defn- leader-sequence? [binding]
+  (or (str/starts-with? binding (str leader " ")) (str/starts-with? binding (str local-leader " "))))
+
 (defn bindings-for
-  "Bindings that reach action id, shortest first."
+  "Bindings that reach action id, shortest first; Leader maps after the
+  others, so hints and the footer prefer a direct key."
   [bindings id]
   (->> bindings (keep (fn [[binding target]] (when (= id (if (vector? target) (first target) target)) binding)))
-       (sort-by (juxt count identity)) vec))
+       (sort-by (juxt leader-sequence? count identity)) vec))
 
 (defn footer-hints
   "The few shortcuts the footer shows, as [[label text] ...]: palette, blackout,

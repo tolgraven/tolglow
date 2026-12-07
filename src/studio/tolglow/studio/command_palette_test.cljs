@@ -325,3 +325,35 @@
     (testing "3@@ after a macro passes the count on"
       (let [db (assoc-in db [:actions :last] {:id :action-macro/a :surface :keyboard})]
         (is (= [:actions/invoke :action-macro/a :keyboard {:count 3}] (:dispatch (transition db [:actions/repeat-last {:count 3}]))))))))
+
+(deftest vim-style-keys-toggle-and-switch-modes
+  (let [fx (transition connected [:vim/set-style])
+        db (:db fx)]
+    (is (= [true :vim/control] [(get-in db [:actions :vim?]) (get-in db [:actions :vim-mode])]))
+    (is (= :vim/control (:actions/vim-mode fx)))
+    (is (true? (:actions/store-vim-style fx)))
+    (testing "Normal drops the show keys from the hints"
+      (let [db (:db (transition db [:vim/set-mode :vim/normal]))]
+        (is (= :vim/normal (get-in db [:actions :vim-mode])))
+        (is (nil? (get (palette/key-bindings db) "b")))))
+    (testing "modes need vim-style keys on"
+      (is (nil? (transition connected [:vim/set-mode :vim/normal]))))
+    (testing "in Normal, keys can't play the show through @@ or a macro"
+      (let [normal (-> db (assoc-in [:actions :vim-mode] :vim/normal)
+                       (assoc-in [:actions :last] {:id :show/blackout-toggle :surface :keyboard})
+                       (assoc-in [:actions :macros :a] {:steps [{:id :tabs/next} {:id :show/blackout-toggle}]})
+                       (assoc-in [:actions :macros :b] {:steps [{:id :tabs/next}]}))]
+        (doseq [id [:action/repeat-last :action-macro/a]]
+          (is (= :studio/toast (first (:dispatch (transition normal [:actions/invoke id :keyboard])))) (str id)))
+        (is (= [:action-macro/run {:register "b"}] (first (dispatched (transition normal [:actions/invoke :action-macro/b :keyboard]))))
+            "A macro that doesn't play the show runs")
+        (is (not= :studio/toast (first (:dispatch (transition normal [:actions/invoke :show/blackout-toggle :palette]))))
+            "The palette still plays the show")))
+    (testing "i and Escape can't be rebound while vim-style keys are on"
+      (is (= :studio/toast (first (:dispatch (transition db [:actions/rebind :tabs/next "i"])))))
+      (is (nil? (get-in (transition db [:actions/rebind :tabs/next "i"]) [:db :actions :key-overrides "i"]))))
+    (testing "toggling again turns it off"
+      (let [fx (transition db [:vim/set-style])]
+        (is (nil? (get-in fx [:db :actions :vim-mode])))
+        (is (nil? (:actions/vim-mode fx)))))))
+
