@@ -135,6 +135,35 @@
       (request! rt clock :modulation-bind {:instance-id instance-id :param param :binding binding}))
     instance-id))
 
+(def ^:dynamic *steps*
+  "With the `steps` argument, the inclusive wall time of each step under grid
+  admission, per frame: where a 64-launch beat's admission goes (#940)."
+  false)
+
+(def ^:private admission-steps
+  '[tolglow.cue-timing/fire tolglow.cue-timing/emit tolglow.show/command tolglow.show/command-with-budget
+    tolglow.show/command* tolglow.show/hold-manual-params tolglow.show/override-ramps tolglow.show/hold-human-writes
+    tolglow.budget-policy/guard-result tolglow.cue-staging/prepare-launch tolglow.cue-staging/complete-launch
+    tolglow.prefabs/prepare-command tolglow.operator-owned/refusal tolglow.spatial/apply-command
+    tolglow.spatial/prepared-launch tolglow.aim-paths/launch-problem tolglow.spatial.targets/resolve-command
+    afterglow.control.model/apply-command afterglow.control.model/launch-instance
+    afterglow.control.quantization/settle afterglow.control.quantization/tick])
+
+(defn- step-redefs
+  "Timed redefinitions of `admission-steps` that count only inside grid
+  admission. Times are inclusive; a nested call of the same step counts twice."
+  [add! admitting]
+  (into {}
+        (keep (fn [sym]
+                (when-let [v (resolve sym)]
+                  (let [f @v k (keyword "step" (str sym))]
+                    [v (fn [& args]
+                         (if @admitting
+                           (let [start (System/nanoTime)]
+                             (try (apply f args) (finally (add! k (/ (- (System/nanoTime) start) 1e6)))))
+                           (apply f args)))]))))
+        admission-steps))
+
 (defn- stage-recorder
   "Wrap the runtime's compiler and record engine, renderer-rejection,
   compile, command-handling and modulation-sampling time for the frame being
@@ -180,35 +209,6 @@
                                        (vswap! depth inc)
                                        (try (apply (if (= 1 @depth) outer apply-message) args)
                                             (finally (vswap! depth dec)))))})}))
-
-(def ^:dynamic *steps*
-  "With the `steps` argument, the inclusive wall time of each step under grid
-  admission, per frame: where a 64-launch beat's admission goes (#940)."
-  false)
-
-(def ^:private admission-steps
-  '[tolglow.cue-timing/fire tolglow.cue-timing/emit tolglow.show/command tolglow.show/command-with-budget
-    tolglow.show/command* tolglow.show/hold-manual-params tolglow.show/override-ramps tolglow.show/hold-human-writes
-    tolglow.budget-policy/guard-result tolglow.cue-staging/prepare-launch tolglow.cue-staging/complete-launch
-    tolglow.prefabs/prepare-command tolglow.operator-owned/refusal tolglow.spatial/apply-command
-    tolglow.spatial/prepared-launch tolglow.aim-paths/launch-problem tolglow.spatial.targets/resolve-command
-    afterglow.control.model/apply-command afterglow.control.model/launch-instance
-    afterglow.control.quantization/settle afterglow.control.quantization/tick])
-
-(defn- step-redefs
-  "Timed redefinitions of `admission-steps` that count only inside grid
-  admission. Times are inclusive; a nested call of the same step counts twice."
-  [add! admitting]
-  (into {}
-        (keep (fn [sym]
-                (when-let [v (resolve sym)]
-                  (let [f @v k (keyword "step" (str sym))]
-                    [v (fn [& args]
-                         (if @admitting
-                           (let [start (System/nanoTime)]
-                             (try (apply f args) (finally (add! k (/ (- (System/nanoTime) start) 1e6)))))
-                           (apply f args)))]))))
-        admission-steps))
 
 (defn- spin-until! [deadline-ns]
   ;; A spin, not a sleep: a sleeping owner lets macOS move it to a slower core.
