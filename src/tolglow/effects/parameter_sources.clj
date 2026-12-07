@@ -60,13 +60,12 @@
 (def priority-param
   "Reserved waveform destination for an instance's render layer priority. It is
   not an effect parameter, so it never enters effect parameter overlays."
-  :layer/priority)
+  modulation/priority-param)
 
 (def priority-schema
   "Typed destination for modulated layer priority: integer render tiers within
   explicit bounds, in the priority category."
-  {:type :integer :bounds [-1000 1000] :default 0 :category :priority
-   :unit :layer-priority :name "Layer priority"})
+  modulation/priority-schema)
 
 (def default-hysteresis
   "A sampled priority must pass a tier boundary by a quarter tier before it

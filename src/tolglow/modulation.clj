@@ -32,6 +32,18 @@
 (defn- keys? [x]
   (and (vector? x) (every? keyword? x) (= (count x) (count (distinct x)))))
 
+(def priority-param
+  "Reserved destination for an instance's render layer priority. Random
+  controllers and waveforms write it to frame-local priority overrides; it is
+  never an effect parameter."
+  :layer/priority)
+
+(def priority-schema
+  "Typed destination for modulated layer priority: integer render tiers within
+  explicit bounds, in the priority category."
+  {:type :integer :bounds [-1000 1000] :default 0 :category :priority
+   :unit :layer-priority :name "Layer priority"})
+
 (def min-period-beats
   "Shortest controller period: 1/1024 beat, 0.33 ms at 180 BPM and 0.84 ms at
   70 BPM. That is shorter than any lighting frame, so every faster period would
@@ -590,6 +602,22 @@
          (or (not (contains? select :categories))
              (some (categories model instance) (:categories select))))))
 
+(declare constrain)
+
+(defn- priority-target
+  "The layer priority target, only when a controller names priority-param in
+  :params; :all never includes it. Members of a compound native layer share
+  one priority, so a controller cannot draw one per member and skips them."
+  [controller instance]
+  (let [selected (get-in controller [:config :params])]
+    (when (and (sequential? selected) (some #{priority-param} selected)
+               (nil? (get-in instance [:source :native-layer])))
+      (let [current (instance-order/effective-priority instance)]
+        [{:instance-id (:id instance) :param priority-param :schema priority-schema
+          :current (if (and (number? current) (Double/isFinite (double current)))
+                     (constrain priority-schema current)
+                     (:default priority-schema))}]))))
+
 (defn- targets [model controller]
   (vec (mapcat
          (fn [instance]
@@ -603,11 +631,13 @@
              (when (matches? model controller instance)
                (let [selected (get-in controller [:config :params])
                      selected (if (= :all selected) (sort-by str (keys schemas)) selected)]
-                 (for [key selected :when (contains? schemas key)
-                       :let [schema (get schemas key)
-                             schema (if (and (nil? (:values schema)) (:options schema))
-                                      (assoc schema :values (:options schema)) schema)]]
-                   {:instance-id (:id instance) :param key :schema schema :current (get values key)})))))
+                 (concat
+                  (for [key selected :when (contains? schemas key)
+                        :let [schema (get schemas key)
+                              schema (if (and (nil? (:values schema)) (:options schema))
+                                       (assoc schema :values (:options schema)) schema)]]
+                    {:instance-id (:id instance) :param key :schema schema :current (get values key)})
+                  (priority-target controller instance)))))))
          (sort-by :id (vals (:instances model))))))
 
 (defn constrain
@@ -716,15 +746,36 @@
               result))
           {} targets))
 
-(defn captured-overrides
-  "Read saved controller cells at their captured beat without advancing the RNG or schedules."
-  [model]
+(defn- split-priorities
+  "Separate sampled layer priorities from effect parameter overlays:
+  {:overrides {id {param value}} :priority-overrides {id tier}}."
+  [overrides]
+  (reduce-kv (fn [result id values]
+               (let [params (dissoc values priority-param)]
+                 (cond-> result
+                   (contains? values priority-param) (assoc-in [:priority-overrides id] (get values priority-param))
+                   (seq params) (assoc-in [:overrides id] params))))
+             {:overrides {} :priority-overrides {}} overrides))
+
+(defn- captured-samples [model]
   (let [{:keys [last-beat holds controllers]} (:modulation model)]
-    (reduce (fn [result controller]
-              (let [selected (targets model controller)
-                    cells (eligible-values (:values controller) selected holds last-beat)]
-                (merge-with merge result (cell-overrides cells selected last-beat))))
-            {} (sort controller-comparator controllers))))
+    (split-priorities
+     (reduce (fn [result controller]
+               (let [selected (targets model controller)
+                     cells (eligible-values (:values controller) selected holds last-beat)]
+                 (merge-with merge result (cell-overrides cells selected last-beat))))
+             {} (sort controller-comparator controllers)))))
+
+(defn captured-overrides
+  "Read saved controller cells at their captured beat without advancing the RNG
+  or schedules. Layer priorities are left out; see captured-priority-overrides."
+  [model]
+  (:overrides (captured-samples model)))
+
+(defn captured-priority-overrides
+  "The layer priority tiers saved controller cells hold at their captured beat."
+  [model]
+  (:priority-overrides (captured-samples model)))
 
 (defn- rebase-backlog
   "Skip the missed boundaries a controller cannot sample within its catch-up
@@ -803,6 +854,8 @@
 (defn advance
   "Advance all controllers once per owner frame, then share returned overlays
   with workers. Intersect selectors; later priority/activation wins per parameter.
+  A controller that names priority-param in :params also draws an integer layer
+  tier per selected instance; those go to :priority-overrides, not :overrides.
   Missing numeric domains produce diagnostics, not guessed ranges. Catch-up
   samples each missed boundary using the supplied model, up to the controller's
   budget; a longer backlog skips to the current boundary and reports it.
@@ -819,12 +872,15 @@
         by-id (into {} (keep (fn [{:keys [controller]}] (when controller [(:id controller) controller]))) results)
         holds (into {} (keep (fn [[id parameters]]
                               (let [active (into {} (filter (fn [[param _]] (held? (:holds state) id param beat))) parameters)]
-                                (when (and (contains? (:instances model) id) (seq active)) [id active])))) (:holds state))]
+                                (when (and (contains? (:instances model) id) (seq active)) [id active])))) (:holds state))
+        {:keys [overrides priority-overrides]}
+        (split-priorities (reduce (fn [result item] (merge-with merge result (:overrides item))) {} results))]
     {:state (-> state
                 (assoc :last-beat beat :holds holds
                        :controllers (into [] (keep #(get by-id (:id %))) (:controllers state)))
                 (with-refused (into (or (:refused state) {}) (keep :refusal) results)))
-     :overrides (reduce (fn [result item] (merge-with merge result (:overrides item))) {} results)
+     :overrides overrides
+     :priority-overrides priority-overrides
      :events (into (if (and (:epoch previous) (not= [(:show-id previous) (:epoch previous)]
                                                    [(:show-id model) (:epoch model)]))
                      [{:type :modulation/reset :epoch (:epoch model)}] []) (mapcat :events results))

@@ -89,4 +89,7 @@
         random (modulation/advance (:modulation model) reading clock)]
     {:model (assoc model :modulation (:state random))
      :params (merge-with merge ramp-params (:overrides random) (:overrides samples) spatial-params)
-     :samples samples}))
+     ;; Random layer tiers join the waveform tiers; a waveform binding wins.
+     :samples (cond-> samples
+                (seq (:priority-overrides random))
+                (update :priority-overrides #(merge (:priority-overrides random) %)))}))
