@@ -534,7 +534,17 @@ Shift and Escape are reserved, recording (`q`) and macros (`@a`) keep their
 Vim keys, and sequences stay built in. Overrides are per user, saved as EDN in
 this browser's local storage beside the macros (`tolglow.key-bindings`). A
 Cmd/Ctrl chord for the palette or the REPL console keeps working while you type,
-whichever chord it is. Per Joen's
+whichever chord it is.
+
+With a Push connected, capture also waits for a Push button: Studio turns on
+learn (`POST /api/devices/learn`), and the next free button pressed binds that
+row's action for this show (`/api/settings` scope `controllers`,
+`:action-bindings`). Only
+owner-command actions offered on Push (blackout, master, play/pause...) can
+take a button; Studio-only actions say so. Rows show their Push button beside
+the keys while a Push is connected, Backspace and ↺ clear Push bindings too,
+and a chip in the corner names the mode of any Push not in live mode
+(`[:status :push-modes]`, titles from `actions/modes`). Per Joen's
 decision, a macro whose steps name a show ID would be saved with the show;
 no registry action takes a show ID yet, so today every macro is a per-user
 macro saved as EDN in this browser's local storage. Toggles (B, Space) flip from their
@@ -612,7 +622,16 @@ A session's own `:action-bindings` win per button, and a stored binding on a
 button another part of that session uses is ignored there. One exception: a
 Push 3 session connected with none of Tolglow's own Push 3 parts runs the
 plain Afterglow profile, so it picks up stored bindings only at its next
-connect or Reconnect. Editing stored
+connect or Reconnect.
+
+To bind from a press, Studio turns learn on with `POST /api/devices/learn
+{"on?": true}` (`show/controller-learn!` at the REPL). For the next 10 s, the
+next press of a free button on any connected Push runs nothing. It appears at
+`[:status :controller-learn :learned]` as `{:device-kind :control :session-id
+:at}`, and learn ends; `{"on?": false}` ends it early. `actions/device-rebind`,
+`device-unbind` and `device-reset` turn the stored map into the next one, with
+keyboard rebinding's rules: the action's other control on that device is
+cleared, and a control taken from another action moves over. Editing stored
 bindings in Studio, generic MIDI devices and Push overlays as actions follow
 in later slices.
 

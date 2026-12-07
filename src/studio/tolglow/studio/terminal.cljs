@@ -128,6 +128,16 @@
 (rf/reg-event-db :terminal/mount
   (fn [db [_ key]]
     (assoc-in db [:terminals key] (-> (state db key) (assoc :mounted? true :cursor 0 :draining? true :detach-armed nil) (update :generation inc)))))
+(rf/reg-event-fx :terminal/auto-open
+  ;; A terminal pane shows a shell, not an empty box: the first mount of a
+  ;; pane that never ran one opens it. Once the operator ends or detaches it,
+  ;; the pane waits for Open shell instead of starting another.
+  (fn [{:keys [db]} [_ key workspace-id repo]]
+    (let [s (state db key)]
+      (when (and workspace-id repo (= "closed" (:status s)) (nil? (:session-id s)) (nil? (:exit-code s))
+                 (not (get-in db [:terminal-auto-opened key])))
+        {:db (assoc-in db [:terminal-auto-opened key] true)
+         :dispatch [:terminal/open key workspace-id repo]}))))
 (rf/reg-event-db :terminal/unmount
   (fn [db [_ key]] (update-in db [:terminals key] #(-> (merge defaults %) (assoc :mounted? false :input "" :sending? false :detach-armed nil) (update :generation inc)))))
 (rf/reg-event-fx :terminal/runtime-change
@@ -284,7 +294,7 @@
 (defn viewport
   "Remounted (by key) when the engine changes; a remount replays the retained
   byte history into the new emulator, like returning to the pane."
-  [key engine-id]
+  [key engine-id [workspace-id repo]]
   (let [node (atom nil) disposed? (atom false)
         create!
         (fn [{Terminal :terminal FitAddon :fit}]
@@ -317,7 +327,8 @@
             ;; A note or error appearing above the screen moves it without
             ;; resizing it; the section around it does resize.
             (some->> (.-parentElement @node) (.observe observer))
-            (rf/dispatch [:terminal/mount key])))]
+            (rf/dispatch [:terminal/mount key])
+            (rf/dispatch [:terminal/auto-open key workspace-id repo])))]
     (r/create-class
      {:display-name "Studio terminal"
       :component-did-mount
@@ -338,7 +349,7 @@
           (.disconnect observer) (.dispose input) (.dispose terminal) (swap! resources dissoc key))
         (rf/dispatch [:terminal/unmount key]))
       :reagent-render
-      (fn [_ _]
+      (fn [_ _ _]
         [:div.studio-terminal__screen
          {:ref #(reset! node %) :aria-label "Shell terminal" :data-engine engine-id
           ;; A click focuses Ghostty's contenteditable container, which drops
@@ -473,4 +484,4 @@
           "No session yet. Attach tmux connects to the session set in Options."
           (str "No session yet. Open shell starts your login shell in the " (events/wire-id repo) " worktree."))])
      (let [engine-id @(rf/subscribe [:terminal/engine])]
-       ^{:key (str key "/" engine-id)} [viewport key engine-id])]))
+       ^{:key (str key "/" engine-id)} [viewport key engine-id [workspace-id repo]])]))

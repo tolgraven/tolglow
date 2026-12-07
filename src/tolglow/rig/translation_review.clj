@@ -337,7 +337,7 @@
       (rejected :invalid-cues "Cue IDs are a vector of at most 32 keywords")
 
       (and (some? passage) (not discard?) (not (and (map? passage) (passage-audition/valid-range? from-beat to-beat))))
-      (rejected :invalid-passage (str "A passage is {:from-beat :to-beat}, " passage-audition/min-length-beats
+      (rejected :invalid-passage (str "A passage runs from a start beat to an end beat, " passage-audition/min-length-beats
                                       " to " passage-audition/max-length-beats " beats long"))
 
       :else

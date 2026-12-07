@@ -1553,6 +1553,6 @@
      [db-slice/view sidebar-paths sidebar]
      [:div.workspace [db-slice/view topbar-paths topbar] [db-slice/view view-tabs-paths view-tabs/strip]
       [db-slice/view main-paths main-area]]
-     [cue-actions-dialog] [prompt-dialog] [checkpoint-panel] [operator-history] [repl/console-view] [command-palette/palette] [command-palette/recording-indicator]
+     [cue-actions-dialog] [prompt-dialog] [checkpoint-panel] [operator-history] [repl/console-view] [command-palette/palette] [command-palette/recording-indicator] [command-palette/push-mode-indicator]
      (when toast
        [:div#toast.toast {:class (when (:error? toast) "error") :role "status" :aria-live "polite"} (:message toast)])]))

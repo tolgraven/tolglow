@@ -322,7 +322,7 @@
         held (into #{} (remove #(contains? admitted %)) (keys configs))]
     (cond-> video (seq held) (assoc :held-sources held))))
 
-(declare device-reconnect-view push-mode-view)
+(declare device-reconnect-view push-mode-view controller-learn-view controller-learning? controller-learned!)
 
 (defn project-snapshot [runtime {:keys [model output status modulation-view parameter-samples] :as snapshot}]
   (let [sources (parameter-sources/source-index model (assoc parameter-samples :diagnostics (:diagnostics modulation-view)))
@@ -473,6 +473,7 @@
                                    :device-retirement (some-> (:device-retirement-state runtime) deref)
                                    :device-reconnect (device-reconnect-view runtime)
                                    :push-modes (push-mode-view runtime)
+                                   :controller-learn (controller-learn-view runtime (now-ms runtime))
                                    :output (or (get-in runtime [:sink :description]) {:type :preview})})})))
 
 (defn snapshot [runtime] (project-snapshot runtime @(:state runtime)))
@@ -1067,7 +1068,7 @@
       ;; Shared parameter-visualization frames (#625), started by the first view.
       :parameter-frames (delay (parameter-frames/create (merge {:snapshot! #(deref (:state @runtime-ref))}
                                                                (:parameter-frames options))))
-      :connections owned :midi-provider midi-provider :devices (atom {}) :device-reconnects (atom {})
+      :connections owned :midi-provider midi-provider :devices (atom {}) :device-reconnects (atom {}) :controller-learn (atom {})
       ;; Studio reconnect of MIDI controller sessions (#928).
       :device-recipes (atom {}) :device-reconnect-state (atom {:connecting #{}})
       ;; Session IDs whose ports are opening, outside the device monitor (#1318).
@@ -6844,6 +6845,42 @@
                                               :else :reconnectable)}))}
         last-result (assoc :last-result last-result)))))
 
+(def controller-learn-ms
+  "How long Studio's learn waits for a press."
+  10000)
+
+(defn- controller-learning? [runtime time-ms]
+  (when-let [learn (:controller-learn runtime)]
+    (let [{:keys [until]} @learn] (and until (< (or time-ms (now-ms runtime)) until)))))
+
+(defn controller-learn!
+  "Turn learn on ({:on? true}) or off (#1326). While it is on, for
+  controller-learn-ms, the next press of a free button on any connected Push
+  runs nothing; it is published at [:status :controller-learn :learned] as
+  {:device-kind :control :session-id :at} for Studio to bind, and learn ends."
+  [runtime {:keys [on?]}]
+  (let [now (now-ms runtime)]
+    (swap! (:controller-learn runtime)
+           #(if (true? on?) (assoc (dissoc % :learned) :until (+ now controller-learn-ms) :started now) (dissoc % :until)))
+    {:status :accepted :learning? (true? on?)}))
+
+(defn- controller-learned! [runtime session-id {:keys [device-kind control time-ms]}]
+  (let [learn (:controller-learn runtime)
+        result (atom nil)]
+    (swap! learn (fn [{:keys [until] :as current}]
+                   (if (and until (< (or time-ms (now-ms runtime)) until))
+                     (do (reset! result :accepted)
+                         (-> current (dissoc :until)
+                             (assoc :learned {:device-kind device-kind :control control :session-id session-id
+                                              :at (or time-ms (now-ms runtime))})))
+                     (do (reset! result :rejected) current))))
+    {:status @result}))
+
+(defn- controller-learn-view [runtime now]
+  (when-let [learn (some-> (:controller-learn runtime) deref not-empty)]
+    (cond-> (select-keys learn [:learned])
+      (and (:until learn) (< now (:until learn))) (assoc :learning? true :until (:until learn)))))
+
 (defn- push-mode-view
   "{session-id mode} for each connected Push session: the mode of
   tolglow.studio.actions/modes its overlays put it in (#1326)."
@@ -7102,6 +7139,9 @@
                       knob-page (assoc :encoder-overlay knob-page)
                       ;; A selection the Push picks itself is published without waiting on the owner.
                       surface-grid? (assoc :surface-id id :publish! #(surface-command! runtime epoch id %))
+                      ;; Studio's learn (#1326): the next free button press names a control.
+                      (or push-2-surface? push-3-surface?)
+                      (assoc action-bindings/learning-key (fn [time-ms] (controller-learning? runtime time-ms)))
                       ;; Capture runs outside the session lock, after the press (#671).
                       ;; Sending to Live from Push, (capture-action! runtime :send {:handoff? true}), is tracked in #706.
                       (and (#{:push-2 :push-3} kind) (some? (:capture-button options)))
@@ -7155,7 +7195,11 @@
                                                              step-edit? (= :composition/step (:op command))
                                                              draft-save? (= :composition/save-draft (:op command))
                                                              velocity-target? (= :expressive/velocity-target (:op command))
+                                                             learned? (= :controllers/learned (:op command))
                                                              reply (cond
+                                                                     learned?
+                                                                     (doto (promise) (deliver (controller-learned! runtime id command)))
+
                                                                      velocity-target?
                                                                      ;; Hold the velocity button and touch an encoder (#470).
                                                                      (submit! runtime :expressive-velocity-target

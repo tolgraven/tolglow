@@ -820,7 +820,7 @@
         host (cond-> (:pad-overlay options) period-button (period/overlay period-button false))
         afterglow-options (cond-> (-> (dissoc options :active-cue-grid? :cue-grid :vector-encoders :staged-cue-launch
                                              :history-button :timeline-zoom-encoder :period-button :period-buttons
-                                             :action-bindings :velocity-button)
+                                             :action-bindings :velocity-button action-bindings/learning-key)
                                       (assoc :effect-selection-buttons selection-ccs))
                             ;; Pads follow this device's expressive policy, which the button sets.
                             (some? (:velocity-button options))
@@ -867,6 +867,7 @@
       true
       (action-bindings/wrap {:bindings (or (:action-bindings options) {})
                              :kind :push-2 :free? binding-free?
+                             :learning? (get options action-bindings/learning-key)
                              :mode mode
                              :button (fn [{:keys [type channel controller value]}]
                                        (when (and (= :control-change type) (= 0 channel))

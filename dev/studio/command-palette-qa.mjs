@@ -205,7 +205,7 @@ try {
   await waitFor(async () => (await evaluated()) === 1, 'REPL evaluation did not run', 15000);
   await page.keyboard.press('Control+`');
   await source.waitFor({state: 'detached'});
-  await waitFor(async () => /· 1 step$/m.test(await page.locator('#macro-recording').innerText()), 'REPL step not recorded');
+  await waitFor(async () => /· 1 step$/m.test(await page.locator('#macro-recording').innerText()), 'REPL step not recorded', 15000);
   await page.keyboard.press('q');
   await page.locator('#macro-recording').waitFor({state: 'detached'});
   await page.keyboard.press('@');

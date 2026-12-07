@@ -96,6 +96,31 @@
     (is (re-find #"Download translated show" markup))
     (is (re-find #"result 01234567" markup))))
 
+(deftest a-recorded-passage-is-the-same-map-and-reads-back-in-words
+  (let [ready (-> db (assoc ::review/review {:token "t1" :review-id "r1" :phase :ready :projection projection}))
+        ready (assoc-in ready [::review/review :owner] (:owner (review/review (:db (review/plan db :pars "t1")))))]
+    (is (= {:op :translation/audition :review-id "r1" :passage {:from-beat 16 :to-beat 48}}
+           (get-in (review/act ready :audition-passage {:from-beat 16 :to-beat 48 :extra 1}) [:studio/http :body]))))
+  (is (= {:from-beat 4.5 :to-beat 12} (review/passage-range "4.5" "12")))
+  (is (nil? (review/passage-range "12" "4")))
+  (is (nil? (review/passage-range "" "4")))
+  (is (nil? (review/passage-range "0" "0.5")) "at least a beat, as the server checks")
+  (is (nil? (review/passage-range "0" "2000")) "at most 1024 beats")
+  (is (= "Auditioning beats 16–48 of the run record (2 takes, looping) on movers pars. Live output is unchanged."
+         (review/audition-text {:cue-ids [] :passage {:from-beat 16 :to-beat 48 :take-ids ["r.1" "r.2"]}} :movers-pars)))
+  (let [markup (renderToStaticMarkup (r/as-element [#'review/results {:phase :ready :projection projection}]))]
+    (is (re-find #"Audition passage" markup) "a passage can be auditioned when nothing is")
+    (is (not (re-find #"disabled" (re-find #"<button[^>]*>Audition passage" markup)))))
+  (let [markup (renderToStaticMarkup
+                (r/as-element [#'review/results {:phase :ready
+                                                 :projection (assoc projection :target :movers-pars
+                                                                    :audition {:cue-ids [] :status :auditioning
+                                                                               :passage {:from-beat 4 :to-beat 12 :take-ids ["r.1"]
+                                                                                         :lost-takes [{:kind :take :id "r.2" :cue-id :strip :reason :cue-lost}]}})}]))]
+    (is (re-find #"beats 4–12 of the run record \(1 take, looping\)" markup))
+    (is (re-find #"Left out: a take of strip \(cue lost\)" markup))
+    (is (re-find #"disabled[^>]*>Audition passage" markup) "the range stays, disabled while an audition runs")))
+
 (deftest a-look-snapshot-reaches-the-renderer-as-the-room-takes-a-show
   (let [js-snapshot (review/snapshot->js {:show-id :s :frame-number 4
                                           :rig {:room {:width 8 :height 4 :depth 6}

@@ -114,12 +114,12 @@
 }
 
 .studio-terminal__state[data-status=running] {
-  background: var(--bruvbox-aqua);
-  box-shadow: 0 0 .45em color-mix(in srgb, var(--bruvbox-aqua) 50%, transparent);
+  background: var(--status-running);
+  box-shadow: 0 0 .45em color-mix(in srgb, var(--status-running) 50%, transparent);
 }
 
 .studio-terminal__state:is([data-status=opening], [data-status=closing]) {
-  background: var(--bruvbox-yellow);
+  background: var(--status-warning);
 }
 
 .studio-terminal__hint {

@@ -70,7 +70,8 @@ async function terminalPane(page,height) {
   const [slot,box]=await Promise.all([page.locator('.workspace-terminal-slot').boundingBox(),screen.boundingBox()]);
   assert.equal(Math.round(box.width),Math.round(slot.width),'terminal spans the pane');
   assert.ok(box.y+box.height<=height+1 && box.y+box.height>height-80,'terminal fills to the viewport bottom '+JSON.stringify(box));
-  await page.getByRole('button',{name:'Open shell',exact:true}).waitFor();
+  // The pane opens a login shell on its first mount.
+  await page.getByRole('button',{name:'End shell',exact:true}).waitFor();
   await screenshot(page,'desktop-terminal');
   await page.getByRole('button',{name:'Terminal launch options'}).click();
   const options=page.locator('.studio-terminal__popover');

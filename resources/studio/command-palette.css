@@ -31,3 +31,6 @@ dialog.command-palette{width:min(44.2858rem,calc(100vw - 2.2858rem));max-width:m
 .palette-capture{display:flex;align-items:center;gap:var(--space-xxs)}
 .palette-capture-key{border:.0625rem dashed var(--accent);border-radius:var(--space-xxs);padding:0 .4rem;font-size:.75rem;line-height:1.25rem;color:var(--text)}
 .palette-capture-key:focus-visible{outline:.125rem solid var(--accent);outline-offset:.125rem}
+.palette-device-key{font-size:.6875rem;opacity:.85}
+.push-mode{position:fixed;right:var(--space-m);bottom:1.2858rem;z-index:59;display:flex;gap:var(--space-xxs);padding:var(--space-xxs) var(--space-xs);border:var(--line-width-hair) solid var(--accent);border-radius:7.0715rem;background:var(--raised);font-size:.7858rem;color:var(--text)}
+.push-mode span+span::before{content:"· ";color:var(--muted)}

@@ -114,3 +114,12 @@
     (is (= "xterm" (terminal/engine (:db fallback))))
     (is (not (contains? fallback :terminal/store-engine)) "A failed Ghostty start falls back for this page only")
     (is (nil? (transition {} [:terminal/set-engine "kitty"])))))
+
+(deftest a-pane-opens-its-shell-once-on-first-mount
+  (let [key "w/r"
+        first-mount (transition {} [:terminal/auto-open key "w" "r"])]
+    (is (= [:terminal/open key "w" "r"] (:dispatch first-mount)) "A pane that never ran a shell opens one")
+    (is (nil? (transition (:db first-mount) [:terminal/auto-open key "w" "r"])) "Remounting does not open a second")
+    (is (nil? (transition {:terminals {key {:status "closed" :session-id "s1"}}} [:terminal/auto-open key "w" "r"]))
+        "An ended or detached session waits for Open shell")
+    (is (nil? (transition {} [:terminal/auto-open key nil "r"])) "No workspace, no shell")))

@@ -242,3 +242,38 @@
           (is (not (opened?))))
         (tolglow.studio.command-palette/reset-sequence!)))
      (finally (when-not had-document? (js-delete js/globalThis "document"))))))
+
+(deftest push-buttons-bind-inline
+  ;; The exact projection: [:show] would present these keywords as strings.
+  (let [push (-> connected
+                 (assoc-in [:server-projection :view :status :push-modes] {"s1" :push/live})
+                 (assoc-in [:server-projection :view :status :controller-learn :learned] {:device-kind :push-3 :control :note :at 5})
+                 (assoc-in [:server-projection :view :settings :controllers :action-bindings] {:push-3 {:mute :show/blackout-set}}))
+        http (fn [fx] (keep (fn [[k v]] (when (= :studio/http k) v)) (:fx fx)))]
+    (testing "capturing turns Push learn on and remembers the last learned press"
+      (let [fx (transition push [:palette/capture :show/play])]
+        (is (= [{:on? true}] (map :body (http fx))))
+        (is (= 5 (get-in fx [:db :ui :palette :learned-before])))
+        (testing "a key ends capture and turns learn off"
+          (let [fx (transition (:db fx) [:actions/rebind :show/play "x"])]
+            (is (some #(= {:on? false} (:body %)) (http fx)))))))
+    (testing "without a Push, capture leaves learn alone"
+      (is (empty? (http (transition connected [:palette/capture :show/play]))))))
+  (testing "a learned press saves the show's bindings through the controllers scope"
+    (let [db (-> connected (assoc-in [:server-projection :view :settings :controllers :action-bindings] {:push-3 {:mute :show/play}})
+                 (assoc-in [:ui :palette :capturing] :show/play))
+          fx (transition db [:actions/device-rebind :show/play {:device-kind :push-3 :control :note}])
+          body (some (fn [[k v]] (when (= :studio/http k) (:body v))) (:fx fx))]
+      (is (= "controllers" (:scope body)))
+      (is (= {:push-3 {:note :show/play}} (get-in body [:values :action-bindings])))
+      (testing "kept pending, so a second bind before the projection arrives builds on it"
+        (let [db (-> (:db fx) (assoc-in [:ui :palette :capturing] :show/pause))
+              fx (transition db [:actions/device-rebind :show/pause {:device-kind :push-3 :control :mute}])
+              body (some (fn [[k v]] (when (= :studio/http k) (:body v))) (:fx fx))]
+          (is (= {:push-3 {:note :show/play :mute :show/pause}} (get-in body [:values :action-bindings])))))
+      (testing "a repeated press for a row no longer capturing does nothing"
+        (is (nil? (transition (:db fx) [:actions/device-rebind :show/play {:device-kind :push-3 :control :note}]))))))
+  (testing "a Studio-only action can't take a Push button"
+    (let [fx (transition (assoc-in connected [:ui :palette :capturing] :palette/open)
+                         [:actions/device-rebind :palette/open {:device-kind :push-3 :control :note}])]
+      (is (= :studio/failure (first (:dispatch fx)))))))
