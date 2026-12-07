@@ -343,6 +343,7 @@ jobs:
         run: |
           python3 native/Tests/check_contract.py
           python3 native/Tests/check_rig_calibration.py
+          python3 native/Tests/check_walkthrough.py
           native/Tests/check_macos.sh
       - name: Capture audience App Clip on iPhone simulator
         run: native/Tests/capture_audience.sh "$RUNNER_TEMP/audience-clip"
