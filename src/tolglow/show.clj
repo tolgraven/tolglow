@@ -6252,6 +6252,16 @@
                                        (doseq [device (vals @(:devices runtime))]
                                          (try (close-device! device false) (catch Exception _)))
                                        (reset! (:devices runtime) {})))
+                              ;; Opens run outside the device monitor (#1318). Each closes its
+                              ;; own session once it sees the show stopped; wait for them as
+                              ;; for retirements, and count any still open as :abandoned-opens.
+                              (fn [] (when-let [opening (:device-opening runtime)]
+                                       (let [deadline (+ (System/nanoTime) (* 1000000 device-retirement-stop-ms))]
+                                         (while (and (seq @opening) (< (System/nanoTime) deadline))
+                                           (Thread/sleep 5))
+                                         (when-let [left (seq @opening)]
+                                           (some-> (:device-retirement-state runtime)
+                                                   (swap! assoc :abandoned-opens (count left)))))))
                               ;; Queued retirements still run, for up to one second. A close that
                               ;; is still blocked after that keeps its device claimed until its
                               ;; write returns; it is reported as :abandoned. A late tick's
@@ -6667,7 +6677,8 @@
     (let [connected @(:devices runtime)
           restoring @(:device-reconnects runtime)
           closing (some-> (:device-retirement-state runtime) deref :closing)
-          {:keys [connecting last-result]} @(:device-reconnect-state runtime)]
+          {:keys [connecting last-result]} @(:device-reconnect-state runtime)
+          connecting (into (set connecting) (keys (some-> (:device-opening runtime) deref)))]
       (cond-> {:sessions (vec (for [[id {:keys [kind repl-only?]}] (sort-by key recipes)
                                     :when (not (contains? connected id))]
                                 {:session-id id :kind kind
@@ -6819,8 +6830,11 @@
     (locking (:devices runtime)
       (locking (:lock runtime)
         (when-not @(:running runtime) (throw (ex-info "Show is stopped" {})))
-        (when (contains? @opening id)
-          (throw (ex-info "Device session is already connecting" {:session-id id :code :device/connecting})))
+        (when-let [{:keys [cancelled?]} (get @opening id)]
+          ;; A cancelled open still holds its port until its open! returns.
+          (throw (if cancelled?
+                   (ex-info "Previous device session is still closing" {:session-id id :code :device/closing})
+                   (ex-info "Device session is already connecting" {:session-id id :code :device/connecting}))))
         (when (get @(:devices runtime) id) (throw (ex-info "Device session already connected" {:session-id id :code :device/connected})))
         ;; A retired session with this ID may still own its port or display (#226).
         (when (contains? (some-> (:device-retirement-state runtime) deref :closing) id)
@@ -6834,7 +6848,7 @@
           (when-not (identical? reconnect-lease (get @(:device-reconnects runtime) id))
             (throw (ex-info "Device reconnect was retired" {:session-id id})))
           (swap! (:device-reconnects runtime) dissoc id))
-        (swap! opening assoc id token)))
+        (swap! opening assoc id {:token token})))
     (try
       (let [effect-group-view (when (= :x-touch kind) (:effect-group-view options))
             _ (when (and (some? effect-group-view) (not (#{:manual :overlay} effect-group-view)))
@@ -7003,7 +7017,8 @@
         ;; Register and attach under the monitor, so no disconnect interleaves.
         (locking (:devices runtime)
         (if (locking (:lock runtime)
-              (when (and (identical? token (get @opening id))
+              (when (and (identical? token (:token (get @opening id))) (not (:cancelled? (get @opening id)))
+                         (nil? (get @(:devices runtime) id))
                          @(:running runtime) (= epoch (get-in @(:state runtime) [:model :epoch]))
                          (or (nil? reconnect-lease)
                              (identical? reconnect-lease (get @(:device-reconnects runtime) id))))
@@ -7036,13 +7051,13 @@
               (reset! registered device)
               (when (midi-lease-lost device) (lease-lost! runtime id device))
               device)
-          (let [cancelled? (not (identical? token (get @opening id)))]
+          (let [cancelled? (:cancelled? (get @opening id))]
             (close-device! device false)
             (throw (if cancelled?
                      (ex-info "Device connect was cancelled" {:session-id id :code :device/cancelled})
                      (ex-info "Show stopped or changed while connecting device" {})))))))
       (finally
-        (swap! opening #(cond-> % (identical? token (get % id)) (dissoc id)))))))
+        (swap! opening #(cond-> % (identical? token (:token (get % id))) (dissoc id)))))))
 
 (defn- retire-device-session!
   "Take session id out of the device map, close it and detach its surface.
@@ -7077,8 +7092,9 @@
   "Close session id on purpose. Unlike a lost lease or a restore, this also
   forgets how to reconnect it, so Studio no longer offers it (#928)."
   [runtime id]
-  ;; A connect of this ID still opening is cancelled (#1318).
-  (some-> (:device-opening runtime) (swap! dissoc id))
+  ;; A connect of this ID still opening is cancelled (#1318); the ID stays
+  ;; reserved until that open returns and closes its session.
+  (some-> (:device-opening runtime) (swap! #(cond-> % (contains? % id) (assoc-in [id :cancelled?] true))))
   (retire-device-session! runtime id nil false)
   (some-> (:device-recipes runtime) (swap! dissoc id))
   (some-> (:device-reconnect-state runtime)
@@ -7135,14 +7151,17 @@
                   repl-only?
                   [:device/repl-only (str "Reconnect this session at the REPL with show/connect-device!: "
                                           "only MIDI controllers connected with plain-data options reconnect from Studio")]
-                  (contains? (:connecting @state) session-id)
+                  (or (contains? (:connecting @state) session-id)
+                      (contains? (some-> (:device-opening runtime) deref) session-id))
                   [:device/connecting "This device session is already connecting"]
                   :else (do (swap! state update :connecting conj session-id)
                             [:ok nil kind options]))))]
         (if (= :ok verdict)
           (let [finish! (fn [result]
-                          (swap! state #(-> % (update :connecting disj session-id)
-                                            (assoc :last-result (merge {:session-id session-id} result)))))]
+                          ;; A disconnect that cancelled this open already forgot the session.
+                          (swap! state #(cond-> (update % :connecting disj session-id)
+                                          (not= :device/cancelled (:code result))
+                                          (assoc :last-result (merge {:session-id session-id} result)))))]
             (try
               (.start (doto (Thread. (fn []
                                        (finish! (try (let [device (connect-device! runtime kind options)]

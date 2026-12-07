@@ -1323,6 +1323,7 @@
           (is (= :device/connecting (outcome connect-slow!))))
         (testing "disconnecting it cancels the open: the late session closes and never registers"
           (show/disconnect-device! runtime "slow")
+          (is (= :device/closing (outcome connect-slow!)) "The cancelled open still holds the port")
           (deliver gate true)
           (is (= :device/cancelled (deref pending 2000 ::blocked)))
           (tick!)
@@ -1333,3 +1334,16 @@
         (is (= :connected (outcome #(show/connect-device! runtime :x-touch
                                                           {:session-id "slow" :schedule! nil :transport (transport :slow)})))))
       (finally (show/stop! runtime)))))
+
+(deftest stop-waits-for-an-open-in-flight
+  (let [{:keys [runtime transport sent]} (harness)
+        gate (promise)
+        slow (update (transport :slow) :open! (fn [open!] (fn [receive!] @gate (open! receive!))))
+        pending (future (try (show/connect-device! runtime :x-touch {:session-id "slow" :schedule! nil :transport slow})
+                             (catch clojure.lang.ExceptionInfo _ :refused)))]
+    (is (await-until #(contains? @(:device-opening runtime) "slow")))
+    (future (Thread/sleep 100) (deliver gate true))
+    (show/stop! runtime)
+    (is (= :refused (deref pending 2000 ::blocked)) "The late session is not registered on a stopped show")
+    (is (empty? @(:device-opening runtime)) "stop! waited for the open to return")
+    (is (some #{:closed} (get @sent :slow)))))
