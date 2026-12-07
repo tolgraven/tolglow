@@ -31,3 +31,8 @@ test('strings, url() and comments are left alone; preludes use their own divisor
 test('--check ignores px in strings and url()', () => {
   assert.equal(remainingPx('.a{content:"3px";background:url(a2px.png);top:2PX}'), 1);
 });
+
+test('--preludes converts breakpoints only', () => {
+  assert.equal(convert('@media (max-width:600px){.a{top:14px}}', {preludesOnly: true}),
+               '@media (max-width:37.5rem){.a{top:14px}}');
+});

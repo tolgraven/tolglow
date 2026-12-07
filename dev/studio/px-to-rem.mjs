@@ -12,6 +12,12 @@
 // reads back as px numbers (found by scanning src/studio and js for "--name").
 //
 //   node dev/studio/px-to-rem.mjs [--check] resources/studio/foo.css ...
+//   node dev/studio/px-to-rem.mjs --preludes resources/studio/foo.css ...
+//
+// --preludes converts only @media/@container conditions. Breakpoints must all
+// be in the same unit: a rem @media follows the browser's text size, a px one
+// doesn't, so a pair of rules split across units (e.g. the bottom nav) would
+// both apply between them when someone has changed their text size.
 //
 // --check prints the count of px left per file and exits 1 if any remain.
 import {readFileSync, readdirSync, statSync, writeFileSync} from 'node:fs';
@@ -103,7 +109,7 @@ export function convertPrelude(prelude) {
 
 // A small CSS walker: comments and strings pass through, at-rule preludes
 // and declarations are converted. Enough for Studio's hand-written sheets.
-export function convert(css) {
+export function convert(css, {preludesOnly = false} = {}) {
   let out = '', i = 0;
   const stack = [];
   let buf = '';
@@ -111,7 +117,7 @@ export function convert(css) {
     // buf holds "prop: value" text (possibly with leading whitespace).
     const m = buf.match(/^((?:\s|\/\*[\s\S]*?\*\/)*)(-?-?[a-zA-Z_][-\w]*)(\s*:)([\s\S]*)$/);
     readProps ??= scriptReadProps();
-    if (m && !(m[2].startsWith('--') && readProps.has(m[2]))) out += m[1] + m[2] + m[3] + convertValue(m[2].toLowerCase(), m[4]);
+    if (m && !preludesOnly && !(m[2].startsWith('--') && readProps.has(m[2]))) out += m[1] + m[2] + m[3] + convertValue(m[2].toLowerCase(), m[4]);
     else out += buf;
     buf = '';
   };
@@ -157,8 +163,8 @@ export function remainingPx(css) {
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const args = process.argv.slice(2);
-  const check = args[0] === '--check';
-  const files = check ? args.slice(1) : args;
+  const check = args[0] === '--check', preludesOnly = args[0] === '--preludes';
+  const files = check || preludesOnly ? args.slice(1) : args;
   let left = 0;
   for (const f of files) {
     const css = readFileSync(f, 'utf8');
@@ -167,10 +173,16 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       left += n;
       console.log(`${String(n).padStart(5)} px  ${f}`);
     } else {
-      const next = convert(css);
+      const next = convert(css, {preludesOnly});
       if (next !== css) writeFileSync(f, next);
       console.log(`${f}: ${remainingPx(css)} -> ${remainingPx(next)} px`);
     }
+  }
+  // Breakpoints in px anywhere make rem ones elsewhere disagree; name them
+  // apart from the property px a half-converted sheet still has.
+  if (check) for (const f of files) {
+    const bad = readFileSync(f, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').match(/@(media|container)[^{;]*\dpx/g) || [];
+    if (bad.length) console.log(`${f}: px breakpoint ${bad[0].trim()}`);
   }
   if (check && left) process.exit(1);
 }

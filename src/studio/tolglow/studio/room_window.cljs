@@ -20,6 +20,20 @@
 
 (def docked {:phase :docked :generation 0})
 
+
+(defn media-width
+  "`win`'s inner width in the CSS pixels panel-layout's `size-class` compares
+  against (16px to the em). Studio breakpoints are rem, which follow the
+  browser's text size rather than the 14px root, so a window at a 20px text
+  size switches class at 750px, not 600px."
+  [^js win]
+  (let [probe (.createElement js/document "div")]
+    (set! (.. probe -style -cssText) "position:absolute;visibility:hidden;font-size:medium")
+    (.appendChild (.-body js/document) probe)
+    (let [em (js/parseFloat (.-fontSize (js/getComputedStyle probe)))]
+      (.remove probe)
+      (* (.-innerWidth win) (/ 16 (if (pos? em) em 16))))))
+
 (defn state [db] (merge docked (get-in db [:ui :room-window])))
 
 (defn popped? [db] (= :popped (:phase (state db))))
@@ -209,7 +223,7 @@
           (identify-window! popup "room")
           (socket/present-preview! :room-window true)
           (.addEventListener popup "pagehide" closed! options)
-          (let [size! #(rf/dispatch [:panel-layout/window-size :room (.-innerWidth popup) (.-innerHeight popup)])]
+          (let [size! #(rf/dispatch [:panel-layout/window-size :room (media-width popup) (.-innerHeight popup)])]
             (size!)
             (.addEventListener popup "resize" size! options))
           ;; The Room window never outlives the Studio page that owns its engine.
