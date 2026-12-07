@@ -210,6 +210,14 @@ or on a pool. It reports task counts and durations, when the queue drained
 and the first two seconds of frame times, to estimate what more compile
 threads would save.
 
+`tolglow.perf.launch-spikes [passes] [idle-ms]` plays each showcase timeline
+with the options `show/start!` uses, on a 25 ms cadence after `idle-ms` of
+idle frames, and lists each pass's slowest frames with the compiles the frame
+owner ran inline and the effect instances over 4 ms (wall and thread CPU
+time). A runtime built with `show/create-runtime` has no background compile
+unless `:background-compile` is set, so every first launch compiles inline;
+benchmarks of show frames need it on. Results: tolglow#1353.
+
 ## One benchmark on a quiet hosted runner
 
 `.github/workflows/bench.yml` runs any `dev/` benchmark main alone on a fresh
