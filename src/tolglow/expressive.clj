@@ -54,3 +54,48 @@
                  :curves (vec (sort mapping/curves)) :samples samples
                  :profile-source (if connected-profile :connected :declared)
                  :hardware-verified? false :note-lifecycle :unchanged}))))
+
+(defn velocity-target
+  "[:settings :expressive] after making pad velocity (:strike) on device-id
+  drive param of cue-id, and nothing else of that cue (#470): the cue's own
+  policy maps param to :strike (an existing Strike binding keeps its range
+  and curve) and turns Strike off for every other parameter that would still
+  follow it. defaults are the device profile's (afterglow
+  expressive/profile-defaults for this cue) and legacy? its
+  :legacy-velocity?, as the launch path resolves them. Another parameter's
+  other axes stay: of a component list only the Strike components are
+  disabled. Refused for a parameter that is not a number or integer, and
+  when this device's policy turns expression or Strike off."
+  ([model device-id cue-id param] (velocity-target model device-id cue-id param nil false))
+  ([model device-id cue-id param defaults legacy?]
+   (let [cue (get-in model [:registry :cues cue-id])
+         schemas (:params (registry/cue-effect (:registry model) cue))
+         schema (get schemas param)
+         _ (when-not (and cue (some? device-id) (#{:number :integer} (:type schema)))
+             (throw (ex-info "Velocity can drive a number parameter of a registered cue" {:cue-id cue-id :param param})))
+         config (get-in model [:settings :expressive] {})
+         device-key (or (some #(when (= (keyword %) (keyword device-id)) %) (keys (:devices config))) (keyword device-id))
+         device (get-in config [:devices device-key] {})
+         cue-key (or (some #(when (= (keyword %) (keyword cue-id)) %) (keys (:cues device))) cue-id)
+         effective (mapping/policy model device-key cue-id (or defaults {}))
+         _ (when (or (false? (:enabled? effective)) (contains? (set (map keyword (:disabled-axes effective))) :strike))
+             (throw (ex-info "This device's expressive policy turns velocity off for this cue" {:cue-id cue-id})))
+         overrides (:params effective)
+         strike? #(= :strike (keyword (:axis (if (keyword? %) {:axis %} %))))
+         planned (->> (:mappings (mapping/plan schemas #{:strike} overrides (dissoc effective :params)))
+                      (filter strike?) (map :param))
+         legacy (when legacy?
+                  (keep (fn [[id s]] (when (and (:velocity s) (#{:number :integer} (:type s))
+                                                (not (contains? s :control/axis)) (not (contains? overrides id)))
+                                       id))
+                        schemas))
+         off (fn [id] (let [binding (get overrides id)]
+                        (if (vector? binding)
+                          (mapv #(if (strike? %) (assoc (if (keyword? %) {:axis %} %) :enabled? false) %) binding)
+                          nil)))
+         current (get overrides param)
+         chosen (if (and (map? current) (strike? current) (not (false? (:enabled? current)))) current :strike)
+         cue-params (merge (get-in device [:cues cue-key :params])
+                           (into {} (map (juxt identity off)) (remove #{param} (distinct (concat planned legacy))))
+                           {param chosen})]
+     (mapping/normalize-config (assoc-in config [:devices device-key :cues cue-key :params] cue-params)))))

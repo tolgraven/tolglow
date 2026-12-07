@@ -41,6 +41,31 @@ tilt/elevation/focus/zoom to Slide, and lift to Lift when available.
 `:control/semantic` and words in a schema's display `:name` also express intent.
 Unknown names remain unmapped. Explicit annotation can use any supported type.
 
+## Choose what velocity drives from Push
+
+Give a Push 3 session with `:cue-gestures? true` a `:velocity-button`, a free
+captured button ID ([#470](https://github.com/tolgraven/tolglow/issues/470)).
+
+```clojure
+(show/connect-device! runtime :push-3
+  {:session-id "push" :layout my-capture :cue-gestures? true :velocity-button :note})
+```
+
+Hold the button and touch a parameter encoder. Pad velocity (Strike) on this
+device then drives that parameter of the selected launch's cue, and nothing
+else of that cue. The owner writes the cue's policy under this device's
+mapping ID (`:mapping-id`, else the session ID). It maps the parameter to
+Strike, keeping the range and curve of an existing Strike binding, and turns
+Strike off for every other parameter of the cue that would still follow it:
+one named `velocity`, a profile default or a legacy velocity flag. Another
+parameter keeps its other axes. The owner refuses the choice when this
+device's policy turns expression or Strike off. The next pad launch of the cue plays
+it, and Studio's mapping preview shows it. Only number and integer parameters
+can be chosen. The touch still reaches the encoder as usual, and the button
+lights while held. The LED bytes need a hardware check. Push 2 launches read velocity from
+schema `:velocity` flags rather than this policy, so Push 2 has no velocity
+button yet.
+
 ## Typed mappings
 
 Number and integer mappings use bounded ranges. Input endpoints clamp to a

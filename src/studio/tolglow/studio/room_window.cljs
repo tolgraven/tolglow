@@ -24,8 +24,8 @@
 (defn media-width
   "`win`'s inner width in the CSS pixels panel-layout's `size-class` compares
   against (16px to the em). Studio breakpoints are rem, which follow the
-  browser's text size rather than the 14px root, so a window at a 20px text
-  size switches class at 750px, not 600px."
+  browser's text size, so a window at a 20px text size switches class at
+  750px, not 600px."
   [^js win]
   (let [probe (.createElement js/document "div")]
     (set! (.. probe -style -cssText) "position:absolute;visibility:hidden;font-size:medium")

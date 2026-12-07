@@ -2511,6 +2511,12 @@
     :composition-capture (let [result (composition/capture-macro model (select-keys payload [:id :name :instance-ids :replace?]))]
                            {:model (:model result)
                             :ack (merge {:status :accepted} (select-keys result [:id :slot-count :skipped]))})
+    ;; Hold the velocity button and touch an encoder (#470).
+    :expressive-velocity-target
+    (let [settings (expressive/velocity-target model (:device-id payload) (:cue-id payload) (:param payload)
+                                               (:defaults payload) (true? (:legacy-velocity? payload)))
+          updated (-> model (assoc-in [:settings :expressive] settings) (update :revision inc))]
+      {:model updated :ack {:status :accepted :revision (:revision updated)}})
     :composition-draft (let [result (composition/save-draft model (select-keys payload [:slots]))]
                          {:model (:model result) :ack (merge {:status :accepted} (dissoc result :model))})
     :composition-step (let [result (composition/edit-step model (:id payload) (select-keys payload [:op :step-id :after-id :new-id :muted? :duration :param :value]) time-ms)]
@@ -7017,6 +7023,9 @@
             _ (when (and (some? (:period-buttons options)) (not (#{:push-2 :push-3} kind)))
                 (throw (ex-info "Period buttons are available on Push 2 and Push 3 only" {:kind kind :code :invalid-period-buttons})))
             ;; Buttons bound to registry actions (#1326).
+            ;; Push 2 launches read velocity from schema flags, not the expressive policy.
+            _ (when (and (some? (:velocity-button options)) (not= :push-3 kind))
+                (throw (ex-info "The velocity button is available on Push 3 only" {:kind kind :code :invalid-velocity-button})))
             _ (when (and (some? (:action-bindings options)) (not (#{:push-2 :push-3} kind)))
                 (throw (ex-info "Action bindings are available on Push 2 and Push 3 only" {:kind kind :code :invalid-action-bindings})))
             _ (when (and (some? (:step-editor options)) (not= :push-3 kind))
@@ -7033,6 +7042,7 @@
                                      (some? (:vector-encoders options)) (some? (:staged-cue-launch options))
                                      (some? (:period-buttons options)) (some? (:step-editor options))
                                      (some? (:macro-editor options)) (some? (:action-bindings options))
+                                     (some? (:velocity-button options))
                                      (push-3-surface/timeline-encoder! options)))
             push-3-history? (and (= :push-3 kind) (push-3-surface/history-button! options))
             surface-grid? (or push-2-grid? push-3-grid?)
@@ -7117,7 +7127,13 @@
                                                                                  (push-staging/stage-operations (:op command)))
                                                              step-edit? (= :composition/step (:op command))
                                                              draft-save? (= :composition/save-draft (:op command))
+                                                             velocity-target? (= :expressive/velocity-target (:op command))
                                                              reply (cond
+                                                                     velocity-target?
+                                                                     ;; Hold the velocity button and touch an encoder (#470).
+                                                                     (submit! runtime :expressive-velocity-target
+                                                                              (select-keys payload [:device-id :cue-id :param :defaults :legacy-velocity? :expected-epoch]))
+
                                                                      draft-save?
                                                                      ;; The macro draft overlay (#546) saves through the owner.
                                                                      (submit! runtime :composition-draft (select-keys payload [:slots :expected-epoch]))
