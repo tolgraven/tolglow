@@ -546,7 +546,11 @@ appears without a bound-limit regression.
 A recording collects registry invocations (action, args), not keys, so palette
 rows, shortcuts and repeats all record; the palette, shortcut list, repeat and
 recording controls themselves don't. `@` then the letter replays the steps in
-order, each after the previous one finished (an owner command, including the
+order, each after the previous one finished. A count before it runs the steps
+that many times (`3@a`, up to 100; digits typed within 1.5 s add up, and a
+digit you bind to an action stays that action); `3@@` repeats the last action
+or macro three times. Views moved to Cmd/Ctrl+1–8 for this (Joen, Dec 7).
+Each step waits for the one before (an owner command, including the
 B/Space toggles, after its acknowledgement); a refusal stops the run. A macro
 may run another macro (inlined; a macro already being expanded is skipped, so
 a cycle runs each macro's steps once) but never records itself. Record is
@@ -576,13 +580,15 @@ this browser's local storage beside the macros (`tolglow.key-bindings`). A
 Cmd/Ctrl chord for the palette or the REPL console keeps working while you type,
 whichever chord it is.
 
-With a Push connected, capture also waits for a Push button: Studio turns on
-learn (`POST /api/devices/learn`), and the next free button pressed binds that
-row's action for this show (`/api/settings` scope `controllers`,
-`:action-bindings`). Only
-owner-command actions offered on Push (blackout, master, play/pause...) can
-take a button; Studio-only actions say so. Rows show their Push button beside
-the keys while a Push is connected, Backspace and ↺ clear Push bindings too,
+With a Push or a generic MIDI session connected (`[:status
+:controller-sessions]`, `{session-id kind}`), capture also waits for a
+controller press: Studio turns on learn (`POST /api/devices/learn`), and the
+next free button or control pressed binds that row's action for this show
+(`/api/settings` scope `controllers`, `:action-bindings`; generic MIDI under
+`:midi`). Only owner-command actions offered on that surface (blackout,
+master, play/pause...) can take a control; Studio-only actions say so. Rows
+show their controller binding beside the keys while one is connected,
+Backspace and ↺ clear controller bindings too,
 and a chip in the corner names the mode of any Push not in live mode
 (`[:status :push-modes]`, titles from `actions/modes`). Per Joen's
 decision, a macro whose steps name a show ID would be saved with the show;
@@ -666,14 +672,35 @@ connect or Reconnect.
 
 To bind from a press, Studio turns learn on with `POST /api/devices/learn
 {"on?": true}` (`show/controller-learn!` at the REPL). For the next 10 s, the
-next press of a free button on any connected Push runs nothing. It appears at
+next press of a free button on any connected Push, or of a free control on
+a generic MIDI session, runs nothing. It appears at
 `[:status :controller-learn :learned]` as `{:device-kind :control :session-id
 :at}`, and learn ends; `{"on?": false}` ends it early. `actions/device-rebind`,
 `device-unbind` and `device-reset` turn the stored map into the next one, with
 keyboard rebinding's rules: the action's other control on that device is
-cleared, and a control taken from another action moves over. Editing stored
-bindings in Studio, generic MIDI devices and Push overlays as actions follow
-in later slices.
+cleared, and a control taken from another action moves over. Studio's
+palette binds and clears Push controls this way (#1399).
+
+Generic MIDI sessions (`show/connect-device! runtime :midi ...`) read stored
+bindings under `:midi`, one table shared by every generic MIDI session. A
+control is a keyword naming its channel (from 1), type and number:
+`:ch1-note-36` or `:ch10-cc-20`. Notes press on note-on and release on
+note-off; a CC presses above 0 and releases at 0, so a CC button or a fader
+runs its action once per press. A CC that never returns to 0 (a relative
+encoder, a toggle-mode button) runs once and then stays held, so bind
+momentary controls. Only actions offered on `:midi` can be
+bound, and generic MIDI has no modes, so mode rows are refused. A control
+that the session's own `:bindings` match keeps working as before, and learn
+names any other control the same way it names a Push button.
+
+```clojure
+(show/submit! runtime :settings
+  {:scope :controllers
+   :values {:action-bindings {:midi {:ch1-note-36 :show/play
+                                     :ch1-cc-20 [:show/blackout-set {:value true}]}}}})
+```
+
+Push overlays as actions follow in a later slice.
 
 ## Windows and tabs
 
@@ -1020,7 +1047,10 @@ do not redraw unrelated editors. Standard command/gesture events remain queued.
 
 Studio navigation takes its order, titles and named Lucide icons from the shared
 Reitit page routes. The sidebar and phone navigation use the same links. The
-number keys 1–8 follow their displayed order. Short labels fit the phone bar,
+view keys Cmd/Ctrl+1–8 follow their displayed order (bare digits are Vim
+counts for macros, see the action palette section). A browser can keep
+Cmd/Ctrl+1–8 for switching its own tabs before Studio sees them (not yet
+checked per browser); the palette and sidebar reach the same views. Short labels fit the phone bar,
 while each link keeps its full accessible name. Icons ship with the application
 and work offline. On phones all eight cue columns fit across the page, and the
 transport includes the file controls.

@@ -45,9 +45,14 @@
   "Escaped HTML for text, coloured when the language is known."
   [text language]
   (let [grammar (languages language)]
-    (if (and grammar (<= (count text) max-highlighted))
-      (.-value (.highlight hljs text #js {:language grammar :ignoreIllegals true}))
-      (escape text))))
+    (or (when (and grammar (<= (count text) max-highlighted))
+          (try
+            (let [^js result (.highlight hljs text #js {:language grammar :ignoreIllegals true})
+                  html (unchecked-get result "value")]
+              ;; Never trade visible text for an empty copy: the textarea's own text is transparent.
+              (when (and (string? html) (or (seq html) (empty? text))) html))
+            (catch :default error (js/console.warn "code-area: highlighting failed" error) nil)))
+        (escape text))))
 
 (def ^:private mirrored
   ;; Everything that decides where a glyph lands, copied from the textarea so
@@ -85,7 +90,15 @@
   "Takes textarea attributes plus :language (a key of `languages`)."
   [_attrs]
   (let [nodes (atom {}) observer (atom nil)
-        sync! #(let [{:keys [pre code area]} @nodes] (when (and pre code area) (mirror! pre code area)))]
+        html (atom nil) written (atom nil)
+        sync! #(let [{:keys [pre ^js code area]} @nodes]
+                 (when (and pre code area)
+                   ;; Written here rather than through dangerouslySetInnerHTML, so
+                   ;; the copy is set on the same element and commit as the mirroring.
+                   (when-not (and (identical? code (:code @written)) (= @html (:html @written)))
+                     (set! (.-innerHTML code) @html)
+                     (reset! written {:code code :html @html}))
+                   (mirror! pre code area)))]
     (r/create-class
      {:display-name "code-area"
       :component-did-mount
@@ -95,14 +108,14 @@
         (when (and (:area @nodes) (exists? js/ResizeObserver))
           (reset! observer (doto (js/ResizeObserver. sync!) (.observe (:area @nodes))))))
       :component-did-update sync!
-      :component-will-unmount #(some-> @observer .disconnect)
+      :component-will-unmount #(when-let [^js o @observer] (.disconnect o))
       :reagent-render
       (fn [{:keys [value language on-scroll class] :as attrs}]
+        ;; The trailing newline keeps a final empty line as tall as the textarea's.
+        (reset! html (str (highlight-html (str value) language) "\n"))
         [:div.code-area
          [:pre.code-area__highlight {:ref #(swap! nodes assoc :pre %) :aria-hidden true}
-          ;; The trailing newline keeps a final empty line as tall as the textarea's.
-          [:code.hljs {:ref #(swap! nodes assoc :code %)
-                       :dangerouslySetInnerHTML {:__html (str (highlight-html (str value) language) "\n")}}]]
+          [:code.hljs {:ref #(swap! nodes assoc :code %)}]]
          [:textarea (-> attrs
                         (dissoc :language)
                         (assoc :ref #(swap! nodes assoc :area %)

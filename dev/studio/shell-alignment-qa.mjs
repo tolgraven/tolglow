@@ -119,7 +119,7 @@ async function verifyPhoneNavigation(page, id, report) {
   }
   await page.keyboard.press('Enter');
   await current(debug, '/debug');
-  await page.keyboard.press('1');
+  await page.keyboard.press('Control+1');
   await current(perform, '/perform');
   await page.goBack();
   await current(debug, '/debug');
@@ -209,7 +209,7 @@ async function verify(page, id, width) {
   const debug = page.getByRole('link', {name: 'Debug', exact: true});
   await debug.click();
   await page.waitForURL('**/debug');
-  await page.keyboard.press('1');
+  await page.keyboard.press('Control+1');
   await page.waitForURL('**/perform');
   await page.locator('a[data-view="perform"][aria-current="page"]').waitFor();
 }

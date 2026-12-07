@@ -247,6 +247,7 @@
   ;; The exact projection: [:show] would present these keywords as strings.
   (let [push (-> connected
                  (assoc-in [:server-projection :view :status :push-modes] {"s1" :push/live})
+                 (assoc-in [:server-projection :view :status :controller-sessions] {"s1" :push-3})
                  (assoc-in [:server-projection :view :status :controller-learn :learned] {:device-kind :push-3 :control :note :at 5})
                  (assoc-in [:server-projection :view :settings :controllers :action-bindings] {:push-3 {:mute :show/blackout-set}}))
         http (fn [fx] (keep (fn [[k v]] (when (= :studio/http k) v)) (:fx fx)))]
@@ -273,7 +274,54 @@
           (is (= {:push-3 {:note :show/play :mute :show/pause}} (get-in body [:values :action-bindings])))))
       (testing "a repeated press for a row no longer capturing does nothing"
         (is (nil? (transition (:db fx) [:actions/device-rebind :show/play {:device-kind :push-3 :control :note}]))))))
+  (testing "a generic MIDI session alone enables learn, and its press saves under :midi"
+    (let [midi (assoc-in connected [:server-projection :view :status :controller-sessions] {"m1" :midi})
+          fx (transition midi [:palette/capture :show/play])]
+      (is (some #(= {:on? true} (:body %)) (keep (fn [[k v]] (when (= :studio/http k) v)) (:fx fx))))
+      (let [fx (transition (:db fx) [:actions/device-rebind :show/play {:device-kind :midi :control :ch2-cc-20}])
+            body (some (fn [[k v]] (when (= :studio/http k) (:body v))) (:fx fx))]
+        (is (= {:midi {:ch2-cc-20 :show/play}} (get-in body [:values :action-bindings])))))
+    (testing "clearing with only MIDI connected keeps a disconnected Push's binding"
+      (let [db (-> connected
+                   (assoc-in [:server-projection :view :status :controller-sessions] {"m1" :midi})
+                   (assoc-in [:server-projection :view :settings :controllers :action-bindings]
+                             {:push-3 {:note :show/play} :midi {:ch1-cc-20 :show/play}}))
+            body (some (fn [[k v]] (when (= :studio/http k) (:body v))) (:fx (transition db [:actions/unbind :show/play])))]
+        (is (= {:push-3 {:note :show/play}} (get-in body [:values :action-bindings])))))
+    (testing "a device kind Studio can't bind is refused"
+      (let [fx (transition (assoc-in connected [:ui :palette :capturing] :show/play)
+                           [:actions/device-rebind :show/play {:device-kind :x-touch :control :mute}])]
+        (is (= :studio/failure (first (:dispatch fx)))))))
   (testing "a Studio-only action can't take a Push button"
     (let [fx (transition (assoc-in connected [:ui :palette :capturing] :palette/open)
                          [:actions/device-rebind :palette/open {:device-kind :push-3 :control :note}])]
       (is (= :studio/failure (first (:dispatch fx)))))))
+
+(deftest counted-macro-runs
+  (let [steps [{:id :tabs/next :title "Next tab"}]
+        db (assoc-in connected [:actions :macros :a] {:steps steps})]
+    (testing "3@a runs the steps three times"
+      (let [fx (transition db [:action-macro/run {:register "a"} {:count 3}])]
+        (is (= 3 (count (nth (:dispatch fx) 2))))))
+    (testing "3@@ after a plain action runs it three times, one after another"
+      (let [db (assoc-in connected [:actions :last] {:id :show/blackout-toggle :surface :keyboard})
+            {:keys [db dispatch]} (transition db [:actions/repeat-last {:count 3}])
+            [_ run-id steps index] dispatch]
+        (is (= [:action-macro/step 0] [(first dispatch) index]))
+        (is (= {:run-id run-id :surface :keyboard} (get-in db [:actions :running])))
+        (is (= (repeat 3 {:id :show/blackout-toggle :args nil}) steps))
+        (testing "each step continues only after the one before"
+          (let [[_ id surface _ then] (:dispatch (transition db dispatch))]
+            (is (= [:show/blackout-toggle :keyboard] [id surface]))
+            (is (= [:action-macro/step run-id steps 1] then))
+            (testing "an owner ack appended to the continuation doesn't change the surface"
+              (is (= :keyboard (nth (:dispatch (transition db (conj then {:status "accepted"}))) 2))))))))
+    (testing "a recorded 3@a inside another macro keeps its count"
+      (let [db (assoc-in db [:actions :macros :b] {:steps [{:id :action-macro/a :args {:count 3}}]})]
+        (is (= 3 (count (nth (:dispatch (transition db [:action-macro/run {:register "b"}])) 2))))))
+    (testing "@@ after 3@a runs it once"
+      (let [db (:db (transition db [:actions/invoke :action-macro/a :keyboard {:count 3}]))]
+        (is (= {:id :action-macro/a :surface :keyboard :args {}} (get-in db [:actions :last])))))
+    (testing "3@@ after a macro passes the count on"
+      (let [db (assoc-in db [:actions :last] {:id :action-macro/a :surface :keyboard})]
+        (is (= [:actions/invoke :action-macro/a :keyboard {:count 3}] (:dispatch (transition db [:actions/repeat-last {:count 3}]))))))))

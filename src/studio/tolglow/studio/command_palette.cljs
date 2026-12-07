@@ -107,7 +107,9 @@
            (and (not= :macro surface) (not (false? (:recordable? action))))
            (update-in [:actions :recent] #(vec (take 20 (cons id (remove #{id} %)))))
            (and (not= :macro surface) (not (false? (:repeatable? action))))
-           (assoc-in [:actions :last] {:id id :surface surface :args args})
+           (assoc-in [:actions :last] {:id id :surface surface
+                                        ;; 3@a then @@ runs @a once, as in Vim.
+                                        :args (cond-> args (= "action-macro" (namespace id)) (dissoc :count))})
            record? (update-in [:actions :recording] actions/record-step action args))
      :fx (cond-> []
            (and view (not= view here)) (conj [:dispatch [:studio/set-view view]])
@@ -145,9 +147,17 @@
       db)))
 
 (rf/reg-event-fx :actions/repeat-last
-  (fn [{:keys [db]} _]
+  ;; 3@@: a macro runs its steps three times; another action is invoked three times.
+  (fn [{:keys [db]} [_ {:keys [count]}]]
     (if-let [{:keys [id surface args]} (get-in db [:actions :last])]
-      {:dispatch [:actions/invoke id surface args]}
+      (cond
+        (nil? count) {:dispatch [:actions/invoke id surface args]}
+        (= "action-macro" (namespace id)) {:dispatch [:actions/invoke id surface (assoc args :count count)]}
+        ;; Through the macro step runner: each waits for the one before (an
+        ;; owner command for its ack) and a refusal stops the rest.
+        :else (let [run-id (str (random-uuid))]
+                {:db (assoc-in db [:actions :running] {:run-id run-id :surface surface})
+                 :dispatch [:action-macro/step run-id (actions/expand-steps [{:id id :args args}] count) 0]}))
       {:dispatch [:studio/toast "No action to repeat yet."]})))
 
 ;; Action macros (vim q / @)
@@ -170,17 +180,30 @@
 ;; keywords as strings.
 (defn- view [db] (get-in db [:server-projection :view]))
 
-(defn- push-connected? [db] (seq (get-in (view db) [:status :push-modes])))
+(defn- controller-connected?
+  "Whether a Push or generic MIDI session is connected: their free controls
+  learn and run stored bindings."
+  [db]
+  (seq (get-in (view db) [:status :controller-sessions])))
+
+(defn- connected-kinds
+  "Device kinds of the connected controller sessions."
+  [db]
+  (set (map keyword (vals (get-in (view db) [:status :controller-sessions])))))
+
+(def ^:private learn-surfaces
+  "The registry surface whose actions each learnable device kind may take."
+  {:push-2 :push :push-3 :push :midi :midi})
 
 (defn- device-bindings
-  "The show's stored Push bindings, or the copy this window just saved while
+  "The show's stored controller bindings, or the copy this window just saved while
   that save is in flight, so a second bind builds on the first."
   [db]
   (or (get-in db [:actions :device-pending]) (get-in (view db) [:settings :controllers :action-bindings])))
 
 (defn- learn-fx
-  "Turn Push learn on or off while a row captures (#1326): the next free Push
-  button pressed binds like a key."
+  "Turn controller learn on or off while a row captures (#1326): the next free
+  Push button or MIDI control pressed binds like a key."
   [on?]
   [:studio/http {:path "/api/devices/learn" :body {:on? on?}
                  :on-success [:actions/learn-answered] :on-failure [:actions/learn-failed on?]}])
@@ -189,12 +212,12 @@
 
 (rf/reg-event-fx :actions/learn-failed
   (fn [_ [_ on? message]]
-    (when on? {:dispatch [:studio/toast (str "Push learn is unavailable: " message)]})))
+    (when on? {:dispatch [:studio/toast (str "Controller learn is unavailable: " message)]})))
 
 (defn- end-learn-fx
-  "Learn off when db's palette row was capturing and a Push is connected."
+  "Learn off when db's palette row was capturing and a controller is connected."
   [db]
-  (when (and (get-in db [:ui :palette :capturing]) (push-connected? db)) [(learn-fx false)]))
+  (when (and (get-in db [:ui :palette :capturing]) (controller-connected? db)) [(learn-fx false)]))
 
 (defn- bindings-fx
   "Effects after the user's key overrides change: store, recompile, and
@@ -203,7 +226,7 @@
   {:db (-> db (assoc-in [:actions :key-overrides] overrides) (update-in [:ui :palette] dissoc :capturing))
    :actions/bindings overrides
    :actions/store-bindings overrides
-   ;; A key ended the capture: stop waiting for a Push press too.
+   ;; A key ended the capture: stop waiting for a controller press too.
    :fx (vec (end-learn-fx db))})
 
 (rf/reg-event-fx :palette/capture
@@ -214,11 +237,11 @@
                          ;; A press learned before this capture is not this capture's.
                          (assoc-in [:ui :palette :learned-before] (get-in (view db) [:status :controller-learn :learned :at])))}
           ;; Each new capture restarts the server's 10 s learn window.
-          (and (push-connected? db) (some? id) (not= id was)) (assoc :fx [(learn-fx true)])
-          (and (push-connected? db) (nil? id) (some? was)) (assoc :fx [(learn-fx false)]))))))
+          (and (controller-connected? db) (some? id) (not= id was)) (assoc :fx [(learn-fx true)])
+          (and (controller-connected? db) (nil? id) (some? was)) (assoc :fx [(learn-fx false)]))))))
 
 (defn- device-save
-  "Save the show's Push bindings through the controllers settings scope,
+  "Save the show's controller bindings through the controllers settings scope,
   keeping them pending in db until the save answers. message is toasted
   once it is stored."
   [db bindings message]
@@ -234,7 +257,7 @@
 (rf/reg-event-fx :actions/device-save-failed
   (fn [{:keys [db]} [_ message]]
     {:db (update db :actions dissoc :device-pending)
-     :dispatch [:studio/failure (str "Push binding not saved: " message)]}))
+     :dispatch [:studio/failure (str "Controller binding not saved: " message)]}))
 
 (rf/reg-fx :palette/focus-input
   (fn [_] (js/setTimeout #(some-> (.getElementById js/document "command-palette-input") .focus) 0)))
@@ -244,7 +267,10 @@
     ;; Only for the row still capturing: one press binds once.
     (when (= id (get-in db [:ui :palette :capturing]))
       (let [action (actions/by-id id)
-            problem (:error (actions/device-command id :push))
+            surface (learn-surfaces device-kind)
+            problem (if surface
+                      (:error (actions/device-command id surface))
+                      (str "Studio can't bind " (some-> device-kind name) " controls."))
             label (actions/device-control-label {:device-kind device-kind :control control})
             db (update-in db [:ui :palette] dissoc :capturing)]
         (if problem
@@ -254,13 +280,13 @@
                  :palette/focus-input true))))))
 
 (defn- device-clear
-  "Remove action id from every device's stored bindings, while a Push is
-  connected (its hints are visible then). {:db :fx} or nil."
+  "Remove action id from the stored bindings of each connected device kind
+  (those whose hints are visible). {:db :fx} or nil."
   [db id f]
-  (when (push-connected? db)
+  (when (controller-connected? db)
     (let [stored (device-bindings db)
-          cleared (reduce (fn [b kind] (f b kind id)) stored (keys stored))]
-      (when (not= stored cleared) (device-save db cleared "Push binding removed")))))
+          cleared (reduce (fn [b kind] (f b kind id)) stored (filter (connected-kinds db) (keys stored)))]
+      (when (not= stored cleared) (device-save db cleared "Controller binding removed")))))
 
 (rf/reg-event-fx :actions/rebind
   (fn [{:keys [db]} [_ id step]]
@@ -352,11 +378,16 @@
                  (let [register (when (= "action-macro" (namespace id)) (keyword (name id)))]
                    (cond (nil? register) [step]
                          (contains? expanding register) []
-                         :else (inline-steps db (get-in (macros db) [register :steps]) (conj expanding register)))))
+                         ;; A recorded 3@a runs a's steps three times.
+                         :else (actions/expand-steps
+                                (inline-steps db (get-in (macros db) [register :steps]) (conj expanding register))
+                                (get-in step [:args :count])))))
                steps)))
 
 (rf/reg-event-fx :action-macro/run
-  (fn [{:keys [db]} [_ {:keys [register count]}]]
+  ;; A keyboard count arrives as a second map ({:count 3}) after the macro's own.
+  (fn [{:keys [db]} [_ {:keys [register] :as opts} more]]
+    (let [count (or (:count more) (:count opts))]
     (if-let [macro (get (macros db) (keyword register))]
       (let [run-id (str (random-uuid))
             steps (actions/expand-steps (inline-steps db (:steps macro) #{(keyword register)}) count)]
@@ -364,9 +395,12 @@
                ;; @@ after @a repeats @a, as in Vim.
                :always (assoc-in [:actions :last] {:id (keyword "action-macro" register) :surface :keyboard}))
          :dispatch [:action-macro/step run-id steps 0]})
-      {:dispatch [:studio/toast (str "@" register " is empty.")]})))
+      {:dispatch [:studio/toast (str "@" register " is empty.")]}))))
 
 (rf/reg-event-fx :action-macro/step
+  ;; Steps run from :macro; a repeat (3@@) keeps the surface of the action it
+  ;; repeats (in the run state: an owner ack is appended to this event), so
+  ;; recording and @@ see it as before.
   (fn [{:keys [db]} [_ run-id steps index]]
     (when (= run-id (get-in db [:actions :running :run-id]))
       (if-let [{:keys [id args]} (get steps index)]
@@ -374,7 +408,8 @@
           ;; A step the registry no longer records (an older macro's console
           ;; toggle) is skipped, not a reason to stop.
           {:dispatch [:action-macro/step run-id steps (inc index)]}
-          {:dispatch [:actions/invoke id :macro args [:action-macro/step run-id steps (inc index)]]})
+          {:dispatch [:actions/invoke id (get-in db [:actions :running :surface] :macro) args
+                      [:action-macro/step run-id steps (inc index)]]})
         {:db (update db :actions dissoc :running)}))))
 
 (rf/reg-event-fx :action-macro/rename
@@ -457,11 +492,16 @@
        (false? (:recordable? action)) (false? (:repeatable? action))
        (actions/allowed? action :keyboard)))
 
+(defonce ^:private count-state
+  ;; A Vim count being typed ({:n :at}), like sequence-state.
+  (atom nil))
+
 (defn reset-sequence!
-  "Drop a held key prefix. A pointer press between two Shifts (Shift-click
-  twice to add to a selection) is not Shift Shift."
+  "Drop a held key prefix and count. A pointer press between two Shifts
+  (Shift-click twice to add to a selection) is not Shift Shift."
   []
-  (reset! sequence-state nil))
+  (reset! sequence-state nil)
+  (reset! count-state nil))
 
 (defn handle-keydown!
   "The document keydown listener. Resolves the key through the bindings and
@@ -481,9 +521,25 @@
         ;; Only a physical keyboard reaches non-text targets; a soft keyboard types into fields.
         (when-not (or editor? (text-target? target)) (rf/dispatch [:actions/keyboard-present true]))
         (when step
-          (let [{:keys [state action binding]} (actions/resolve-key (get @compiled-modes @key-mode) @sequence-state step (.now js/Date))
-                [action args] (if (vector? action) action [action nil])]
+          (let [compiled (get @compiled-modes @key-mode)
+                now (.now js/Date)
+                counting (when-not (or editor? typing? (actions/held-prefix @sequence-state now))
+                           (actions/count-digit compiled @count-state step now))]
+            (if counting
+              ;; A Vim count (3@a): held until the action it multiplies.
+              (do (reset! count-state counting) (.preventDefault event))
+          (let [{:keys [state action binding]} (actions/resolve-key compiled @sequence-state step now)
+                [action args] (if (vector? action) action [action nil])
+                n (when (and (not (:pending state)) @count-state
+                             (<= (- now (:at @count-state)) actions/register-timeout-ms))
+                    (:n @count-state))
+                args (if (and n action (actions/count-applies? action)) (assoc args :count n) args)]
             (reset! sequence-state state)
+            ;; A count lasts through a prefix (3 @ a) and ends with the action.
+            ;; Its timeout runs from the last key of the prefix, like the prefix's own.
+            (if (:pending state)
+              (swap! count-state #(when % (assoc % :at now)))
+              (reset! count-state nil))
             (when (and action
                        (if editor?
                          (actions/editor-binding? binding action)
@@ -496,7 +552,7 @@
                   ;; Synchronously, and rendered at once, so the palette's input
                   ;; has focus before the next key arrives (type straight after Cmd-K).
                   (do (rf/dispatch-sync (cond-> run args (conj args))) (r/flush))
-                  (rf/dispatch [:actions/invoke action :keyboard args]))))))))))
+                  (rf/dispatch [:actions/invoke action :keyboard args]))))))))))))
 
 ;; View
 
@@ -506,15 +562,16 @@
   (fn [overrides _] (actions/mode-bindings :normal (actions/effective-bindings overrides))))
 
 (rf/reg-sub ::push-modes (fn [db _] (get-in (view db) [:status :push-modes])))
+(rf/reg-sub ::controller-connected? (fn [db _] (boolean (controller-connected? db))))
 
 (rf/reg-sub ::learning? (fn [db _] (true? (get-in (view db) [:status :controller-learn :learning?]))))
 
 (rf/reg-sub ::device-labels
   (fn [db _]
-    ;; Push hints only while a Push is connected (#1326).
-    (when (push-connected? db)
+    ;; Controller hints only while a Push or generic MIDI session is connected (#1326).
+    (when (controller-connected? db)
       (actions/device-binding-labels
-       (for [[kind controls] (device-bindings db) [control target] controls]
+       (for [[kind controls] (device-bindings db) :when ((connected-kinds db) kind) [control target] controls]
          {:device-kind kind :control control :target target})))))
 
 (rf/reg-sub ::learned (fn [db _] (get-in (view db) [:status :controller-learn :learned])))
@@ -535,7 +592,7 @@
              ^{:key label} [:kbd.palette-device-key label])))))
 
 (defn- learn-watcher
-  "Binds the capturing row to the Push button learned after capture began."
+  "Binds the capturing row to the controller press learned after capture began."
   [_ _ _]
   (let [check (fn [this]
                 (let [[_ id learned before] (r/argv this)]
@@ -592,8 +649,8 @@
                           (when-not (actions/modifier-step? step)
                             (rf/dispatch [:actions/rebind id step])
                             (when-not (actions/binding-problem step) (refocus)))))))}
-    ;; The Push prompt only while the server's learn window is open.
-    (if (and @(rf/subscribe [::push-modes]) @(rf/subscribe [::learning?])) "Press a key or Push button…" "Press a key…")]
+    ;; The controller prompt only while the server's learn window is open.
+    (if (and @(rf/subscribe [::controller-connected?]) @(rf/subscribe [::learning?])) "Press a key or a controller button…" "Press a key…")]
    [learn-watcher id @(rf/subscribe [::learned]) @(rf/subscribe [::learned-before])]
    (when overridden?
      [:button.palette-icon {:data-icon "rotate-ccw" :type "button" :title "Restore the default shortcut"
