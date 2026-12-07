@@ -31,6 +31,11 @@
     encoder, light on their captured channel in the palette entry nearest
     each component's colour (:pad-leds :palette, else default-leds), white
     while touched; no component uses the touched white.
+  - :period-buttons {id beats} (#470): while one parameter encoder bound to
+    an attached LFO is touched, each captured unbound button sets that LFO's
+    period to its exact beats in one press (note-value-beats maps the scene
+    buttons' printed note values). They light dim while available and full
+    on the current period.
 
   LEDs: Afterglow sends no Push 3 pad LEDs, so this namespace lights only
   the pads it shows and turns them off afterwards. The default bytes follow
@@ -39,15 +44,18 @@
   brightness). That is unverified on Push 3 (#545 hardware checklist);
   :cue-grid {:leds {...}} and :pad-leds replace any part of default-leds."
   (:require [afterglow.control.codecs.push-3 :as codec]
+            [afterglow.control.devices.encoder-gesture :as encoder-gesture]
             [afterglow.control.devices.push-3 :as push-3]
             [afterglow.control.devices.push-launch :as launch]
             [afterglow.control.views :as views]
             [tolglow.controllers.push-variations :as push-variations]
+            [tolglow.modulation :as modulation]
             [tolglow.surface.cue-grid :as cue-grid]
             [tolglow.surface.descriptor :as descriptor]
             [tolglow.surface.push :as push]
             [tolglow.surface.push-history :as history]
             [tolglow.surface.push-period :as period]
+            [tolglow.surface.period-picker :as period-picker]
             [tolglow.surface.push-staging :as staging]
             [tolglow.surface.vector-encoders :as vectors]))
 
@@ -75,8 +83,9 @@
   "Each add-on keeps its own state key: the grid ::push/grid and its LEDs
   ::sent, the overlay LEDs ::overlay-sent, Capture ::push/capture, and the
   vector takeover ::push/vector, its button LEDs ::vector-sent and the
-  display view it last decorated ::vector-shown."
-  [::push/grid ::sent ::overlay-sent ::push/capture ::push/vector ::vector-sent ::vector-shown])
+  display view it last decorated ::vector-shown, and the period buttons'
+  LEDs ::period-sent."
+  [::push/grid ::sent ::overlay-sent ::push/capture ::push/vector ::vector-sent ::vector-shown ::period-sent])
 
 ;; ---------------------------------------------------------------------------
 ;; Addresses
@@ -575,6 +584,121 @@
            :stale-input (partial vector-stale-input options stale-input))))
 
 ;; ---------------------------------------------------------------------------
+;; Period buttons (#470)
+
+(def note-value-beats
+  "Beats per cycle for the note values printed on Push's scene buttons, for
+  :period-buttons {button-id beats}: a quarter note is one beat, a triplet
+  two thirds of its straight value."
+  {"1/4" 1 "1/4t" 2/3 "1/8" 1/2 "1/8t" 1/3 "1/16" 1/4 "1/16t" 1/6 "1/32" 1/8 "1/32t" 1/12})
+
+(def ^:private period-dim
+  "Button CC value for an available, not current, period. Unverified on
+  Push 3, like the other button bytes (#545 hardware checklist)."
+  20)
+
+(defn validate-period-buttons!
+  "Check :period-buttons {captured-button-id beats}: free captured User Mode
+  buttons, each a positive exact number of beats per LFO cycle, not in MPE
+  User Mode. Returns the map, or nil when unset."
+  [{:keys [period-buttons expression-mode capture-button cue-grid vector-encoders staged-cue-launch] :as options}]
+  (when (some? period-buttons)
+    (let [reserved (into (hash-set capture-button (history-button! options) (:cancel-button staged-cue-launch)
+                                   (:undo-button staged-cue-launch))
+                         (concat (keys (:buttons cue-grid)) (:buttons vector-encoders)))]
+      (when-not (and (map? period-buttons) (seq period-buttons) (not= :mpe expression-mode)
+                     (every? (fn [[id beats]]
+                               (and (keyword? id) (free-button? options id) (not (reserved id))
+                                    (or (integer? beats) (ratio? beats))
+                                    (<= modulation/min-period-beats beats modulation/max-period-beats)))
+                             period-buttons))
+        (throw (ex-info (str "Push 3 :period-buttons needs free captured User Mode buttons, each mapped to a "
+                             "positive exact number of beats (see note-value-beats)")
+                        {:push-3/error :invalid-period-buttons :period-buttons period-buttons})))
+      period-buttons)))
+
+(defn- period-target
+  "The LFO the single touched parameter encoder edits: {:target :source}, or
+  nil. A held encoder's own gesture names its launch and parameter, so a
+  selection change while it is held never retargets the buttons; it must be
+  accepted (or pass through). Nothing while the Period picker is open."
+  [{:keys [encoder-bindings]} state model]
+  (let [touched (into #{} (filter #(get-in encoder-bindings [% :param]))
+                      (concat (:touches state)
+                              (keep (fn [[id mode]] (when (= :temporary mode) id)) (:encoder-touch-modes state))))]
+    (when (and (= 1 (count touched)) (nil? (:pad-overlay-host-target state)))
+      (let [encoder (first touched)
+            gesture (encoder-gesture/active state encoder)
+            target (if gesture
+                     (when (#{:accepted :pass-through} (:status gesture))
+                       (select-keys gesture [:instance-id :param]))
+                     {:instance-id (:id (edited-instance state model))
+                      :param (get-in encoder-bindings [encoder :param])})
+            instance (get-in model [:instances (:instance-id target)])]
+        (when (and target (#{:number :integer} (get-in instance [:definition :params (:param target) :type])))
+          (when-let [source (period-picker/source model target)]
+            {:target target :source source}))))))
+
+(defn- current-period? [source beats]
+  (let [period (:period source)
+        current (if (number? period) period (modulation/period-beats period))]
+    (and (number? current) (== beats current))))
+
+(defn- period-button-input [{:keys [period-buttons] :as options} underlying state event model envelope]
+  (let [{:keys [type control-id pressed?]} event]
+    (if (and (= :button type) (contains? period-buttons control-id))
+      ;; The button is the period buttons' own, so it never reaches the profile.
+      (let [{:keys [target source]} (when pressed? (period-target options state model))
+            beats (get period-buttons control-id)]
+        {:state state
+         :commands (if (and target (not (current-period? source beats)))
+                     [{:op :modulation-bind :instance-id (:instance-id target) :param (:param target)
+                       :expected-source (:identity source) :binding {:period {:beats beats}}}]
+                     [])})
+      (underlying state event model envelope))))
+
+(defn- period-button-feedback [{:keys [period-buttons layout leds] :as options} underlying state model envelope]
+  (let [base (if underlying (or (underlying state model envelope) {:state state}) {:state state})
+        current (:state base state)
+        {:keys [source]} (period-target options current model)
+        sent (::period-sent current {})
+        desired (into {} (map (fn [[id beats]]
+                                (let [{:keys [channel controller]} (get-in layout [:buttons id])]
+                                  [id [(bit-or 0xb0 (or channel 0)) controller
+                                       (cond (nil? source) (:button-off leds)
+                                             (current-period? source beats) (:button-on leds)
+                                             :else period-dim)]])))
+                      period-buttons)
+        messages (into [] (comp (filter (fn [[id message]] (not= message (get sent id)))) (map val))
+                       (sort-by (comp str key) desired))]
+    (cond-> (assoc base :state (assoc current ::period-sent desired))
+      (seq messages) (update :midi (fnil into []) messages))))
+
+(defn- period-button-stop [{:keys [leds]} state result disconnected?]
+  (let [lit (keep (fn [[_ [status controller value]]] (when-not (= value (:button-off leds)) [status controller (:button-off leds)]))
+                  (sort-by (comp str key) (::period-sent state)))]
+    (cond-> (update result :state assoc ::period-sent {})
+      (not disconnected?) (update :midi (fnil into []) lit))))
+
+(defn with-period-buttons
+  "Wrap a Push 3 profile so that, while one parameter encoder bound to a
+  running launch's attached LFO is touched, each button of :period-buttons
+  {id beats} sets that LFO's period in one press: the same exact
+  :modulation-bind as the held-encoder Period picker, checked against the
+  LFO identity it read. Its buttons light dim while a period can be set and
+  full on the current one, and are off otherwise. Commands leave through
+  push/with-period-outbox."
+  [profile options]
+  (let [{:keys [input feedback stop reset-model initial-state]} profile]
+    (assoc profile
+           :initial-state (assoc (or initial-state {}) ::period-sent {})
+           :input (partial period-button-input options input)
+           :feedback (partial period-button-feedback options feedback)
+           :stop (push/guarded-stop stop (partial period-button-stop options) #(assoc % ::period-sent {}))
+           :reset-model (fn [state]
+                          (assoc (if reset-model (reset-model state) state) ::period-sent (::period-sent state {}))))))
+
+;; ---------------------------------------------------------------------------
 ;; Profile and session
 
 (defn- staging-options! [{:keys [staged-cue-launch layout expression-mode button-bindings capture-button
@@ -649,7 +773,8 @@
   (when-not (false? period-button)
     (let [button (or period-button :right)
           reserved (into (hash-set capture-button (history-button! options))
-                        (concat (vals (staging-options! options)) (keys (:buttons cue-grid)) (:buttons vector-encoders)))
+                        (concat (vals (staging-options! options)) (keys (:buttons cue-grid)) (:buttons vector-encoders)
+                                (keys (:period-buttons options))))
           usable? (and (keyword? button) (free-button? options button) (not (reserved button))
                        (or (false? effect-selection?) (not (#{:solo :mute} button)))
                        (#{:poly-aftertouch :mono-aftertouch} expression-mode)
@@ -676,14 +801,15 @@
         vector-encoders (when (some? (:vector-encoders options)) (validate-vector-encoders! options))
         history-button (history-button! options)
         timeline-encoder (timeline-encoder! options)
+        period-buttons (validate-period-buttons! options)
         period-button (period-button! options)
         host (cond-> (:pad-overlay options)
                period-button (period/overlay period-button (true? (:cue-variation-pads? options))))
         reserved (into (hash-set (:capture-button options) history-button
                                  (:cancel-button staging-config) (:undo-button staging-config) period-button)
-                       (concat (keys buttons) (:buttons vector-encoders)))
+                       (concat (keys buttons) (:buttons vector-encoders) (keys period-buttons)))
         afterglow-options (cond-> (-> (dissoc options :vector-encoders :staged-cue-launch :history-button :timeline-zoom-encoder
-                                             :period-button)
+                                             :period-button :period-buttons)
                                       (assoc :effect-selection-reserved-buttons reserved))
                             host (assoc :pad-overlay host)
                             timeline-encoder (bind-timeline-encoder timeline-encoder))]
@@ -696,6 +822,9 @@
                       :layout (:layout options) :buttons buttons :period-button period-button :leds (merge default-leds leds)})
       host
       (with-overlay-leds {:layout (:layout options) :leds (merge default-leds (:pad-leds options))})
+      period-buttons
+      (with-period-buttons {:period-buttons period-buttons :layout (:layout options)
+                            :encoder-bindings (:encoder-bindings options) :leds default-leds})
       (and capture mpe?)
       (with-mpe-capture-button capture (:layout options))
       (and capture (not mpe?))
@@ -704,10 +833,13 @@
       (staging/with-staging (partial staging-event options)
                             {:grid (launch/grid options) :parameter-ids (staged-parameter-ids options)
                              :requires-held-launch? (:requires-held-launch? options)
-                             :period-input? (when period-button
+                             ;; A staged launch also keeps the period buttons (#470) from rebinding.
+                             :period-input? (when (or period-button period-buttons)
                                               (fn [{:keys [type control-id]}]
-                                                (and (= :button type) (= period-button control-id))))})
-      period-button push/with-period-outbox
+                                                (and (= :button type)
+                                                     (or (= period-button control-id)
+                                                         (contains? period-buttons control-id)))))})
+      (or period-button period-buttons) push/with-period-outbox
       history-button
       (history/with-navigation (partial history-event options history-button)
                                (partial button-message default-leds (get-in options [:layout :buttons history-button]))
