@@ -24,6 +24,7 @@
             [tolglow.studio.block-builder :as block-builder]
             [tolglow.studio.ui.code-area :as code-area]
             [tolglow.studio.ui.icons :as icons]
+            [tolglow.studio.ui.knob :as knob]
             [tolglow.studio.material-designer :as materials]
             [tolglow.studio.connections :as connections]
             [tolglow.studio.run-signals :as run-signals]
@@ -245,15 +246,17 @@
   [:div.view-heading [:h1 title] action])
 
 (defn- duration-control [id title value unit on-change & [allow-zero?]]
-  [:label [:span.duration-name title]
-   [:span.duration-control {:style {:display "flex" :gap "0.5rem"}}
-    [numeric/number-input {:id id :type "number" :min (if allow-zero? 0 0.001) :step "any"
-             :value value :aria-label (str title " value")
-             :on-change #(when-let [n (number-value %)] (on-change n nil))}]
-    [:select {:id (str id "-unit") :aria-label (str title " unit") :value unit
-              :on-change #(on-change nil (input-value %))}
-     [:option {:value "beats"} "Beats"] [:option {:value "bars"} "Bars"]
-     [:option {:value "phrases"} "Phrases"] [:option {:value "ms"} "Milliseconds"]]]])
+  (let [steps (cond->> (remove zero? (get knob/musical-steps unit (get knob/musical-steps "beats")))
+                allow-zero? (cons 0))]
+    [:label [:span.duration-name title]
+     [:span.duration-control
+      [knob/<step-knob> {:id id :value value :unit unit :steps steps :min (if allow-zero? 0 0.001)
+                         :label title :entry-label (str title " value")
+                         :on-change #(on-change % nil)}]
+      [:select {:id (str id "-unit") :aria-label (str title " unit") :value unit
+                :on-change #(on-change nil (input-value %))}
+       [:option {:value "beats"} "Beats"] [:option {:value "bars"} "Bars"]
+       [:option {:value "phrases"} "Phrases"] [:option {:value "ms"} "Milliseconds"]]]]))
 
 (defn- slot-duration [slot]
   (or (some (fn [[k v]] (when (#{:beats :bars :phrases :ms} k) [v (name k)])) (:duration slot))

@@ -1,0 +1,64 @@
+/* Stepped musical knob: src/studio/tolglow/studio/ui/knob.cljs.
+   The typed readout sits in the dial's centre; the ring around it turns. */
+.step-knob {
+  --knob-size: 4.2858rem;
+  --knob-accent: var(--status-active);
+  position: relative;
+  display: inline-grid;
+  inline-size: var(--knob-size);
+  min-inline-size: var(--control-h);
+  flex: none;
+}
+.step-knob__control {
+  inline-size: 100%;
+  aspect-ratio: 100 / 94;
+  border-radius: 50%;
+  cursor: grab;
+  touch-action: none;
+}
+.step-knob__control:active { cursor: grabbing; }
+.step-knob__control:focus-visible {
+  outline: var(--line-width) solid var(--knob-accent);
+  outline-offset: .1429rem;
+}
+.step-knob__dial { display: block; inline-size: 100%; block-size: 100%; overflow: visible; }
+.step-knob__track { fill: none; stroke: var(--bg-5); stroke-width: 6; stroke-linecap: round; }
+.step-knob__value { fill: none; stroke: var(--knob-accent); stroke-width: 6; stroke-linecap: round; }
+.step-knob__tick { stroke: var(--fg-6); stroke-width: 2; }
+.step-knob__tick--reached { stroke: var(--knob-accent); }
+.step-knob__unit { fill: var(--fg-4); font-size: .9286rem; }
+.step-knob__position { fill: var(--fg-0); stroke: var(--knob-accent); stroke-width: 2; }
+.step-knob input.step-knob__entry {
+  position: absolute;
+  inset-block-start: 42%;
+  inset-inline: 27%;
+  inline-size: auto;
+  min-inline-size: 0;
+  block-size: auto;
+  translate: 0 -50%;
+  padding: 0;
+  min-block-size: 0;
+  border: var(--line-width-hair) solid transparent;
+  border-radius: .2858rem;
+  background: transparent;
+  color: var(--fg-0);
+  font-weight: 600;
+  font-size: calc(var(--knob-size) * .25);
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+.step-knob__entry::-webkit-inner-spin-button,
+.step-knob__entry::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+.step-knob input.step-knob__entry:hover { border-color: var(--line-color); }
+.step-knob input.step-knob__entry:focus { border-color: var(--knob-accent); background: var(--bg-2); outline: none; }
+/* Composition steps keep one row on a tablet. */
+.composition-slot .step-knob { --knob-size: 3.7143rem; }
+/* The duration control in views.cljs: knob, then its unit. */
+.duration-control {
+  display: flex;
+  align-items: center;
+  gap: var(--space-s);
+}
