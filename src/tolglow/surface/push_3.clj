@@ -923,6 +923,8 @@
       macro-editor
       (macro-draft/with-macro-draft (assoc macro-editor :layout (:layout options) :leds (merge default-leds (:pad-leds options))
                                            :pad-message pad-message :button-message button-message
+                                           :encoders (mapv key (sort-by (comp (juxt :channel :controller) val)
+                                                                        (:encoders (:layout options))))
                                            :pad-caches (cond-> [::overlay-sent] step-editor (conj [::steps/steps :sent]))))
       history-button
       (history/with-navigation (partial history-event options history-button)
