@@ -14,7 +14,10 @@ import WebKit
     @Published private(set) var modes: [String] = []
     @Published private(set) var active = false
     @Published var diagonalFOV = UserDefaults.standard.object(forKey: "walkthrough-diagonal-fov") as? Double ?? 58 {
-        didSet { UserDefaults.standard.set(diagonalFOV, forKey: "walkthrough-diagonal-fov") }
+        didSet { UserDefaults.standard.set(diagonalFOV, forKey: "walkthrough-diagonal-fov"); resendLatest() }
+    }
+    @Published var view = WalkthroughRoomView(rawValue: UserDefaults.standard.string(forKey: "walkthrough-view") ?? "") ?? .field {
+        didSet { UserDefaults.standard.set(view.rawValue, forKey: "walkthrough-view"); resendLatest() }
     }
     @Published var mount = HeadMount(rawValue: UserDefaults.standard.string(forKey: "walkthrough-mount") ?? "") ?? .landscape {
         didSet { UserDefaults.standard.set(mount.rawValue, forKey: "walkthrough-mount"); tracker.mount = mount }
@@ -27,6 +30,7 @@ import WebKit
     // One pose evaluation in flight; newer poses replace the pending one.
     private var inFlight = false
     private var pending: HeadPose??
+    private var latest: HeadPose?
 
     private init() {
         tracker.mount = mount
@@ -95,14 +99,18 @@ import WebKit
         navigation?.active = false
         webView?.stopLoading(); webView?.navigationDelegate = nil
         window?.isHidden = true
-        window = nil; webView = nil; navigation = nil; pending = nil; inFlight = false
+        window = nil; webView = nil; navigation = nil; pending = nil; inFlight = false; latest = nil
     }
 
+    /// A view or field-of-view change applies without waiting for head motion.
+    private func resendLatest() { if let latest { send(latest) } }
+
     private func send(_ pose: HeadPose?) {
+        latest = pose
         guard let webView else { return }
         if inFlight { pending = .some(pose); return }
         inFlight = true
-        webView.evaluateJavaScript(Self.script(pose, diagonalFOV: diagonalFOV)) { [weak self] _, _ in
+        webView.evaluateJavaScript(Self.script(pose, diagonalFOV: diagonalFOV, view: view)) { [weak self] _, _ in
             Task { @MainActor in
                 guard let self else { return }
                 self.inFlight = false
@@ -112,14 +120,22 @@ import WebKit
     }
 
     /// One-way: the page receives a pose event and gets no native capability back.
-    static func script(_ pose: HeadPose?, diagonalFOV: Double) -> String {
+    static func script(_ pose: HeadPose?, diagonalFOV: Double, view: WalkthroughRoomView) -> String {
         let detail: String
         if let pose {
             let p = pose.position, q = pose.orientation.vector
-            detail = "{\"position\":[\(p.x),\(p.y),\(p.z)],\"orientation\":[\(q.x),\(q.y),\(q.z),\(q.w)],\"diagonal-fov\":\(diagonalFOV)}"
+            detail = "{\"position\":[\(p.x),\(p.y),\(p.z)],\"orientation\":[\(q.x),\(q.y),\(q.z),\(q.w)],\"diagonal-fov\":\(diagonalFOV),\"view\":\"\(view.rawValue)\"}"
         } else { detail = "null" }
         return "window.dispatchEvent(new CustomEvent('tolglow:head-pose',{detail:\(detail)}))"
     }
+}
+
+/// Venue: the real room is around you, so Studio draws only light (and
+/// invisible occluders) on black. Field: nothing is there, so it draws the room.
+enum WalkthroughRoomView: String, CaseIterable, Identifiable {
+    case venue, field
+    var id: String { rawValue }
+    var label: String { self == .venue ? "Venue (real room)" : "Field (draw the room)" }
 }
 
 final class GlassesSceneDelegate: NSObject, UIWindowSceneDelegate {

@@ -111,10 +111,23 @@ on USB-C glasses at the largest mono mode they offer. ARKit world tracking
 supplies the pose, aligned with the rig scanner's two floor points: aim the cross
 at the rig origin, then at a floor point at least 0.5 m along +Z (towards the
 audience). Then mount the phone on the head with the rear camera forward. It
-only holds while the app is in the foreground. Venue mode (beams only over the
-real room) and field mode (closed room) are follow-ups on the issue, as is
-side-by-side stereo.
+only holds while the app is in the foreground. Side-by-side stereo is a follow-up
+on the issue.
+
+The pose detail also carries `view`, which the phone's **Room** picker sets:
+
+- **Venue** (`setWalkthroughView('venue')`) is for the real room seen through
+  optical see-through glasses. Room surfaces become depth-only occluders, so
+  they still hide beams and fog behind them but draw no colour. The background
+  is pure black and film grain is off, because black shows as clear on the
+  glasses. Fixtures, trusses and haze stay. Faked-light footprints painted on
+  room surfaces disappear with them, and bounce light keeps the surfaces' own
+  albedo.
+- **Field** (`'field'`) draws the room closed, adding the audience-side wall
+  that the preview normally cuts away (no footprints on it).
+- `null` is the ordinary preview.
 
 Node tests cover the diagonal-to-vertical conversion, pose validation, exact pose
-application, input lockout, aspect changes and leaving tracking. Glasses display
+application, input lockout, aspect changes, leaving tracking, and venue/field
+room changes and their reversal. Glasses display
 modes, motion-to-photon latency and drift need the hardware walk recorded on #1256.

@@ -70,3 +70,27 @@ test('ending tracking restores the operator camera field and re-levels orbit', (
   nav.setMode('walk');
   assert.equal(nav.state().mode, 'walk'); near(camera.fov, 49);
 });
+
+test('walkthrough venue view keeps room surfaces as depth-only occluders and field view closes the room', async () => {
+  const {createRoom, walkthroughRoom} = await import('../../../js/preview/room.js');
+  // createMaterials paints canvas textures; plain materials stand in for each named surface.
+  const cache = {}, materials = new Proxy(cache, {get: (target, key) => (target[key] ??= new THREE.MeshStandardMaterial({name: String(key)}))});
+  const dims = [12, 5, 10], room = createRoom(dims, materials);
+  const meshes = () => { const list = []; room.traverse(o => o.isMesh && list.push(o)); return list; };
+  const original = new Map(meshes().map(mesh => [mesh, mesh.material]));
+  walkthroughRoom(room, 'venue', dims, materials);
+  for (const mesh of meshes()) {
+    assert.equal(mesh.material.colorWrite, false, 'venue surfaces draw no colour');
+    assert.equal(mesh.material.depthWrite, true, 'but still hide beams and fog behind them');
+    assert.equal(mesh.userData.surfaceMaterial, original.get(mesh), 'albedo stays available for bounce light');
+  }
+  assert.equal(room.getObjectByName('field-front-wall'), undefined);
+  walkthroughRoom(room, 'field', dims, materials);
+  const front = room.getObjectByName('field-front-wall');
+  assert.ok(front, 'field view adds the audience-side wall');
+  assert.deepEqual(front.position.toArray(), [0, 2.5, 5.09]);
+  for (const mesh of meshes()) if (mesh !== front) assert.equal(mesh.material, original.get(mesh));
+  walkthroughRoom(room, null, dims, materials);
+  assert.equal(room.getObjectByName('field-front-wall'), undefined, 'leaving the walkthrough restores the cutaway');
+  for (const mesh of meshes()) assert.equal(mesh.material, original.get(mesh));
+});
