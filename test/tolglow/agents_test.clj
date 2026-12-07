@@ -582,4 +582,25 @@
         (is (= :rejected (:status (agents/macro-title! manager []))))
         (is (= :rejected (:status (agents/macro-title! manager [(apply str (repeat 201 "x"))]))))
         (is (= 1 (count @requests))))
+      (testing "a finished request leaves no tracked job"
+        (is (zero? (:active-runs (agents/public-config manager)))))
+      (finally (agents/close! manager)))))
+
+(deftest macro-title-requests-are-cancelled-and-tracked
+  (let [entered (promise)
+        manager (agents/create-manager {:transport (fn [_] (deliver entered true) (Thread/sleep 60000)
+                                                     {:status 200 :body "{}"})})]
+    (try
+      (agents/configure! manager {:provider :self-hosted :model "local" :endpoint "http://127.0.0.1:9/v1/chat/completions"})
+      (testing "cancel-all! stops an in-flight title request and frees the worker"
+        (let [answer (future (agents/macro-title! manager ["Toggle blackout"]))]
+          (is (deref entered 2000 false))
+          (is (= 1 (:active-runs (agents/public-config manager))))
+          (agents/cancel-all! manager)
+          (is (= :unavailable (:status (deref answer 2000 nil))))
+          (is (zero? (:active-runs (agents/public-config manager))))))
+      (testing "a timed-out request is cancelled rather than left holding a worker"
+        (with-redefs [agents/macro-title-timeout-ms 100]
+          (is (= "The AI provider did not answer in time" (:message (agents/macro-title! manager ["Toggle blackout"])))))
+        (is (zero? (:active-runs (agents/public-config manager)))))
       (finally (agents/close! manager)))))

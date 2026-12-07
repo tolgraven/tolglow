@@ -8,7 +8,7 @@
             [re-frame.interceptor :as interceptor]
             [re-frame.registrar :as registrar]
             [tolglow.studio.actions]
-            [tolglow.studio.command-palette]
+            [tolglow.studio.command-palette :as palette]
             [tolglow.studio.events]
             [tolglow.studio.repl]))
 
@@ -180,12 +180,19 @@
         db (:db stopped)]
     (testing "stopping asks for a title from the step titles"
       (is (= "/api/actions/title" (:path request)))
-      (is (= {:steps ["Toggle blackout"]} (:body request))))
+      (is (= {:steps ["Toggle blackout"]} (:body request)))
+      (is (< 20000 (:timeout-ms request))))
+    (testing "REPL source is never sent to the provider"
+      (is (= ["Evaluate REPL code" "Toggle blackout"]
+             (palette/title-request-steps [{:id :repl/eval :title "Evaluate (secret-token)"} {:id :show/blackout-toggle :title "Toggle blackout"}]))))
     (testing "an accepted title is used"
       (is (= "Kill the lights" (get-in (transition db [:action-macro/titled "a" steps {:status "accepted" :title "Kill the lights"}])
                                        [:db :actions :macros :a :title]))))
     (testing "never over a typed title, a re-recorded macro or a refusal"
       (let [renamed (assoc-in db [:actions :macros :a :title] "Mine")]
         (is (nil? (transition renamed [:action-macro/titled "a" steps {:status "accepted" :title "Theirs"}]))))
+      (let [cleared (:db (transition db [:action-macro/rename "a" "  "]))]
+        (is (nil? (get-in cleared [:actions :macros :a :title])))
+        (is (nil? (transition cleared [:action-macro/titled "a" steps {:status "accepted" :title "Theirs"}]))))
       (is (nil? (transition db [:action-macro/titled "a" [{:id :tabs/next}] {:status "accepted" :title "Old"}])))
       (is (nil? (transition db [:action-macro/titled "a" steps {:status "unavailable" :message "No AI provider"}]))))))

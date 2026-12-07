@@ -521,8 +521,10 @@ steps always count as per-user: their source isn't read for show IDs.
 Macros appear in the palette titled from their steps ("Toggle blackout, then Go
 to Rig & space"). When an AI provider is configured (Assistant), stopping a
 recording also asks it for a short title (`POST /api/actions/title {"steps":
-[step titles]}`, one non-streamed request without tools, 20 s bound) and uses
-it unless you have typed one; without a provider the step title stays; F2 or the pencil renames one inline, × deletes it. Per Joen's
+[step titles]}`, one non-streamed request without tools on an agent worker,
+cancelled after 20 s and stopped by Assistant's cancel-all) and uses it unless
+you have typed or cleared one. REPL steps go to the provider as "Evaluate REPL
+code", never their source. Without a provider the step title stays; F2 or the pencil renames one inline, × deletes it. Per Joen's
 decision, a macro whose steps name a show ID would be saved with the show;
 no registry action takes a show ID yet, so today every macro is a per-user
 macro saved as EDN in this browser's local storage. Toggles (B, Space) flip from their

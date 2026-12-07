@@ -678,43 +678,66 @@
 (defn macro-title!
   "Ask the configured provider for a short title for a Studio action macro
   (#1326) from its step titles. One non-streamed request without tools, on an
-  agent worker, bounded by 20 s. Returns {:status :accepted :title text} or
+  agent worker, bounded by 20 s and cancelled (worker interrupted) past that.
+  Tracked with the background jobs, so cancel-all!/close! stop it and
+  :active-runs counts it. Returns {:status :accepted :title text} or
   {:status :unavailable|:rejected :message text}; Studio keeps its own
   step-derived title on anything but :accepted."
   [manager steps]
-  (let [{:keys [config credential closed?]} @(:state manager)]
+  (let [{:keys [config credential credential-ref closed?]} @(:state manager)]
     (cond
       (not (and (vector? steps) (<= 1 (count steps) 64)
                 (every? #(and (string? %) (<= 1 (count %) 200)) steps)))
       {:status :rejected :message "Steps must be 1-64 titles of at most 200 characters"}
 
-      (or closed? (nil? config) (and (nil? credential) (not= :self-hosted (:provider config))))
+      (or closed? (nil? config)
+          (not (or credential (and (= :self-hosted (:provider config)) (nil? credential-ref)))))
       {:status :unavailable :message "No AI provider is configured"}
 
       :else
-      (try
-        (let [req (providers/request (-> config
-                                         (dissoc :tools :tool-choice :output-schema :parallel-tool-calls)
-                                         (assoc :stream? false :max-tokens 256))
-                                     [{:role :system
-                                       :content (str "You name keyboard macros in a lighting-show app. Reply with only a title "
-                                                     "of 2-6 words in sentence case that says what the macro does, no quotes.")}
-                                      {:role :user
-                                       :content (str "Steps, in order:\n"
-                                                     (str/join "\n" (map-indexed #(str (inc %1) ". " %2) steps)))}]
-                                     (credential-value credential))
-              job (.submit ^ThreadPoolExecutor (:executor manager)
-                           ^Callable (fn [] (providers/invoke! (get-in manager [:options :transport]) req)))
-              {:keys [ok? text]} (.get ^java.util.concurrent.Future job macro-title-timeout-ms TimeUnit/MILLISECONDS)]
-          (if-let [title (and ok? (macro-title-text text))]
-            {:status :accepted :title title}
-            {:status :unavailable :message "The provider returned no usable title"}))
-        (catch java.util.concurrent.RejectedExecutionException _
-          {:status :unavailable :message "The AI provider is busy"})
-        (catch java.util.concurrent.TimeoutException _
-          {:status :unavailable :message "The AI provider did not answer in time"})
-        (catch Exception error
-          {:status :unavailable :message (or (ex-message error) "The AI provider request failed")})))))
+      (let [jobs (:background-jobs manager)
+            id (str (UUID/randomUUID))
+            result (promise)
+            job (FutureTask.
+                 ^Callable
+                 (fn []
+                   (try
+                     ;; 2048 output tokens: reasoning models (OpenAI o-series/gpt-5)
+                     ;; spend part of max_completion_tokens before any text.
+                     (let [req (providers/request (-> config
+                                                      (dissoc :tools :tool-choice :output-schema :parallel-tool-calls)
+                                                      (assoc :stream? false :max-tokens 2048))
+                                                  [{:role :system
+                                                    :content (str "You name keyboard macros in a lighting-show app. Reply with only a title "
+                                                                  "of 2-6 words in sentence case that says what the macro does, no quotes.")}
+                                                   {:role :user
+                                                    :content (str "Steps, in order:\n"
+                                                                  (str/join "\n" (map-indexed #(str (inc %1) ". " %2) steps)))}]
+                                                  (credential-value credential))]
+                       (providers/invoke! (get-in manager [:options :transport]) req))
+                     (finally (swap! jobs dissoc id) (deliver result :done)))))
+            cancel! (fn [] (.cancel job true) (.remove ^ThreadPoolExecutor (:executor manager) job)
+                      (swap! jobs dissoc id) (deliver result :cancelled))]
+        (swap! jobs assoc id {:run-id id :cancel! cancel! :result result})
+        (try
+          (if (:closed? @(:state manager))
+            (cancel!)
+            (.execute ^ThreadPoolExecutor (:executor manager) job))
+          (let [{:keys [ok? text]} (.get job macro-title-timeout-ms TimeUnit/MILLISECONDS)]
+            (if-let [title (and ok? (macro-title-text text))]
+              {:status :accepted :title title}
+              {:status :unavailable :message "The provider returned no usable title"}))
+          (catch RejectedExecutionException _
+            (cancel!)
+            {:status :unavailable :message "The AI provider is busy"})
+          (catch java.util.concurrent.TimeoutException _
+            (cancel!)
+            {:status :unavailable :message "The AI provider did not answer in time"})
+          (catch java.util.concurrent.CancellationException _
+            {:status :unavailable :message "The title request was cancelled"})
+          (catch Exception error
+            (cancel!)
+            {:status :unavailable :message (or (ex-message (or (ex-cause error) error)) "The AI provider request failed")}))))))
 
 (defn cancel-all!
   "Cancel current runs without closing the manager. Wait at most timeout-ms
