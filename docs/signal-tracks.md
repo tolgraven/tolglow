@@ -248,6 +248,32 @@ and replay BPM, valid alternatives) is logged and returned under
 `[:signal-replay :warp]`. `tolglow.signal-tracks.warp/prepare` and `due`
 are the same lane outside a rehearsal.
 
+## Stand in for a signal the target lacks
+
+`tolglow.signal-tracks.stand-in` fits a seeded generator to a recorded
+event track (onsets) or normalized level track, following strategy D of the
+[cross-rig ladder](research/native-agent/cross-rig.md) (#886). The fit
+keeps the pulse period (snapped to 1/4, 1/3, 1/2, 2/3, 1, 3/2, 2, 3 or 4
+beats), its phase against the bar, peak and floor levels, the decay to half
+in beats and the peaks' variation. It needs three onsets.
+
+```clojure
+(def fit (stand-in/fit bundle {:track-id "audio/kick-rms" :seed 7}))
+(update model :waveforms stand-in/publish fit)
+(sources/bind model {:instance-id id :param :level
+                     :binding {:type :lfo :waveform (stand-in/waveform-id fit)
+                               :phase-reference :transport
+                               :period {:beats (stand-in/cycle-beats fit)}
+                               :from 0.0 :to 1.0}})
+```
+
+The waveform is one table cycle of a bar (twelve beats when the period does
+not divide a bar), so its pulses sit on the beat clock and a transport stop
+holds it. One seed gives one table. Its `:source` is `{:type :stand-in
+:track-id … :signal … :fit …}`. A bound stand-in's projected source carries
+`:stand-in {:track-id … :signal …}`, and Studio's source trigger reads
+"Stand-in" with the track it replaces.
+
 ## Replay a bounded gesture curve
 
 Pass `:record-gestures? true` to `tracks/attach!` or `tracks/attach-run!` to
@@ -381,6 +407,7 @@ to recover the rows. [Executable archived checkpoint fixture](https://github.com
   feed them back yet.
 - Beat-only version 1 has no per-row segment or timing position for a
   stop or a return to an earlier beat.
-- Substitute and stand-in strategies for a missing signal (#886) and the
+- The substitute strategy, gating a stand-in by a coarse live signal and the
+  Push label for a stand-in (#886), and the
   per-grid summary's use there are later work. The warp's event envelopes
   replay the recorded samples; they do not use the route's own envelope.
