@@ -1,0 +1,237 @@
+(ns tolglow.rig.xrig
+  "The translation record, tolglow-xrig/1 (#887, spec
+  docs/research/native-agent/cross-rig.md section 3, \"The translation
+  record\" and \"Replay\"; schema resources/schemas/xrig-1.schema.json).
+
+  A translation is partly judgement, so its product is a record: every
+  decision with a stable ID, the digest of exactly what it read, its class,
+  candidates, default, choice, actor and the decisions it depends on. Applying
+  the record to the source show and the target rig gives the same show every
+  time, with no model call and no clock.
+
+    (require '[tolglow.rig.xrig :as xrig] '[tolglow.showcase :as showcase])
+    (def source (showcase/model))
+    (def r (xrig/record source :movers-pars-pixels))
+    (= (get-in r [\"result\" \"digest\"])
+       (:digest (xrig/apply-record source :movers-pars-pixels r)))
+    (def r2 (xrig/choose r \"d-role-overhead.beam\" \"to:back.beam\"))
+    (xrig/stale r2 source :movers-pars-pixels)          ; the choice's dependants
+    (xrig/refresh r2 source :movers-pars-pixels)        ; derived again
+    (xrig/counterfactual r source :movers-pars-pixels other-rules)
+
+  The record is JSON-shaped data (string keys) so it validates and exports as
+  it is. Look distances and the signal plan stay empty until the look measure
+  (#890) and the missing-signal strategies (#886) exist; model decisions
+  (#888) name their tolglow-agent-log/1 record under \"log\".
+
+  Everything here is pure."
+  (:require [afterglow.runtime.replay :as replay]
+            [clojure.string :as str]
+            [tolglow.rig.translate :as translate]))
+
+(def schema-id "tolglow-xrig/1")
+
+(def ^:private classes {:resolved "deterministic" :open "judgement" :blocked "operator"})
+
+(defn- label [x] (cond (keyword? x) (subs (str x) 1) (string? x) x (nil? x) nil :else (str x)))
+
+(defn- jsonish
+  "Plain JSON data: keywords as strings without the colon, map keys as
+  strings, sets as sorted arrays."
+  [x]
+  (cond (map? x) (into (sorted-map) (map (fn [[k v]] [(label k) (jsonish v)])) x)
+        (set? x) (vec (sort (map jsonish x)))
+        (sequential? x) (mapv jsonish x)
+        (keyword? x) (label x)
+        (ratio? x) (double x)
+        :else x))
+
+(def ^:private decision-keys
+  #{:decision-id :kind :id :version :param :rule :resolution :reason :inputs :depends :by
+    :default :candidates :chosen :cue-id :facet})
+
+(defn- decision
+  "One record decision from a translate decision."
+  [d]
+  (let [detail (apply dissoc d decision-keys)]
+    (cond-> {"id" (:decision-id d)
+             "kind" (label (:kind d))
+             "subject" (jsonish (vec (remove nil? [(:kind d) (:id d) (:version d) (or (:param d) (:facet d))])))
+             "rule" (label (:rule d))
+             "class" (classes (:resolution d))
+             "resolution" (label (:resolution d))
+             "reason" (label (:reason d))
+             "inputs" (:inputs d)
+             "depends" (vec (:depends d))
+             "by" (label (:by d))}
+      (:candidates d) (assoc "default" (:default d)
+                             "candidates" (mapv (fn [c] {"id" c}) (:candidates d))
+                             "chosen" (:chosen d))
+      (seq detail) (assoc "detail" (jsonish detail)))))
+
+(defn- document
+  "The parts of a show document a result digest covers."
+  [model]
+  (select-keys model [:show-id :rig :registry :settings :pages :variables :assignments :compositions]))
+
+(defn result-digest
+  "The digest of a translated show document."
+  [model]
+  (replay/digest (document model)))
+
+(defn- choices
+  "Every decision in record not taken by the rules, as translate choices."
+  [record]
+  (into {} (for [d (get record "decisions")
+                 :when (and (contains? d "chosen") (not= "rule" (get d "by")))]
+             [(get d "id") {:chosen (get d "chosen") :by (keyword (get d "by"))}])))
+
+(defn- rule-table [record rules]
+  (let [rules (or rules translate/rules)]
+    (when (and record (not= (:id rules) (get-in record ["translator" "rules"])))
+      (throw (ex-info "The record was made under another rule table; pass it as :rules"
+                      {:record (get-in record ["translator" "rules"]) :rules (:id rules)})))
+    rules))
+
+(defn- build
+  [source-model target {:keys [policy rules] :as opts} result]
+  (let [{:keys [model] rec :record} result
+        decisions (mapv decision (:decisions rec))
+        role-ds (filter #(= "role" (get % "kind")) decisions)
+        source-digest (replay/digest (document source-model))
+        target-digest (:rig (:target rec))
+        policy (merge {:seed 0 :weights {} :pins []} policy)]
+    {"schema" schema-id
+     "id" (str "xr-" (subs (replay/digest [source-digest target-digest (:id rules)]) 0 12))
+     "source" {"artifact" "show" "show_id" (label (:show-id source-model)) "digest" source-digest
+               "rig" {"digest" (get-in rec [:source :rig]) "class" nil}}
+     "target" {"rig" {"digest" target-digest "class" (label (get-in rec [:target :reference]))}
+               "signals" nil}
+     "translator" {"rules" (:id rules) "look" nil}
+     "policy" (jsonish policy)
+     "roles" (into (sorted-map)
+                   (for [d role-ds]
+                     [(second (get d "subject"))
+                      (get-in d ["detail" "target-role"])]))
+     "decisions" decisions
+     "signals" []
+     "report" {"lost" (jsonish (:lost rec))
+               "stretched" [] "skipped" [] "stand_ins" []
+               "unfollowed_source_heads" (:unfollowed-source-heads rec)
+               "unused_target_heads" (:unused-target-heads rec)}
+     "result" {"digest" (result-digest model)}}))
+
+(defn derive-record
+  "Translate source-model onto target under opts (:choices, :rules, :policy)
+  and return {:model :record}, the record in tolglow-xrig/1."
+  [source-model target {:keys [rules] :as opts}]
+  (let [rules (or rules translate/rules)
+        result (translate/translate source-model target (assoc opts :rules rules))]
+    {:model (:model result) :record (build source-model target (assoc opts :rules rules) result)}))
+
+(defn record
+  "The tolglow-xrig/1 record of translating source-model onto target (a
+  reference rig ID or a show model) with the rules alone. opts: :policy
+  {:seed :weights :pins}, :rules (a rule table, default translate/rules)."
+  ([source-model target] (record source-model target {}))
+  ([source-model target opts] (:record (derive-record source-model target opts))))
+
+(defn apply-record
+  "Pure apply: the show record describes, from source-model and target alone.
+  Calls no model and reads no clock. Returns {:model :digest}."
+  ([source-model target record] (apply-record source-model target record {}))
+  ([source-model target record {:keys [rules]}]
+   (let [rules (rule-table record rules)
+         {:keys [model]} (translate/translate source-model target {:rules rules :choices (choices record)})]
+     {:model model :digest (result-digest model)})))
+
+(defn- by-id [record] (into {} (map (juxt #(get % "id") identity)) (get record "decisions")))
+
+(defn- dependants
+  "Every decision that depends on id, directly or through others."
+  [record id]
+  (let [children (reduce (fn [m d] (reduce #(update %1 %2 (fnil conj #{}) (get d "id")) m (get d "depends")))
+                         {} (get record "decisions"))]
+    (loop [todo [id] seen #{}]
+      (if-let [x (first todo)]
+        (let [new (remove seen (get children x))]
+          (recur (into (vec (rest todo)) new) (into seen new)))
+        seen))))
+
+(defn choose
+  "Set decision id to candidate choice by hand: the decision records a human
+  actor and every decision that depends on it, and the result, are marked
+  stale. at is an optional timestamp string; nothing here reads a clock."
+  ([record id choice] (choose record id choice nil))
+  ([record id choice at]
+   (let [d (get (by-id record) id)]
+     (when-not d (throw (ex-info "No such decision" {:id id})))
+     (when-not (some #(= choice (get % "id")) (get d "candidates"))
+       (throw (ex-info "Not a candidate of this decision" {:id id :choice choice
+                                                           :candidates (mapv #(get % "id") (get d "candidates"))})))
+     (let [stale (dependants record id)]
+       (-> record
+           (update "decisions" (fn [ds] (mapv (fn [x]
+                                                (cond (= id (get x "id"))
+                                                      (cond-> (assoc x "chosen" choice "by" "human")
+                                                        at (assoc "at" at))
+                                                      (stale (get x "id")) (assoc x "stale" true)
+                                                      :else x))
+                                              ds)))
+           (assoc-in ["result" "stale"] true))))))
+
+(defn stale
+  "IDs of the decisions in record that no longer stand for target: those
+  marked stale, those whose inputs digest changed (a fixture they read moved,
+  say) and those that appeared or went away. Sorted."
+  ([record source-model target] (stale record source-model target {}))
+  ([record source-model target {:keys [rules]}]
+   (let [rules (rule-table record rules)
+         {fresh :record} (derive-record source-model target {:rules rules :choices (choices record)})
+         old (by-id record) new (by-id fresh)]
+     (vec (sort (for [id (into (set (keys old)) (keys new))
+                      :when (or (get-in old [id "stale"])
+                                (not= (get-in old [id "inputs"]) (get-in new [id "inputs"])))]
+                  id))))))
+
+(defn refresh
+  "record with every stale decision derived again for target and every other
+  decision kept byte for byte, human choices included. A human choice whose
+  candidate no longer exists falls back to the default."
+  ([record source-model target] (refresh record source-model target {}))
+  ([record source-model target {:keys [rules] :as opts}]
+   (let [rules (rule-table record rules)
+         {fresh :record} (derive-record source-model target {:rules rules :choices (choices record)})
+         old (by-id record)
+         again (set (stale record source-model target opts))]
+     (assoc fresh
+            "id" (get record "id")
+            "policy" (get record "policy")
+            ;; A decision someone chose is derived again too: its detail
+            ;; follows the choice. Same inputs and choice, same bytes.
+            "decisions" (vec (for [d (get fresh "decisions")
+                                   :let [id (get d "id") was (get old id)]]
+                               (cond (again id) d
+                                     (and was (not= "rule" (get was "by"))) (merge d (select-keys was ["at" "log"]))
+                                     :else was)))))))
+
+(defn- outcome [d] (dissoc d "inputs" "stale" "at"))
+
+(defn counterfactual
+  "The same decision points under another rule table: the IDs of decisions
+  whose outcome (anything but the inputs digest) changes, plus those that
+  appear or go away. The record's own choices are kept."
+  [record source-model target other-rules]
+  (let [{other :record} (derive-record source-model target {:rules other-rules :choices (choices record)})
+        a (by-id record) b (by-id other)]
+    (vec (sort (for [id (into (set (keys a)) (keys b))
+                     :when (not= (some-> (get a id) outcome) (some-> (get b id) outcome))]
+                 id)))))
+
+(defn summary
+  "One line per decision that is not deterministic, plus stale ones."
+  [record]
+  (str/join "\n" (for [d (get record "decisions")
+                       :when (or (not= "deterministic" (get d "class")) (get d "stale"))]
+                   (str (get d "id") " " (get d "class") " chosen=" (get d "chosen" "-") " by=" (get d "by")
+                        (when (get d "stale") " stale")))))

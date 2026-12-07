@@ -785,6 +785,8 @@ export class SceneRenderer {
       const automatic = this.qualityChoice === 'auto' && this.softwareRenderer ? 'low · software GPU' : this.quality;
       this.setStatus(`${automatic} · ${this.renderedShadows || 0} shadows · ${this.workLight ? 'work light' : 'dark show'}${capped}`);
   }
+  /** Look views are drawn by the Room worker (host A); the main-thread engine has none. */
+  requestLook() {return Promise.resolve({skipped: 'main-thread'});}
   getTelemetry() {
     return {lightingMode: this.lighting.mode, targetRefreshHz: this.targetHz, tierMaxHz: this.options.fps, displayHz: this.displayHz, ready: this.ready, failed: this.error || null, renderer: `Three.js r${THREE.REVISION}`, quality: this.quality,
       deviceRenderer: this.deviceRenderer, softwareRenderer: this.softwareRenderer,
