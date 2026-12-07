@@ -1,8 +1,10 @@
 (ns tolglow.integrations.fixtures-test
   (:require [clojure.test :refer :all]
+            [afterglow.render.frame :as render]
             [clojure.data.json :as json]
             [tolglow.fixtures.library :as library]
             [tolglow.fixtures.patch :as patch]
+            [tolglow.rig.placement :as placement]
             [tolglow.show :as show]
             [afterglow.control.model :as control]
             [tolglow.integrations.fixtures :as fixtures]
@@ -235,11 +237,52 @@
     (is (every? #(nil? (:placement? %)) placed))
     (is (= [2.0 2.625 0.0] (mapv #(/ (Math/round (* % 1e6)) 1e6) (:position (by-id :bar-a-head-1))))
         "a 90 degree roll turns the bar's X run into world Y")
-    (is (= :bar-a (:fixture-id (by-id :bar-a-head-4)))))
+    (is (= :bar-a (:fixture-id (by-id :bar-a-head-4))))
+    (is (= "Pixel bar · head 4" (:name (by-id :bar-a-head-4)))))
+  (testing "Studio's draft, built by the shared placement code, carries the type's master channels"
+    (let [bar (:definition (fixtures/import-ofl ofl-bar {:mode "13ch" :id :bar}))
+          draft (assoc (placement/instance bar {:id :bar-d :universe 3 :address 1}) :placement? true)
+          placed (library/admit-placements {:bar bar} [draft])]
+      (is (contains? draft :channels))
+      (is (= 5 (count placed)))
+      (is (= {:dimmer {:offset 1}} (:channels (first placed))))))
   (let [bar (:definition (fixtures/import-ofl ofl-bar {:mode "13ch" :id :bar}))]
     (is (thrown-with-msg? clojure.lang.ExceptionInfo #"address 1..512"
                           (library/admit-placements {:bar bar} [{:placement? true :fixture-type-id :bar :id :bar-b
                                                                  :universe 1 :address 0}])))
     (is (thrown? clojure.lang.ExceptionInfo
                  (library/admit-placements {:bar bar} [{:placement? true :fixture-type-id :bar :id :bar-c
-                                                        :universe 1 :address 1 :channels {:dimmer 1}}])))))
+                                                        :universe 1 :address 1 :channels {:dimmer 2}}])))))
+
+(deftest interleaved-ofl-layouts-patch-without-overlapping-footprints
+  (let [per-channel (:definition (fixtures/import-ofl ofl-bar {:mode "per-channel" :id :pc}))
+        split (-> ofl-bar
+                  (assoc-in [:availableChannels "Zoom"] {:capability {:type "Zoom"}})
+                  (assoc-in [:modes 0 :channels] ["Dimmer"
+                                                   {:insert "matrixChannels" :repeatFor "eachPixelXYZ" :channelOrder "perPixel"
+                                                    :templateChannels ["Red $pixelKey" "Green $pixelKey" "Blue $pixelKey"]}
+                                                   "Zoom"])
+                  (fixtures/import-ofl {:mode "13ch" :id :split})
+                  :definition)]
+    (doseq [[label definition first-head-channels] [["perChannel" per-channel {:red {:offset 1} :green {:offset 5} :blue {:offset 9}}]
+                                                    ["master on both sides" split {:red {:offset 1} :green {:offset 2} :blue {:offset 3}}]]]
+      (testing label
+        (let [targets (patch/expand {:t definition} {} {:g {:universe 1 :list [:t [:t {:id :second}]]}} [:g])]
+          (is (empty? (render/validate-patch targets)) "the compiled patch has no overlapping channels")
+          (is (every? #(not (contains? % :footprint)) targets) "interleaved targets reserve only their own slots")
+          (is (= first-head-channels (:channels (first (filter :pixel? targets))))))))
+    (testing "master channels on both sides keep their own offsets"
+      (let [master (first (patch/expand {:t split} {} {:g {:universe 1 :list [:t]}} [:g]))]
+        (is (= [[1 1] {:dimmer {:offset 1} :zoom {:offset 14}}] [[(:universe master) (:address master)] (:channels master)]))))))
+
+(deftest ofl-mode-physical-merges-over-the-fixture-and-broken-matrices-are-named
+  (let [with-lens (assoc-in ofl-bar [:modes 0 :physical] {:lens {:degreesMinMax [12 12]}})
+        heads (get-in (fixtures/import-ofl with-lens {:mode "13ch"}) [:definition :heads])]
+    (is (= [-0.375 -0.125 0.125 0.375] (mapv :x heads)) "the fixture's matrixPixels survive a mode lens override"))
+  (let [result (fixtures/import-ofl (assoc ofl-bar :matrix {:pixelKeys [[["A" "A"]]]}) {:mode "13ch"})]
+    (is (some #(= :invalid-matrix (:code %)) (:diagnostics result))))
+  (let [result (fixtures/import-ofl (assoc ofl-bar :templateChannels
+                                           (assoc (:templateChannels ofl-bar) "Master" {:fineChannelAliases ["Master fine"]
+                                                                                        :capability {:type "Intensity"}}))
+                                    {:mode "13ch"})]
+    (is (:valid? result) "a template without $pixelKey adds no per-pixel fine aliases")))

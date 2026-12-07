@@ -90,7 +90,11 @@ example a rig `:fixtures` map `{:bars {:universe 1 :list [[:pixel-bar 0 2 0]]}}`
 Either way it expands into the fixture's own target (when it has master
 channels) and one target per pixel, each at its own address and world position,
 with heads named `<id>-head-<n>`. Later edits apply to each target separately,
-as for any patch-group head. `library/instantiate` alone still refuses a headed
+as for any patch-group head. When the mode interleaves its parts (an OFL
+`perChannel` order, or master channels on both sides of the pixel block), the
+targets carry no contiguous `:footprint` and reserve only their own channel
+slots; the patch still refuses any slot two targets share.
+`library/instantiate` alone still refuses a headed
 type with `:headed-fixture`, because one compact instance cannot hold its heads.
 
 ### QXF details

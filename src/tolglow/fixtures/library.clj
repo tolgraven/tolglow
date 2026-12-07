@@ -264,18 +264,27 @@
     (when-not (and (pos-int? universe) (integer? address) (<= 1 address 512))
       (throw (ex-info "A placed fixture needs a positive universe and an address 1..512"
                       {:fixture-id (:id entry) :fixture-type-id (:id definition)})))
-    (when (contains? entry :channels)
+    ;; Studio's draft carries the type's master channels; anything else is an edit.
+    (when (and (contains? entry :channels) (not (placement/same-patch? (or (:channels definition) {}) (:channels entry))))
       (throw (ex-info "A headed fixture type's channels come from the type and its heads"
                       {:fixture-id (:id entry) :fixture-type-id (:id definition)})))
-    (let [options (select-keys entry (remove #{:universe :address} placement/instance-keys))
+    (let [options (select-keys entry (remove #{:universe :address :channels} placement/instance-keys))
           ;; Other per-instance keys, such as :groups, apply to every target.
-          extra (apply dissoc entry (concat type-derived placement/instance-keys))]
+          extra (apply dissoc entry (concat type-derived placement/instance-keys))
+          label (or (:name entry) (:name definition))]
       (try
-        (mapv #(merge extra %)
-              (:fixtures (targets definition options (+ (* 512 (dec universe)) (dec address)))))
+        (let [placed (:fixtures (targets definition options (+ (* 512 (dec universe)) (dec address))))
+              head-number (zipmap (map :id (filter :fixture-id placed)) (range 1 Long/MAX_VALUE))]
+          (mapv (fn [target]
+                  (cond-> (merge extra target)
+                    ;; Heads are numbered after their fixture, not copies of its name.
+                    (and label (:fixture-id target)) (assoc :name (str label " · head " (head-number (:id target))))))
+                placed))
         (catch clojure.lang.ExceptionInfo error
-          (throw (ex-info (str "Fixture " (wire-id (:id entry)) " cannot be placed: " (ex-message error))
-                          (merge (ex-data error) {:fixture-id (:id entry)}) error)))))))
+          (let [reasons (keep :message (:diagnostics (ex-data error)))]
+            (throw (ex-info (str "Fixture " (wire-id (:id entry)) " cannot be placed: "
+                                 (if (seq reasons) (str/join "; " reasons) (ex-message error)))
+                            (merge (ex-data error) {:fixture-id (:id entry)}) error))))))))
 
 (defn admit-placements
   "Instantiate the entries of a proposed rig marked `:placement? true` from their

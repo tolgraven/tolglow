@@ -261,6 +261,9 @@
          _ (when-not (and (string? (field mode :name)) (vector? (field mode :channels)) (seq (field mode :channels)))
              (throw (ex-info "OFL mode needs a name and nonempty channel vector" {})))
          matrix (ofl-matrix (field raw :matrix))
+         matrix-problem (when (and (map? (field raw :matrix)) (nil? matrix))
+                          (diagnostic :error :invalid-matrix [:matrix]
+                                      "Matrix needs pixelCount [x y z] of positive integers or non-empty, unique pixelKeys"))
          templates (into {} (map (fn [[k v]] [(label k) v])) (field raw :templateChannels))
          ;; Resolved template names; an available channel of the same name overrides
          ;; the template's definition but stays that pixel's channel.
@@ -268,6 +271,7 @@
                                  :when (str/includes? template "$pixelKey")]
                              [(str/replace template "$pixelKey" pixel) {:definition definition :pixel pixel}]))
          resolved-aliases (into {} (for [pixel (keys (:positions matrix)) [template definition] templates
+                                         :when (str/includes? template "$pixelKey")
                                          [index alias] (map-indexed vector (field definition :fineChannelAliases))]
                                      [(str/replace (label alias) "$pixelKey" pixel)
                                       {:coarse (str/replace template "$pixelKey" pixel) :byte (inc index) :pixel pixel}]))
@@ -298,9 +302,14 @@
                                     :source-data definition}
                              pixel (assoc :pixel-key pixel))))
                        (range) (:slots expanded))
-         [pitch pitch-known?] (when matrix
-                                (matrix-pitch-m (or (field mode :physical) (field raw :physical)) (:counts matrix)))
-         diagnostics (-> (:diagnostics expanded)
+         ;; OFL merges a mode's physical block over the fixture's, key by key.
+         physical (let [fixture (field raw :physical) override (field mode :physical)]
+                    (if (and (map? fixture) (map? override))
+                      (merge (into {} (map (fn [[k v]] [(label k) v])) fixture)
+                             (into {} (map (fn [[k v]] [(label k) v])) override))
+                      (or override fixture)))
+         [pitch pitch-known?] (when matrix (matrix-pitch-m physical (:counts matrix)))
+         diagnostics (-> (cond-> (:diagnostics expanded) matrix-problem (conj matrix-problem))
                          (into (mapcat (fn [{:keys [key offset attribute fine-byte source-data]}]
                                          (cond
                                            (nil? key) []
@@ -320,7 +329,7 @@
                     {:format :ofl :name (field raw :name)
               :manufacturer (or (:manufacturer opts) (field raw :manufacturer))
               :mode (field mode :name) :footprint (count entries)
-              :physical (or (field mode :physical) (field raw :physical))})
+              :physical physical})
              entries diagnostics (if (string? data) data (json/write-str (canonical data)))
              raw (assoc opts :checksum-kind (if (string? data) :source-text :canonical-json))
              (if matrix (pixel-positions-m matrix pitch) {})))))
