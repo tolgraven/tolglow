@@ -1978,6 +1978,19 @@ the breakdown and quiet) and the running looks while the agent's four changes
 were accepted 0–0.1 beats after their lines. The Studio page was not opened in
 a browser for this.
 
+**Blind take comparison (#840), REPL only.** A pair is two club takes that differ only in the agent's seed. A rater session shows the pairs with a seeded left/right order and hidden repeats, and each choice is appended to a local preference ledger:
+
+```clojure
+(require '[tolglow.rehearsal.pairs :as pairs])
+(def pair (pairs/make-pair 670 [1 2]))           ; runs both takes; (:runs pair) holds them for clips
+(def session (pairs/new-session [pair] {:seed 3 :rater "op-1" :role :operator :viewpoint :front-of-house}))
+(pairs/pending session (pairs/read-ledger "preferences.edn"))
+(pairs/choose! session "preferences.edn" "t0" :left)
+(pairs/reliability (pairs/read-ledger "preferences.edn") "op-1")
+```
+
+Gap: there is no Studio review panel yet, and the clips are not rendered from a pair's takes yet (`dev/preview/room-clip.mjs`). Both are tracked on #840.
+
 **Arm, start, stop and review (#670).** **Perform → Tools → Rehearse with the
 agent** and the REPL call the same `tolglow.rehearsal.session` functions
 (`GET /api/rehearsal`, `POST /api/rehearsal/{arm,start,stop,review}`):

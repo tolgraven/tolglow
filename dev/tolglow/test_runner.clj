@@ -33,7 +33,7 @@
     tolglow.automation.prediction-test
     tolglow.automation.sections-test tolglow.automation.r1o-scenario-test tolglow.automation.configure-at-test
     tolglow.automation.suggestion-test tolglow.automation.auto-plan-test
-    tolglow.rehearsal.review-test tolglow.rehearsal-test tolglow.rehearsal.session-test tolglow.signal-tracks-test
+    tolglow.rehearsal.pairs-test tolglow.rehearsal.review-test tolglow.rehearsal-test tolglow.rehearsal.session-test tolglow.signal-tracks-test
     tolglow.recorded-signal-grid-test
     tolglow.recorded-signal-warp-test tolglow.signal-tracks.stand-in-test tolglow.rig.translation-review-test
     tolglow.signal-run-session-lifecycle-test
