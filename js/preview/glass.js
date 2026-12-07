@@ -243,7 +243,7 @@ export class GlassPass extends Pass {
 
   render(renderer, _writeBuffer, readBuffer) {
     const {camera, clock, compositeTarget, sceneTarget, fog, fogAmount, workLight, spots, environmentTarget} = this.engine;
-    const u = this.uniforms, now = performance.now();
+    const u = this.uniforms, now = this.engine.now?.() ?? performance.now();
     for (const state of this.instances.values()) {
       const elapsed = Math.max(0, now - state.at);
       state.mesh.position.lerpVectors(state.start, state.end, Math.min(1, elapsed / state.period));

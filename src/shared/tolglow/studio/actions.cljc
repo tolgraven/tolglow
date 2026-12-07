@@ -1,0 +1,329 @@
+(ns tolglow.studio.actions
+  "One registry of the actions and view changes Studio can run, and the
+  keyboard bindings that reach them (#1326). The command palette, the global
+  keyboard listener and the footer hints all read this table, so an action
+  is declared once and shown with the shortcuts the current device has.
+
+  An action is data. Its :run names what already performs it: a re-frame
+  event vector for client actions, or :command {:op :fields} for an owner
+  command that any surface (Studio, the HTTP API) can send. Owner commands
+  keep their own validation and authority rules; :surfaces can only narrow
+  where an action is offered, never grant something the owner refuses.
+  :params declares the arguments a command action takes from its caller.
+
+  Bindings are a separate table from actions. A binding is a sequence of key
+  steps separated by spaces: \"b\", \"mod+k\", \"shift shift\", \"@ @\". A
+  step is a key name with optional mod+/alt+ prefixes; mod is Cmd or Ctrl.
+  `resolve-key` turns a stream of key steps into actions, holding a prefix
+  that may still complete a longer binding."
+  (:require [clojure.string :as str]
+            [tolglow.studio.page-routes :as pages]))
+
+(def surfaces
+  "Every place an action can be offered from."
+  #{:palette :keyboard :midi :push :api :mcp :scheduler :agent :macro})
+
+(def ^:private view-actions
+  (vec (for [{:keys [route label icon]} pages/navigation]
+         {:id (keyword "view" (name route))
+          :title (str "Go to " label)
+          :category :view
+          :icon icon
+          :keywords ["view" "page" "open" (name route)]
+          :run [:studio/set-view route]
+          :repeatable? false})))
+
+(def ^:private client-actions
+  "Client (re-frame event) actions in palette order within each category."
+  (into
+   [{:id :palette/open :title "Open command palette" :category :studio
+     :keywords ["command" "search" "actions" "find"] :run [:palette/open]
+     :recordable? false :repeatable? false}
+    {:id :palette/shortcuts :title "Show keyboard shortcuts" :category :studio
+     :keywords ["help" "keys" "bindings" "cheat sheet"] :run [:palette/open {:shortcuts? true}]
+     :recordable? false :repeatable? false}
+    {:id :action/repeat-last :title "Repeat last action" :category :studio
+     :keywords ["again" "redo" "vim" "@@"] :run [:actions/repeat-last]
+     :recordable? false :repeatable? false}
+    {:id :show/blackout-toggle :title "Toggle blackout" :category :show
+     :keywords ["dark" "kill" "black"] :run [:studio/blackout-toggle] :requires #{:connected}}
+    {:id :show/transport-toggle :title "Play or pause transport" :category :show
+     :keywords ["play" "pause" "stop" "start" "clock"] :run [:studio/transport-toggle] :requires #{:connected}}
+    {:id :show/end-all :title "End every running cue" :category :show
+     :keywords ["stop" "release" "clear" "instances"] :run [:studio/end-all] :requires #{:connected}}
+    {:id :show/export :title "Export show" :category :show
+     :keywords ["save" "download" "backup" "file"] :run [:studio/export] :repeatable? false}
+    {:id :show/checkpoints :title "Open checkpoints" :category :show
+     :keywords ["snapshot" "restore" "save point"] :run [:checkpoints/open] :repeatable? false}
+    {:id :show/operator-history :title "Open operator history" :category :show
+     :keywords ["undo" "redo" "history" "changes"] :run [:operator-history/open] :repeatable? false}
+    {:id :perform/toggle-edit :title "Toggle cue grid editing" :category :perform :view :perform
+     :keywords ["edit" "grid" "arrange" "cells"] :run [:studio/toggle-edit]}
+    {:id :repl/toggle :title "Toggle REPL console" :category :develop
+     :keywords ["console" "clojure" "eval" "quake"] :run [:repl/toggle] :repeatable? false}
+    {:id :tabs/next :title "Next view tab" :category :studio
+     :keywords ["tab" "switch"] :run [:view-tabs/step 1 true]}
+    {:id :tabs/previous :title "Previous view tab" :category :studio
+     :keywords ["tab" "switch" "back"] :run [:view-tabs/step -1 true]}
+    {:id :tabs/reopen :title "Reopen closed view tab" :category :studio
+     :keywords ["tab" "undo close" "restore"] :run [:view-tabs/reopen]}]
+   view-actions))
+
+(def ^:private client-surfaces
+  "Where a re-frame event action can run: inside Studio only."
+  #{:palette :keyboard :midi :push :macro})
+
+(def command-actions
+  "Owner-command actions. They run from Studio through the shared command
+  path and from the HTTP API through /api/actions/invoke. :params are merged
+  over :fields, so a caller supplies a value but never the op."
+  [{:id :show/blackout-set :title "Set blackout" :category :show
+    :keywords ["dark" "kill" "black"]
+    :command {:op :blackout/set} :params {:value {:type "boolean"}} :required [:value]
+    :surfaces #{:api :mcp :scheduler :macro :midi :push}}
+   {:id :show/master-set :title "Set master level" :category :show
+    :keywords ["grand master" "dimmer" "level"]
+    :command {:op :master/set} :params {:value {:type "number" :minimum 0 :maximum 1}} :required [:value]
+    :surfaces #{:api :mcp :scheduler :macro :midi :push}}
+   {:id :show/play :title "Play transport" :category :show
+    :keywords ["start" "clock" "transport"]
+    :command {:op :transport/set :fields {:transport {:playing? true}}} :requires #{:connected}}
+   {:id :show/pause :title "Pause transport" :category :show
+    :keywords ["stop" "clock" "transport"]
+    :command {:op :transport/set :fields {:transport {:playing? false}}} :requires #{:connected}}
+   {:id :show/clear-holds :title "Clear performer holds" :category :show
+    :keywords ["release" "agents" "holds" "override"]
+    :command {:op :holds/clear} :requires #{:connected}}])
+
+(def actions
+  "Every action: client actions, then owner-command actions."
+  (into (mapv #(update % :surfaces (fnil identity client-surfaces)) client-actions)
+        command-actions))
+
+(def by-id (into {} (map (juxt :id identity)) actions))
+
+(defn command-for
+  "The owner command {:op ... fields} that runs command action with args, or
+  {:error message} when an argument is missing, unknown or of the wrong type."
+  [action args]
+  (let [{:keys [params required command]} action
+        bad-args? (not (or (nil? args) (map? args)))
+        args (if (map? args) args {})
+        unknown (remove #(contains? params %) (keys args))
+        missing (remove #(contains? args %) required)
+        type-ok? (fn [{:keys [type minimum maximum]} v]
+                   (case type
+                     "boolean" (boolean? v)
+                     "number" (and (number? v) (or (nil? minimum) (>= v minimum)) (or (nil? maximum) (<= v maximum)))
+                     "string" (string? v)
+                     true))
+        wrong (remove (fn [[k v]] (type-ok? (params k) v)) (select-keys args (keys params)))]
+    (cond
+      (nil? command) {:error "Not an owner-command action"}
+      bad-args? {:error "Arguments must be an object"}
+      (seq unknown) {:error (str "Unknown argument " (name (first unknown)))}
+      (seq missing) {:error (str "Missing argument " (name (first missing)))}
+      (seq wrong) {:error (str "Invalid " (name (ffirst wrong)))}
+      :else (merge (:fields command) args {:op (:op command)}))))
+
+(defn describe
+  "The public description of an action for a surface's catalog."
+  [action]
+  (cond-> (select-keys action [:id :title :category :keywords :view])
+    (:command action) (assoc :params (or (:params action) {}) :required (vec (:required action)))))
+
+(def category-labels
+  {:studio "Studio" :show "Show" :view "View" :perform "Perform" :develop "Develop"})
+
+(defn allowed?
+  "Whether action may be offered from surface. Actions without :surfaces are
+  offered everywhere except where :recordable?/:repeatable? say otherwise."
+  [action surface]
+  (and (some? action)
+       (contains? (or (:surfaces action) surfaces) surface)
+       (not (and (= :macro surface) (false? (:recordable? action))))))
+
+(defn available?
+  "Whether action can run now, given context {:connected? bool}."
+  [action {:keys [connected?]}]
+  (every? (fn [requirement] (case requirement :connected connected? true))
+          (:requires action)))
+
+;; Keyboard bindings
+
+(def default-bindings
+  "Keyboard binding -> action id. :global bindings also fire while a text
+  field has focus (never inside the Neovim host)."
+  (into {"mod+k" :palette/open
+         "shift shift" :palette/open
+         "?" :palette/shortcuts
+         "@ @" :action/repeat-last
+         "b" :show/blackout-toggle
+         "space" :show/transport-toggle
+         "mod+`" :repl/toggle}
+        (map (fn [{:keys [shortcut route]}] [shortcut (keyword "view" (name route))]))
+        pages/navigation))
+
+(def global-bindings
+  "Bindings that also work while typing in a field."
+  #{"mod+k" "mod+`"})
+
+(def editor-bindings
+  "Bindings that also reach past the Neovim host, which otherwise keeps every
+  key (Ctrl-K is a Vim digraph)."
+  #{"mod+`"})
+
+(def ^:private named-keys
+  {" " "space" "Spacebar" "space" "Escape" "escape" "Esc" "escape" "Enter" "enter" "Tab" "tab"
+   "ArrowUp" "up" "ArrowDown" "down" "ArrowLeft" "left" "ArrowRight" "right"
+   "Backspace" "backspace" "Delete" "delete" "Shift" "shift" "Control" "control"
+   "Meta" "meta" "Alt" "alt"})
+
+(defn key-step
+  "The binding step for a key event map {:key :ctrl? :meta? :alt? :shift?},
+  or nil for a lone Control, Meta or Alt press. Letters are lower-cased.
+  A printable character already carries the modifiers that typed it, so
+  Shift (\"?\", \"@\"), Option and AltGr (Ctrl+Alt, \"@\" on Nordic and
+  German layouts) are dropped from it; Shift stays on named keys
+  (shift+enter) and on Cmd/Ctrl chords (mod+shift+k), never on Space."
+  [{:keys [key ctrl? meta? alt? shift?]}]
+  (let [k (or (named-keys key)
+              (when (= 1 (count key)) (str/lower-case key))
+              (some-> key str/lower-case))
+        printable? (= 1 (count key))
+        alt-gr? (and printable? alt? ctrl? (not meta?))
+        mod? (and (or ctrl? meta?) (not alt-gr?))]
+    (when (and k (not (#{"control" "meta" "alt"} k)))
+      (str (when mod? "mod+")
+           (when (and alt? (not printable?)) "alt+")
+           (when (and shift? (or mod? (not printable?)) (not (#{"shift" "space"} k))) "shift+")
+           k))))
+
+(defn- prefix? [steps binding-steps]
+  (and (< (count steps) (count binding-steps))
+       (= steps (subvec binding-steps 0 (count steps)))))
+
+(def sequence-timeout-ms
+  "How long a held prefix (the first Shift of Shift Shift) waits for its next step."
+  400)
+
+(defn compile-bindings
+  "Split each binding string into its vector of steps."
+  [bindings]
+  (into {} (map (fn [[binding id]] [(str/split binding #" ") id])) bindings))
+
+(defn resolve-key
+  "Feed one key step to the sequence resolver. state is {:pending [steps]
+  :at ms} or nil; compiled is (compile-bindings bindings). Returns
+  {:state next-state :action id-or-nil :binding string-or-nil}. An exact
+  match fires at once; a prefix of a longer binding is held for
+  `sequence-timeout-ms`; anything else drops the held prefix and is tried
+  on its own."
+  [compiled state step now]
+  (let [held (when (and (seq (:pending state)) (<= (- now (:at state 0)) sequence-timeout-ms))
+               (:pending state))
+        attempt (fn [steps]
+                  (if-let [id (get compiled steps)]
+                    {:state nil :action id :binding (str/join " " steps)}
+                    (when (some #(prefix? steps %) (keys compiled))
+                      {:state {:pending steps :at now} :action nil :binding nil})))]
+    (or (when held (attempt (conj held step)))
+        ;; Shift pressed to type the next character of a held sequence (the
+        ;; second @ of @ @) keeps the sequence rather than starting Shift Shift.
+        (when (and held (= "shift" step)) {:state {:pending held :at now} :action nil :binding nil})
+        (attempt [step])
+        {:state nil :action nil :binding nil})))
+
+;; Display
+
+(defn- step-label [step mac?]
+  (let [parts (str/split step #"\+")
+        key-name (last parts)
+        mods (butlast parts)
+        key-text (case key-name
+                   "space" "Space" "enter" (if mac? "↩" "Enter") "escape" "Esc" "tab" "Tab"
+                   "shift" (if mac? "⇧" "Shift") "up" "↑" "down" "↓" "left" "←" "right" "→"
+                   (str/upper-case key-name))
+        mod-text {"mod" (if mac? "⌘" "Ctrl") "alt" (if mac? "⌥" "Alt") "shift" (if mac? "⇧" "Shift")}]
+    (if mac?
+      (str (apply str (map mod-text mods)) key-text)
+      (str/join "+" (concat (map mod-text mods) [key-text])))))
+
+(defn binding-label
+  "Human text for a binding: \"⌘K\" or \"Ctrl+K\", \"⇧ ⇧\", \"Space\"."
+  [binding mac?]
+  (str/join " " (map #(step-label % mac?) (str/split binding #" "))))
+
+(defn bindings-for
+  "Bindings that reach action id, shortest first."
+  [bindings id]
+  (->> bindings (keep (fn [[binding target]] (when (= id target) binding)))
+       (sort-by (juxt count identity)) vec))
+
+(defn footer-hints
+  "The few shortcuts the footer shows, as [[label text] ...]: palette, blackout,
+  transport, then the view number range."
+  [bindings mac?]
+  (let [first-binding (fn [id] (first (bindings-for bindings id)))
+        views (keep (fn [{:keys [route]}] (first-binding (keyword "view" (name route)))) pages/navigation)]
+    (cond-> (vec (keep (fn [[id text]] (when-let [b (first-binding id)] [(binding-label b mac?) text]))
+                       [[:palette/open "actions"] [:show/blackout-toggle "blackout"]
+                        [:show/transport-toggle "transport"]]))
+      (seq views) (conj [(if (= 1 (count views)) (first views) (str (first views) "–" (last views))) "views"]))))
+
+;; Search
+
+(defn- subsequence-score
+  "Score query characters found in order in text, rewarding runs and word
+  starts; nil when some character is missing."
+  [query text]
+  (loop [qi 0 ti 0 score 0 run 0]
+    (cond (= qi (count query)) score
+          (= ti (count text)) nil
+          (= (nth query qi) (nth text ti))
+          (let [word-start? (or (zero? ti) (#{\space \- \/ \&} (nth text (dec ti))))
+                run (inc run)]
+            (recur (inc qi) (inc ti) (+ score run (if word-start? 4 0)) run))
+          :else (recur qi (inc ti) score 0))))
+
+(defn match-score
+  "How well query matches action, or nil. Title matches beat keyword matches;
+  a title starting with the query beats a title word starting with it, which
+  beats one merely containing it (\"rig\" finds Rig before grid)."
+  [query action]
+  (let [q (str/lower-case (str/trim query))
+        title (str/lower-case (:title action))
+        words (map str/lower-case (concat (:keywords action) [(name (:category action))]))]
+    (if (str/blank? q)
+      0
+      (let [scores (keep identity
+                         [(when (str/starts-with? title q) 100)
+                          (when (some #(str/starts-with? % q) (str/split title #"[\s&/-]+")) 80)
+                          (when (str/includes? title q) 60)
+                          (when (some #(str/starts-with? % q) words) 40)
+                          (some-> (subsequence-score q title) (+ 10))
+                          (some #(subsequence-score q %) words)])]
+        (when (seq scores) (apply max scores))))))
+
+(defn search
+  "Actions offered on surface, ranked for query. context: {:view :connected?
+  :recent [ids] :bound-only? bool :bindings map}. The current view's actions
+  rank first, then recently used ones; unavailable actions stay listed,
+  marked, so the palette shows why they can't run."
+  [query {:keys [view recent bound-only? bindings] :as context}]
+  (let [recent-rank (into {} (map-indexed (fn [i id] [id (- 20 i)])) (take 20 recent))
+        bound (when bound-only? (set (vals bindings)))]
+    (->> actions
+         (filter #(allowed? % :palette))
+         (filter #(or (not bound-only?) (contains? bound (:id %))))
+         (keep (fn [action]
+                 (when-let [score (match-score query action)]
+                   (assoc action
+                          :available? (available? action context)
+                          :score (+ score
+                                    (if (and view (= view (:view action))) 15 0)
+                                    (recent-rank (:id action) 0)
+                                    ;; The current view is the one place you don't need to go.
+                                    (if (= (:id action) (keyword "view" (name (or view :none)))) -30 0))))))
+         (sort-by (juxt (comp - :score) :title))
+         vec)))

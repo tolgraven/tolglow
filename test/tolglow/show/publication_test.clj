@@ -264,12 +264,13 @@
    :personality :dependent :signal-tracks :dependent :event-subscriber :dependent :venue-surface :dependent :fog-calibration :dependent
    :photometry :dependent :calibration :dependent :patch-save :dependent :patch-enabled :dependent
    :definition :dependent :material-edit :dependent :agent-cue :dependent :rig :dependent :fixture-patch :dependent
-   :composition :dependent :composition-append :dependent :composition-cards :dependent :composition-step :dependent :composition-run :dependent
+   :composition :dependent :composition-append :dependent :composition-cards :dependent :composition-step :dependent :composition-capture :dependent :composition-draft :dependent :composition-run :dependent
    :composition-stop :dependent :showcase-stop :dependent
    :response :dependent :response-release :dependent :response-delete :dependent
    :page-generate :dependent :modulation-start :dependent :waveform :dependent :modulation-stop :dependent
    :aim-path :dependent :modulation-cue :dependent :variable-block :dependent :audio-return-configure :dependent
-   :settings :dependent :auto :dependent :auto-plan :dependent :import :dependent :agent-goal :dependent})
+   :settings :dependent :auto :dependent :auto-plan :dependent :import :dependent :agent-goal :dependent
+   :translation-audition :dependent})
 
 (def ^:private independent-ops
   #{:blackout/set :master/set :transport/set :param/set :param/ramp :variable/set

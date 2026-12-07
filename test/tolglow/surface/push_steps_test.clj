@@ -1,0 +1,130 @@
+(ns tolglow.surface.push-steps-test
+  (:require [clojure.test :refer [deftest is testing]]
+            [tolglow.show :as show]
+            [tolglow.surface.push-3 :as push-3]
+            [tolglow.surface.push-steps :as steps]
+            [tolglow.surface.push-vector-encoders-test :as capture]))
+
+(def ^:private pads
+  "Three captured pads on the top row (Push rows count from the bottom)."
+  {[0 7] {:channel 3 :note 92} [1 7] {:channel 3 :note 93} [2 7] {:channel 3 :note 94}})
+
+(def ^:private layout
+  (-> @#'capture/push-3-layout
+      (assoc :pads pads)
+      (update :buttons merge {:steps {:channel 4 :controller 30} :hold {:channel 4 :controller 31}
+                              :page-prev {:channel 4 :controller 32} :page-next {:channel 4 :controller 33}})))
+
+(def ^:private editor {:button :steps :mute-button :hold :page-buttons [:page-prev :page-next]})
+
+(defn- press [controller] [[0xb4 controller 127] [0xb4 controller 0]])
+
+(defn- pad [xy pressed?] [(if pressed? 0x93 0x83) (get-in pads [xy :note]) (if pressed? 127 0)])
+
+(defn- submit-type! [{:keys [runtime owner!]} type payload]
+  (owner! #(deref (show/submit! runtime type payload) 1000 ::timeout)))
+
+(defn- slots [{:keys [runtime]}]
+  (let [model (:model @(:state runtime))]
+    {:saved (mapv (juxt :id :muted?) (get-in model [:compositions :chase :slots]))
+     :live (mapv (juxt :id :muted?) (get-in model [:composition-runs :chase :definition :slots]))}))
+
+(defn- pad-leds
+  "The last message sent to each captured pad note."
+  [messages]
+  (reduce (fn [acc [status note :as m]]
+            (if (and (#{0x80 0x90 0x99} (bit-and status 0xf9)) (<= 92 note 94)) (assoc acc note m) acc))
+          {} messages))
+
+(deftest the-step-overlay-mutes-steps-live-pages-and-never-launches
+  (let [{:keys [runtime input!] :as h} (#'capture/harness)]
+    (try
+      (is (= :accepted (:status (submit-type! h :composition
+                                              {:id :chase :mode :sequence :loop :loop :timebase :ms
+                                               :slots (vec (for [id [:a :b :c :d]] {:id id :cue-id :c0 :duration-ms 100000}))}))))
+      (is (= :accepted (:status (submit-type! h :composition-run {:id :chase}))))
+      (let [device (#'capture/connect-3! h "push3" {:layout layout :step-editor editor :vector-encoders nil})
+            refresh! #(#'capture/refresh-3! h device)
+            instances #(count (get-in @(:state runtime) [:model :instances]))
+            _ (refresh!)
+            _ (#'capture/take-sent! h "push3")
+            _ (apply input! "push3" (press 30))
+            _ (refresh!)
+            opened (pad-leds (#'capture/take-sent! h "push3"))
+            launched (instances)]
+        (is (= #{92 93 94} (set (keys opened))) "Each captured pad shows a step")
+        (is (= 0x99 (first (get opened 92))) "The playing step pulses")
+        (is (= 0x90 (first (get opened 93))))
+        ;; Hold Mute and tap step b.
+        (input! "push3" [0xb4 31 127] (pad [1 7] true) (pad [1 7] false) [0xb4 31 0])
+        (is (= {:saved [[:a nil] [:b true] [:c nil] [:d nil]] :live [[:a nil] [:b true] [:c nil] [:d nil]]} (slots h)))
+        (refresh!)
+        (is (= 127 (peek (get (pad-leds (#'capture/take-sent! h "push3")) 93))) "A muted step lights red")
+        ;; A tap without Mute neither edits nor launches.
+        (input! "push3" (pad [2 7] true) (pad [2 7] false))
+        (is (= launched (instances)))
+        (is (= [:c nil] (get-in (slots h) [:saved 2])))
+        ;; Page forward: step d on the first pad; the last page stops paging.
+        (apply input! "push3" (concat (press 33) (press 33)))
+        (refresh!)
+        (let [leds (pad-leds (#'capture/take-sent! h "push3"))]
+          (is (= 0x90 (first (get leds 92))) "Step d")
+          (is (= [0x80 0x80] [(first (get leds 93)) (first (get leds 94))]) "No steps beyond d"))
+        (input! "push3" [0xb4 31 127] (pad [0 7] true) (pad [0 7] false) [0xb4 31 0])
+        (is (= [:d true] (get-in (slots h) [:saved 3])))
+        ;; A pad names the step it last showed: once that step is gone a tap does nothing.
+        (is (= :accepted (:status (submit-type! h :composition-step {:id :chase :op :delete :step-id :d}))))
+        (input! "push3" [0xb4 31 127] (pad [0 7] true) (pad [0 7] false) [0xb4 31 0])
+        (is (= [[:a nil] [:b true] [:c nil]] (:saved (slots h))))
+        ;; Closing turns off only what the overlay lit.
+        (apply input! "push3" (press 30))
+        (refresh!)
+        (is (every? #(= 0x80 (first %)) (vals (pad-leds (#'capture/take-sent! h "push3"))))))
+      (finally (show/stop! runtime)))))
+
+(deftest the-step-editor-refuses-buttons-it-cannot-own
+  (doseq [options [{:step-editor (assoc editor :mute-button :steps)}
+                   {:step-editor (assoc editor :button :not-captured)}
+                   {:step-editor (assoc editor :page-buttons [:page-prev])}
+                   {:step-editor (assoc editor :extra 1)}
+                   {:step-editor editor :expression-mode :mpe}
+                   {:step-editor editor :cue-variation-pads? true}]]
+    (is (thrown? clojure.lang.ExceptionInfo
+                 (push-3/validate-step-editor! (merge {:layout layout :expression-mode :poly-aftertouch} options)))
+        (pr-str options)))
+  (is (= editor (push-3/validate-step-editor! {:layout layout :expression-mode :poly-aftertouch :step-editor editor}))))
+
+(deftest pads-held-across-opening-or-closing-release-where-they-were-pressed
+  (let [seen (atom [])
+        below {:input (fn [state event _ _] (swap! seen conj (select-keys event [:type :pressed?])) {:state state :commands []})
+               :feedback (fn [state _ _] {:state state :midi [[0x90 92 5]]})}
+        profile (steps/with-step-overlay below (assoc editor :layout layout :leds push-3/default-leds
+                                                      :pad-message push-3/pad-message :button-message push-3/button-message
+                                                      :viewport-position push-3/viewport-position :pad-caches [::below]))
+        model {:epoch 0 :compositions {:chase {:id :chase :mode :sequence :slots [{:id :a :cue-id :c0}]}}}
+        step (fn [state event] (:state ((:input profile) state event model {})))
+        button (fn [id pressed?] {:type :button :control-id id :pressed? pressed?})
+        pad (fn [xy pressed?] {:type :pad :control-id xy :pressed? pressed?})
+        state (-> (:initial-state profile)
+                  (step (pad [0 7] true))          ; held below
+                  (step (button :steps true))      ; open
+                  (step (pad [0 7] false))         ; its release still goes below
+                  (step (pad [1 7] true))          ; pressed in the overlay
+                  (step (button :steps true))      ; close
+                  (step (pad [1 7] false)))]       ; its release stays with the overlay
+    (is (= [{:type :pad :pressed? true} {:type :pad :pressed? false}] @seen))
+    (is (= {:down #{} :own #{} :foreign #{}} (get-in state [::steps/steps :takeover])))
+    (reset! seen [])
+    (let [reopened (-> (:initial-state profile)
+                       (step (button :steps true)) (step (pad [0 7] true))   ; pressed in the overlay
+                       (step (button :steps true)) (step (button :steps true)) ; closed and reopened while held
+                       (step (pad [0 7] false)))]
+      (is (= [] @seen) "Its release stays with the overlay")
+      (is (= {:down #{} :own #{} :foreign #{}} (get-in reopened [::steps/steps :takeover]))))
+    (is (nil? (steps/target (assoc-in model [:compositions :chase :mode] :macro) :chase)) "Only a saved sequence is offered")
+    (testing "open, the overlay drops pad LEDs from below; closing resets the caches it names"
+      (let [opened (step (assoc (:initial-state profile) ::below {:x 1}) (button :steps true))
+            {midi :midi s :state} ((:feedback profile) opened {:epoch 0 :compositions {}} {})
+            closed ((:feedback profile) (step (assoc s ::below {:x 1}) (button :steps true)) {:epoch 0} {})]
+        (is (not-any? #(= [0x90 92 5] %) midi))
+        (is (= {} (::below (:state closed))))))))

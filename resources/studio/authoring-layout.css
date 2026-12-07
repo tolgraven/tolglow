@@ -161,3 +161,4 @@
   .reactive-binding { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .reactive-binding > button { justify-self: end; }
 }
+#view-compose .panel-actions { display:flex; gap:1.1rem; }

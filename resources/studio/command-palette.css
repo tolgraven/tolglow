@@ -1,0 +1,17 @@
+/* Command palette (#1326): Cmd/Ctrl-K, Shift Shift, ? */
+dialog.command-palette{width:min(620px,calc(100vw - 32px));max-width:min(620px,calc(100vw - 32px));padding:0;margin:12vh auto auto;border-radius:12px;overflow:hidden}
+.palette-search{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--line)}
+.palette-search input{flex:1;min-width:0;border:0;background:none;color:var(--text);font-size:15px;padding:6px 4px;outline:none}
+.palette-mode{border:1px solid var(--line);background:none;color:var(--muted);border-radius:6px;font-size:10px;padding:4px 8px;white-space:nowrap}
+.palette-mode[aria-pressed=true]{color:var(--accent);border-color:#536348;background:#2a3326}
+.palette-list{list-style:none;margin:0;padding:6px;max-height:min(420px,60vh);overflow:auto}
+.palette-list li{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:7px;font-size:12px;cursor:pointer}
+.palette-list li.selected{background:#2a3326}
+.palette-list li.unavailable{opacity:.45;cursor:default}
+.palette-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.palette-category{font-size:9px;letter-spacing:.6px;text-transform:uppercase;color:var(--muted)}
+.palette-keys{display:flex;gap:4px}
+.palette-keys kbd,#shortcut-hint kbd{font:inherit;font-size:10px;border:1px solid var(--line);border-bottom-width:2px;border-radius:4px;padding:0 5px;color:var(--text);background:var(--raised)}
+#shortcut-hint kbd{font-size:7px;padding:0 3px}
+.palette-empty{padding:16px 18px;margin:0;font-size:12px;color:var(--muted)}
+@media(pointer:coarse){.palette-list li{padding:12px 10px}}
