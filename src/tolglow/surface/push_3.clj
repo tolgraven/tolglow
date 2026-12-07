@@ -881,7 +881,7 @@
         action-bindings (action-bindings/validate! (:action-bindings options) binding-free? :push-3/error)
         afterglow-options (cond-> (-> (dissoc options :vector-encoders :staged-cue-launch :history-button :timeline-zoom-encoder
                                              :period-button :period-buttons :step-editor :macro-editor :action-bindings
-                                             :velocity-button)
+                                             :velocity-button action-bindings/learning-key)
                                       (assoc :effect-selection-reserved-buttons
                                              (cond-> (into reserved (keys action-bindings)) velocity-button (conj velocity-button))))
                             host (assoc :pad-overlay host)
@@ -956,6 +956,7 @@
       true
       (action-bindings/wrap {:bindings (or action-bindings {})
                              :kind :push-3 :free? binding-free?
+                             :learning? (get options action-bindings/learning-key)
                              :mode mode
                              :button (fn [{:keys [type control-id pressed?]}]
                                        (when (= :button type) [control-id (boolean pressed?)]))}))))

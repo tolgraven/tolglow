@@ -243,6 +243,31 @@
           (when-not (apply distinct? ids) "Each mode takes one row")))
     "A binding is an action id, [id args], {:mode :target} or a vector of those"))
 
+(defn- binds-action? [binding action-id]
+  (some #(= action-id (first (binding-target (:target %)))) (device-rows binding)))
+
+(defn device-unbind
+  "Stored device bindings ({device-kind {control binding}}) without any
+  control of device-kind that runs action-id."
+  [bindings device-kind action-id]
+  (let [kept (into {} (remove (fn [[_ b]] (binds-action? b action-id))) (get bindings device-kind))]
+    (if (seq kept) (assoc bindings device-kind kept) (dissoc (or bindings {}) device-kind))))
+
+(defn device-rebind
+  "Stored device bindings with control of device-kind running target (an
+  action id or [id args]), as keyboard rebinding does: the action's other
+  control on that device is cleared, and a control taken from another
+  action moves over."
+  [bindings device-kind control target]
+  (let [[id] (binding-target target)]
+    (assoc-in (device-unbind bindings device-kind id) [device-kind control] target)))
+
+(defn device-reset
+  "Stored device bindings with action-id's binding on device-kind removed.
+  Devices have no default bindings, so this is device-unbind."
+  [bindings device-kind action-id]
+  (device-unbind bindings device-kind action-id))
+
 (defn device-control-label
   "A controller binding's label: \"Push 3: Note\", \"Push 2: CC 90\",
   \"MIDI: ch 1 CC 20\"."
