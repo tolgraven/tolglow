@@ -5,7 +5,11 @@
             [reagent.core :as r]
             [tolglow.studio.checkbox :as checkbox]
             [tolglow.studio.events :as events]
-            [tolglow.studio.parameter-widgets :as widgets]))
+            [tolglow.studio.parameter-widgets :as widgets]
+            [tolglow.studio.ui.status :as ui-status]))
+
+(def ^:private badge-tones
+  {"Automatic" :success "Manual" :info "Partial" :warning})
 
 (def device-kinds [["push-3" "Push 3 · MPE"] ["seaboard-m" "Seaboard M"] ["mpe" "Generic MPE"]])
 
@@ -248,7 +252,8 @@
      [:div.expressive-param-heading
       [:div [:h3 (or (:name schema) (identifier-label param))]
        [:span.small.muted (str (widgets/label (:type schema)) (when (:bounds schema) (str " · " (str/join " – " (:bounds schema)))))]]
-      [:span.expressive-badge {:data-status (str/lower-case status)} status]
+      [ui-status/<status-badge> {:status (badge-tones status) :class "expressive-badge"
+                                 :props {:data-status (str/lower-case status)}} status]
       [select-control "Mapping" mode [["inherit" (if (= :cue (:scope s)) "Inherit / automatic" "Automatic")]
                                       ["manual" "Manual mapping"] ["off" "Off"]]
        #(dispatch! [:expressive/mode param %]) {:aria-label (str (identifier-label param) " mapping mode")}]]
@@ -280,7 +285,8 @@
         instances (filter #(= (:cue-id %) (:cue-id s)) (:instances show))]
     [:section#expressive-mapping.panel.expressive-panel {:aria-labelledby "expressive-title"}
      [:div.panel-top [:div [:span.section-label "EXPRESSIVE CONTROLLERS"] [:h2#expressive-title "Make every touch count"]]
-      [:span.expressive-badge (cond (:saving? s) "Saving…" dirty? "Unsaved draft" (:saved? s) "Saved" :else "Shared mappings")]]
+      [ui-status/<status-badge> {:status (cond (:saving? s) :running dirty? :warning (:saved? s) :success) :class "expressive-badge"}
+       (cond (:saving? s) "Saving…" dirty? "Unsaved draft" (:saved? s) "Saved" :else "Shared mappings")]]
      [:p.expressive-intro "Map pressure, pitch and slide to lighting. Preview the same rules used by Push 3 and Seaboard, then save them with your show."]
      [:fieldset {:disabled (:saving? s)}
       [:div.expressive-selection
