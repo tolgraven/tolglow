@@ -193,6 +193,15 @@ matrices are required. Multirate quality, transient scheduling, compound layers
 and pixel modifiers run when their workload exists at both Tolglow revisions.
 The comparison report records exclusions.
 
+## Core usage
+
+`tolglow.perf.core-usage [workers ...]` plays the showcase timelines once per
+effect worker count, with the application's background compile and observer
+workers. It reports frame times and each thread group's share of CPU time
+(owner, `afterglow-runtime` effect workers, `tolglow-program-compiler` and
+the rest), and CPU over wall time as busy cores. Run it through `bench.yml`
+for a quiet host.
+
 ## One benchmark on a quiet hosted runner
 
 `.github/workflows/bench.yml` runs any `dev/` benchmark main alone on a fresh
