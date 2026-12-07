@@ -10,9 +10,10 @@
 .video-source.selected { border-color: var(--accent) }
 .video-source .text-button { text-align: left; padding: 0 }
 .video-source p { grid-column: 1 / -1; margin: 0 }
-.video-state { font-size: .7143rem; letter-spacing: .0429rem; text-transform: uppercase; color: var(--accent) }
-.video-state.stale, .video-state.error { color: #f2a09b }
-.video-state.frozen { color: #e7c77a }
+.video-state { font-size: .7143rem; letter-spacing: .0429rem; text-transform: uppercase; color: var(--status-running) }
+.video-state.stale { color: var(--status-warning) }
+.video-state.error { color: var(--status-error) }
+.video-state.frozen { color: var(--status-info) }
 .video-source-actions, .syphon-server { display: flex; flex-wrap: wrap; gap: .5715rem; align-items: center }
 .syphon-list { display: grid; gap: .4286rem; font-size: .8572rem }
 .video-canvas { position: relative; width: 100%; max-width: 68.5715rem; background: #000; border: var(--line-width-hair) solid var(--line);

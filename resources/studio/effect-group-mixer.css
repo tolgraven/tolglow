@@ -152,7 +152,7 @@
 .surface-panel { display: grid; gap: .4286rem; margin: 0 0 .8572rem; padding: .5715rem 0; border-block-end: var(--line-width-hair) solid var(--line); }
 .surface-panel-heading { display: flex; align-items: center; justify-content: space-between; gap: .5715rem; }
 .surface-panel-heading h3 { margin: 0; font-size: .9286rem; }
-.surface-panel-error { margin: 0; color: var(--danger, #e5484d); font-size: .8572rem; }
+.surface-panel-error { margin: 0; color: var(--status-error); font-size: .8572rem; }
 .surface-panel-row { display: flex; flex-wrap: wrap; align-items: center; gap: .4286rem; }
 .surface-box { display: flex; flex: 1 1 18.5715rem; flex-wrap: wrap; align-items: center; gap: .4286rem .7143rem; min-width: 0;
   padding: .2858rem .5715rem; border: var(--line-width-hair) dashed var(--accent); border-radius: .4286rem; }
