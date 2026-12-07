@@ -53,6 +53,9 @@
     (is (= {:op :param/set :instance-id "3:1" :param :turn} (get-in config [:bindings 0 :command])))
     (is (= {:beats 0.25} (get-in config [:gestures 0 :cooldown])))
     (is (= :show/accent (get-in config [:gestures 0 :command :cue-id])))
+    (is (= :primary-action (get-in config [:gestures 0 :type])))
+    (is (= :shake (get-in (sensors/mapping-config (assoc-in db [:sensors :mapping :gesture] "shake")) [:gestures 0 :type])))
+    (is (= :primary-action (get-in (sensors/mapping-config (assoc-in db [:sensors :mapping :gesture] "wave")) [:gestures 0 :type])))
     (is (= config source))
     (is (= "server-a" (get-in saved [:studio/http :body :runtime-id])))
     (is (= 3 (get-in saved [:studio/http :body :expected-epoch])))
@@ -70,6 +73,15 @@
     (is (nil? (:db late))) (is (= run (:sensors/disarm armed)))
     (is (true? (:sensors/stop changed)))
     (is (false? (get-in changed [:db :sensors :paired?])))))
+
+(deftest accent-button-fires-the-selected-trigger-only-while-armed-and-listening
+  (let [armed (-> base (assoc-in [:sensors :capture] :listening)
+                  (assoc-in [:sensors :status :sources] [{:device-id "browser-test" :armed? true}]))]
+    (is (= :primary-action (:sensors/pulse (transition armed [:sensors/accent]))))
+    (is (= :twist-negative (:sensors/pulse (transition (assoc-in armed [:sensors :mapping :gesture] "twist-negative")
+                                                       [:sensors/accent]))))
+    (is (nil? (:sensors/pulse (transition (assoc-in armed [:sensors :capture] :stopped) [:sensors/accent]))))
+    (is (nil? (:sensors/pulse (transition base [:sensors/accent]))))))
 
 (deftest calibration-and-arming-have-explicit-preconditions
   (let [silent (transition base [:sensors/action :arm true])

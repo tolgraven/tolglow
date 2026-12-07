@@ -205,11 +205,20 @@
   has not returned, :abandoned those still open when stop! stopped waiting.
   :refused counts connects refused with :device/closing (#907), and
   :last-refusal is the latest one, from whichever surface asked, until that
-  ID next connects."
+  ID next connects. :lease-lost counts connected sessions retired because
+  their MIDI lease ended (#1124, #1130); :last-lease-loss names the latest
+  one, {:session-id :reason}."
   []
-  {:pending 0 :retired 0 :failed 0 :reopen-failed 0 :abandoned 0 :late 0 :refused 0 :closing #{}})
+  {:pending 0 :retired 0 :failed 0 :reopen-failed 0 :abandoned 0 :late 0 :refused 0 :lease-lost 0 :closing #{}})
 
 (defn- device-session-id [device] (get-in device [:options :session-id]))
+
+(defn- close-device!
+  "Stop watching the session's MIDI lease (#1124), then close it, so its own
+  close is never mistaken for a lost lease."
+  [device disconnected?]
+  (some-> (::stop-observing-lease! device) (apply []))
+  (devices/close! device disconnected?))
 
 (defn- checkpoint-results [before message-receipts]
   (let [finished (keep (fn [[{::keys [checkpoint-request]} [_ ack]]]
@@ -4235,7 +4244,7 @@
                                             :class (.getName (class error))})))
           close-task (fn [device id]
                        {:run! (fn []
-                                (let [error (try (devices/close! device) nil
+                                (let [error (try (close-device! device false) nil
                                                  (catch Throwable error error))]
                                   (swap! state (fn [s] (cond-> (-> s (update :pending dec) (update :closing disj id))
                                                          error (failed! :failed :close error)
@@ -6176,7 +6185,7 @@
                               #(connections/close! (:connections runtime))
                               (fn [] (locking (:devices runtime)
                                        (doseq [device (vals @(:devices runtime))]
-                                         (try (devices/close! device) (catch Exception _)))
+                                         (try (close-device! device false) (catch Exception _)))
                                        (reset! (:devices runtime) {})))
                               ;; Queued retirements still run, for up to one second. A close that
                               ;; is still blocked after that keeps its device claimed until its
@@ -6556,6 +6565,58 @@
       options)
     options))
 
+(defn- midi-lease
+  "[transport handle] of a device session's open MIDI lease, or nil."
+  [device]
+  (let [transport (get-in device [:options :midi])
+        resources (:resources device)
+        handle (when (instance? clojure.lang.IDeref resources) (:midi @resources))]
+    (when (and (map? transport) (some? handle)) [transport handle])))
+
+(defn- midi-lease-lost
+  "The transport's reason when the session's exact MIDI lease has ended,
+  e.g. :midi/endpoint-removed or :midi/helper-exited. Only transports with
+  :connection-status (the CoreMIDI helper) can report loss."
+  [device]
+  (when-let [[{:keys [connection-status]} handle] (midi-lease device)]
+    (when connection-status
+      (let [{:keys [state reason]} (try (connection-status handle) (catch Exception _ nil))]
+        (when (= :disconnected state) (or reason :midi/disconnected))))))
+
+(defn- observe-midi-lease!
+  "Call on-change! whenever the session's MIDI lease changes state; returns a
+  function that stops observing, or nil when the transport cannot report."
+  [device on-change!]
+  (when-let [[{:keys [observe-connection!]} handle] (midi-lease device)]
+    (when observe-connection! (observe-connection! handle on-change!))))
+
+(declare retire-device-session!)
+
+(defn- lease-lost!
+  "Retire exactly device, still registered as session id, once its MIDI lease
+  has ended (#1124, #1130). The transport notifies from its own reader or
+  close path, so teardown runs on a thread of its own and takes the same
+  route as disconnect-device!: held gestures settle through the owner, the
+  surface detaches so links repack, and the session closes as disconnected.
+  An ordinary close also ends the lease; by then the session has left the
+  device map and nothing happens. Only an explicit connect replaces it.
+  The lease observed is the one opened at connect: after a REPL
+  devices/reconnect! of the session itself, disconnect and connect instead
+  to keep loss detection."
+  [runtime id device]
+  (when-let [reason (midi-lease-lost device)]
+    (when (identical? device (get @(:devices runtime) id))
+      (.start (doto (Thread. (fn []
+                               (try
+                                 (when (retire-device-session! runtime id device true)
+                                   (some-> (:device-retirement-state runtime)
+                                           (swap! #(-> % (update :lease-lost (fnil inc 0))
+                                                       (assoc :last-lease-loss {:session-id id :reason reason})))))
+                                 (catch Throwable error
+                                   (timbre/warn error "Retiring a device whose MIDI lease ended failed" id))))
+                             (str "tolglow-lease-lost " id))
+                (.setDaemon true))))))
+
 (defn connect-device!
   "Explicit REPL connection; no devices open at application startup. kind is
   :push-2/:push-3/:push-3-midi/:seaboard/:x-touch/:midi/:osc/:sensor. Options select ports,
@@ -6797,10 +6858,16 @@
                                                            (assoc receipt :status :rejected :launch-status (:status receipt))
 
                                                            :else receipt)))}))
+            registered (atom nil)
             device (cond-> device
                      (or x-touch? surface-grid?) (assoc ::surface-id id)
                      push-3-variation-pads? (assoc ::pad-overlay-operator operator-id)
-                     restore-lease (assoc ::restore-lease restore-lease))]
+                     restore-lease (assoc ::restore-lease restore-lease))
+            ;; Lease loss retires only the session registered below (#1124, #1130).
+            device (if-let [stop-observing! (observe-midi-lease! device #(when-let [current @registered]
+                                                                          (lease-lost! runtime id current)))]
+                     (assoc device ::stop-observing-lease! stop-observing!)
+                     device)]
         (if (locking (:lock runtime)
               (when (and @(:running runtime) (= epoch (get-in @(:state runtime) [:model :epoch]))
                          (or (nil? reconnect-lease)
@@ -6809,7 +6876,10 @@
                 (swap! (:device-reconnects runtime) dissoc id)
                 ;; A refusal of this ID is answered once it connects again.
                 (some-> (:device-retirement-state runtime)
-                        (swap! (fn [s] (cond-> s (= id (get-in s [:last-refusal :session-id])) (dissoc :last-refusal)))))
+                        (swap! (fn [s] (cond-> s
+                                         (= id (get-in s [:last-refusal :session-id])) (dissoc :last-refusal)
+                                         ;; So is a lost lease (#1124).
+                                         (= id (get-in s [:last-lease-loss :session-id])) (dissoc :last-lease-loss)))))
                 true))
           (do (when x-touch?
                 (surface-command! runtime epoch id
@@ -6825,23 +6895,45 @@
                 (surface-command! runtime epoch id
                                   {:op :control-surface/attach :surface-id id :descriptor push-2-surface/descriptor-id
                                    :role :main :viewports {:grid (push-2-surface/content options)}}))
+              ;; A lease lost before registration is retired now.
+              (reset! registered device)
+              (when (midi-lease-lost device) (lease-lost! runtime id device))
               device)
-          (do (devices/close! device)
+          (do (close-device! device false)
               (throw (ex-info "Show stopped or changed while connecting device" {}))))))))
 
-(defn disconnect-device! [runtime id]
+(defn- retire-device-session!
+  "Take session id out of the device map, close it and detach its surface.
+  With expected, only that exact session is retired: a later session under
+  the same ID is left alone. disconnected? skips the protocol restoration
+  a gone transport cannot receive."
+  [runtime id expected disconnected?]
   (locking (:devices runtime)
     (when-let [device (locking (:lock runtime)
-                        (swap! (:device-reconnects runtime) dissoc id)
-                        (get (first (swap-vals! (:devices runtime) dissoc id)) id))]
-      (devices/close! device)
-      ;; Gestures this session left open no longer hold their controls (#854).
-      (when @(:running runtime)
-        (submit! runtime {:op :holds/release-session :session-id id
-                          :source {:adapter :studio :session-id "device-disconnect"}}))
-      (when (and (::surface-id device) @(:running runtime))
-        (surface-command! runtime (get-in @(:state runtime) [:model :epoch]) id
-                          {:op :control-surface/detach :surface-id id})))))
+                        (let [current (get @(:devices runtime) id)
+                              retire? (and current (or (nil? expected) (identical? expected current)))]
+                          ;; An operator's disconnect also cancels a restore's pending reopen.
+                          (when (or retire? (nil? expected))
+                            (swap! (:device-reconnects runtime) dissoc id))
+                          (when retire?
+                            (swap! (:devices runtime) dissoc id)
+                            current)))]
+      (try
+        (close-device! device disconnected?)
+        (finally
+          ;; Gestures this session left open no longer hold their controls (#854),
+          ;; even when its close threw.
+          (when @(:running runtime)
+            (submit! runtime {:op :holds/release-session :session-id id
+                              :source {:adapter :studio :session-id "device-disconnect"}}))
+          (when (and (::surface-id device) @(:running runtime))
+            (surface-command! runtime (get-in @(:state runtime) [:model :epoch]) id
+                              {:op :control-surface/detach :surface-id id}))))
+      device)))
+
+(defn disconnect-device! [runtime id]
+  (retire-device-session! runtime id nil false)
+  nil)
 
 (defn link-surfaces!
   "Join attached surfaces into one logical surface with one window. Members

@@ -64,6 +64,20 @@ an unrestricted background gesture stream. Use the same button action for touch
 and the supported OS shortcut. Current Apple support lists Series 9 or later,
 Ultra 2 or later, and SE 3; capability and real-device tests remain necessary.
 
+Phone and Watch can also emit `shake`, `twist-positive` and `twist-negative`
+pulses when the operator enables **Shake / twist** before arming. The pure
+`MotionGestureDetector` in `native/Core` reads gravity-free user acceleration
+(m/s²) and rotation rate (rad/s) on the device's acquisition clock. A shake is
+at least three direction reversals of the dominant acceleration axis above
+12 m/s² within 700 ms. A twist turns at least 0.8 rad in one direction at
+6 rad/s or more about the forearm (Watch x) or the phone's long axis (y); its
+sign follows the right-hand rule. Each kind then stays quiet for 450 ms. A gap
+above 200 ms, a missing channel or a non-advancing clock drops partial gestures.
+IDs are `<arm session>/<kind>/<n>` and carry an optional `confidence` (peak
+over twice the threshold, clamped to 1; not a probability). The host binds them
+like any other gesture type. Thresholds are starting values; physical wrist and
+mounting calibration remains a hardware gate (#313).
+
 Apple TN3135 explicitly restricts low-level networking on watchOS. Normal apps
 cannot open direct UDP/TCP/Network-framework sessions; exceptions concern active
 audio streaming, CallKit VoIP and a specific tvOS application-service case. The
@@ -99,7 +113,8 @@ No OSC bundle or numeric argument is silently reinterpreted as this format.
  :values {:accel-x 0.3 :accel-y 0.0 :accel-z -0.1
           :rotation-x 0.2 :rotation-y 0.0 :rotation-z 0.0
           :orientation-beta 0.4}   ; browser intrinsic angle; not native pitch
- :gestures [{:id "stable-event-id" :type :primary-action :phase :pulse}]}
+ :gestures [{:id "stable-event-id" :type :primary-action :phase :pulse}
+            {:id "session/shake/1" :type :shake :phase :pulse :confidence 0.8}]}
 ```
 
 Values are finite scalar SI measurements: acceleration in m/s², rotation rates
@@ -246,6 +261,26 @@ build/signing and physical Watch↔phone relay; gesture latency/jitter/dropout u
 performance load; readable calibration/arming UI; and host Ring/tick/persistence
 integration. Native source parse checks, a browser viewport and loopback UDP do
 not substitute for these gates.
+
+### Recording device evidence
+
+The iPhone **Conduct** tab ends with **Qualification recording**. Start it,
+arm the phone and/or Watch relay, then tap a mark (Primary, Shake, Twist +,
+Twist −) just before performing each gesture. Stop, choose **Prepare report**
+and share the JSON to the matching issue (#313 for conductor gestures).
+
+The pure `QualificationRecorder` in `native/Core` produces it. Per source and
+arm session it counts samples, missing, reordered and duplicate sample IDs,
+the acquisition cadence and the *relative* transit (receipt on the iPhone
+minus source acquisition, less the fastest sample). Clocks differ between
+devices, so this measures queueing and jitter, not absolute latency. Each mark
+matches the first same-type gesture within 1 s after it. The report lists
+detected/missed marks, detection delay and gestures without a mark (false
+positives, if every intended gesture was marked). Metadata names the app build,
+OS, iPhone model and the gesture thresholds in effect. It holds no pairing
+token. The log is bounded (50,000 entries) and reports truncation. Recording
+stops when the app leaves the foreground. Host receipt and cue timing are not
+included; measure those on the host.
 
 ## Sources inspected on 2026-11-21
 

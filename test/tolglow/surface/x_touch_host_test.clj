@@ -1080,3 +1080,133 @@
     (is (= {:index 8 :span 8} (select-keys (surface/strip-placement (linked {:mode :follow :offset {:x 1}}) "ext") [:index :span]))
         "A follower one page right shows the next page of items")
     (is (= {:index 8 :span 16} (select-keys (surface/strip-placement (linked {}) "ext") [:index :span])))))
+
+;; Lease loss (#1124, #1130)
+
+(defn- leased
+  "A transport whose exact lease can end on its own, like a CoreMIDI lease
+  whose source disappeared: :connection-status and :observe-connection! as
+  afterglow.control.devices.core-midi supplies them."
+  [transport]
+  (let [ended (atom nil)
+        close! (:close! transport)]
+    {:ended ended
+     :transport (assoc transport
+                       ;; As CoreMIDI's disarm!, an ordinary close ends the lease and notifies.
+                       :close! (fn [handle] (compare-and-set! ended nil :midi/closed-lease) (close! handle))
+                       :connection-status (fn [_] (if-let [reason @ended]
+                                                    {:state :disconnected :reason reason}
+                                                    {:state :connected}))
+                       :observe-connection! (fn [_ invalidate!]
+                                              (let [k (Object.)]
+                                                (add-watch ended k (fn [_ _ before after]
+                                                                     (when (not= before after) (invalidate!))))
+                                                #(remove-watch ended k))))}))
+
+(defn- lease-losses [runtime]
+  (:lease-lost @(:device-retirement-state runtime) 0))
+
+(defn- await-lease-losses! [runtime n]
+  (loop [tries 0]
+    (when (and (< (lease-losses runtime) n) (< tries 400))
+      (Thread/sleep 5)
+      (recur (inc tries))))
+  (lease-losses runtime))
+
+(deftest a-lost-extender-lease-detaches-it-and-repacks-the-link
+  (let [{:keys [runtime transport input! owner! tick!] :as h} (harness)
+        {:keys [ended] ext-transport :transport} (leased (transport :ext))
+        connected #(set (keys @(:devices runtime)))]
+    (try
+      (accepted! h {:op :effect-groups/configure :config {:manual [{:id :g0 :name "Group" :cue-ids [:c1 :c2]}]}})
+      (let [main (connect! h "xt-main" :main main-options)
+            ext (show/connect-device! runtime :x-touch {:session-id "xt-ext" :schedule! nil :extender? true
+                                                        :transport ext-transport})]
+        (tick!)
+        (is (= :accepted (:status (owner! #(deref (show/link-surfaces! runtime "desk" ["xt-main" "xt-ext"]) 2000 ::missing)))))
+        (tick!)
+        (launch! h :c7)
+        (owner! #(run! device-session/refresh! [main ext]))
+        (is (= 16 (:span (surface/strip-placement (model-of h) "xt-main"))))
+        (testing "a held extender fader keeps its last accepted value when the lease ends with feedback idle"
+          ;; The extender's first strip is the ninth row, cue c7.
+          (input! :ext [0x90 104 127] [0xe0 0 32])
+          (is (= (/ 4096.0 16383.0) (get-in (latest h :c7) [:params :level])))
+          (is (true? (:touched? (first (:holds (show/schedule runtime))))))
+          (owner! (fn []
+                    (reset! ended :midi/endpoint-removed)
+                    (is (= 1 (await-lease-losses! runtime 1)))))
+          (tick!)
+          (is (= #{"xt-main"} (connected)))
+          (is (= :closed (:status (device-session/snapshot ext))))
+          (is (= (/ 4096.0 16383.0) (get-in (latest h :c7) [:params :level])))
+          (is (not-any? :touched? (:holds (show/schedule runtime))) "No open edit survives"))
+        (testing "the link repacks onto the main unit and the status names the lease"
+          (is (= 8 (:span (surface/strip-placement (model-of h) "xt-main"))))
+          (is (= {:session-id "xt-ext" :reason :midi/endpoint-removed}
+                 (get-in (show/snapshot runtime) [:status :device-retirement :last-lease-loss]))))
+        (testing "only an explicit connect replaces it, and the old lease cannot detach the replacement"
+          (let [{fresh :transport} (leased (transport :ext))
+                replacement (show/connect-device! runtime :x-touch {:session-id "xt-ext" :schedule! nil :extender? true
+                                                                    :transport fresh})]
+            (tick!)
+            (is (= #{"xt-main" "xt-ext"} (connected)))
+            (owner! #(reset! ended :midi/helper-exited))
+            (Thread/sleep 50)
+            (tick!)
+            (is (identical? replacement (get @(:devices runtime) "xt-ext")))
+            (is (= :active (:status (device-session/snapshot replacement))))
+            (is (= 1 (lease-losses runtime)))
+            (is (nil? (get-in (show/snapshot runtime) [:status :device-retirement :last-lease-loss]))
+                "Connecting the ID again clears its lost lease")
+            (is (= 16 (:span (surface/strip-placement (model-of h) "xt-main"))) "Reconnect rejoins the link"))))
+      (finally (show/stop! runtime)))))
+
+(deftest an-ordinary-disconnect-is-not-counted-as-a-lost-lease
+  (let [{:keys [runtime transport tick!]} (harness)
+        {:keys [ended] leased-transport :transport} (leased (transport :main))]
+    (try
+      (show/connect-device! runtime :x-touch {:session-id "xt" :schedule! nil :transport leased-transport})
+      (tick!)
+      (show/disconnect-device! runtime "xt")
+      (is (= :midi/closed-lease @ended) "The close itself ended the lease")
+      (Thread/sleep 50)
+      (is (= 0 (lease-losses runtime)))
+      (testing "nor is closing every device when the show stops"
+        (let [{stopped :ended stop-transport :transport} (leased (transport :other))]
+          (show/connect-device! runtime :x-touch {:session-id "xt-2" :schedule! nil :transport stop-transport})
+          (tick!)
+          (show/stop! runtime)
+          (is (= :midi/closed-lease @stopped))
+          (Thread/sleep 50)
+          (is (= 0 (lease-losses runtime)))))
+      (finally (show/stop! runtime)))))
+
+(deftest a-lost-push-3-lease-releases-its-held-encoder
+  (let [{:keys [runtime transport input! owner! tick!] :as h} (harness)
+        {:keys [ended] push-transport :transport} (leased (transport :push))]
+    (try
+      (let [id (:instance-id (launch! h :c0))
+            push (show/connect-device! runtime :push-3
+                                       {:session-id "push" :user-mode? true :expression-mode :poly-aftertouch
+                                        :schedule! nil :transport push-transport
+                                        :layout {:pads {[0 0] {:channel 0 :note 36}}
+                                                 :encoder-touches {:e0 {:channel 0 :note 0}}
+                                                 :encoders {:e0 {:channel 0 :controller 71}}}
+                                        :encoder-bindings {:e0 {:param :level}}
+                                        :display {:device :push-3 :input :view :open! (constantly :capture)
+                                                  :render! (fn [_ _]) :close! (fn [_])}})]
+        (tick!)
+        (owner! #(device-session/refresh! push))
+        (input! :push [0x90 0 127] [0xb0 71 10])
+        (let [held (get-in (latest h :c0) [:params :level])]
+          (is (not= 0.5 held) "The encoder turned the level")
+          (is (true? (:touched? (first (:holds (show/schedule runtime))))))
+          (owner! (fn []
+                    (reset! ended :midi/helper-exited)
+                    (is (= 1 (await-lease-losses! runtime 1)))))
+          (tick!)
+          (is (nil? (get @(:devices runtime) "push")))
+          (is (= held (get-in (model-of h) [:instances id :params :level])) "The last accepted value stays")
+          (is (not-any? :touched? (:holds (show/schedule runtime))))))
+      (finally (show/stop! runtime)))))
