@@ -11,6 +11,7 @@
             [tolglow.registry :as registry]
             [tolglow.lighting-match :as matching]
             [tolglow.spatial.targets :as targets]
+            [tolglow.surface.period-picker :as period-picker]
             [tolglow.waveforms :as waveforms]))
 
 (def query-id :visualization/cue-pads)
@@ -762,6 +763,12 @@
                   (not (#{:color :enum} type))
                   (not= pages/recent-page-id (:page-id local))
                   (= [(:show-id model) (:epoch model)] [(:show-id latest) (:epoch latest)]))
-           (push-grid service lease snapshot (:page-id local) (:origin local))
+           ;; Keep the committed model's sampled LFO sources, which Push 2
+           ;; period buttons light from.
+           (let [projected (push-grid service lease snapshot (:page-id local) (:origin local))
+                 sources (period-picker/samples model)]
+             (if (identical? sources (period-picker/samples projected))
+               projected
+               (:model (vswap! lease assoc :model (period-picker/with-samples projected sources)))))
            (do (close! lease) model))))
      :close! close!}))

@@ -113,6 +113,14 @@
                                                :else ": wait for the studio to connect."))]}
         :else (run-fx db action surface args then)))))
 
+(rf/reg-event-db :actions/note
+  ;; Record an invocation that happened outside the registry (an evaluation
+  ;; typed in the REPL console) as a step of the recording macro, if any.
+  (fn [db [_ id args title]]
+    (if (and (get-in db [:actions :recording]) (actions/by-id id))
+      (update-in db [:actions :recording] actions/record-step (cond-> (actions/by-id id) title (assoc :title title)) args)
+      db)))
+
 (rf/reg-event-fx :actions/repeat-last
   (fn [{:keys [db]} _]
     (if-let [{:keys [id surface args]} (get-in db [:actions :last])]
@@ -136,6 +144,15 @@
        :dispatch [:studio/toast (str "Recording @" register ". Press q to stop.")]}
       {:dispatch [:studio/failure "Every register holds a macro; record into one with q and its letter."]})))
 
+(defn title-request-steps
+  "Step titles sent to the AI provider for a macro title. REPL steps go as a
+  generic title: their source never leaves Studio for the provider."
+  [steps]
+  (mapv (fn [{:keys [id title]}]
+          (if (= :repl/eval id) "Evaluate REPL code"
+              (let [title (str title)] (subs title 0 (min 200 (count title))))))
+        steps))
+
 (rf/reg-event-fx :action-macro/stop
   (fn [{:keys [db]} _]
     (when-let [{:keys [register steps]} (get-in db [:actions :recording])]
@@ -145,7 +162,25 @@
           (let [db (assoc-in db [:actions :macros (keyword register)] {:steps steps})]
             {:db db :actions/key-mode :normal
              :fx [(store-fx db)
-                  [:dispatch [:studio/toast (str "@" register ": " (actions/macro-title steps))]]]}))))))
+                  [:dispatch [:studio/toast (str "@" register ": " (actions/macro-title steps))]]
+                  ;; Ask the configured AI provider for a better title; without one
+                  ;; the step-derived title stays.
+                  [:studio/http {:path "/api/actions/title" :body {:steps (title-request-steps steps)}
+                                 ;; Above the server's 20 s provider bound.
+                                 :timeout-ms 22000
+                                 :on-success [:action-macro/titled register steps]
+                                 :on-failure [:action-macro/title-unavailable]}]]}))))))
+
+(rf/reg-event-fx :action-macro/titled
+  (fn [{:keys [db]} [_ register steps {:keys [status title]}]]
+    (let [macro (get (macros db) (keyword register))]
+      ;; Only for the same recording, and never over a title you typed.
+      (when (and (#{"accepted" :accepted} status) (string? title) (not (str/blank? title))
+                 (= steps (:steps macro)) (nil? (:title macro)) (not (:renamed? macro)))
+        (let [db (update-in db [:actions :macros (keyword register)] assoc :title title :generated-title? true)]
+          {:db db :fx [(store-fx db)]})))))
+
+(rf/reg-event-fx :action-macro/title-unavailable (fn [_ _] {}))
 
 (defn- inline-steps
   "Replace steps that run another macro by its steps, so nested macros run
@@ -174,13 +209,18 @@
   (fn [{:keys [db]} [_ run-id steps index]]
     (when (= run-id (get-in db [:actions :running :run-id]))
       (if-let [{:keys [id args]} (get steps index)]
-        {:dispatch [:actions/invoke id :macro args [:action-macro/step run-id steps (inc index)]]}
+        (if (false? (:recordable? (actions/by-id id)))
+          ;; A step the registry no longer records (an older macro's console
+          ;; toggle) is skipped, not a reason to stop.
+          {:dispatch [:action-macro/step run-id steps (inc index)]}
+          {:dispatch [:actions/invoke id :macro args [:action-macro/step run-id steps (inc index)]]})
         {:db (update db :actions dissoc :running)}))))
 
 (rf/reg-event-fx :action-macro/rename
   (fn [{:keys [db]} [_ register title]]
     (when (get (macros db) (keyword register))
-      (let [db (-> db (assoc-in [:actions :macros (keyword register) :title] (not-empty (str/trim (str title))))
+      (let [db (-> db (update-in [:actions :macros (keyword register)] assoc
+                                      :title (not-empty (str/trim (str title))) :renamed? true :generated-title? false)
                    (update-in [:ui :palette] dissoc :editing))]
         {:db db :fx [(store-fx db)]}))))
 

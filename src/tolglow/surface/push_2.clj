@@ -20,6 +20,12 @@
     outside the session lock.
   - Solo and Mute toggle the selected launch when those buttons are free.
     Hold Shift to add or remove it. :effect-selection? false opts out.
+  - :period-buttons {cc beats} (#470): while one track encoder bound to a
+    running launch's attached LFO is touched, a press sets that LFO's period
+    in one go, through the Period picker's :modulation-bind. scene-period-buttons
+    maps the eight scene buttons (CC 36-43) to the note values printed on
+    them. They light light grey while a period can be set and white on the
+    current one (RGB palette 123 and 122).
   - :vector-encoders true or {:linger-ms n :buttons [cc x8] :leds {...}}
     (#813): touching the track encoder of a ring, XY or XY+Z vector spreads
     its components over consecutive track encoders, even over a full bank
@@ -50,6 +56,7 @@
   others dimmed, and a launch chosen for Reorder is white."
   (:require [afterglow.control.codecs.push-2 :as codec]
             [afterglow.control.devices.push-2 :as push-2]
+            [afterglow.control.devices.encoder-gesture :as encoder-gesture]
             [afterglow.control.devices.push-launch :as launch]
             [afterglow.control.devices.push-view :as push-view]
             [afterglow.control.views :as views]
@@ -58,6 +65,7 @@
             [tolglow.surface.push :as push]
             [tolglow.surface.push-history :as history]
             [tolglow.surface.push-period :as period]
+            [tolglow.surface.period-buttons :as period-buttons]
             [tolglow.surface.push-staging :as staging]
             [tolglow.surface.vector-encoders :as vectors]))
 
@@ -82,12 +90,20 @@
   (into #{15 31 49 51 57 59 62 63 79 85 86 110 111 112 113}
         (concat (range 20 28) (range 44 48) (range 71 79))))
 
+(def scene-period-buttons
+  "The scene buttons' CCs and the note values printed on them, as beats per
+  LFO cycle, for :period-buttons. Ableton's Push 2 MIDI map
+  (push-interface doc/Push2-map.json) names CC 36 \"1/4\" up to CC 43
+  \"1/32t\"; its interface doc puts scene 1, the top button, at CC 43."
+  (into {} (map (fn [[cc label]] [cc (period-buttons/note-value-beats label)]))
+        {36 "1/4" 37 "1/4t" 38 "1/8" 39 "1/8t" 40 "1/16" 41 "1/16t" 42 "1/32" 43 "1/32t"}))
+
 (def ^:private own-keys
   "Each add-on keeps its own state key: the grid ::push/grid and its button
   LEDs ::grid-sent, the knob page LED ::knob-sent, Capture ::push/capture,
   the vector takeover ::push/vector, its button LEDs ::vector-sent and the
   display view it last decorated ::vector-shown."
-  [::push/grid ::grid-sent ::knob-sent ::push/capture ::push/vector ::vector-sent ::vector-shown])
+  [::push/grid ::grid-sent ::knob-sent ::push/capture ::push/vector ::vector-sent ::vector-shown ::period-sent])
 
 (def default-vector-buttons
   "The upper row of display buttons, one under each track encoder (Push 2
@@ -268,9 +284,21 @@
       (when (and (some? period-button) (not (false? period-button)) (not period-free?))
         (throw (ex-info "Push 2 Period needs a free button CC and display"
                         {:push-2/error :invalid-period-button :period-button period-button})))
-      {:grid grid :capture capture-button :knob-button knob-button
-       :vectors vectors :history-button history-button :timeline-encoder timeline-encoder
-       :selection-ccs selection-ccs :period-button (when period-free? candidate)})))
+      (let [period (when period-free? candidate)
+            period-buttons (:period-buttons options)
+            used (cond-> (into (into occupied profile-ccs) selection-ccs)
+                   period (conj period)
+                   (:host-button pad-overlay) (conj (:host-button pad-overlay)))]
+        (when (and (some? period-buttons)
+                   (not (and (map? period-buttons) (seq period-buttons)
+                             (every? (fn [[cc beats]] (and (cc? cc) (not (used cc)) (period-buttons/beats? beats)))
+                                     period-buttons))))
+          (throw (ex-info (str "Push 2 :period-buttons needs button CCs no other Push 2 control uses, each mapped "
+                               "to a positive exact number of beats (see scene-period-buttons)")
+                          {:push-2/error :invalid-period-buttons :period-buttons period-buttons})))
+        {:grid grid :capture capture-button :knob-button knob-button
+         :vectors vectors :history-button history-button :timeline-encoder timeline-encoder
+         :selection-ccs selection-ccs :period-button period :period-buttons period-buttons}))))
 
 (defn period-button!
   "Fixed Length (CC 90) when free on a displayed session, or an explicit free CC."
@@ -283,7 +311,7 @@
   (boolean (or (not (false? (:history-button options)))
                (not (false? (:timeline-zoom-encoder options)))
                (not (false? (:effect-selection? options)))
-               (period-button! options)
+               (period-button! options) (some? (:period-buttons options))
                (grid-options options) (some? (:knob-page options)) (some? (:capture-button options))
                (and (some? (:staged-cue-launch options)) (not (false? (:staged-cue-launch options))))
                (and (some? (:vector-encoders options)) (not (false? (:vector-encoders options)))))))
@@ -722,18 +750,46 @@
     {:down? (pos? raw-value) :redo? (:shift? state)
      :ready? (and (:ready? state) (nil? (:fault state)))}))
 
+(defn- period-target
+  "The LFO the single touched track encoder edits: {:target :source}, or nil.
+  A held encoder's own gesture names its launch and parameter; nothing while
+  the Period picker is open."
+  [state model]
+  (let [touched (into #{} (filter #(and (integer? %) (< % 8)))
+                      (concat (keys (:touches state)) (keys (:encoder-touch-modes state))))
+        note (first touched)
+        touch (get-in state [:touches note])]
+    ;; Any second held track encoder, temporary or unbound, turns them off.
+    (when (and (= 1 (count touched)) (:param touch) (nil? (:pad-overlay-host-target state))
+               (not= :temporary (get-in state [:encoder-touch-modes note])))
+      (period-buttons/target model (encoder-gesture/active state (keyword "push-2" (str "encoder-" note)))
+                             (select-keys touch [:instance-id :param])))))
+
+(defn- with-period-buttons
+  "Scene-button period jumps (#470) over the touched track encoder's LFO."
+  [profile buttons]
+  (period-buttons/wrap profile
+                       {:own-key ::period-sent
+                        :button (fn [{:keys [type channel controller value]}]
+                                  (when (and (= :control-change type) (= 0 channel) (contains? buttons controller))
+                                    [controller (pos? (or value 0))]))
+                        :beats buttons
+                        :target period-target
+                        :led (fn [cc level] [0xb0 cc (case level :current 122 :available 123 0)])}))
+
 (defn profile
   "The Afterglow Push 2 profile for options with this namespace's parts. The
   Afterglow active cue grid is never enabled; :cue-grid or :active-cue-grid?
   runs the Tolglow grid instead."
   [options]
-  (let [{:keys [grid capture knob-button vectors history-button timeline-encoder selection-ccs period-button]}
+  (let [{:keys [grid capture knob-button vectors history-button timeline-encoder selection-ccs period-button
+                period-buttons]}
         (validate-options! options)
         surface-id (:surface-id options (:session-id options))
         grid-config {:surface-id surface-id :content (content options)}
         host (cond-> (:pad-overlay options) period-button (period/overlay period-button false))
         afterglow-options (cond-> (-> (dissoc options :active-cue-grid? :cue-grid :vector-encoders :staged-cue-launch
-                                             :history-button :timeline-zoom-encoder :period-button)
+                                             :history-button :timeline-zoom-encoder :period-button :period-buttons)
                                       (assoc :effect-selection-buttons selection-ccs))
                             host (assoc :pad-overlay host)
                             grid (assoc :pad-overlay (pad-overlay grid-config host))
@@ -743,14 +799,17 @@
       grid (with-cue-grid (assoc grid-config :buttons (:buttons grid) :leds default-leds))
       knob-button (with-knob-page-led knob-button default-leds)
       capture (with-capture-button capture)
+      ;; Inside staging, so a staged launch keeps them from rebinding, as on Push 3.
+      period-buttons (with-period-buttons period-buttons)
       (:staged-cue-launch options)
       (staging/with-staging staging-event
                             {:grid (launch/grid options)
                              :requires-held-launch? (:requires-held-launch? options)
-                             :period-input? (when period-button
+                             :period-input? (when (or period-button period-buttons)
                                               (fn [{:keys [type channel controller]}]
-                                                (and (= :control-change type) (= 0 channel) (= period-button controller))))})
-      period-button push/with-period-outbox
+                                                (and (= :control-change type) (= 0 channel)
+                                                     (or (= period-button controller) (contains? period-buttons controller)))))})
+      (or period-button period-buttons) push/with-period-outbox
       history-button (history/with-navigation (partial history-event history-button)
                                               (partial button-message default-leds history-button)
                                               (and (:staged-cue-launch options) (= 119 history-button))))))

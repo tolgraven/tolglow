@@ -11,7 +11,8 @@
             [tolglow.rig.rdm :as rdm]
             [tolglow.fixtures.patch :as patch]
             [tolglow.agents :as agents]
-            [tolglow.connections :as connections]))
+            [tolglow.connections :as connections]
+            [tolglow.warmup :as warmup]))
 
 (defn- configured-source [path]
   (if (.isFile (io/file path))
@@ -147,6 +148,12 @@
   (some-> (get-in context [:modules :show]) (show/require-devices! :push-3-display))
   {:value (display/warm-push-3-usb! (select-keys options [:library]))})
 
+(defn- start-warm-up
+  "Warm the JIT on throwaway runtimes in the background (`tolglow.warmup`), so
+  the operator's first launches don't run cold. Stopping ends it after the current tick."
+  [_context options]
+  {:value :started :stop! (warmup/start! (select-keys options [:frames :delay-ms]))})
+
 (defn- start-rdm [context options]
   (let [runtime (need-show context)
         _ (show/require-devices! runtime :rdm-connect)
@@ -170,7 +177,7 @@
    :lighting-activity (settings-module :lighting-activity {:enabled? true})
    :fog-control (settings-module :fog-control {:enabled? true})
    :lighting-scenes install-lighting-scenes
-   :push-3-display warm-push-3-display :rdm start-rdm :fixtures install-fixtures :cue-pages install-cue-pages})
+   :push-3-display warm-push-3-display :warm-up start-warm-up :rdm start-rdm :fixtures install-fixtures :cue-pages install-cue-pages})
 
 (defn start!
   "Launch a show using :init stages and per-module :enabled options. Supply a
@@ -185,6 +192,16 @@
          runtime (need-show app)]
      (show/activate-recovery! runtime)
      (assoc runtime :application app))))
+
+(defn with-warm-up
+  "Append the :warm-up module to an app entry point's config unless the config
+  names it already or sets `:warm-up false`. Tests and embedded hosts that call
+  start! directly don't get it."
+  [cfg]
+  (if (or (some #{:warm-up} (mapcat #(get-in cfg [:init %]) [:components :modules :post]))
+          (false? (:warm-up cfg)))
+    cfg
+    (update-in cfg [:init :modules] #(conj (vec %) :warm-up))))
 
 (defn stop! [runtime]
   (if-let [close! (get-in runtime [:application :stop!])] (close!) (show/stop! runtime)))
@@ -256,7 +273,7 @@
         output-options (cond-> (select-keys opts [:ola :artnet :sacn :event-callback-options])
                          (and (:sacn opts) configured-sacn) (update :sacn #(merge configured-sacn %)))
         explicit-output? (some flags ["--output" "--ola-host" "--artnet-host" "--ola-port" "--artnet-port" "--sacn-host" "--sacn-port"])]
-    (start! (update cfg :show #(merge (cond-> (if (map? %) % {}) explicit-output? output/without-output)
+    (start! (update (with-warm-up cfg) :show #(merge (cond-> (if (map? %) % {}) explicit-output? output/without-output)
                                      output-options)))))
 
 (defn -main [& args]

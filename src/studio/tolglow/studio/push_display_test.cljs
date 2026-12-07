@@ -467,6 +467,33 @@
     (is (str/includes? inspect-html "Level"))
     (is (not (str/includes? inspect-html "Slot 2")) "The touched slot replaces the columns")))
 
+(deftest the-step-editor-shows-its-page-and-the-picked-step
+  (let [overlay {:layout "step-editor" :title "Chase" :page 2 :pages 3 :count 20 :ignored 1}
+        html (renderToStaticMarkup (r/as-element [display/display (display/normalize-view {:pad-overlay overlay})]))
+        picked (display/normalize-view {:pad-overlay (assoc overlay :selected {:index 4 :name "Wash" :duration "2 beats" :muted? true
+                                                                                :playing? false :params [{:name "Level" :value 0.5}]})})
+        picked-html (renderToStaticMarkup (r/as-element [display/display picked]))]
+    (is (not (contains? (:pad-overlay picked) :ignored)))
+    (is (str/includes? html "20 steps · page 2/3"))
+    (is (str/includes? html "No step picked"))
+    (is (not (str/includes? html "Copy + tap")) "No Copy hint without a copy button")
+    (is (str/includes? picked-html "5 · Wash · 2 beats · muted"))
+    (is (str/includes? picked-html "Level"))
+    (is (not (str/includes? picked-html "length encoder")) "No length hint without a duration encoder")
+    (let [full (renderToStaticMarkup
+                (r/as-element [display/display (display/normalize-view
+                                                {:pad-overlay (assoc overlay :delete? true :duration? true
+                                                                     :selected {:index 0 :name "Wash"})})]))]
+      (is (str/includes? full "Delete + tap deletes"))
+      (is (str/includes? full "length encoder")))
+    (let [editing (renderToStaticMarkup
+                   (r/as-element [display/display (display/normalize-view
+                                                   {:pad-overlay (assoc overlay :selected {:index 0 :name "Wash"
+                                                                                           :params [{:name "Level" :value 0.7 :set? true :editing? true}
+                                                                                                    {:name "Speed" :value 0.5 :set? false}]})})]))]
+      (is (str/includes? editing "class=\"editing\"") "The value an encoder is turning is marked")
+      (is (str/includes? editing "class=\"unset\"") "A cue default is marked"))))
+
 (deftest a-touched-knob-shows-its-value-while-knob-looks-are-open
   (let [view {:pad-overlay {:layout :knob-presets :title "Knob looks"
                             :cells [{:position [0 7] :slot 0 :state :empty :label "Look 1"}]}
@@ -521,3 +548,16 @@
     (is (str/includes? staged-html "Period · Apply"))
     (is (str/includes? fixed-html "Shape fixed"))
     (is (str/includes? fixed-html "Period · Close"))))
+
+(deftest a-stand-in-is-labelled-on-the-push-display
+  (let [render (fn [parameter] (renderToStaticMarkup (r/as-element [display/display (display/normalize-view {:parameters [parameter]})])))
+        stand-in (render {:id :level :name "Level" :value 0.5 :source-state :active :source-types [:lfo]
+                          :source-stand-in {:track-id "audio/kick-rms" :signal :kick-rms}})
+        resting (render {:id :level :name "Level" :value 0.0 :source-state :active :source-types [:lfo]
+                         :source-stand-in {:track-id "audio/kick-rms" :signal :kick-rms} :source-resting? true})
+        plain (render {:id :level :name "Level" :value 0.5 :source-state :active :source-types [:lfo]})]
+    (is (str/includes? stand-in ">Stand-in</span>"))
+    (is (str/includes? stand-in "Stand-in for audio/kick-rms"))
+    (is (str/includes? resting ">Resting</span>"))
+    (is (str/includes? resting "resting: live signal is low"))
+    (is (not (str/includes? plain "Stand-in")))))

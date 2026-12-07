@@ -189,6 +189,30 @@ try {
   await page.keyboard.press('b');
   await waitFor(async () => !(await blackout()), 'blackout stuck after reloaded macro');
 
+  // A REPL evaluation while recording is a step; replay evaluates it in the background.
+  const replHistory = async () => (await (await fetch(origin + '/api/repl?session-id=main', {headers: {accept: 'application/json'}})).json()).history || [];
+  const marker = `(str "palette-qa-" ${Date.now()})`;
+  const evaluated = async () => (await replHistory()).filter(e => e.source === marker).length;
+  await page.keyboard.press('q');
+  await page.keyboard.press('c');
+  await page.locator('#macro-recording').waitFor();
+  await page.keyboard.press('Control+`');
+  const source = page.locator('#repl-source');
+  await source.waitFor();
+  await waitFor(async () => await source.isEnabled(), 'REPL editor not ready');
+  await source.fill(marker);
+  await page.keyboard.press('Control+Enter');
+  await waitFor(async () => (await evaluated()) === 1, 'REPL evaluation did not run', 15000);
+  await page.keyboard.press('Control+`');
+  await source.waitFor({state: 'detached'});
+  await waitFor(async () => /· 1 step$/m.test(await page.locator('#macro-recording').innerText()), 'REPL step not recorded');
+  await page.keyboard.press('q');
+  await page.locator('#macro-recording').waitFor({state: 'detached'});
+  await page.keyboard.press('@');
+  await page.keyboard.press('c');
+  await waitFor(async () => (await evaluated()) === 2, '@c did not evaluate the REPL step', 15000);
+  assert.equal(await source.count(), 0, 'replaying a REPL step opened the console');
+
   // The HTTP API lists owner-command actions and runs one through /api/command.
   const catalog = await (await fetch(origin + '/api/actions', {headers: {accept: 'application/json'}})).json();
   const ids = catalog.actions.map(a => a.id);

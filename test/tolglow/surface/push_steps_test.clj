@@ -14,7 +14,8 @@
       (assoc :pads pads)
       (update :buttons merge {:steps {:channel 4 :controller 30} :hold {:channel 4 :controller 31}
                               :page-prev {:channel 4 :controller 32} :page-next {:channel 4 :controller 33}
-                              :copy {:channel 4 :controller 34}})))
+                              :copy {:channel 4 :controller 34} :delete {:channel 4 :controller 35}})
+      (assoc-in [:encoders :length] {:channel 0 :controller 79})))
 
 (def ^:private editor {:button :steps :mute-button :hold :page-buttons [:page-prev :page-next]})
 
@@ -130,12 +131,44 @@
     (is (= [{:op :composition/step :id :chase :step-op :copy :step-id :a :epoch 0}]
            (:commands (run (assoc-in state [::steps/steps :sequence-id] :chase) {:type :button :control-id :copy :pressed? false}))))))
 
+(deftest a-plain-tap-picks-the-step-the-display-shows
+  (let [profile (steps/with-step-overlay {:feedback (fn [state _ _] {:state state :display {:title "Tolglow"}})}
+                                         (assoc editor :sequence-id :chase :layout layout :leds push-3/default-leds
+                                                :pad-message push-3/pad-message :button-message push-3/button-message
+                                                :viewport-position push-3/viewport-position :pad-caches []))
+        model {:epoch 0
+               :registry {:effects {:rig {:id :rig :params {:level {:type :number :name "Level"}}}}
+                          :cues {:c0 {:id :c0 :name "Wash" :effect-id :rig}}}
+               :compositions {:chase {:id :chase :name "Chase" :mode :sequence
+                                      :slots [{:id :a :cue-id :c0 :duration {:beats 2} :params {:level 0.5}}
+                                              {:id :b :kind :empty :duration-ms 1000 :muted? true}]}}}
+        step (fn [state event] (:state ((:input profile) state event model {})))
+        feedback (fn [state] ((:feedback profile) state model {}))
+        opened (:state (feedback (step (:initial-state profile) {:type :button :control-id :steps :pressed? true})))
+        overlay #(get-in (feedback %) [:display :pad-overlay])]
+    (is (= {:layout :step-editor :title "Chase" :page 1 :pages 1 :count 2 :copy? false :delete? false :duration? false}
+           (overlay opened)))
+    (let [picked (step opened {:type :pad :control-id [0 7] :pressed? true})]
+      (is (= {:index 0 :name "Wash" :duration "2 beats" :muted? false :playing? false
+              :params [{:name "Level" :value 0.5 :set? true}]}
+             (:selected (overlay picked))))
+      (is (= {:index 1 :name "Empty step" :duration "1000 ms" :muted? true :playing? false :params []}
+             (:selected (overlay (step picked {:type :pad :control-id [1 7] :pressed? true})))))
+      (is (nil? (:selected (overlay (step picked {:type :pad :control-id [0 7] :pressed? true})))) "A second tap clears it")
+      (is (nil? (:selected (overlay (assoc-in picked [::steps/steps :selected-sequence] :other))))
+          "A pick from another sequence is not shown")
+      (is (nil? (get-in (-> picked (step {:type :button :control-id :steps :pressed? true})) [::steps/steps :selected]))
+          "Closing forgets the pick"))))
+
 (deftest the-step-editor-refuses-buttons-it-cannot-own
   (doseq [options [{:step-editor (assoc editor :mute-button :steps)}
                    {:step-editor (assoc editor :button :not-captured)}
                    {:step-editor (assoc editor :page-buttons [:page-prev])}
                    {:step-editor (assoc editor :extra 1)}
                    {:step-editor (assoc editor :copy-button :hold)}
+                   {:step-editor (assoc editor :delete-button :steps)}
+                   {:step-editor (assoc editor :duration-encoder :not-captured)}
+                   {:step-editor (assoc editor :duration-encoder :e0) :encoder-bindings {:e0 {:param :a}}}
                    {:step-editor editor :expression-mode :mpe}
                    {:step-editor editor :cue-variation-pads? true}]]
     (is (thrown? clojure.lang.ExceptionInfo
@@ -177,3 +210,121 @@
             closed ((:feedback profile) (step (assoc s ::below {:x 1}) (button :steps true)) {:epoch 0} {})]
         (is (not-any? #(= [0x90 92 5] %) midi))
         (is (= {} (::below (:state closed))))))))
+
+(deftest delete-removes-tapped-steps-and-the-duration-encoder-steps-through-note-values
+  (let [{:keys [runtime input!] :as h} (#'capture/harness)]
+    (try
+      (is (= :accepted (:status (submit-type! h :composition
+                                              {:id :chase :mode :sequence :loop :loop
+                                               :slots (vec (for [id [:a :b :c]] {:id id :cue-id :c0 :duration {:beats 1}}))}))))
+      (is (= :accepted (:status (submit-type! h :composition-run {:id :chase}))))
+      (let [device (#'capture/connect-3! h "push3" {:layout layout :vector-encoders nil
+                                                    :step-editor (assoc editor :delete-button :delete :duration-encoder :length)})
+            refresh! #(#'capture/refresh-3! h device)
+            model #(:model @(:state runtime))
+            durations (fn [path] (mapv (juxt :id :duration) (get-in (model) path)))
+            turn! (fn [detents] (input! "push3" [0xb0 79 (if (neg? detents) (+ 128 detents) detents)]))]
+        (refresh!)
+        (apply input! "push3" (press 30))
+        (refresh!)
+        (testing "with no step picked the encoder edits nothing"
+          (turn! 1)
+          (is (= [[:a {:beats 1}] [:b {:beats 1}] [:c {:beats 1}]] (durations [:compositions :chase :slots]))))
+        (testing "a picked step lengthens one rung per detent, saved and live"
+          (input! "push3" (pad [1 7] true) (pad [1 7] false))
+          (turn! 1)
+          (turn! 1)
+          (is (= {:beats 2} (get-in (durations [:compositions :chase :slots]) [1 1])) "1 -> 3/2 -> 2 beats")
+          (is (= {:beats 2} (get-in (durations [:composition-runs :chase :definition :slots]) [1 1])))
+          (turn! -1)
+          (turn! -1)
+          (turn! -1)
+          (is (= {:beats 3/4} (get-in (durations [:compositions :chase :slots]) [1 1]))))
+        (testing "hold Delete and tap a step to delete it; the display drops the pick"
+          (refresh!)
+          (input! "push3" [0xb4 35 127] (pad [1 7] true) (pad [1 7] false) [0xb4 35 0])
+          (is (= [:a :c] (mapv first (durations [:compositions :chase :slots]))))
+          (is (= [:a :c] (mapv first (durations [:composition-runs :chase :definition :slots]))))
+          (refresh!)
+          (is (nil? (get-in (#'capture/view h "push3") [:pad-overlay :selected])))
+          (turn! 1)
+          (is (= [[:a {:beats 1}] [:c {:beats 1}]] (durations [:compositions :chase :slots])))))
+      (finally (show/stop! runtime)))))
+
+(deftest the-duration-ladder-moves-to-the-next-rung-each-way
+  (is (= 3/2 (steps/next-duration 1 1)))
+  (is (= 3/4 (steps/next-duration 1 -1)))
+  (is (= 4 (steps/next-duration 7/2 1)) "Between rungs: the nearer rung on that side")
+  (is (= 3 (steps/next-duration 7/2 -1)))
+  (is (nil? (steps/next-duration 64 1)))
+  (is (nil? (steps/next-duration 1/4 -5)))
+  (is (= 3 (steps/next-duration 1 3)) "A fast turn moves one rung per detent")
+  (is (= 64 (steps/next-duration 32 9)) "Stopping at the top")
+  (is (= 1/4 (steps/next-duration 1 -9))))
+
+(deftest delete-keeps-the-last-step-and-the-length-hint-needs-beats
+  (let [profile (steps/with-step-overlay {:feedback (fn [state _ _] {:state state :display {:title "Tolglow"}})}
+                                         (assoc editor :sequence-id :chase :delete-button :delete :duration-encoder :length
+                                                :layout layout :leds push-3/default-leds
+                                                :pad-message push-3/pad-message :button-message push-3/button-message
+                                                :viewport-position push-3/viewport-position :pad-caches []))
+        model (fn [slots] {:epoch 0 :compositions {:chase {:id :chase :mode :sequence :slots slots}}})
+        run (fn [m state event] ((:input profile) state event m {}))
+        picked (fn [m] (-> (:initial-state profile)
+                           (#(:state (run m % {:type :button :control-id :steps :pressed? true})))
+                           (#(:state ((:feedback profile) % m {})))
+                           (#(:state (run m % {:type :pad :control-id [0 7] :pressed? true})))
+                           (#(:state (run m % {:type :button :control-id :delete :pressed? true})))))
+        only (model [{:id :a :cue-id :c0 :duration {:beats 1}}])
+        result (run only (picked only) {:type :pad :control-id [0 7] :pressed? true})]
+    (is (= [] (:commands result)) "No refused delete of the last step")
+    (is (= :a (get-in result [:state ::steps/steps :selected])) "The pick stays")
+    (let [hint (fn [m] (get-in ((:feedback profile) (picked m) m {}) [:display :pad-overlay :duration?]))]
+      (is (true? (hint only)))
+      (is (false? (hint (model [{:id :a :cue-id :c0 :duration-ms 500}]))) "No length hint for a millisecond sequence"))))
+
+(deftest parameter-encoders-edit-the-picked-step-and-commit-on-release
+  (let [{:keys [runtime input!] :as h} (#'capture/harness)
+        level #(get-in (:model @(:state runtime)) (into [:compositions :chase :slots 1 :params] %&))
+        live-level #(get-in (:model @(:state runtime)) [:composition-runs :chase :definition :slots 1 :params :a])
+        instances #(count (get-in @(:state runtime) [:model :instances]))]
+    (try
+      (is (= :accepted (:status (submit-type! h :composition
+                                              {:id :chase :mode :sequence :loop :loop
+                                               :slots (vec (for [id [:a :b :c]] {:id id :cue-id :c0 :duration {:beats 1}}))}))))
+      (is (= :accepted (:status (submit-type! h :composition-run {:id :chase}))))
+      (let [device (#'capture/connect-3! h "push3" {:layout layout :vector-encoders nil :step-editor editor})
+            refresh! #(#'capture/refresh-3! h device)
+            view #(get-in (#'capture/view h "push3") [:pad-overlay :selected :params 0])]
+        (refresh!)
+        (apply input! "push3" (press 30))
+        (refresh!)
+        (let [launched (instances)]
+          (testing "without a pick the encoders edit nothing, live or saved"
+            (input! "push3" [0x90 0 127] [0xb0 71 5] [0x80 0 0])
+            (is (nil? (level :a)))
+            (is (= launched (instances))))
+          (testing "a picked step's first column shows the turned value and commits on release"
+            (input! "push3" (pad [1 7] true) (pad [1 7] false))
+            (refresh!)
+            (is (= {:name "a" :value 0.5 :set? false} (view)))
+            (input! "push3" [0x90 0 127] [0xb0 71 3])
+            (refresh!)
+            (is (true? (:editing? (view))))
+            (is (< 0.5 (:value (view))))
+            (is (nil? (level :a)) "Nothing saved while the encoder is held")
+            (input! "push3" [0x80 0 0])
+            (is (= (:value (view)) (level :a)) "Let go: saved")
+            (is (= (level :a) (live-level)) "and live")
+            (is (= launched (instances)) "No live command launched anything"))))
+      (finally (show/stop! runtime)))))
+
+(deftest step-params-follow-the-effect-order-and-launch-values-win
+  (let [model {:registry {:effects {:rig {:id :rig :param-order [:b :a]
+                                          :params {:a {:type :number :default 0.1} :b {:type :number :default 0.2}
+                                                   :c {:type :integer :default 3}}}}
+                          :cues {:c0 {:id :c0 :effect-id :rig :params {:a 0.4}}}}}
+        step {:id :s :cue-id :c0 :params {:b 0.6 :gone 1} :launch {:params {:c 5}}}]
+    (is (= [[:b 0.6 true false] [:a 0.4 false false] [:c 5 false true] [:gone 1 true true]]
+           (mapv (juxt :param :value :set? :locked?) (steps/step-params model step))))
+    (is (= [] (steps/step-params model {:id :e :kind :empty})))))

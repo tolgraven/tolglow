@@ -92,6 +92,15 @@
   [definition step-id]
   (edit-step definition step-id #(if (:muted? %) (dissoc % :muted?) (assoc % :muted? true))))
 
+(defn set-param
+  "Set one parameter value on a cue step. The caller validates the value
+  against the cue's effect."
+  [definition step-id param value]
+  (edit-step definition step-id
+             #(if (or (= :empty (some-> (:kind %) keyword)) (nil? (:cue-id %)))
+                (fail! :not-a-cue-step {:step-id step-id} "Only a cue step has parameters")
+                (assoc-in % [:params param] value))))
+
 (defn set-duration
   "Set a positive duration in the sequence's clock domain. Preserve authored units."
   [definition step-id duration]
@@ -100,6 +109,16 @@
     (when-not (and (= timebase unit) (pos? value))
       (fail! :invalid-duration {:step-id step-id} "Use a positive duration from this sequence's clock domain"))
     (edit-step definition step-id #(assoc (dissoc % :duration-ms :duration-beats) :duration duration))))
+
+(defn step-duration
+  "The step's normalized duration {:unit :beats|:ms :value}; bars and
+  phrases count in 4/4, as Save validates them."
+  [definition step-id]
+  (let [slots (slots! definition)
+        index (slot-index! slots step-id)
+        {:keys [timebase steps]} (sequence/normalize-spec (sequence-spec definition slots))
+        step (nth steps index)]
+    {:unit timebase :value (if (= :beats timebase) (:duration-beats step) (:duration-ms step))}))
 
 (defn extend-duration
   "Add a positive musical duration. Preserve matching units and combine

@@ -5,6 +5,7 @@
             [afterglow.render.ir :as ir]
             [afterglow.render.blocks :as blocks]
             [tolglow.registry :as registry]
+            [tolglow.signals.envelope :as envelope]
             [tolglow.signals.pulse :as pulse]
             [tolglow.effects :as fx]))
 
@@ -110,11 +111,12 @@
       :expression triangle :discontinuities [{:channel :slope :phase 0.0} {:channel :slope :phase 0.5}]}
      {:id :saw :version 1 :name "Saw" :category :discontinuous :range [0.0 1.0] :params {}
       :expression saw :discontinuities [{:channel :value :phase 0.0}]}
-     pulse/shaped]))
+     pulse/shaped
+     envelope/adsr]))
 
 (defn new-registry
   "Create an immutable versioned registry. The zero-argument form installs the
-  four builtin definitions. Supply a vector to choose a different initial set."
+  builtin definitions. Supply a vector to choose a different initial set."
   ([] (new-registry (into [pulse/hard] (builtin-waveforms))))
   ([definitions]
    (when-not (vector? definitions) (fail! [] "Initial waveforms must be a vector"))
