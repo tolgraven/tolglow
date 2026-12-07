@@ -6928,7 +6928,9 @@
   On Push 3, :period-buttons {captured-button-id beats} jumps the touched
   encoder's LFO straight to a period in one press, e.g. the scene buttons
   with tolglow.surface.push-3/note-value-beats (\"1/4\" is one beat).
-  They light while a period can be set, full on the current one.
+  They light while a period can be set, full on the current one. On Push 2,
+  :period-buttons {cc beats} does the same; tolglow.surface.push-2/scene-period-buttons
+  maps the scene buttons (CC 36-43) to their printed note values.
   On Push 3, :step-editor {:button id :mute-button id :page-buttons [prev
   next] :sequence-id id} shows a running sequence's steps on the pads while
   :button is on; hold :mute-button and tap a step to mute or unmute it live
@@ -6989,9 +6991,9 @@
             push-2-surface? (and (= :push-2 kind) (push-2-surface/surface? options))
             push-2-grid? (and push-2-surface? (some? (push-2-surface/grid-options options)))
             ;; Period buttons (#470) send the same Period command as the picker.
-            push-period? (or (some? period-button) (and (= :push-3 kind) (some? (:period-buttons options))))
-            _ (when (and (some? (:period-buttons options)) (not= :push-3 kind))
-                (throw (ex-info "Period buttons are available on Push 3 only" {:kind kind :code :invalid-period-buttons})))
+            push-period? (or (some? period-button) (and (#{:push-2 :push-3} kind) (some? (:period-buttons options))))
+            _ (when (and (some? (:period-buttons options)) (not (#{:push-2 :push-3} kind)))
+                (throw (ex-info "Period buttons are available on Push 2 and Push 3 only" {:kind kind :code :invalid-period-buttons})))
             _ (when (and (some? (:step-editor options)) (not= :push-3 kind))
                 (throw (ex-info "The step editor is available on Push 3 only" {:kind kind :code :invalid-step-editor})))
             _ (when (= :push-3 kind) (push-3-surface/validate-step-editor! options))
