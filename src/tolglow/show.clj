@@ -59,6 +59,7 @@
             [tolglow.registry :as registry]
             [tolglow.integrations.ableton :as ableton]
             [tolglow.integrations.live-runs :as live-runs]
+            [tolglow.rig.passage-audition :as passage-audition]
             [tolglow.integrations.live-devices :as live-devices]
             [tolglow.integrations.live-launcher :as live-launcher]
             [tolglow.integrations.live-connection :as live-connection]
@@ -1782,7 +1783,7 @@
   rig, with :cue-ids launched in it; :discard drops it. Neither changes the
   show model, and live output keeps the committed frame. The draft can never
   be applied: a translation is applied as a new show document."
-  [runtime model {:keys [op cue-ids preview source review-id] translated :model} time-ms]
+  [runtime model {:keys [op cue-ids preview source review-id passage] translated :model} time-ms]
   (let [state (draft-state runtime)
         {:keys [draft pending-apply]} @state
         reply (fn [status details]
@@ -1824,7 +1825,10 @@
         (when staged
           ;; The live frame's state belongs to another rig: the private
           ;; timeline starts from an empty frame of the target rig.
-          (reset! state (assoc (begin-audition runtime staged) :frame {:model (:model staged)})))
+          (reset! state (cond-> (assoc (begin-audition runtime staged) :frame {:model (:model staged)})
+                          ;; A recorded passage replays on the private timeline from this beat.
+                          passage (assoc :passage (-> (passage-audition/start passage (get-in model [:transport :beat] 0.0))
+                                                      (assoc :source (or source {:adapter :studio})))))))
         {:model model :ack ack}))))
 
 (defn- knob-candidate-audition
@@ -5331,7 +5335,7 @@
   (let [state (:scene-draft runtime)
         same? #(identical? timeline (:timeline %))]
     (try
-      (when-let [{:keys [draft frame caches next-model rebases retune retuned]} (let [current @state] (when (same? current) current))]
+      (when-let [{:keys [draft frame caches next-model rebases retune retuned passage]} (let [current @state] (when (same? current) current))]
         (let [retune? (and retune (not= (:seq retune) retuned))
               ;; Shift the private musical anchors by each offset the live model took.
               model (-> (reduce (fn [model step]
@@ -5345,12 +5349,17 @@
                         ;; model, so the Room shows the live track feel.
                         (personalities/adopt-state live)
                         (composition/advance time-ms))
+              [passage model] (if passage
+                                (passage-audition/step passage model (get-in model [:transport :beat] 0.0)
+                                                       #(command %1 (assoc %2 :source (:source passage)) time-ms nil))
+                                [nil model])
               rendered (render-audition-frame (merge runtime caches) frame model time-ms
                                               (audition-ramps live time-ms))]
           (swap! state #(if (same? %)
                         (-> % (dissoc :next-model)
                             (taken-rebases (count rebases))
-                            (cond-> retune? (assoc :retuned (:seq retune)))
+                            (cond-> retune? (assoc :retuned (:seq retune))
+                                    passage (assoc :passage passage))
                             ;; The draft revision this frame rendered: a retune bumps the
                             ;; revision before the worker renders the new value.
                             (assoc :frame-revision (:revision draft))

@@ -28,6 +28,10 @@
     translated show as an audition-only Room draft on the target rig, with
     those cues (default: the cues running when it was planned) launched in
     it. Live output keeps the committed frame. `:discard? true` ends it.
+    `:passage {:from-beat b :to-beat e}` replays instead the takes of the
+    show's run record launched in that beat range, translated as the record
+    says, looping on the audition's private timeline from the current beat
+    (tolglow.rig.passage-audition).
   - `{:op :translation/apply :review-id … :path <file>}` writes the translated
     show, with its record, as a new show document (REPL only: `:path`; Studio
     downloads it). The running show is never replaced by apply.
@@ -43,6 +47,7 @@
     (review/await-ready runtime (:review-id reply) 5000)
     (review/projection runtime (:review-id reply))"
   (:require [tolglow.persistence :as persistence]
+            [tolglow.rig.passage-audition :as passage-audition]
             [tolglow.rig.translate :as translate]
             [tolglow.rig.xrig :as xrig]
             [tolglow.show :as show]
@@ -322,33 +327,58 @@
   "Stage or discard the translated show as an audition-only Room draft. The
   translation runs here, on the review worker; the show owner only stages
   the finished show on its audition worker."
-  [runtime {:keys [review-id cue-ids discard? actor]} now-ms]
-  (let [review (ready-review runtime review-id)]
-    (if (= :rejected (:status review))
-      review
-      (if-not (or (nil? cue-ids) (and (vector? cue-ids) (<= (count cue-ids) 32) (every? keyword? cue-ids)))
-        (rejected :invalid-cues "Cue IDs are a vector of at most 32 keywords")
+  [runtime {:keys [review-id cue-ids discard? actor passage]} now-ms]
+  (let [review (ready-review runtime review-id)
+        {:keys [from-beat to-beat]} passage]
+    (cond
+      (= :rejected (:status review)) review
+
+      (not (or (nil? cue-ids) (and (vector? cue-ids) (<= (count cue-ids) 32) (every? keyword? cue-ids))))
+      (rejected :invalid-cues "Cue IDs are a vector of at most 32 keywords")
+
+      (and (some? passage) (not discard?) (not (and (map? passage) (passage-audition/valid-range? from-beat to-beat))))
+      (rejected :invalid-passage (str "A passage is {:from-beat :to-beat}, " passage-audition/min-length-beats
+                                      " to " passage-audition/max-length-beats " beats long"))
+
+      :else
       (let [translated (when-not discard? (translated-show review))
-            cue-ids (if discard? [] (vec (or (seq cue-ids) (running-cues review translated))))
-            payload (if discard?
-                      {:op :discard :review-id review-id}
-                      {:op :stage :model translated :cue-ids cue-ids :review-id review-id
-                       ;; The show refuses it once its session has moved on.
-                       :expected-epoch (get-in review [:source :epoch])
-                       :source (merge {:adapter :repl} (select-keys actor [:adapter :session-id]))
-                       :preview {:kind :translation :review-id review-id :target (:target review)
-                                 :digest (get-in review [:record "result" "digest"]) :cue-ids cue-ids}})
-            ack (deref (show/submit! runtime :translation-audition payload) audition-timeout-ms
-                       {:status :rejected :code :audition-timeout :message "The show did not stage the audition in time"})]
-        (when (= :accepted (:status ack))
-          (finish! runtime review-id
-                   #(if discard?
-                      (dissoc % :audition)
-                      (assoc % :audition {:cue-ids cue-ids :draft-id (:draft-id ack)
-                                          :draft-revision (:draft-revision ack) :at-ms now-ms
-                                          :actor (merge {:type :human} actor)}))))
-        (merge (select-keys ack [:status :code :message :draft-id :draft-revision :discarded?])
-               {:review-id review-id} (when-not discard? {:cue-ids cue-ids})))))))
+            ;; The run record is read now, so a passage played after planning can be auditioned.
+            takes (when (and passage (not discard?))
+                    (let [{:keys [source-model target-spec record]} review
+                          run (passage-audition/within (show/live-runs-record runtime) from-beat to-beat)]
+                      (xrig/translate-run-record source-model target-spec record run)))
+            schedule (when takes (passage-audition/schedule (:run-record takes) from-beat to-beat))]
+        (if (and schedule (empty? (:take-ids schedule)))
+          (rejected :empty-passage "No take of the run record was launched in that beat range, or every one was lost"
+                    {:lost (vec (:lost takes))})
+        (let [cue-ids (cond discard? [] passage (vec cue-ids) :else (vec (or (seq cue-ids) (running-cues review translated))))
+              passage-view (when schedule
+                             {:from-beat from-beat :to-beat to-beat :take-ids (:take-ids schedule)
+                              :lost-takes (vec (:lost takes))
+                              :skipped-take-ids (:skipped-take-ids schedule)})
+              payload (if discard?
+                        {:op :discard :review-id review-id}
+                        (cond-> {:op :stage :model translated :cue-ids cue-ids :review-id review-id
+                                 ;; The show refuses it once its session has moved on.
+                                 :expected-epoch (get-in review [:source :epoch])
+                                 :source (merge {:adapter :repl} (select-keys actor [:adapter :session-id]))
+                                 :preview (cond-> {:kind :translation :review-id review-id :target (:target review)
+                                                   :digest (get-in review [:record "result" "digest"]) :cue-ids cue-ids}
+                                            passage-view (assoc :passage (select-keys passage-view [:from-beat :to-beat :take-ids])))}
+                          schedule (assoc :passage schedule)))
+              ack (deref (show/submit! runtime :translation-audition payload) audition-timeout-ms
+                         {:status :rejected :code :audition-timeout :message "The show did not stage the audition in time"})]
+          (when (= :accepted (:status ack))
+            (finish! runtime review-id
+                     #(if discard?
+                        (dissoc % :audition)
+                        (assoc % :audition (cond-> {:cue-ids cue-ids :draft-id (:draft-id ack)
+                                                    :draft-revision (:draft-revision ack) :at-ms now-ms
+                                                    :actor (merge {:type :human} actor)}
+                                             passage-view (assoc :passage passage-view))))))
+          (merge (select-keys ack [:status :code :message :draft-id :draft-revision :discarded?])
+                 {:review-id review-id} (when-not discard? {:cue-ids cue-ids})
+                 (when passage-view {:passage passage-view}))))))))
 
 (defn- apply-now
   "Write the translated show as a new show document: Transit, with the record
