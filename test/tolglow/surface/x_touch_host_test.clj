@@ -1088,9 +1088,12 @@
   whose source disappeared: :connection-status and :observe-connection! as
   afterglow.control.devices.core-midi supplies them."
   [transport]
-  (let [ended (atom nil)]
+  (let [ended (atom nil)
+        close! (:close! transport)]
     {:ended ended
      :transport (assoc transport
+                       ;; As CoreMIDI's disarm!, an ordinary close ends the lease and notifies.
+                       :close! (fn [handle] (compare-and-set! ended nil :midi/closed-lease) (close! handle))
                        :connection-status (fn [_] (if-let [reason @ended]
                                                     {:state :disconnected :reason reason}
                                                     {:state :connected}))
@@ -1101,7 +1104,7 @@
                                                 #(remove-watch ended k))))}))
 
 (defn- lease-losses [runtime]
-  (get-in (show/snapshot runtime) [:status :device-retirement :lease-lost] 0))
+  (:lease-lost @(:device-retirement-state runtime) 0))
 
 (defn- await-lease-losses! [runtime n]
   (loop [tries 0]
@@ -1154,6 +1157,8 @@
             (is (identical? replacement (get @(:devices runtime) "xt-ext")))
             (is (= :active (:status (device-session/snapshot replacement))))
             (is (= 1 (lease-losses runtime)))
+            (is (nil? (get-in (show/snapshot runtime) [:status :device-retirement :last-lease-loss]))
+                "Connecting the ID again clears its lost lease")
             (is (= 16 (:span (surface/strip-placement (model-of h) "xt-main"))) "Reconnect rejoins the link"))))
       (finally (show/stop! runtime)))))
 
@@ -1164,9 +1169,17 @@
       (show/connect-device! runtime :x-touch {:session-id "xt" :schedule! nil :transport leased-transport})
       (tick!)
       (show/disconnect-device! runtime "xt")
-      (reset! ended :midi/closed-lease)
+      (is (= :midi/closed-lease @ended) "The close itself ended the lease")
       (Thread/sleep 50)
       (is (= 0 (lease-losses runtime)))
+      (testing "nor is closing every device when the show stops"
+        (let [{stopped :ended stop-transport :transport} (leased (transport :other))]
+          (show/connect-device! runtime :x-touch {:session-id "xt-2" :schedule! nil :transport stop-transport})
+          (tick!)
+          (show/stop! runtime)
+          (is (= :midi/closed-lease @stopped))
+          (Thread/sleep 50)
+          (is (= 0 (lease-losses runtime)))))
       (finally (show/stop! runtime)))))
 
 (deftest a-lost-push-3-lease-releases-its-held-encoder
