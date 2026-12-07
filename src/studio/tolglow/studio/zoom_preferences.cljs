@@ -176,9 +176,9 @@
      [:li {:data-candidate (name candidate)}
       [:div.zoom-candidate-text [:strong label] [:span.small.muted description]]
       [:div.zoom-candidate-moves
-       [:button.button {:type "button" :aria-label (str "Move " label " earlier") :disabled (or pending? (zero? index))
+       [:button.button {:data-icon "arrow-up" :type "button" :aria-label (str "Move " label " earlier") :disabled (or pending? (zero? index))
                         :on-click #(rf/dispatch-sync [::move candidate -1])} "Up"]
-       [:button.button {:type "button" :aria-label (str "Move " label " later") :disabled (or pending? (= index (dec (count order))))
+       [:button.button {:data-icon "arrow-down" :type "button" :aria-label (str "Move " label " later") :disabled (or pending? (= index (dec (count order))))
                         :on-click #(rf/dispatch-sync [::move candidate 1])} "Down"]]])])
 
 (defn- editor-fields [db]
@@ -201,9 +201,9 @@
         [order-list attribute order pending?]
         [:div.zoom-preference-footer
          [:div.rig-editor-actions
-          [:button.button.primary {:type "button" :disabled (or (not online?) pending? (not dirty?))
+          [:button.button.primary {:data-icon "save" :type "button" :disabled (or (not online?) pending? (not dirty?))
                                    :on-click #(rf/dispatch [::save :save])} "Save order"]
-          [:button.button {:type "button" :disabled (or (not online?) pending? (not saved))
+          [:button.button {:data-icon "history" :type "button" :disabled (or (not online?) pending? (not saved))
                            :on-click #(rf/dispatch [::save :clear])} "Restore default"]]
          (if error
            [:span.small {:role "alert"} error]

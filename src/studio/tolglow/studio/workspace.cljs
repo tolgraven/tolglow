@@ -415,7 +415,7 @@
                    [:input {:type "text" :value (get-in s [:create k]) :disabled busy?
                             :placeholder placeholder :on-change #(set-field! [:create k] %)}]])]
      [error-box s :create]
-     [:button.button.primary {:type "button" :disabled busy? :on-click #(rf/dispatch [:workspace/create])}
+     [:button.button.primary {:data-icon "plus" :type "button" :disabled busy? :on-click #(rf/dispatch [:workspace/create])}
       (if busy? "Creating paired branches…" "Create workspace")]]))
 
 (defn- tree-panel [s]
@@ -427,7 +427,7 @@
     [:aside.workspace-tree {:aria-label "Workspace files"}
      [:div.workspace-tree-top [:strong "Files"]
       [:span (str (count (:entries tree)) " / " (:total tree 0))]
-      [:button.text-button {:type "button" :disabled busy? :aria-label "Refresh file tree" :on-click #(rf/dispatch [:workspace/tree 0])} "↻"]]
+      [:button.text-button {:data-icon "refresh-cw" :type "button" :disabled busy? :aria-label "Refresh file tree" :on-click #(rf/dispatch [:workspace/tree 0])}]]
      [:input.workspace-file-search {:type "search" :value (:filter s) :placeholder "Filter loaded files"
                                      :aria-label "Filter loaded workspace files" :on-change #(set-field! [:filter] %)}]
      [error-box s [:tree id repo]]
@@ -445,13 +445,13 @@
                               (when-not (:editable? file) [:span.small.muted (status-label (:type file))])])])
       (when (and (empty? entries) (not busy?)) [:p.small.muted "No matching files in the loaded page."])]
      (when-let [offset (:next-offset tree)]
-       [:button.button.workspace-more {:type "button" :disabled busy? :on-click #(rf/dispatch [:workspace/tree offset])} "Load more files"])
+       [:button.button.workspace-more {:data-icon "folder-open" :type "button" :disabled busy? :on-click #(rf/dispatch [:workspace/tree offset])} "Load more files"])
      [:details.workspace-new-file
       [:summary "New file"]
       [inputs/<field> {:title "Path in an existing directory"}
        [:input {:type "text" :value (:new-path s) :placeholder "tolglow/new_effect.clj" :on-change #(set-field! [:new-path] %)}]]
       [error-box s :new-file]
-      [:button.button {:type "button" :on-click #(navigate! [:workspace/new-file])} "Open new buffer"]]]))
+      [:button.button {:data-icon "external-link" :type "button" :on-click #(navigate! [:workspace/new-file])} "Open new buffer"]]]))
 
 (defn- disk-review [key file]
   (when-let [disk (:disk file)]
@@ -460,9 +460,9 @@
      [:p "Your buffer is preserved. Compare this version before replacing it or using its hash as the base for your next save."]
      [:pre [:code (or (:content disk) "Binary file — text merge unavailable.")]]
      [:div.button-row
-      [:button.button {:type "button" :disabled (boolean (:binary? disk)) :on-click #(rf/dispatch [:workspace/resolve-disk key :replace])} "Replace buffer with disk"]
-      [:button.button {:type "button" :disabled (boolean (:binary? disk)) :on-click #(rf/dispatch [:workspace/resolve-disk key :baseline])} "Use disk as merge base"]
-      [:button.button {:type "button" :on-click #(rf/dispatch [:workspace/resolve-disk key :discard-disk])} "Keep editing"]]]))
+      [:button.button {:data-icon "replace" :type "button" :disabled (boolean (:binary? disk)) :on-click #(rf/dispatch [:workspace/resolve-disk key :replace])} "Replace buffer with disk"]
+      [:button.button {:data-icon "check" :type "button" :disabled (boolean (:binary? disk)) :on-click #(rf/dispatch [:workspace/resolve-disk key :baseline])} "Use disk as merge base"]
+      [:button.button {:data-icon "check" :type "button" :on-click #(rf/dispatch [:workspace/resolve-disk key :discard-disk])} "Keep editing"]]]))
 
 (defn- editor-panel [s t]
   (let [key (:active-file s) file (get-in s [:files key]) saving? (boolean (get-in s [:pending [:write key]]))
@@ -485,10 +485,10 @@
             [:select {:value profile :aria-label "Neovim key profile"
                       :on-change #(navigate! [:workspace/keymap (.. % -target -value)])}
              (for [[value label] keymaps] ^{:key value} [:option {:value value} label])]])
-         [:div.workspace-save-bar
-          [:button.button.primary {:type "button" :disabled (or saving? (:binary? file) (and nvim? (not (:editor-ready? file))))
+         [:div.workspace-save-bar.button-group
+          [:button.button.primary {:data-icon "save" :type "button" :disabled (or saving? (:binary? file) (and nvim? (not (:editor-ready? file))))
                                     :on-click #(rf/dispatch [:workspace/save])} (if saving? "Saving…" "Save file")]
-          [:button.button {:type "button" :disabled (boolean (get-in s [:pending [:file key]]))
+          [:button.button {:data-icon "hard-drive-download" :type "button" :disabled (boolean (get-in s [:pending [:file key]]))
                            :on-click #(navigate! [:workspace/reload-file])} "Read disk version"]]]
         (if (:binary? file)
           [:p.workspace-binary "This is a binary file. The workspace can include it, but this text editor cannot change it."]
@@ -514,7 +514,7 @@
   (let [id (:selected-id s) diff (get-in s [:diffs id]) busy? (boolean (get-in s [:pending [:diff id]]))]
     [:section.workspace-diffs {:aria-label "Paired workspace changes"}
      [:div.workspace-section-heading [:h2 "Changes across both repositories"]
-      [:button.button {:type "button" :disabled busy? :on-click #(rf/dispatch [:workspace/diff])} "Refresh diff"]]
+      [:button.button {:data-icon "refresh-cw" :type "button" :disabled busy? :on-click #(rf/dispatch [:workspace/diff])} "Refresh diff"]]
      [error-box s [:diff id]]
      [:p.small.muted "Git reports saved worktree changes relative to HEAD. Unsaved editor buffers are not included."]
      (for [[repo changes] (sort-by (comp wire key) (:repositories diff))
@@ -566,7 +566,7 @@
             "Prepared from the checked paired files." "No current review candidate is prepared.")]
       [:p.small.muted "Preparing a candidate verifies the configured required checks. It does not start a preview server, merge changes or deploy the application."]
       [error-box s [:stage id]]
-      [:button.button.primary {:type "button" :disabled (boolean (or (empty? (:profiles s)) (seq running) (get-in s [:pending [:stage id]])))
+      [:button.button.primary {:data-icon "wand-sparkles" :type "button" :disabled (boolean (or (empty? (:profiles s)) (seq running) (get-in s [:pending [:stage id]])))
                                 :on-click #(rf/dispatch [:workspace/stage])} "Prepare review candidate"]]]))
 
 (defn- workspace-picker [s]
@@ -579,20 +579,21 @@
          (when-not selected-id [:option {:value ""} "Choose workspace"])
          (for [{:keys [id state]} workspaces]
            ^{:key id} [:option {:value id} (str id " · " (status-label state))])]])
-     [:button.button.workspace-refresh {:type "button" :aria-label "Refresh workspaces"
+     [:button.button.workspace-refresh {:data-icon "refresh-cw" :type "button" :aria-label "Refresh workspaces"
                                        :title "Refresh workspaces" :disabled (boolean (get-in s [:pending :list]))
                                        :on-click #(rf/dispatch [:workspace/list])} "Refresh"]
      (when (seq workspaces)
-       [:button.button {:type "button" :aria-expanded (boolean create-open?) :aria-controls "workspace-create"
+       [:button.button {:data-icon "plus" :type "button" :aria-expanded (boolean create-open?) :aria-controls "workspace-create"
                         :on-click #(rf/dispatch [:workspace/set [:create-open?] (not create-open?)])}
         "New workspace"])]))
 
 (defn- workspace-panes [{:keys [selected-id pane]}]
   [:nav.workspace-panes {:aria-label "Development workspace views"}
-   (for [[id title] [[:files (if selected-id "Files" "Workspace")] [:diff "Diff"] [:checks "Checks & preview"]
-                     [:terminal "Terminal"] [:agent "Coding agent"]]
+   (for [[id title icon] [[:files (if selected-id "Files" "Workspace") "folder"] [:diff "Diff" "git-compare"]
+                          [:checks "Checks & preview" "list-checks"] [:terminal "Terminal" "terminal"]
+                          [:agent "Coding agent" "bot"]]
          :when (or selected-id (#{:files :agent} id))]
-     ^{:key id} [:button {:type "button" :aria-current (when (= id pane) "page")
+     ^{:key id} [:button {:data-icon icon :type "button" :aria-current (when (= id pane) "page")
                           :on-click #(navigate! [:workspace/pane id])} title])])
 
 (defn- repository-picker

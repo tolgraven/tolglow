@@ -315,7 +315,7 @@
     [:article.patch-route {:aria-label (str "Signal route " (inc index))}
      [:div.patch-route-heading [:span.patch-port-dot] [:strong (str "Route " (inc index))]
       [:span.patch-source-state (if source (str "Value " (:value source)) "Waiting for source")]
-      [:button.icon-button {:type "button" :aria-label (str "Remove route " (inc index)) :on-click #(rf/dispatch [:patchbay/remove index])} "×"]]
+      [:button.icon-button {:data-icon "x" :type "button" :aria-label (str "Remove route " (inc index)) :on-click #(rf/dispatch [:patchbay/remove index])}]]
      [:div.patch-route-flow
       [:label [:span "Source"] [:select {:aria-label "Source" :value (:source-id route) :on-change #(rf/dispatch-sync [:patchbay/source index (value-of %)])}
                                 [:option {:value ""} "Choose an observed source"]
@@ -375,15 +375,15 @@
           [audio-returns/panel]
           [:div.patch-toolbar
            [:label [:span "Patch name"] [:input {:value (:id form) :on-change #(rf/dispatch-sync [:patchbay/edit [:id] (value-of %)])}]]
-           [:button.button {:disabled busy? :on-click #(rf/dispatch [:patchbay/load])} "Refresh sources"]
+           [:button.button {:data-icon "refresh-cw" :disabled busy? :on-click #(rf/dispatch [:patchbay/load])} "Refresh sources"]
            [:button.button {:disabled (or busy? (and (not (:enabled? remote)) (or (nil? (:spec remote)) (:dirty? form)))) :aria-pressed (boolean (:enabled? remote))
                             :on-click #(rf/dispatch [:patchbay/enabled (not (:enabled? remote))])}
             (if (:enabled? remote) "Disable routing" "Enable routing")]]
           (when (empty? sources) [:p.patch-empty "No input activity yet. Connect MIDI, the Live bridge or audio capture, then play a note or signal."])
           [:div.patch-routes (for [[index route] (map-indexed vector (:routes form))]
                               ^{:key (pr-str (or (:saved-route-id route) (:id route)))} [route-card show knobs sources index route])]
-          [:div.patch-actions [:button.text-button {:disabled (or busy? (>= (count (:routes form)) 512)) :on-click #(rf/dispatch [:patchbay/add])} "+ Add connection"]
-           [:button.button.primary {:disabled (or busy? (empty? (:routes form))) :on-click #(rf/dispatch [:patchbay/save])} (if (= :save (:pending form)) "Saving…" "Save routing")]
+          [:div.patch-actions [:button.text-button {:data-icon "plus" :disabled (or busy? (>= (count (:routes form)) 512)) :on-click #(rf/dispatch [:patchbay/add])} "Add connection"]
+           [:button.button.primary {:data-icon "save" :disabled (or busy? (empty? (:routes form))) :on-click #(rf/dispatch [:patchbay/save])} (if (= :save (:pending form)) "Saving…" "Save routing")]
            (when (:dirty? form) [:span.small.muted "Unsaved changes"])]
           (when (:error form) [:p.error {:role "alert"} (:error form)])
           (when (:notice form) [:p.small {:role "status"} (:notice form)])

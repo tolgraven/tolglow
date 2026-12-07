@@ -13,7 +13,7 @@
 .personality-swatches i { width: 2rem; height: .5715rem; border-radius: .2143rem; box-shadow: inset 0 0 0 .0715rem #ffffff1f; }
 .personality-detail { margin: .4286rem 0 .8572rem; }
 .personality-choices { display: grid; grid-template-columns: repeat(auto-fill, minmax(10.7143rem, 1fr)); gap: .5715rem; }
-.personality-choices button { display: flex; align-items: center; gap: .7143rem; min-height: 4rem; padding: var(--space-xs) .7143rem var(--space-xs) .5715rem; text-align: left; background: var(--raised); border: var(--line-width-hair) solid var(--line); border-radius: .8572rem; }
+.personality-choices button { display: flex; align-items: center; gap: .7143rem; min-height: 4rem; padding: var(--space-xs) .7143rem var(--space-xs) .5715rem; text-align: left; background: var(--raised); border: var(--line-width-hair) solid var(--line); border-radius: var(--radius-xs); }
 .personality-choices button span { min-width: 0; font-size: .8572rem; line-height: 1.25; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .personality-choices button[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 .0715rem var(--accent); }
 .personality-blend { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) auto; align-items: end; gap: .8572rem; margin-top: var(--space-m); }

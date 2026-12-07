@@ -2,10 +2,11 @@
   "The live media stream belongs to the mounted preview control."
   (:require [reagent.core :as r]
             [re-frame.core :as rf]
-            [tolglow.studio.state-socket :as socket]))
+            [tolglow.studio.state-socket :as socket]
+            [tolglow.studio.ui.icons :as icons]))
 
 (defn- button [text title action]
-  [:button.text-button {:type "button" :title title :aria-label title :on-click action} text])
+  [:button.text-button {:data-icon (icons/label-icon text) :type "button" :title title :aria-label title :on-click action} text])
 
 (defn control [canvas-id]
   (let [state (r/atom "unavailable")

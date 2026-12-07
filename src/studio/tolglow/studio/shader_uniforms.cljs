@@ -206,9 +206,9 @@
       (when (= :expression kind) [:option {:value "expression"} "Expression (kept)"])]
      (when (= :constant kind) [constant-inputs id uniform spec])
      (when (and (= :constant kind) (= :float type))
-       [:button.text-button {:type "button" :on-click #(edit! id make-control uniform)} "Make it a control"])
-     [:button.icon-button {:type "button" :aria-label (str "Remove " (name uniform))
-                           :on-click #(edit! id update :uniforms dissoc uniform)} "×"]]))
+       [:button.text-button {:data-icon "plus" :type "button" :on-click #(edit! id make-control uniform)} "Make it a control"])
+     [:button.icon-button {:data-icon "x" :type "button" :aria-label (str "Remove " (name uniform))
+                           :on-click #(edit! id update :uniforms dissoc uniform)}]]))
 
 (defn- add-uniform [id draft]
   (let [s @(rf/subscribe [::state id])
@@ -222,7 +222,7 @@
      [:select {:aria-label "New uniform type" :value (cljs.core/name type)
                :on-change #(set-field! :new-type (keyword (.. % -target -value)))}
       (for [t uniform-types] ^{:key t} [:option {:value (cljs.core/name t)} (cljs.core/name t)])]
-     [:button.text-button {:type "button" :disabled (or (empty? name) (some? error))
+     [:button.text-button {:data-icon "plus" :type "button" :disabled (or (empty? name) (some? error))
                            :on-click #(do (edit! id assoc-in [:uniforms (keyword name)] {:type type :value (constant-for type nil)})
                                           (set-field! :new-name ""))}
       "Add uniform"]
@@ -269,12 +269,12 @@
           ^{:key (str uniform)} [uniform-row id draft uniform spec])]
        [add-uniform id draft]
        [:div.form-row
-        [:button.button {:type "button" :disabled (or (nil? current) (:pending s) (= draft (draft-of base)))
+        [:button.button {:data-icon "save" :type "button" :disabled (or (nil? current) (:pending s) (= draft (draft-of base)))
                          :on-click #(rf/dispatch [::save id])} "Save version"]
-        [:button.text-button {:type "button" :disabled (nil? current) :on-click #(rf/dispatch [::discard id])} "Discard changes"]
-        [:button.text-button {:type "button" :disabled (or (:pending s) (zero? (:undo history 0)))
+        [:button.text-button {:data-icon "circle-x" :type "button" :disabled (nil? current) :on-click #(rf/dispatch [::discard id])} "Discard changes"]
+        [:button.text-button {:data-icon "undo-2" :type "button" :disabled (or (:pending s) (zero? (:undo history 0)))
                               :on-click #(rf/dispatch [::step id "undo"])} "Undo version"]
-        [:button.text-button {:type "button" :disabled (or (:pending s) (zero? (:redo history 0)))
+        [:button.text-button {:data-icon "redo-2" :type "button" :disabled (or (:pending s) (zero? (:redo history 0)))
                               :on-click #(rf/dispatch [::step id "redo"])} "Redo version"]
         [:span.small.muted (str "v" (:version effect))]]
        (when stale?

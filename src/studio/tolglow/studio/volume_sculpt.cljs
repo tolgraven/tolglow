@@ -171,12 +171,12 @@
      [choices "Editing shape" options path #(assign! [:path] %)]
      [choices "Primitive" shape-options add-shape #(assign! [:add-shape] %)]
      [:div.spatial-actions
-      [:button.button {:on-click #(assign! at (merge (select-keys node [:translation :scale :selection :strength :falloff])
+      [:button.button {:data-icon "replace" :on-click #(assign! at (merge (select-keys node [:translation :scale :selection :strength :falloff])
                                                      (geo/primitive add-shape) {:position (:position node [0 1.5 0])}))}
        "Replace shape"]
       (for [[operation label] [[:union "Union"] [:intersection "Intersect"] [:difference "Subtract"]]]
         ^{:key operation} [:button.button {:on-click #(dispatch! [::combine operation])} label])
-      (when (number? (peek path)) [:button.button {:on-click #(dispatch! [::remove-part])} "Remove part"])]
+      (when (number? (peek path)) [:button.button {:data-icon "trash-2" :on-click #(dispatch! [::remove-part])} "Remove part"])]
      [xyz "Translation · m" (:translation node [0 0 0]) #(edit :translation %)]
      [xyz "Stretch" (:scale node [1 1 1]) #(edit :scale %) {:min 0.001}]
      (case (:shape node)
@@ -258,7 +258,7 @@
                                 (assign! [:members] (conj members {(case kind :cue :cue-id :effect :effect-id) id})))}]
    (for [[i member] (map-indexed vector members)]
      ^{:key i} [:div.spatial-actions [:span (picker/label (or (:cue-id member) (:effect-id member)))]
-                [:button.text-button {:on-click #(assign! [:members] (into (subvec members 0 i) (subvec members (inc i))))}
+                [:button.text-button {:data-icon "trash-2" :on-click #(assign! [:members] (into (subvec members 0 i) (subvec members (inc i))))}
                  "Remove"]])
    [modulation draft]])
 
@@ -273,8 +273,8 @@
                                   :placeholder "sculpted-volume" :on-change #(assign! [:volume-id] (value %))}]]
      [launches draft]
      [:div.spatial-actions
-      [:button.button {:disabled (empty? (:undo draft)) :on-click #(dispatch! [::undo])} "Undo sculpt"]
-      [:button.button {:on-click #(dispatch! [::reset])} "Reset draft"]
-      [:button.button {:disabled (boolean pending) :on-click #(rf/dispatch [::publish :volume])} "Save volume"]
-      [:button.button.primary {:disabled (boolean pending) :on-click #(rf/dispatch [::publish :cue])} "Register + launch cue"]]
+      [:button.button {:data-icon "undo-2" :disabled (empty? (:undo draft)) :on-click #(dispatch! [::undo])} "Undo sculpt"]
+      [:button.button {:data-icon "rotate-ccw" :on-click #(dispatch! [::reset])} "Reset draft"]
+      [:button.button {:data-icon "save" :disabled (boolean pending) :on-click #(rf/dispatch [::publish :volume])} "Save volume"]
+      [:button.button.primary {:data-icon "plus" :disabled (boolean pending) :on-click #(rf/dispatch [::publish :cue])} "Register + launch cue"]]
      (when message [:p.small {:role "status"} message])]))

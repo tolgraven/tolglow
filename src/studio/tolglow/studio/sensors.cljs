@@ -358,9 +358,9 @@
        [:div.button-row
         [:button.button {:type "button" :disabled (or (nil? (:status s)) (:paired? s) pending?) :on-click #(rf/dispatch [:sensors/pair])}
          (if (:paired? s) "Browser paired" "Pair this browser")]
-        [:button.button.primary {:type "button" :disabled (or (not (:paired? s)) (not= :stopped (:capture s)))
+        [:button.button.primary {:data-icon "power" :type "button" :disabled (or (not (:paired? s)) (not= :stopped (:capture s)))
                                   :on-click #(rf/dispatch-sync [:sensors/start])} "Enable motion"]
-        [:button.button {:type "button" :disabled (= :stopped (:capture s)) :on-click #(rf/dispatch-sync [:sensors/stop])} "Stop motion"]]
+        [:button.button {:data-icon "square" :type "button" :disabled (= :stopped (:capture s)) :on-click #(rf/dispatch-sync [:sensors/stop])} "Stop motion"]]
        [:p.sensor-feed-status {:role "status"}
         (case (:capture s) :requesting "Requesting sensor access…"
               :listening (if available? (str "Receiving " (count (:values s)) " motion channels") "Listening · no sensor readings received")
@@ -373,7 +373,7 @@
           [:p.small.muted "Available axes appear here when the device sends them."])]
        [:p.small.muted (str (:received s) " readings · " (:sent s) " packets · up to 20 Hz")]
        [:div.button-row
-        [:button.button {:disabled (or pending? armed? (not available?)) :on-click #(rf/dispatch [:sensors/action :calibrate])} "Calibrate resting position"]
+        [:button.button {:data-icon "crosshair" :disabled (or pending? armed? (not available?)) :on-click #(rf/dispatch [:sensors/action :calibrate])} "Calibrate resting position"]
         [:button.button {:disabled (or pending? (not listening?) (not available?))
                          :class (when armed? "danger") :on-click #(rf/dispatch [:sensors/action :arm (not armed?)])}
          (if armed? "Disarm motion" "Arm motion")]]
@@ -401,22 +401,22 @@
                     :on-change #(edit! [:mapping :gesture] (.. % -target -value))}
            (for [[value label] accent-gestures] ^{:key value} [:option {:value value} label])]])
        [:div.button-row
-        [:button.button {:disabled (or (not (:paired? s)) pending? armed?) :on-click #(rf/dispatch [:sensors/save-mapping])} "Save motion mapping"]
-        [:button.button.primary {:disabled (or (not armed?) (not listening?) (str/blank? (:cue-id mapping)))
+        [:button.button {:data-icon "save" :disabled (or (not (:paired? s)) pending? armed?) :on-click #(rf/dispatch [:sensors/save-mapping])} "Save motion mapping"]
+        [:button.button.primary {:data-icon "sparkle" :disabled (or (not armed?) (not listening?) (str/blank? (:cue-id mapping)))
                                   :on-click #(rf/dispatch [:sensors/accent])} "Accent"]]
        [:p.small.muted "Tilt spans −40° to +40° around your resting position. Sensor capture stops when you leave this view or hide the page."]
        [:details [:summary "Advanced conditioning & gestures"]
         [:textarea.sensor-source {:aria-label "Sensor mapping EDN" :value (:source s) :spell-check false :on-change #(edit! [:source] (.. % -target -value))}]
-        [:button.button {:disabled (or (not (:paired? s)) pending? armed?) :on-click #(rf/dispatch [:sensors/save-mapping true])} "Save EDN mapping"]]]]
+        [:button.button {:data-icon "save" :disabled (or (not (:paired? s)) pending? armed?) :on-click #(rf/dispatch [:sensors/save-mapping true])} "Save EDN mapping"]]]]
      [:details.sensor-native [:summary "Native phone / Watch receiver"]
       [:p.small.muted "The iPhone relay sends paired motion and Watch actions to this receiver. Choose a reachable bind address for another device."]
       [:div.form-row
        [:label "Bind address" [:input {:aria-label "Sensor OSC bind address" :value (:osc-host s) :on-change #(edit! [:osc-host] (.. % -target -value))}]]
        [:label "UDP port" [:input {:aria-label "Sensor OSC port" :type "number" :min 1 :max 65535 :value (:osc-port s) :on-change #(edit! [:osc-port] (.. % -target -value))}]]]
       [:div.button-row
-       [:button#sensor-osc-start.button (show-window/device-control {:disabled pending? :on-click #(rf/dispatch [:sensors/action :osc/start])}
+       [:button#sensor-osc-start.button (show-window/device-control {:data-icon "play" :disabled pending? :on-click #(rf/dispatch [:sensors/action :osc/start])}
                                                                     @(rf/subscribe [:show-window/preview-only])) "Start OSC receiver"]
-       [:button.button {:disabled pending? :on-click #(rf/dispatch [:sensors/action :osc/stop])} "Stop OSC receiver"]]
+       [:button.button {:data-icon "square" :disabled pending? :on-click #(rf/dispatch [:sensors/action :osc/stop])} "Stop OSC receiver"]]
       [:pre (pretty/edn (get-in s [:status :udp]))]]]))
 
 (def panel

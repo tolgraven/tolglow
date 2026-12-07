@@ -1,0 +1,96 @@
+/* Buttons: rectangles with a tiny radius; buttons that sit together join into
+   a group divided by a hairline (polytope's button <group>). Icons come from
+   `data-icon` (icons.css maps each name to a Lucide SVG). */
+
+.button {
+  align-items: center;
+  display: inline-flex;
+  justify-content: center;
+}
+
+/* Icon slot. The SVG is a mask, so the icon takes the button's text colour. */
+:is(button, a, label)[data-icon]::before {
+  -webkit-mask: var(--icon) center / contain no-repeat;
+  background-color: currentColor;
+  block-size: 1.15em;
+  content: "";
+  display: inline-block;
+  flex: none;
+  inline-size: 1.15em;
+  margin-inline-end: .45em;
+  mask: var(--icon) center / contain no-repeat;
+  vertical-align: -.2em;
+}
+
+/* Icon-only buttons (the label is aria-label/title) need no trailing space. */
+:is(button, a, label)[data-icon]:empty::before {
+  margin-inline-end: 0;
+}
+
+/* Joined group: no gap, inner corners square, one hairline between members.
+   `[class]` lifts these over a view sheet's own gap or radius for the same
+   container (view sheets load after this one). */
+[class].button-group,
+.segmented {
+  align-items: stretch;
+  border-radius: var(--radius-xs);
+  display: inline-flex;
+  gap: 0;
+}
+
+[class].button-group > :is(.button, button) {
+  border-radius: 0;
+  margin: 0;
+}
+
+[class].button-group > :is(.button, button) + :is(.button, button) {
+  margin-inline-start: calc(-1 * var(--line-width-hair));
+}
+
+[class].button-group > :is(.button, button):first-child {
+  border-end-start-radius: var(--radius-xs);
+  border-start-start-radius: var(--radius-xs);
+}
+
+[class].button-group > :is(.button, button):last-child {
+  border-end-end-radius: var(--radius-xs);
+  border-start-end-radius: var(--radius-xs);
+}
+
+/* A hovered or focused member draws its full border over its neighbours. */
+[class].button-group > :is(.button, button):is(:hover, :focus-visible) {
+  position: relative;
+  z-index: 1;
+}
+
+.segmented {
+  overflow: hidden;
+  padding: 0;
+}
+
+.segmented button {
+  border-radius: 0;
+}
+
+.segmented button + button {
+  border-inline-start: var(--line-width-hair) solid var(--line);
+}
+
+/* The Room header holds many actions; when it is narrow they show icons only
+   (the text stays in the DOM as the accessible name). */
+.preview-panel > .panel-top {
+  container-type: inline-size;
+}
+
+@container (width < 64rem) {
+  .preview-size-controls > :is(button, a)[data-icon] {
+    font-size: 0;
+    gap: 0;
+  }
+
+  .preview-size-controls > :is(button, a)[data-icon]::before {
+    block-size: 1.1rem;
+    inline-size: 1.1rem;
+    margin: 0;
+  }
+}

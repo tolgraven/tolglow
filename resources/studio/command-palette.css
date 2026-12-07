@@ -23,7 +23,7 @@ dialog.command-palette{width:min(44.2858rem,calc(100vw - 2.2858rem));max-width:m
 @media(pointer:coarse){.palette-macro-controls{opacity:1}}
 .macro-recording{position:fixed;left:50%;bottom:1.2858rem;transform:translateX(-50%);z-index:60;display:flex;align-items:center;gap:.7143rem;padding:var(--space-xs) .5715rem var(--space-xs) .8572rem;border:var(--line-width-hair) solid #7a4a3e;background:#2a1c18;border-radius:7.0715rem;font-size:.7858rem;color:var(--text);box-shadow:0 .5715rem 2.1429rem #0008}
 .macro-recording-dot{width:.5rem;height:.5rem;border-radius:50%;background:var(--danger);animation:macro-rec 1s ease-in-out infinite alternate}
-.macro-recording button{border:var(--line-width-hair) solid #7a4a3e;background:none;color:var(--text);border-radius:7.0715rem;font-size:.7143rem;padding:.2143rem .6429rem}
+.macro-recording button{border:var(--line-width-hair) solid #7a4a3e;background:none;color:var(--text);border-radius:var(--radius-xs);font-size:.7143rem;padding:.2143rem .6429rem}
 @keyframes macro-rec{to{opacity:.3}}
 @media(prefers-reduced-motion:reduce){.macro-recording-dot{animation:none}}
 .palette-rebind{opacity:0}

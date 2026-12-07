@@ -133,7 +133,7 @@
        [:label [:span "Share" [:output (str share "%")]]
         [:input {:type "range" :min 5 :max 95 :step 5 :value share :aria-label "Share of the blended personality"
                  :on-change #(rf/dispatch-sync [::edit :share (js/Number (.. % -target -value))])}]]
-       [:button.button {:type "button" :disabled disabled?
+       [:button.button {:data-icon "blend" :type "button" :disabled disabled?
                         :on-click #(rf/dispatch [::send {:op :blend :mix (blend-mix active (:id chosen) share)}])}
         "Blend"]])))
 
@@ -163,11 +163,11 @@
             [:span name]])]
         (when active [blend-controls active library state disabled?])
         [:div.performance-actions
-         [:button.button {:type "button" :disabled (or disabled? (nil? active))
+         [:button.button {:data-icon "shuffle" :type "button" :disabled (or disabled? (nil? active))
                           :on-click #(rf/dispatch [::send {:op :blend :mix (mapv (fn [part] (select-keys part [:id :weight])) (:mix active))
                                                            :seed (rand-int 1000000)}])}
           "Reshuffle shapes"]
-         [:button.button {:type "button" :disabled (or disabled? (nil? active))
+         [:button.button {:data-icon "eraser" :type "button" :disabled (or disabled? (nil? active))
                           :on-click #(rf/dispatch [::send {:op :clear}])}
           "Clear feel"]]]
        (when (:error state) [:p.performance-error {:role "alert"} (:error state)])])))

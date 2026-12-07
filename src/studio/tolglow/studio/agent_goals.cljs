@@ -266,11 +266,11 @@
            [:polyline {:points points}]])])
      [:div.agent-goal-actions
       (when long?
-        [:button.agent-goal-button {:type "button" :aria-expanded (boolean expanded?) :aria-controls (full-id goal)
+        [:button.agent-goal-button {:data-icon (if expanded? "eye-off" "eye") :type "button" :aria-expanded (boolean expanded?) :aria-controls (full-id goal)
                                     :aria-label (str (if expanded? "Hide full text of " "Read all of ") label)
                                     :on-click #(rf/dispatch [::toggle-full (wire (:id goal))])}
          (if expanded? "Hide" "Read")])
-      [:button.agent-goal-button {:type "button" :disabled busy? :aria-label (str "Edit " label)
+      [:button.agent-goal-button {:data-icon "pencil" :type "button" :disabled busy? :aria-label (str "Edit " label)
                                   :on-click #(rf/dispatch [::start-edit goal])} "Edit"]
       (for [[id title command] (goal-actions goal n)]
         ^{:key id}
@@ -304,8 +304,8 @@
                  :on-change (field! :text)}]
      [:div.agent-goal-editor-row
       [:span#agent-goal-count.small {:data-over (when (> n limit) "true")} (str n " / " limit)]
-      [:button.agent-goal-button.primary {:type "submit" :disabled busy?} (if (:id draft) "Save goal" "Add goal")]
-      [:button.agent-goal-button {:type "button" :on-click #(rf/dispatch [::cancel])} "Cancel"]]]))
+      [:button.agent-goal-button.primary {:data-icon (if (:id draft) "save" "plus") :type "submit" :disabled busy?} (if (:id draft) "Save goal" "Add goal")]
+      [:button.agent-goal-button {:data-icon "x" :type "button" :on-click #(rf/dispatch [::cancel])} "Cancel"]]]))
 
 (defn view
   "The operator's goals for the agent, in order, from a db holding `paths`."
@@ -321,7 +321,7 @@
      [:div.panel-top [:strong "Goals"]
       [:span.small.muted (str n " of " (limit db) " · read by the agent as data")]
       (when-not draft
-        [:button.agent-goal-button {:type "button" :disabled (or busy? full?)
+        [:button.agent-goal-button {:data-icon "plus" :type "button" :disabled (or busy? full?)
                                     :title (when full? "Remove a goal before adding another")
                                     :on-click #(rf/dispatch [::start-add])} "Add goal"])]
      (when draft [editor draft (text-limit db) (or busy? (some? awaiting))])

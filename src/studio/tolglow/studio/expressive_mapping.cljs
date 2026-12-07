@@ -237,9 +237,9 @@
      (when (and output-range (not (#{"boolean" "enum"} (:type schema)))) [range-field s param index :range output-range])
      [:div.expressive-binding-actions
       (when (or (:range binding) (:input-range binding))
-        [:button.text-button {:type "button" :on-click #(do (dispatch! [:expressive/binding param index :range nil true])
+        [:button.text-button {:data-icon "rotate-ccw" :type "button" :on-click #(do (dispatch! [:expressive/binding param index :range nil true])
                                                            (dispatch! [:expressive/binding param index :input-range nil true]))} "Reset ranges"])
-      (when n [:button.text-button {:type "button" :on-click #(dispatch! [:expressive/component param index])} "Remove component"])]]))
+      (when n [:button.text-button {:data-icon "trash-2" :type "button" :on-click #(dispatch! [:expressive/component param index])} "Remove component"])]]))
 
 (defn- parameter-row [db s param schema]
   (let [preview (:preview s) policy (scoped-policy db) mode (parameter-mode policy param)
@@ -275,7 +275,7 @@
        [:div.expressive-bindings
         (for [[i binding] (map-indexed vector values)] ^{:key i} [binding-editor s param schema i binding])
         (when (and (compound-size schema) (< (count values) (compound-size schema)))
-          [:button.text-button {:type "button" :on-click #(dispatch! [:expressive/component param nil])} "+ Map another component"])])]))
+          [:button.text-button {:data-icon "plus" :type "button" :on-click #(dispatch! [:expressive/component param nil])} "Map another component"])])]))
 
 (defn- panel-content [show]
   (let [s @(rf/subscribe [:expressive/state]) db {:show show :expressive-mapping s}
@@ -301,7 +301,7 @@
        [:form {:on-submit #(do (.preventDefault %) (rf/dispatch [:expressive/add-device (:new-id s)]))}
         [:label.expressive-field [:span "Device ID used by the controller connection"]
          [:input {:value (:new-id s "") :max-length 128 :placeholder "push-main" :on-change #(dispatch! [:expressive/new-id (text %)])}]]
-        [:button.button {:type "submit"} "Use device ID"]]]
+        [:button.button {:data-icon "check" :type "submit"} "Use device ID"]]]
       [toggle "Device expression enabled" (not (false? (:enabled? policy))) #(dispatch! [:expressive/edit [:enabled?] %]) {:id "expressive-device-enabled"}]
       [:p.small.muted "Disabling expression keeps note launches and releases working. Saving a profile does not open a MIDI device."]
       [:div.expressive-policy
@@ -335,16 +335,16 @@
       (when (= "connected" (:profile-source preview)) [:p.small.muted "Using the connected controller’s actual inputs and profile defaults."])
       [:div.expressive-preview-header
        [:span.small.muted (if preview (str "Effect " (:effect-id preview) " · version " (:effect-version preview) " · " (count (:mappings preview)) " active mappings") "Choose a cue to preview mappings.")]
-       [:button.text-button {:type "button" :disabled (nil? (:cue-id s)) :on-click #(dispatch! [:expressive/open])} "Refresh preview"]]
+       [:button.text-button {:data-icon "refresh-cw" :type "button" :disabled (nil? (:cue-id s)) :on-click #(dispatch! [:expressive/open])} "Refresh preview"]]
       (when (:preview-pending? s) [:p.small.muted {:role "status"} "Checking mapping plan…"])
       (when (:error s) [:p.expressive-error {:role "alert"} (:error s)])
       (when (and preview (empty? (:schemas preview))) [:p.muted "This cue has no exposed parameters."])
       [:div.expressive-parameters
        (for [[param schema] (sort-by key (:schemas preview))] ^{:key param} [parameter-row db s param schema])]
       [:div.expressive-save
-       [:button#expressive-save.button.primary {:type "button" :disabled (or (not dirty?) (seq (:numeric s))) :on-click #(rf/dispatch [:expressive/save])} (if (:saving? s) "Saving…" "Save device mappings")]
-       [:button.button {:type "button" :disabled (not dirty?) :on-click #(rf/dispatch [:expressive/discard])} "Discard draft"]
-       (when (= :cue (:scope s)) [:button.text-button {:type "button" :on-click #(dispatch! [:expressive/edit [:cues (keyword (:cue-id s))] nil true])} "Reset cue to device defaults"])
+       [:button#expressive-save.button.primary {:data-icon "save" :type "button" :disabled (or (not dirty?) (seq (:numeric s))) :on-click #(rf/dispatch [:expressive/save])} (if (:saving? s) "Saving…" "Save device mappings")]
+       [:button.button {:data-icon "circle-x" :type "button" :disabled (not dirty?) :on-click #(rf/dispatch [:expressive/discard])} "Discard draft"]
+       (when (= :cue (:scope s)) [:button.text-button {:data-icon "rotate-ccw" :type "button" :on-click #(dispatch! [:expressive/edit [:cues (keyword (:cue-id s))] nil true])} "Reset cue to device defaults"])
        [:span.small.muted "Saved in show files · applies to this device’s next expressive event"]]]]))
 
 (def panel

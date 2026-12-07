@@ -190,7 +190,7 @@
 }
 #view-perform .live-effect-card .performance-actions { display:flex; gap:0; align-items:center; }
 #view-perform .live-effect-card .performance-actions>.button {
-  min-width:3.1429rem; min-height:3.1429rem; padding:0 .3572rem; border:0; border-radius:.2858rem;
+  min-width:3.1429rem; min-height:3.1429rem; padding:0 .3572rem; border:0; border-radius:var(--radius-xs);
   background:transparent; color:var(--muted); font-size:.7858rem;
 }
 #view-perform .live-effect-card .performance-actions>.button:is(:hover,:focus-visible,[aria-pressed=true]) { background:var(--raised); color:var(--text); }
@@ -231,7 +231,7 @@
 .source-period-picker caption { position:sticky; inset-inline-start:0; width:max-content; padding-block-end:.2858rem; text-align:start; color:var(--text); }
 .source-period-picker th { padding:.2143rem; font-weight:500; color:var(--text); }
 .source-period-picker tr>:first-child { position:sticky; z-index:1; inset-inline-start:0; min-width:3.4286rem; background:var(--bg); }
-.source-period-picker button { width:100%; min-width:3.1429rem; min-height:3.1429rem; padding:.1429rem; border:var(--line-width-hair) solid var(--line); border-radius:.2858rem; background:transparent; color:var(--text); font:inherit; cursor:pointer; }
+.source-period-picker button { width:100%; min-width:3.1429rem; min-height:3.1429rem; padding:.1429rem; border:var(--line-width-hair) solid var(--line); border-radius:var(--radius-xs); background:transparent; color:var(--text); font:inherit; cursor:pointer; }
 .source-period-picker button:hover { border-color:var(--accent); }
 .source-period-picker td[aria-selected="true"]>button { border-color:var(--accent); background:var(--accent); color:var(--bg); }
 .source-period-picker button:focus-visible { outline:var(--line-width) solid var(--accent); outline-offset:.0715rem; }

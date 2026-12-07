@@ -258,10 +258,10 @@
 (defn- pager [page pages item pending? select!]
   (when (> pages 1)
     [:div.rig-translation-actions
-     [:button.button {:type "button" :aria-label (str "Previous " item) :disabled (or pending? (zero? page))
+     [:button.button {:data-icon "chevron-left" :type "button" :aria-label (str "Previous " item) :disabled (or pending? (zero? page))
                       :on-click #(select! (dec page))} "Previous"]
      [:span.muted (str (inc page) " of " pages)]
-     [:button.button {:type "button" :aria-label (str "Next " item) :disabled (or pending? (= page (dec pages)))
+     [:button.button {:data-icon "chevron-right" :type "button" :aria-label (str "Next " item) :disabled (or pending? (= page (dec pages)))
                       :on-click #(select! (inc page))} "Next"]]))
 
 (defn- span-details [{:keys [source-id dmx-spans span-total span-offset]} pending?]
@@ -314,7 +314,7 @@
            [assignment head layouts @layout-query assignments (get reports (:id head)) (boolean phase)])]
         [pager page pages "source heads" (boolean phase) #(rf/dispatch [::head-page (* page-size %)])]
         [:div.rig-translation-actions
-         [:button.button.primary {:type "button" :disabled (not (ready? db))
+         [:button.button.primary {:data-icon "scan-search" :type "button" :disabled (not (ready? db))
                                   :on-click #(rf/dispatch [::inspect])} "Inspect assignments"]
          [:span.small.muted (str (count assignments) " of " head-total " assigned")]]]
        [:p.small.muted "The target rig has no installed pixel layouts."])
@@ -351,7 +351,7 @@
            [:label [:span "Find a cue"]
             [:input {:type "search" :max-length 120 :value @cue-query :disabled pending?
                      :on-change #(reset! cue-query (.. % -target -value))}]]
-           [:button.button {:type "submit" :disabled (or pending? (not (online? db)))} "Find cues"]]
+           [:button.button {:data-icon "search" :type "submit" :disabled (or pending? (not (online? db)))} "Find cues"]]
           (if (seq cues)
             [:label [:span "Pinned cue"]
              [:select {:value (or cue-key "") :disabled (or pending? (not (online? db)))

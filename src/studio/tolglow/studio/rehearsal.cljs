@@ -242,11 +242,11 @@
      [:div.button-row
       [:button#rehearsal-arm.button {:type "button" :disabled (or busy? (#{:arming :playing :stopping} state))
                                      :on-click #(rf/dispatch [::act :arm])} (if (= :arm pending) "Arming…" "Arm")]
-      [:button#rehearsal-start.button.primary {:type "button" :disabled (or busy? (not= :armed state))
+      [:button#rehearsal-start.button.primary {:data-icon "play" :type "button" :disabled (or busy? (not= :armed state))
                                                :on-click #(rf/dispatch [::act :start])} "Start"]
-      [:button#rehearsal-stop.button {:type "button" :disabled (or busy? (not= :playing state))
+      [:button#rehearsal-stop.button {:data-icon "square" :type "button" :disabled (or busy? (not= :playing state))
                                       :on-click #(rf/dispatch [::act :stop])} "Stop"]
-      [:button#rehearsal-review.text-button {:type "button" :disabled busy?
+      [:button#rehearsal-review.text-button {:data-icon "eye" :type "button" :disabled busy?
                                              :on-click #(rf/dispatch [::act :review])} "Review the replay"]
       (when (and (:before-rehearsal status) (:loaded? status) (not (#{:arming :playing :stopping} state)))
         [:button#rehearsal-restore.text-button {:type "button" :disabled busy?

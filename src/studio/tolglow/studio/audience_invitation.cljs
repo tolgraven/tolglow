@@ -62,8 +62,7 @@
       (when (empty? sources) [:option {:value ""} "Pair a sensor"])
       (for [id sources] ^{:key id} [:option {:value id} id])]]]
    (when-not receiver? [:p.small "Start an OSC receiver on loopback or all interfaces to host this stage."])
-   [:button#stage-start.button.primary (show-window/device-control
-                                        {:type "button" :disabled (or pending? (not receiver?) (nil? device-id)
+   [:button#stage-start.button.primary (show-window/device-control {:data-icon "play" :type "button" :disabled (or pending? (not receiver?) (nil? device-id)
                                                                       (str/blank? origin) (str/blank? stage-name))
                                          :on-click #(rf/dispatch [::operate :start])}
                                         @(rf/subscribe [:show-window/preview-only])) "Start stage"]])
@@ -77,7 +76,7 @@
                 [:div [:label "Invitation URL" [:input {:type "url" :read-only true :value url}]]
                  [:p "This QR expires when the stage stops or the show reloads."]
                  [:p [:a.button {:href png :download "tolglow-stage.png"} "Save QR image"]]]])
-     [:button.button {:type "button" :disabled pending? :on-click #(rf/dispatch [::operate :stop])} "Stop stage"]]))
+     [:button.button {:data-icon "square" :type "button" :disabled pending? :on-click #(rf/dispatch [::operate :stop])} "Stop stage"]]))
 
 (defn panel []
   (let [{:keys [available? phase id error] :as stage} @(rf/subscribe [::state])]

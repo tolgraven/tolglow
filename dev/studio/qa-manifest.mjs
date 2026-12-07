@@ -155,5 +155,6 @@ export const entries = [
    covers: [studio('timeline-frame-cost.test.mjs')]},
   // Style-guide migration tools (docs/style-guide.md): run by hand.
   {name: 'px-to-rem', status: 'helper', script: studio('px-to-rem.mjs')},
+  {name: 'icons-css', status: 'helper', script: studio('icons-css.mjs')},
   {name: 'layout-snapshot', status: 'helper', script: studio('layout-snapshot.mjs')},
 ];

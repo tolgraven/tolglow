@@ -27,6 +27,7 @@
   min-block-size: 11.5rem;
   min-width: 0;
   overflow: hidden;
+  padding: var(--space-xs) var(--space-s);
   resize: vertical;
   width: 100%;
 }
@@ -34,7 +35,13 @@
 .studio-terminal .xterm {
   background: var(--bruvbox-bg);
   height: 100%;
-  padding: var(--space-xxs) 0 var(--space-xxs) var(--space-xs);
+  padding: var(--space-xs) var(--space-s);
+}
+
+/* xterm's FitAddon subtracts only .xterm's own padding, so the screen's
+   padding moves onto .xterm when that engine is mounted. */
+.studio-terminal__screen:has(> .xterm) {
+  padding: 0;
 }
 
 /* xterm.css paints the viewport black, which shows around the cell grid. */
@@ -142,8 +149,8 @@
 .studio-terminal__popover {
   background: var(--bruvbox-bg-medium);
   border: var(--line-width-hair) solid var(--line);
-  border-radius: var(--radius-m);
-  box-shadow: 0 .85rem 2.85rem rgb(0 0 0 / 65%);
+  border-radius: var(--popover-radius);
+  box-shadow: var(--popover-shadow);
   color: var(--text);
   gap: var(--space-xs);
   inline-size: min(34rem, calc(100vw - 2 * var(--space-m)));
@@ -157,7 +164,7 @@
 @supports (anchor-name: --a) {
   .studio-terminal__popover {
     inset: auto;
-    margin: var(--space-xxs) 0 0;
+    margin: 0;
     position-anchor: --studio-terminal-options;
     position-try-fallbacks: flip-block;
     right: anchor(right);

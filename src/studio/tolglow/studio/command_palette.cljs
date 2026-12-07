@@ -653,23 +653,22 @@
     (if (and @(rf/subscribe [::controller-connected?]) @(rf/subscribe [::learning?])) "Press a key or a controller button…" "Press a key…")]
    [learn-watcher id @(rf/subscribe [::learned]) @(rf/subscribe [::learned-before])]
    (when overridden?
-     [:button.palette-icon {:type "button" :title "Restore the default shortcut"
+     [:button.palette-icon {:data-icon "rotate-ccw" :type "button" :title "Restore the default shortcut"
                             ;; Before blur, so the click lands while capture is open.
                             :on-mouse-down #(.preventDefault %)
-                            :on-click (fn [e] (.stopPropagation e) (rf/dispatch [:actions/reset-binding id]))}
-      "↺"])])
+                            :on-click (fn [e] (.stopPropagation e) (rf/dispatch [:actions/reset-binding id]))}])])
 
 (defn- rebind-button [id title]
   [:button.palette-icon.palette-rebind
-   {:type "button" :title "Change shortcut (⌥↵)" :aria-label (str "Change shortcut for " title)
-    :on-click (fn [e] (.stopPropagation e) (rf/dispatch [:palette/capture id]))} "⌨"])
+   {:data-icon "keyboard" :type "button" :title "Change shortcut (⌥↵)" :aria-label (str "Change shortcut for " title)
+    :on-click (fn [e] (.stopPropagation e) (rf/dispatch [:palette/capture id]))}])
 
 (defn- macro-controls [register]
   [:span.palette-macro-controls
-   [:button.palette-icon {:type "button" :title "Rename (F2)" :aria-label (str "Rename macro @" register)
-                          :on-click (fn [e] (.stopPropagation e) (rf/dispatch [:palette/edit register]))} "✎"]
-   [:button.palette-icon {:type "button" :title "Delete" :aria-label (str "Delete macro @" register)
-                          :on-click (fn [e] (.stopPropagation e) (rf/dispatch [:action-macro/delete register]))} "×"]])
+   [:button.palette-icon {:data-icon "pencil" :type "button" :title "Rename (F2)" :aria-label (str "Rename macro @" register)
+                          :on-click (fn [e] (.stopPropagation e) (rf/dispatch [:palette/edit register]))}]
+   [:button.palette-icon {:data-icon "x" :type "button" :title "Delete" :aria-label (str "Delete macro @" register)
+                          :on-click (fn [e] (.stopPropagation e) (rf/dispatch [:action-macro/delete register]))}]])
 
 (rf/reg-sub ::recording (fn [db _] (get-in db [:actions :recording])))
 
@@ -680,7 +679,7 @@
     [:div#macro-recording.macro-recording {:role "status" :aria-live "polite"}
      [:span.macro-recording-dot {:aria-hidden true}]
      (str "Recording @" register " · " (count steps) (if (= 1 (count steps)) " step" " steps"))
-     [:button {:type "button" :on-click #(rf/dispatch [:actions/invoke :action-macro/stop :palette])} "Stop (q)"]]))
+     [:button {:data-icon "square" :type "button" :on-click #(rf/dispatch [:actions/invoke :action-macro/stop :palette])} "Stop (q)"]]))
 
 (defn push-mode-indicator
   "A chip naming the mode of each connected Push that is not in live mode."
@@ -734,7 +733,7 @@
                                "F2" (when-let [register (:register (nth results selected nil))]
                                       (.preventDefault e) (rf/dispatch [:palette/edit register]))
                                nil))}]
-            [:button.palette-mode {:type "button" :aria-pressed (boolean shortcuts?)
+            [:button.palette-mode {:data-icon "keyboard" :type "button" :aria-pressed (boolean shortcuts?)
                                    :on-click #(rf/dispatch [:palette/toggle-shortcuts])}
              "Shortcuts"]]
            (if (zero? n)

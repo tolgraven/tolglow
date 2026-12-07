@@ -13,7 +13,8 @@
   (:require ["react-dom" :as react-dom]
             [re-frame.core :as rf]
             [reagent.core :as r]
-            [tolglow.studio.state-socket :as socket]))
+            [tolglow.studio.state-socket :as socket]
+            [tolglow.studio.ui.icons :as icons]))
 
 ;; ---------------------------------------------------------------------------
 ;; State machine (pure). Lives in app-db at [:ui :room-window].
@@ -388,7 +389,7 @@
 ;; Views
 
 (defn- action [label title on-click]
-  [:button.text-button {:type "button" :title title :aria-label title :on-click on-click} label])
+  [:button.text-button {:data-icon (icons/label-icon label) :type "button" :title title :aria-label title :on-click on-click} label])
 
 (defn controls
   "Pop out or Redock, and Move to display, beside the PiP and sharing actions."

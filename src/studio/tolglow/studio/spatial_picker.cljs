@@ -82,7 +82,7 @@
            [:label "Filters (EDN)"
             [:input {:aria-label "Registry property filters" :placeholder "{:attributes [:pan] :params {}}" :value @advanced
                      :on-change #(do (reset! advanced (.. % -target -value)) (query!))}]]]
-          [:button.text-button {:type "button" :on-click close!} "Close search"]])])
+          [:button.text-button {:data-icon "x" :type "button" :on-click close!} "Close search"]])])
     (finally (rf/dispatch [::close token]))))
 
 (defn anchor-id [db incoming]

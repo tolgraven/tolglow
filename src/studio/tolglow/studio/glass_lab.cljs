@@ -79,7 +79,7 @@
         [:label.glass-lab__switch
          [:input {:type "checkbox" :checked @blur-only? :on-change #(swap! blur-only? not)}]
          " Blur only"]
-        [:button {:type "button" :popovertarget "glass-lab-popover"} "Toggle popover"]
+        [:button {:data-icon "toggle-left" :type "button" :popovertarget "glass-lab-popover"} "Toggle popover"]
         (for [{:keys [token label min max step unit]} sliders]
           ^{:key token}
           [:label.glass-lab__slider

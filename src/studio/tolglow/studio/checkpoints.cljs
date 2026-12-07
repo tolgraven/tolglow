@@ -353,7 +353,7 @@
             [folder-explanation folder]
             [:p.small.muted "Read this again under Restore show, in Show folder."]
             [:div.button-row
-             [:button.button {:type "button" :on-click #(rf/dispatch [:show-folder/close-notice (notice-key folder :identity)])}
+             [:button.button {:data-icon "check" :type "button" :on-click #(rf/dispatch [:show-folder/close-notice (notice-key folder :identity)])}
               "OK"]]])
          (when legacy?
            [:div.show-folder-notice-part {:data-notice "legacy"}
@@ -362,8 +362,8 @@
                      "Restore it into this folder or dismiss it under Restore show.")]
             [saved-times (:legacy-checkpoints folder)]
             [:div.button-row
-             [:button.button.primary {:type "button" :on-click #(rf/dispatch [:checkpoints/open])} "Review checkpoint"]
-             [:button.button {:type "button" :on-click #(rf/dispatch [:show-folder/close-notice (notice-key folder :legacy)])}
+             [:button.button.primary {:data-icon "eye" :type "button" :on-click #(rf/dispatch [:checkpoints/open])} "Review checkpoint"]
+             [:button.button {:data-icon "chevron-right" :type "button" :on-click #(rf/dispatch [:show-folder/close-notice (notice-key folder :legacy)])}
               "Later"]]])]))))
 
 (defn- timeline-view [{:keys [enabled? entries retain interval-ms capture-error?]} busy?]
@@ -385,7 +385,7 @@
         ^{:key id}
         [:li.checkpoint-row
          [:div (timestamp captured-at-ms)]
-         [:button.button {:type "button" :aria-label (str "Restore checkpoint from " (.toLocaleString (js/Date. captured-at-ms)))
+         [:button.button {:data-icon "history" :type "button" :aria-label (str "Restore checkpoint from " (.toLocaleString (js/Date. captured-at-ms)))
                           :disabled (boolean busy?)
                           :on-click #(rf/dispatch [:checkpoints/confirm :restore id])} "Restore"]])])])
 
@@ -404,7 +404,7 @@
                                         :on-close #(rf/dispatch [:checkpoints/close])}
          [:div.dialog-header
           [:h2#show-checkpoint-title "Show checkpoints"]
-          [:button.icon-button {:type "button" :aria-label "Close show checkpoints" :on-click close-dialog!} "×"]]
+          [:button.icon-button {:data-icon "x" :type "button" :aria-label "Close show checkpoints" :on-click close-dialog!}]]
          [:p.small.checkpoint-status {:role "status" :class (when (or catalog-error (:error? feedback)) "checkpoint-error")}
           (cond
             (not connected?) "Connect to the show to view its checkpoints."
@@ -421,7 +421,7 @@
            [:div.checkpoint-confirm {:aria-live "polite"}
             [:p (confirmation-text action kind (checkpoint-entry current kind))]
             [:div.button-row
-             [:button.button {:type "button" :auto-focus true :on-click #(rf/dispatch [:checkpoints/cancel])} "Cancel"]
+             [:button.button {:data-icon "x" :type "button" :auto-focus true :on-click #(rf/dispatch [:checkpoints/cancel])} "Cancel"]
              [:button.button {:type "button" :class (if discard? "danger" "primary")
                               :disabled (or (boolean busy?) (not connected?) (not (checkpoint-entry current kind)))
                               :on-click #(rf/dispatch [:checkpoints/submit])}
@@ -438,7 +438,7 @@
                   [:div [:strong label]
                    [:div.small.muted (if entry (or (timestamp (:modified-at-ms entry)) "Time unavailable") "Unavailable")]]
                   [:div.checkpoint-actions
-                   [:button.button {:type "button" :aria-label (str "Restore " label)
+                   [:button.button {:data-icon "history" :type "button" :aria-label (str "Restore " label)
                                     :disabled (or (boolean busy?) (not entry) (not connected?))
                                     :on-click #(rf/dispatch [:checkpoints/confirm :restore kind])} "Restore"]
                    (when (and entry (contains? dismissible kind))
@@ -455,5 +455,5 @@
                [:h3#show-folder-title "Show folder"]
                [folder-explanation folder]])
             [:div.button-row
-             [:button.button {:type "button" :disabled (or (some? catalog-request) (not connected?))
+             [:button.button {:data-icon "refresh-cw" :type "button" :disabled (or (some? catalog-request) (not connected?))
                               :on-click #(rf/dispatch [:checkpoints/refresh])} "Refresh"]]])]))))

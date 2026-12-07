@@ -374,8 +374,8 @@
 (defn- envelope-controls [s key target instances disabled?]
   (let [open? (boolean (get-in s [:envelopes key :open?]))]
     [:div.performance-envelope
-     [:button.text-button {:type "button" :aria-expanded open? :on-click #(rf/dispatch [:performance/envelope-open key])}
-      (if open? "− Attack / release" "+ Attack / release")]
+     [:button.text-button {:data-icon (if open? "minus" "plus") :type "button" :aria-expanded open? :on-click #(rf/dispatch [:performance/envelope-open key])}
+      "Attack / release"]
      (when open?
        [:div.performance-envelope-body
         [:p.small.muted "Set the system envelope without changing authored parameters. Each apply changes only its named stage."]
@@ -426,7 +426,7 @@
          [:strong (str (count instances) " selected")]
          [:span.performance-target-names {:aria-label "Targeted running instances"}
           (str/join ", " (map #(or (:name %) (wire (:cue-id %))) instances))]
-         [:button.text-button {:type "button" :on-click #(rf/dispatch [:performance/group-clear])} "Clear"]]
+         [:button.text-button {:data-icon "eraser" :type "button" :on-click #(rf/dispatch [:performance/group-clear])} "Clear"]]
         (when (and (= "categories" (:scope form)) (> (count (:categories form)) 1))
           [:select.performance-match {:value (:match form) :aria-label "Category matching"
                                        :on-change #(rf/dispatch [:performance/group-set :match (.. % -target -value)])}
@@ -866,7 +866,7 @@
      [:label (str "Layer priority · " title)
       [:input {:type "text" :name "priority" :input-mode "decimal" :value value
                :on-change #(rf/dispatch [:performance/reorder-priority-edit source (.. % -target -value)])}]]
-     [:button.button {:type "submit"} "Set priority"]]))
+     [:button.button {:data-icon "check" :type "submit"} "Set priority"]]))
 
 (defn macro-cards
   "Running macros with their member cards on the board (#795), in each
@@ -997,10 +997,10 @@
      [:button {:type "button" :aria-pressed (= option size) :title label :aria-label (str label " for " title)
                :on-click #(rf/dispatch [:performance/macro-card-size macro-id slot-id option])}
       (card-layout/size-labels option)])
-   [:button {:type "button" :disabled (not (pos? position)) :aria-label (str "Move " title " card earlier")
-             :on-click #(rf/dispatch [:performance/macro-card-move macro-id slot-id -1])} "‹"]
-   [:button {:type "button" :disabled (not (< position (dec total))) :aria-label (str "Move " title " card later")
-             :on-click #(rf/dispatch [:performance/macro-card-move macro-id slot-id 1])} "›"]])
+   [:button {:data-icon "chevron-left" :type "button" :disabled (not (pos? position)) :aria-label (str "Move " title " card earlier")
+             :on-click #(rf/dispatch [:performance/macro-card-move macro-id slot-id -1])}]
+   [:button {:data-icon "chevron-right" :type "button" :disabled (not (< position (dec total))) :aria-label (str "Move " title " card later")
+             :on-click #(rf/dispatch [:performance/macro-card-move macro-id slot-id 1])}]])
 
 (defn pin-press
   "What pressing `control`'s pin button sends, as [parameters pinned?]: an

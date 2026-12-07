@@ -269,7 +269,7 @@
                              :on-click #(rf/dispatch [:waveform/channel key id])} label])]
      (when-let [error (or (:input-error e) (:error e))]
        [:div.waveform-error {:role "alert"} [:span error]
-        (when-not (:input-error e) [:button.text-button {:type "button" :disabled (boolean updating?) :on-click #(rf/dispatch [:waveform/retry key])} "Retry preview"])])
+        (when-not (:input-error e) [:button.text-button {:data-icon "refresh-cw" :type "button" :disabled (boolean updating?) :on-click #(rf/dispatch [:waveform/retry key])} "Retry preview"])])
      (if (:data e) [svg-chart (:data e) (:channel e)]
          [:div.waveform-placeholder (if updating? "Sampling the registered waveform…" "No preview samples yet.")])
      [:div.waveform-preview-status
@@ -375,7 +375,7 @@
       (when category [:span.waveform-category {:style {"--waveform-category" (get category-colors category "#a8b99a")}}
                       (widgets/label category)])]
      [compact-preview-component key selection options (:settings e) token]
-     [:button.waveform-toggle.text-button {:type "button" :aria-expanded (:open? e)
+     [:button.waveform-toggle.text-button {:data-icon (if (:open? e) "eye-off" "eye") :type "button" :aria-expanded (:open? e)
                                            :on-click #(rf/dispatch [:waveform/toggle key])}
       (if (:open? e) "Hide waveform preview" "Preview waveform + derived channels")]
      (when (:open? e) [preview-view key selection options (:settings e) token])]))

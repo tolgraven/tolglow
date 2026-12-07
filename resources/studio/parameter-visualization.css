@@ -36,7 +36,7 @@
 .history-reading{display:flex;gap:.4286rem;flex-wrap:wrap;min-height:.8572rem;margin:.1429rem 0;font:.7143rem ui-monospace,monospace}
 .shape-glyph{display:block;width:2.8572rem;height:1.1429rem;overflow:visible;color:var(--widget-accent,#c4abd9)}
 .shape-picker{display:flex;flex-wrap:wrap;gap:.4286rem;min-width:0}
-.shape-picker>button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.2143rem;min-width:4.5715rem;min-height:3.4286rem;padding:.3572rem .5715rem;font-size:.7858rem;color:#b9c4b2;background:#ffffff08;border:var(--line-width-hair) solid #ffffff1c;border-radius:.4286rem}
+.shape-picker>button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.2143rem;min-width:4.5715rem;min-height:3.4286rem;padding:.3572rem .5715rem;font-size:.7858rem;color:#b9c4b2;background:#ffffff08;border:var(--line-width-hair) solid #ffffff1c;border-radius:var(--radius-xs)}
 .shape-picker>button .shape-glyph{width:3.1429rem;height:1.2858rem;color:#a8b4a2}
 .shape-picker>button[aria-checked=true]{color:#f0ecf3;background:#3a3247;border-color:#c4abd9}
 .shape-picker>button[aria-checked=true] .shape-glyph{color:#e2cff3}

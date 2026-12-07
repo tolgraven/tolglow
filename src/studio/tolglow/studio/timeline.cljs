@@ -473,7 +473,7 @@
           ;; The same validated owner command as (show/cancel-events! runtime {:event-ids [...]}).
           :on-click #(rf/dispatch [:studio/command "schedule/cancel" {:event-ids [(:event-id item)]}])}
          action])
-      [:button.text-button {:type "button" :on-click #(set-ui! :selected nil)} "Close"]]]))
+      [:button.text-button {:data-icon "x" :type "button" :on-click #(set-ui! :selected nil)} "Close"]]]))
 
 (defn- readout [store]
   (let [{:keys [bar beat bpm playing?]} (part store :clock)]
@@ -534,13 +534,13 @@
             closer? (and ready? (some? (model/zoom request meter :in)))
             wider? (and ready? (some? (model/zoom request meter :out)))]
         [:<>
-         [:button.icon-button {:type "button" :aria-label "Zoom in: show fewer bars" :title "Show fewer bars"
-                               :aria-disabled (not closer?) :on-click #(when closer? (zoom! store 1))} "+"]
+         [:button.icon-button {:data-icon "plus" :type "button" :aria-label "Zoom in: show fewer bars" :title "Show fewer bars"
+                               :aria-disabled (not closer?) :on-click #(when closer? (zoom! store 1))}]
          [:span.timeline-zoom {:aria-hidden true} (str "±" window-label)]
          [:output.sr-only {:aria-label "Visible window"} (str window-label " on each side of the playhead")]
-         [:button.icon-button {:type "button" :aria-label "Zoom out: show more bars" :title "Show more bars"
-                               :aria-disabled (not wider?) :on-click #(when wider? (zoom! store -1))} "−"]]))
-    [:button.text-button {:type "button" :aria-expanded open? :on-click #(set-ui! :open? (not open?))}
+         [:button.icon-button {:data-icon "minus" :type "button" :aria-label "Zoom out: show more bars" :title "Show more bars"
+                               :aria-disabled (not wider?) :on-click #(when wider? (zoom! store -1))}]]))
+    [:button.text-button {:data-icon (if open? "eye-off" "eye") :type "button" :aria-expanded open? :on-click #(set-ui! :open? (not open?))}
      (if open? "Hide" "Show")]]])
 
 (defn- observe-width

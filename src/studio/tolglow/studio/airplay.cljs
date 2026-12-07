@@ -4,6 +4,7 @@
             [reagent.core :as r]
             [tolglow.studio.show-window :as show-window]
             [tolglow.studio.state-socket :as socket]
+            [tolglow.studio.ui.icons :as icons]
             [tolglow.transit :as transit]))
 
 (def ^:private prefix "/api/preview/airplay/")
@@ -94,7 +95,7 @@
                                       (reset! ui {:phase :choose :interfaces interfaces :address (:address (first interfaces))})
                                       (do (stop!) (notify! "Connect the show host and receiver to the same network."))))))
                          (.catch (fn [error] (when @alive? (stop!) (notify! error))))))
-        button (fn [label action] [:button.text-button {:type "button" :on-click action} label])]
+        button (fn [label action] [:button.text-button {:data-icon (icons/label-icon label) :type "button" :on-click action} label])]
     (r/create-class
       {:display-name "airplay-preview"
        :component-will-unmount (fn [_] (reset! alive? false) (stop!))
@@ -107,7 +108,7 @@
                      :style {:position "absolute" :width 1 :height 1 :opacity 0 :pointer-events "none"}}]
             (case phase
               :idle (if-let [reason @(rf/subscribe [:show-window/preview-only])]
-                      [:button#airplay-share.text-button (show-window/device-control {:type "button"} reason) "Share video"]
+                      [:button#airplay-share.text-button (show-window/device-control {:data-icon "share-2" :type "button"} reason) "Share video"]
                       (button "Share video" configure!))
               :looking [:span {:role "status"} "Finding interfaces…"]
               :choose [:<>

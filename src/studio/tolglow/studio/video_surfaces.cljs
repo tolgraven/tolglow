@@ -201,10 +201,10 @@
    [contact-fields s]
    [contacts-list s view]
    [:div.form-row
-    [:button.button {:type "button" :on-click #(edit! {:op :surface-cue :surface (:id s)})} "Make a cue and launch it"]
-    [:button.text-button {:type "button" :on-click #(rf/dispatch [:tolglow.studio.video-surface-handles/open (:id s)])}
+    [:button.button {:data-icon "plus" :type "button" :on-click #(edit! {:op :surface-cue :surface (:id s)})} "Make a cue and launch it"]
+    [:button.text-button {:data-icon "move" :type "button" :on-click #(rf/dispatch [:tolglow.studio.video-surface-handles/open (:id s)])}
      "Move in the Room"]
-    [:button.text-button.danger {:type "button" :on-click #(edit! {:op :delete-surface :id (:id s)})} "Remove surface"]]])
+    [:button.text-button.danger {:data-icon "trash-2" :type "button" :on-click #(edit! {:op :delete-surface :id (:id s)})} "Remove surface"]]])
 
 (defn panel []
   (let [settings @(rf/subscribe [::settings]) status @(rf/subscribe [::status])
