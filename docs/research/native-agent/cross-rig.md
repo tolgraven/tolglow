@@ -103,7 +103,9 @@ writes that record as `tolglow-xrig/1`
 kind and subject, inputs digests, pure apply, staleness, hand choices that
 mark their dependants and counterfactual rule tables. The choosable decisions
 so far are a source role the target lacks (dark, or onto a target role no
-source role uses) and a unitless number (kept or scaled). Candidate look
+source role uses), a unitless number (kept or scaled) and, under XJ3, an
+attribute an effect writes on explicit target heads that lack it (skip it on
+those heads, or drop the effect; table transforms follow in #1314). Candidate look
 distances and the signal plan stay empty until #890 and #886. The gaps below
 describe the survey revision.
 
