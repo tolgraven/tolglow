@@ -780,6 +780,8 @@
         cancel (first-command (transition installed [:studio/command "schedule/cancel" {:event-ids ["drop"]}]))]
     (is (str/includes? html "Scheduled"))
     (is (str/includes? html "Drop · beat 8"))
+    (is (str/includes? html "by agent c") "each entry names its poster from :source (#930)")
+    (is (str/includes? html "data-poster=\"agent\""))
     (is (not (str/includes? html "subscriber/kicks")) "subscriber steps stay in Debug")
     (is (str/includes? html "Swell → 0.8 by beat 10"))
     (is (str/includes? html "value=\"0.25\"") "progress is derived from the transport beat (4 of 2..10)")

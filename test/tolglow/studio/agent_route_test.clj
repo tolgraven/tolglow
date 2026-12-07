@@ -274,3 +274,63 @@
   (is (= web/default-agent-limits (web/agent-limits nil)))
   (doseq [bad [{:per-session 0} {:per-session 5 :in-flight 4} {:calls -1} {:window-ms 1.5} {:now-ms 3}]]
     (is (thrown? clojure.lang.ExceptionInfo (web/agent-limits bad)) (pr-str bad))))
+
+(deftest the-operator-revokes-the-agent-credential-while-the-listener-runs
+  ;; #930: Studio and the REPL list the HTTP agent sessions and revoke the
+  ;; credential live; the operator keeps working on the same listener.
+  (let [r (show/start! {:model (demo/model) :recovery false})
+        web (with-redefs-fn {#'access/secret-setting secrets}
+              #(studio/listen! r {:port 0 :auth {:token-env "TEST_OPERATOR" :agent-token-env "TEST_AGENT"}}))
+        client (HttpClient/newHttpClient)
+        request! (fn [method path token & [payload]]
+                   (let [req (doto (HttpRequest/newBuilder (URI/create (str "http://127.0.0.1:" (:port web) path)))
+                               (.header "Authorization" (str "Bearer " token)))]
+                     (when (= method :post)
+                       (.header req "Content-Type" "application/json")
+                       (.POST req (HttpRequest$BodyPublishers/ofString (json/write-str (or payload {})))))
+                     (let [response (.send client (.build req) (HttpResponse$BodyHandlers/ofString))]
+                       {:status (.statusCode response)
+                        :body (try (json/read-str (.body response) :key-fn keyword) (catch Exception _ (.body response)))})))
+        tool! #(request! :post access/agent-tool-path agent-token %)]
+    (try
+      (testing "the credential reports the sessions that used it, never the token"
+        (is (= {:configured? true :revoked? false :revoked-at-ms nil :sessions []} (studio/agent-credential web)))
+        (is (= 200 (:status (tool! {:tool "inspect_schedule" :session-id "claude"}))))
+        (is (= 200 (:status (tool! {:tool "inspect_schedule" :session-id "claude"}))))
+        (is (= 200 (:status (tool! {:tool "inspect_schedule" :session-id "mcp"}))))
+        (let [{:keys [status body]} (request! :get "/api/agent/credential" operator-token)]
+          (is (= 200 status))
+          (is (= {"http-agent/claude" 2 "http-agent/mcp" 1}
+                 (into {} (map (juxt :session-id :calls)) (:sessions body))))
+          (is (= (:sessions body) (:sessions (studio/agent-credential web)))
+              "Studio and the REPL read one status")
+          (is (not (str/includes? (pr-str body) agent-token))))
+        (is (= 403 (:status (request! :get "/api/agent/credential" agent-token))) "an agent cannot read it")
+        (is (= 403 (:status (request! :post "/api/agent/credential/revoke" agent-token)))
+            "or revoke it, so it cannot lock out another agent session"))
+      (testing "Studio's revoke refuses the token on the next call; the operator keeps working"
+        (let [{:keys [status body]} (request! :post "/api/agent/credential/revoke" operator-token)]
+          (is (= [200 true] [status (:revoked? body)]))
+          (is (number? (:revoked-at-ms body))))
+        (let [{:keys [status body]} (tool! {:tool "launch_cue" :session-id "claude" :arguments {:cue-id "ember"}})]
+          (is (= [403 "agent-credential-revoked"] [status (:code body)])))
+        (is (= 403 (:status (request! :get access/agent-tool-path agent-token))))
+        (is (empty? (:instances (:model @(:state r)))) "the refused launch reached no show command")
+        (is (= 200 (:status (request! :get "/api/state" operator-token))))
+        (let [{:keys [status body]} (request! :post "/api/command" operator-token {:op "cue/launch" :cue-id "ember"})]
+          (is (= [200 "accepted"] [status (:status body)])))
+        (is (= {"http-agent/claude" 2 "http-agent/mcp" 1}
+               (into {} (map (juxt :session-id :calls)) (:sessions (studio/agent-credential web))))
+            "refused calls never reach the tool route, so they are not counted"))
+      (testing "revoking again from the REPL keeps the first revocation"
+        (let [first-at (:revoked-at-ms (studio/agent-credential web))]
+          (is (= first-at (:revoked-at-ms (studio/revoke-agent-credential! web))))))
+      (finally ((:stop! web)) (show/stop! r)))))
+
+(deftest a-listener-without-an-agent-credential-reports-none
+  (let [r (show/start! {:model (demo/model) :recovery false})
+        web (studio/listen! r {:port 0})]
+    (try
+      (is (= {:configured? false :revoked? false :revoked-at-ms nil :sessions []} (studio/agent-credential web)))
+      (is (false? (:revoked? (studio/revoke-agent-credential! web))))
+      (finally ((:stop! web)) (show/stop! r)))))

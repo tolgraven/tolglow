@@ -2,6 +2,7 @@
   "Portable Ring application. Services are explicit callbacks; the HTTP adapter
   does not own the show clock, registry, provider credentials, or effect state."
   (:require [tolglow.studio.access :as access]
+            [tolglow.studio.agent-credential :as credential]
             [tolglow.studio.origin :as origin]
             [clojure.data.json :as json]
             [tolglow.agent-launch-budget :as launch-budget]
@@ -815,14 +816,16 @@
         guarded (fn [respond]
                   (available agent-tool! "Agent tools unavailable"
                              (fn [request]
-                               (if-let [{:keys [session-prefix]} (access/agent-authority request)]
-                                 (respond session-prefix request)
+                               (if-let [{:keys [session-prefix credential]} (access/agent-authority request)]
+                                 (respond session-prefix (assoc request ::agent-credential credential))
                                  (agent-refusal 403 :agent-credential-required
                                                 "The agent tool route requires the listener's agent credential")))))
         ;; Every call counts, invalid ones too, before it can wait on the show.
-        throttled (fn [prefix {:keys [json-params]}]
+        throttled (fn [prefix {:keys [json-params] ::keys [agent-credential]}]
                     (let [label (get json-params :session-id)
                           session (str prefix (if (agent-label label) label "agent"))]
+                      ;; Studio and the REPL list the sessions that used the credential (#930).
+                      (some-> agent-credential (credential/record-call! session))
                       (if-let [code (enter! session)]
                         (cond-> (agent-refusal 429 code (agent-throttle-messages code))
                           (= code :agent-call-budget)
@@ -876,7 +879,14 @@
                                     {:put (available (:airplay-publish! services) "Preview receiver unavailable"
                                                      (:airplay-publish! services))}]
                                    ["/api/state/stream" {:get (available stream "State stream unavailable" stream)}]
-                                   [access/agent-tool-path (agent-tool-routes services)]]
+                                   [access/agent-tool-path (agent-tool-routes services)]
+                                   ;; Operator only: the agent credential reaches nothing but the tool route.
+                                   ["/api/agent/credential"
+                                    (read-methods (available (:agent-credential services) "Agent credential unavailable"
+                                                             (fn [_] (ok (credential/status (:agent-credential services))))))]
+                                   ["/api/agent/credential/revoke"
+                                    {:post (wrap-api-body (available (:agent-credential services) "Agent credential unavailable"
+                                                                     (fn [_] (ok (credential/revoke! (:agent-credential services))))))}]]
                                   (merge-with merge gets posts)))]
     (ring/ring-handler
      (ring/router route-table {::ring/default-options-endpoint nil})

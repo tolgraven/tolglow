@@ -1750,7 +1750,14 @@ from Studio:
 (map :source (:upcoming (show/schedule runtime)))
 ```
 
-The scheduled list and the timeline in Perform show the same `:source`.
+Studio's Scheduled list names each event's and ramp's poster from the same
+`:source`: this tab, another Studio tab, `agent <session-id>` (an HTTP agent
+is `agent http-agent/<session>`), the REPL, or a device adapter (#930). The
+HTTP agent credential itself is listener state, not show state: Studio's
+**Connections → HTTP agent credential** and the REPL's
+`(studio/agent-credential web)` list the sessions that used it, and Studio's
+Revoke and `(studio/revoke-agent-credential! web)` refuse it live while
+operator sessions keep working. [Seeing and revoking HTTP agents](studio-ui.md#seeing-and-revoking-http-agents)
 The source also decides who may change the lighting budget. Chat and
 `show/dispatch-tool!` may tighten it but not loosen it past the operator's
 setting.
@@ -1790,13 +1797,9 @@ same `:code`. The agent's scheduled events appear in Studio's scheduled list
 and in `(show/schedule runtime)`, whose entries carry its source, and the
 operator may cancel them from either side. The agent reads operator events with `inspect_schedule`.
 
-**Tracked gap.** Studio's scheduled list does not label who posted an event,
-so an HTTP agent's work looks like anyone else's in Perform; read it
-from the REPL with the history form above. Neither surface lists the HTTP
-agents using the credential or revokes it without restarting the listener.
-Close this when Studio names each command's source and the operator can revoke
-the agent credential from Studio and the REPL
-([issue #930](https://github.com/tolgraven/tolglow/issues/930)).
+Studio's scheduled list labels each entry `by agent http-agent/<session>`,
+and both surfaces list the HTTP agents using the credential and revoke it
+live; see [Who issued a command](#who-issued-a-command) (#930).
 
 ## Rehearse a passage with the agent
 
