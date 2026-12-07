@@ -44,10 +44,12 @@
   brightness). That is unverified on Push 3 (#545 hardware checklist);
   :cue-grid {:leds {...}} and :pad-leds replace any part of default-leds."
   (:require [afterglow.control.codecs.push-3 :as codec]
+            [afterglow.control.devices.encoder-gesture :as encoder-gesture]
             [afterglow.control.devices.push-3 :as push-3]
             [afterglow.control.devices.push-launch :as launch]
             [afterglow.control.views :as views]
             [tolglow.controllers.push-variations :as push-variations]
+            [tolglow.modulation :as modulation]
             [tolglow.surface.cue-grid :as cue-grid]
             [tolglow.surface.descriptor :as descriptor]
             [tolglow.surface.push :as push]
@@ -607,7 +609,8 @@
       (when-not (and (map? period-buttons) (seq period-buttons) (not= :mpe expression-mode)
                      (every? (fn [[id beats]]
                                (and (keyword? id) (free-button? options id) (not (reserved id))
-                                    (or (integer? beats) (ratio? beats)) (pos? beats)))
+                                    (or (integer? beats) (ratio? beats))
+                                    (<= modulation/min-period-beats beats modulation/max-period-beats)))
                              period-buttons))
         (throw (ex-info (str "Push 3 :period-buttons needs free captured User Mode buttons, each mapped to a "
                              "positive exact number of beats (see note-value-beats)")
@@ -615,20 +618,31 @@
       period-buttons)))
 
 (defn- period-target
-  "The LFO the single touched parameter encoder edits: {:target :source}, or nil."
+  "The LFO the single touched parameter encoder edits: {:target :source}, or
+  nil. A held encoder's own gesture names its launch and parameter, so a
+  selection change while it is held never retargets the buttons; it must be
+  accepted (or pass through). Nothing while the Period picker is open."
   [{:keys [encoder-bindings]} state model]
-  (let [touched (filter #(get-in encoder-bindings [% :param]) (:touches state))]
-    (when (= 1 (count touched))
-      (let [instance (edited-instance state model)
-            param (get-in encoder-bindings [(first touched) :param])
-            target {:instance-id (:id instance) :param param}]
-        (when (#{:number :integer} (get-in instance [:definition :params param :type]))
+  (let [touched (into #{} (filter #(get-in encoder-bindings [% :param]))
+                      (concat (:touches state)
+                              (keep (fn [[id mode]] (when (= :temporary mode) id)) (:encoder-touch-modes state))))]
+    (when (and (= 1 (count touched)) (nil? (:pad-overlay-host-target state)))
+      (let [encoder (first touched)
+            gesture (encoder-gesture/active state encoder)
+            target (if gesture
+                     (when (#{:accepted :pass-through} (:status gesture))
+                       (select-keys gesture [:instance-id :param]))
+                     {:instance-id (:id (edited-instance state model))
+                      :param (get-in encoder-bindings [encoder :param])})
+            instance (get-in model [:instances (:instance-id target)])]
+        (when (and target (#{:number :integer} (get-in instance [:definition :params (:param target) :type])))
           (when-let [source (period-picker/source model target)]
             {:target target :source source}))))))
 
 (defn- current-period? [source beats]
-  (let [period (:period source)]
-    (and (map? period) (= [:beats] (keys period)) (== beats (:beats period)))))
+  (let [period (:period source)
+        current (if (number? period) period (modulation/period-beats period))]
+    (and (number? current) (== beats current))))
 
 (defn- period-button-input [{:keys [period-buttons] :as options} underlying state event model envelope]
   (let [{:keys [type control-id pressed?]} event]
@@ -819,9 +833,12 @@
       (staging/with-staging (partial staging-event options)
                             {:grid (launch/grid options) :parameter-ids (staged-parameter-ids options)
                              :requires-held-launch? (:requires-held-launch? options)
-                             :period-input? (when period-button
+                             ;; A staged launch also keeps the period buttons (#470) from rebinding.
+                             :period-input? (when (or period-button period-buttons)
                                               (fn [{:keys [type control-id]}]
-                                                (and (= :button type) (= period-button control-id))))})
+                                                (and (= :button type)
+                                                     (or (= period-button control-id)
+                                                         (contains? period-buttons control-id)))))})
       (or period-button period-buttons) push/with-period-outbox
       history-button
       (history/with-navigation (partial history-event options history-button)

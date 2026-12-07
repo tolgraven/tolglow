@@ -6841,6 +6841,8 @@
             push-2-grid? (and push-2-surface? (some? (push-2-surface/grid-options options)))
             ;; Period buttons (#470) send the same Period command as the picker.
             push-period? (or (some? period-button) (and (= :push-3 kind) (some? (:period-buttons options))))
+            _ (when (and (some? (:period-buttons options)) (not= :push-3 kind))
+                (throw (ex-info "Period buttons are available on Push 3 only" {:kind kind :code :invalid-period-buttons})))
             _ (when push-2-surface? (push-2-surface/validate-options! options))
             _ (when (and (= :push-3 kind) (some? (:capture-button options)))
                 (push-3-surface/validate-capture! options))

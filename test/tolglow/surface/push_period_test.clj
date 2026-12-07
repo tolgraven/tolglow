@@ -422,7 +422,8 @@
       (doseq [[why options] [["not captured" {:period-buttons {:nope 1}}]
                              ["already a vector button" {:period-buttons {:b0 1}}]
                              ["not an exact number of beats" {:period-buttons {:quarter 0.5}}]
-                             ["not positive" {:period-buttons {:quarter 0}}]]]
+                             ["not positive" {:period-buttons {:quarter 0}}]
+                             ["shorter than the show allows" {:period-buttons {:quarter 1/2048}}]]]
         (testing why
           (is (= :invalid-period-buttons
                  (try (#'capture/connect-3! h (str "bad-" (count why)) (merge {:layout period-button-layout} options))
