@@ -80,6 +80,9 @@ map('n', '<C-y>', '<C-r>'); map('i', '<C-y>', '<C-o><C-r>')
 map('n', '<C-S-z>', '<C-r>'); map('i', '<C-S-z>', '<C-o><C-r>')
 map({'n', 'i', 'v', 's'}, '<C-a>', '<Esc>gggH<C-o>G')
 map('v', '<C-c>', '"ty<Cmd>lua TolglowCopy()<CR>gv'); map('s', '<C-c>', '<C-g>"ty<Cmd>lua TolglowCopy()<CR>gv<C-g>')
+-- Without a selection, copy and cut do nothing: i_CTRL-C would leave insert
+-- mode and i_CTRL-X would start completion.
+map('i', '<C-c>', '<Nop>'); map('i', '<C-x>', '<Nop>')
 map('v', '<C-x>', '"td<Cmd>lua TolglowCopy()<CR><Cmd>startinsert<CR>'); map('s', '<C-x>', '<C-g>"td<Cmd>lua TolglowCopy()<CR><Cmd>startinsert<CR>')
 `;
 export const keymaps = ['easy', 'default'];
@@ -144,7 +147,7 @@ export class NeovimEngine {
     nvim.listen('tolglow_save', () => { if (nvim === this.nvim) this.onSave(); });
     nvim.listen('tolglow_copy', ([text]) => {
       // Within the key press's user activation; Safari may still refuse.
-      if (nvim === this.nvim && typeof text === 'string') navigator.clipboard?.writeText(text).catch(() => this.onError('The browser refused clipboard access; select and copy again.'));
+      if (nvim === this.nvim && typeof text === 'string') navigator.clipboard?.writeText(text).catch(() => this.onStatus('The browser refused clipboard access; select and copy again.'));
     });
     nvim.listen('tolglow_closed', ([closedBuffer]) => {
       if (closedBuffer !== this.pinnedBuffer?.bufferId) return;
@@ -244,11 +247,11 @@ export class NeovimEngine {
       mouse('press', event).catch(error => this.onError(error.message));
     });
     this.canvas.addEventListener('pointermove', event => {
-      if (!this.ready || !this.dragging) return; const at = cell(event).join(); if (at === this.dragging) return;
+      if (!this.ready || !this.dragging) return; if (!(event.buttons & 1)) { this.dragging = null; return; } const at = cell(event).join(); if (at === this.dragging) return;
       this.dragging = at; mouse('drag', event).catch(() => {});
     });
     const release = event => { if (!this.dragging) return; this.dragging = null; if (this.ready) mouse('release', event).catch(() => {}); };
-    this.canvas.addEventListener('pointerup', release); this.canvas.addEventListener('pointercancel', release);
+    this.canvas.addEventListener('pointerup', release); this.canvas.addEventListener('pointercancel', release); this.canvas.addEventListener('lostpointercapture', release);
     this.input.addEventListener('keydown', event => {
       if (event.isComposing) return;
       const lower = event.key.toLowerCase();

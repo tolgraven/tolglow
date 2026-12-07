@@ -461,7 +461,7 @@
 
 (defn- editor-panel [s t]
   (let [key (:active-file s) file (get-in s [:files key]) saving? (boolean (get-in s [:pending [:write key]]))
-        engine (editor s) nvim? (= :neovim engine) profile (keymap s)]
+        engine (editor s) nvim? (and (= :neovim engine) (not (:binary? file))) profile (keymap s)]
     [:section.workspace-editor {:aria-label "Application file editor"}
      [error-box s [:file key]] [error-box s [:write key]]
      (if-not file
@@ -495,10 +495,12 @@
                                           :on-key-down #(when (and (or (.-ctrlKey %) (.-metaKey %)) (= "s" (str/lower-case (.-key %))))
                                                           (.preventDefault %) (rf/dispatch [:workspace/save]))}]))
         (when nvim?
-          [:<> (when (= "default" profile)
-                [:div.workspace-nvim-keys
-                (for [[label keys] [["Esc" "<Esc>"] ["Insert" "i"] ["Tab" "<Tab>"] ["Undo" "<Esc>u"]]]
-                  ^{:key label} [:button.button {:type "button" :on-click #(rf/dispatch [:workspace/editor-input keys])} label])])
+          [:<> [:div.workspace-nvim-keys
+                ;; Touch keyboards have no Tab or Ctrl/Cmd-Z.
+                (for [[label keys] (if (= "easy" profile)
+                                     [["Tab" "<Tab>"] ["Undo" "<C-z>"]]
+                                     [["Esc" "<Esc>"] ["Insert" "i"] ["Tab" "<Tab>"] ["Undo" "<Esc>u"]])]
+                  ^{:key label} [:button.button {:type "button" :on-click #(rf/dispatch [:workspace/editor-input keys])} label])]
            [:p.small.muted (:editor-status file "Starting actual Neovim…")]])
         [disk-review key file]])]))
 

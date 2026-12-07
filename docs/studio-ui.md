@@ -157,7 +157,7 @@ it can run; "Plain text" is the fallback, and the choice persists per browser
 Z/Shift-Z to undo/redo, A to select all, C/X to copy and cut through the system
 clipboard (paste stays the browser's), uses select mode so typing replaces a
 selection, and selects with a mouse drag. Esc still reaches normal mode.
-**Neovim defaults** is stock behaviour and keeps the Esc/Insert/Tab/Undo buttons.
+**Neovim defaults** is stock behaviour. Touch buttons offer Tab and Undo under Easy, and Esc, Insert, Tab and Undo otherwise.
 Definitions and the REPL keep stock keys.
 
 A code-cue editor can construct the engine with `pinBuffer: true` (#311; no Studio
