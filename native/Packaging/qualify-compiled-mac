@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Build the embedded-host Studio jar, link the compiled macOS show host, bundle
+# the app and smoke-test it on one Apple Silicon Mac: the tolglow-ci lane that
+# replaces the hosted Apple native images package job when the operator's Mac
+# claims a run. Exit 69 means the Mac is not set up, so the run falls back.
+# Needs: JAVA_HOME (JDK 21+ for Leiningen), GRAALVM_HOME (pinned GraalVM CE),
+# node/npm, lein, xcodegen, Xcode, and the checkouts/afterglow submodule.
+set -euo pipefail
+out="${1:?Pass an empty output directory}"
+root="$(cd "$(dirname "$0")/../.." && pwd)"
+[[ -n "${GRAALVM_HOME:-}" && -x "$GRAALVM_HOME/bin/native-image" ]] || { echo "GRAALVM_HOME has no native-image" >&2; exit 69; }
+[[ -f "$root/checkouts/afterglow/project.clj" ]] || { echo "The checkouts/afterglow submodule is missing" >&2; exit 69; }
+mkdir -p "$out/release"
+out="$(cd "$out" && pwd)"
+cd "$root"
+started=$SECONDS
+step() { echo "== $1 ($(( SECONDS - started )) s)"; }
+
+step "Studio jar"
+npm ci
+npm run studio:build
+lein with-profile +embedded-host test tolglow.native.show-source-test tolglow.native.repl-test
+lein with-profile +embedded-host uberjar
+jars="$(find target -name '*-standalone.jar' -print)"
+test "$(printf '%s\n' "$jars" | grep -c .)" = 1
+cp "$jars" "$out/release/studio.jar"
+unzip -t "$out/release/studio.jar" tolglow/native/show_source.clj sci/core.cljc >/dev/null
+native/Packaging/archive-sources "$out/release" "$root" "$root/checkouts/afterglow"
+
+step "Native Image link"
+JAVA_HOME="$GRAALVM_HOME" PATH="$GRAALVM_HOME/bin:$PATH" \
+  native/EmbeddedHost/build-macos "$out/release/studio.jar" "$out/native-host"
+
+step "App bundle"
+JAVA_HOME="$GRAALVM_HOME" PATH="$GRAALVM_HOME/bin:$PATH" \
+  native/Packaging/bundle-macos "$out/release/studio.jar" "$out/deliverables" "$out/release" \
+  "$out/native-host/TolglowNativeHost"
+
+step "Packaged compiled host smoke test"
+python3 native/Tests/check_compiled_studio.py "$out/deliverables/Tolglow Studio.app"
+step "Done"
