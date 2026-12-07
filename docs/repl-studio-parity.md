@@ -1989,7 +1989,14 @@ a browser for this.
 (pairs/reliability (pairs/read-ledger "preferences.edn") "op-1")
 ```
 
-Gap: there is no Studio review panel yet, and the clips are not rendered from a pair's takes yet (`dev/preview/room-clip.mjs`). Both are tracked on #840.
+Clips render after the session: `clip-passage` replays one take (checked against its sequence ID) and keeps a bar window of committed frames with their L0 flashing and strobe meters, and `room-clip.mjs` renders the written file:
+
+```clojure
+(pairs/write-clip-passage! "target/clips/a.json" (pairs/clip-passage pair :a {:from-bar 16 :bars 2}))
+;; CHROMIUM_PATH=… node dev/preview/room-clip.mjs --passage target/clips/a.json --from-bar 16 --bars 2
+```
+
+Gap: there is no Studio review panel and no audio in the clips yet. Both are tracked on #840.
 
 **Arm, start, stop and review (#670).** **Perform → Tools → Rehearse with the
 agent** and the REPL call the same `tolglow.rehearsal.session` functions

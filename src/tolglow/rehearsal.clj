@@ -610,10 +610,14 @@
   beat grid. The result also includes the chosen grid under :signal-replay.
   Supply :signal-warp with :track-id instead to replay one recorded port or
   controller track at the take's tempo (tolglow.signal-tracks.warp); the
-  decision taken is returned under [:signal-replay :warp]."
+  decision taken is returned under [:signal-replay :warp].
+
+  :observe-frame (fn [runtime record]) runs on the owner's thread after each
+  frame's tick, between frames; its result is kept on that frame record
+  under :observed (as for clip frames, tolglow.rehearsal.pairs)."
   ([passage] (run-take passage {}))
   ([passage {:keys [frame-ms max-frames model decide recorded-auto-launches recorded-auto-turns
-                    record-signals? max-rows signal-tracks signal-grid signal-warp worker-timeout-ms]
+                    record-signals? max-rows signal-tracks signal-grid signal-warp worker-timeout-ms observe-frame]
              :or {frame-ms default-frame-ms max-frames 20000 decide identity}}]
    (let [lane (when signal-grid (signal-grid/prepare signal-tracks signal-grid))
          passage (cond-> passage signal-tracks signal-input-passage)
@@ -696,7 +700,8 @@
                      next-t (+ t frame-ms)
                      _ (tick! next-t)
                      _ (observe!)
-                     record (frame-record (:model @(:state rt)) meter @captured categories passage next-t)]
+                     record (frame-record (:model @(:state rt)) meter @captured categories passage next-t)
+                     record (cond-> record observe-frame (assoc :observed (observe-frame rt record)))]
                  (recur next-t (settle progress pending (:beat record)) (conj frames record) (inc n)))))))
        (finally (close-runs! cancels) (show/stop! rt))))))
 

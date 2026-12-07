@@ -2,7 +2,8 @@
   "Blind take comparison (#840): pairs of club takes that differ only in the
   agent's seed, seeded presentation with hidden repeats, the preference
   ledger and rater reliability."
-  (:require [clojure.java.io :as io]
+  (:require [clojure.data.json :as json]
+            [clojure.java.io :as io]
             [clojure.test :refer [deftest is testing]]
             [tolglow.rehearsal.pairs :as pairs]))
 
@@ -116,3 +117,25 @@
       (is (= prior (:weight (pairs/reliability (pairs/read-ledger inconsistent) "dj-2")))))
     (io/delete-file consistent true)
     (io/delete-file inconsistent true)))
+
+(deftest a-clip-replays-its-take-and-keeps-the-frames-of-its-bars
+  (let [clip (pairs/clip-passage @pair :b {:from-bar 1 :bars 1})
+        {:keys [frames sequence]} clip
+        path (temp-ledger)]
+    (is (= (get-in @pair [:takes :b :sequence]) sequence))
+    (is (seq frames))
+    (testing "from the last frame at or before beat 4 to beat 8"
+      (is (<= (:beat (first frames)) 4.0))
+      (is (< 4.0 (:beat (second frames))))
+      (is (every? #(<= (:beat %) 8.0) frames)))
+    (is (apply < (map :beat frames)))
+    (is (every? #(and (seq (get-in % [:snapshot :rig :fixtures])) (seq (get-in % [:snapshot :output :values]))) frames))
+    (testing "the show measured lighting activity, so the L0 strobe and flashing meters are numbers"
+      (is (every? #(and (number? (get-in % [:meters :flashing])) (number? (get-in % [:meters :strobe]))) frames)))
+    (testing "written as the passage file room-clip.mjs reads"
+      (pairs/write-clip-passage! path clip)
+      (let [read (json/read-str (slurp path))]
+        (is (= (count frames) (count (get read "frames"))))
+        (is (= #{"beat" "snapshot" "meters"} (set (keys (first (get read "frames"))))))
+        (is (contains? (get-in read ["frames" 0 "snapshot"]) "frame-number"))))
+    (io/delete-file path true)))
