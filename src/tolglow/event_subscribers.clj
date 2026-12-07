@@ -804,7 +804,7 @@
                   :time-ms now}
                  ;; The planned span and curve let the timeline draw a finished ramp (#646).
                  (select-keys ramp [:label :source :to :from :curve :handover :handover-decay :unit :over :start :end :started-ms
-                                    :posting-id])
+                                    :posting-id :decision-id])
                  extra)
     ;; An outcome's instance or schema may disappear before it is drawn. Keep
     ;; only the inputs here so the owner never samples a timeline curve.
@@ -1053,7 +1053,8 @@
                                 ;; The same for a millisecond ramp: the instant it was due.
                                 (and (= :ms unit) (registry/finite-number? (:due-beat run)))
                                 (assoc :due-start-ms (double (- now (beats->ms model (- beat (:due-beat run))))))
-                                (get-in run [:scheduled :label]) (assoc :label (get-in run [:scheduled :label])))]
+                                (get-in run [:scheduled :label]) (assoc :label (get-in run [:scheduled :label]))
+                                (get-in run [:scheduled :decision-id]) (assoc :decision-id (get-in run [:scheduled :decision-id])))]
                      ;; A linear integer ramp plans its step crossings (#667), from the
                      ;; position the handover gave it (:origin).
                      (cond-> ramp (stepped-ramp? schema (:curve ramp)) (assoc :crossings (ramp-steps schema ramp)))))
@@ -1565,9 +1566,10 @@
 
 (defn- mood-action?
   "An auto change agents are limited on (#831): one that starts or
-  reconfigures auto. Stopping auto is standing down, never limited."
+  reconfigures auto. A request without :enabled? true stops auto (as the
+  show reads it), which is standing down, never limited."
   [action]
-  (and (= :auto/configure (:op action)) (not (false? (get-in action [:request :enabled?])))))
+  (and (= :auto/configure (:op action)) (true? (get-in action [:request :enabled?]))))
 
 (defn- palette-action? [action]
   (and (mood-action? action) (some? (get-in action [:request :randomize :palette]))))
@@ -1995,7 +1997,7 @@
                                  run (cond-> (posted-run serial source command-id beat event)
                                        ;; Checked again against the session and window when it fires.
                                        (:suggestion command) (assoc-in [:scheduled :suggestion] (:suggestion command))
-                                       (:decision-id command) (assoc-in [:scheduled :decision-id] (:decision-id command)))
+                                       (::decision-id command) (assoc-in [:scheduled :decision-id] (::decision-id command)))
                                  model (assoc-in model [:event-subscribers :next-run] serial)
                                  reserved (if limit (reserve-launch counts evicted-through limit run) counts)]
                              (if (and limit (nil? reserved))
@@ -2217,7 +2219,8 @@
                                   [model (conj done {:event-id (id-text (:event-id edit)) :due-beat due})]))))
                 [model []] (map-indexed vector moves))
         posted (when (seq events)
-                 (let [p (post model (assoc (select-keys command [:source :time-ms :command-id :decision-id]) :events events))]
+                 (let [p (post model (assoc (select-keys command [:source :time-ms :command-id]) :events events
+                                    ::decision-id (:decision-id command)))]
                    ;; The post part is atomic too: one refused launch refuses the decision.
                    (check (empty? (:refusals p)) "An event is over the agent launch budget"
                           {:control/error :over-budget :details {:refusals (:refusals p)}

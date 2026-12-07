@@ -100,7 +100,16 @@
       (is (= [{"decision" "d1" "event" "now" "status" "fired"} {"decision" "d1" "event" "later" "status" "cancelled"}]
              (mapv #(dissoc % "at_beat" "reason") (feedback "chat"))))
       (is (= [] (feedback "other")) "another session sees none of them")
-      (is (not-any? #(re-find #"chat" (str %)) (vals (first (feedback "chat")))) "no session ID is projected")
+      (testing "a ramp's own outcome keeps the decision too"
+        (is (= :accepted (:status (decide-at! rt 600 {:id "d3" :events [{:op :variable/set :id "seed" :variable :energy :value 0.0 :at {:bar 1}}
+                                                                       {:op :param/ramp :id "fade" :target :variable :variable :energy
+                                                                        :to 1.0 :over {:beats 1} :at {:bar 1}}]}
+                                              {:session "chat" :scopes control}))))
+        (doseq [t (range 700 4000 100)] (show/tick! rt t))
+        (is (= [["seed" "fired"] ["fade" "fired"] ["fade" "completed"]]
+               (for [e (feedback "chat") :when (= "d3" (get e "decision"))] [(get e "event") (get e "status")]))
+            (pr-str (filter #(= "fade" (:event-id %)) (:recent (show/schedule rt))))))
+      (is (not (re-find #"chat" (pr-str (feedback "chat")))) "no session ID is projected")
       (finally (show/stop! rt)))))
 
 (deftest host-checks-refuse-before-the-owner

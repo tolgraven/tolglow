@@ -67,10 +67,10 @@
   {:tick 800 :compact 4000 :full 12000})
 
 (def ^:private compact-budgets
-  "Per-section token budgets of the compact profile: 3,490 in all, leaving
+  "Per-section token budgets of the compact profile: 3,550 in all, leaving
   room for the envelope under the 4,000 cap. `full` triples them."
   {"rig" 800 "catalog" 1000 "goals" 200 "clock" 90 "run" 300 "sched" 250 "audio" 120
-   "signals" 40 "look" 400 "budgets" 150 "humans" 60 "agents" 40 "feedback" 40})
+   "signals" 40 "look" 400 "budgets" 150 "humans" 60 "agents" 40 "feedback" 100})
 
 (defn section-budget
   ([profile section] (section-budget profile section 1.0))
@@ -718,7 +718,9 @@
 
 (defn feedback-section
   "This session's recent outcomes, newest last, each joined to the decision
-  that posted it (#853); an event posted outside a decision has none.
+  that posted it (#853): `decision` names the posting decision, also when a
+  later one moved or cancelled the event; an event posted outside a decision
+  has none. The newest that fit the section budget are sent.
   Other sessions' outcomes and every session ID stay out. `reader` is
   {:session :salt}."
   [model reader]
@@ -1090,6 +1092,15 @@
                 "agents" {}
                 "feedback" (feedback-section model reader)}}))
 
+(defn- fit-feedback
+  "The newest outcomes that fit limit bytes: feedback is a recent window, so
+  the oldest go first."
+  [entries limit]
+  (loop [entries (vec entries)]
+    (if (and (seq entries) (> (utf8-size (canonical-json entries)) limit))
+      (recur (subvec entries 1))
+      entries)))
+
 (defn- fit-document [cache {:keys [id model sections holds]} profile scale]
   (let [slow (into {} (map (fn [s] [s (slow-block cache s model profile scale)])) slow-sections)
         fit (fn [value section] (fit-section profile section scale value))
@@ -1099,7 +1110,8 @@
                     (update "look" fit "look")
                     (update "budgets" fit-tables [["forecast" "beats"]]
                             (* 3 (section-budget profile "budgets" scale)))
-                    (assoc "humans" (fit-humans profile scale holds)))
+                    (assoc "humans" (fit-humans profile scale holds))
+                    (update "feedback" fit-feedback (* 3 (section-budget profile "feedback" scale))))
         blocks (into (sorted-map) (map (fn [[s b]] [s (:digest b)])) slow)
         content (digest {"blocks" blocks "sections" dynamic})]
     {:profile profile :id id :blocks blocks
