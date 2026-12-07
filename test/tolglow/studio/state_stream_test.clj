@@ -1599,7 +1599,7 @@
         session {:workspace-id "lighting" :repo :tolglow :session-id "one" :state :running
                  :first-cursor 0 :cursor 0 :chunks []}
         sessions (atom {:sessions {"one" session}})
-        runtime (assoc-in owner [:development :terminal] {:state sessions})
+        runtime (assoc-in owner [:development :shell] {:state sessions})
         server (jetty/run-jetty (studio/handler runtime) {:host "127.0.0.1" :port 0 :join? false})
         operator (connect server "terminal&view=queries")
         spectator (connect server "other-operator&view=queries")

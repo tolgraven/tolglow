@@ -1,17 +1,16 @@
 (ns tolglow.development.terminal
-  "Explicit Docker development boundary. Construction is inert. Only a trusted
-  workspace resolver supplies host mounts; browser input never chooses mounts,
-  image, Docker flags or a host executable. PTYs, output and cleanup are owned."
-  (:require [tolglow.development.observation :as observation]
-            [clojure.data.json :as json]
-            [clojure.java.io :as io]
+  "Explicit Docker boundary for fixed checks and application-agent CLIs.
+  Construction is inert. Only a trusted workspace resolver supplies host mounts;
+  browser input never chooses mounts, image, Docker flags or a host executable.
+  Interactive Studio terminals are the operator's login shell instead, see
+  `tolglow.development.shell`."
+  (:require [clojure.java.io :as io]
             [clojure.string :as str]
             [tolglow.development.workspace :as workspace])
-  (:import [java.nio.file Files Path Paths LinkOption]
+  (:import [java.nio.file Files Paths LinkOption]
            [java.nio.charset StandardCharsets]
-           [java.io BufferedReader InputStreamReader OutputStreamWriter]
-           [java.util Base64 UUID]
-           [java.util.concurrent TimeUnit ArrayBlockingQueue]
+           [java.util UUID]
+           [java.util.concurrent TimeUnit]
            [com.sun.security.auth.module UnixSystem]))
 
 (defn- fail! [code message] (throw (ex-info message {:terminal/error code})))
@@ -19,14 +18,6 @@
 (defn- clean-string? [s] (and (string? s) (<= 1 (count s) 8192) (not (re-find #"[\x00-\x1f]" s))))
 
 (defn- bounded-int? [x lo hi] (and (integer? x) (<= lo x hi)))
-
-(defn- encode [bytes] (.encodeToString (Base64/getEncoder) ^bytes bytes))
-
-(defn- decode [value]
-  (when-not (and (string? value) (<= (count value) 87384)) (fail! :invalid-input "Input must be bounded base64 bytes"))
-  (try (let [bytes (.decode (Base64/getDecoder) ^String value)]
-         (when (> (alength bytes) 65536) (fail! :input-limit "Terminal input exceeds 64 KiB")) bytes)
-       (catch IllegalArgumentException _ (fail! :invalid-input "Invalid base64 terminal bytes"))))
 
 (defn- checked-path [s]
   (when-not (and (clean-string? s) (not (str/includes? s ","))) (fail! :invalid-directory "Mount paths must be absolute, without controls or commas"))
@@ -37,44 +28,21 @@
 
 (defn create-manager
   "Construct an inert service. resolve-workspace takes a workspace ID and returns
-  workspace/runtime-paths data. image/docker/python/bridge-path are trusted host
-  options, never HTTP fields. Network defaults to :none; :bridge is an explicit
-  administrator choice for dependency downloads. No ports are published."
-  [{:keys [resolve-workspace image docker python bridge-path max-sessions output-bytes network uid gid create-timeout-ms start-timeout-ms]
-    :or {image "tolglow-dev:local" docker "docker" python "/usr/bin/python3"
-         max-sessions 4 output-bytes 1048576 network :none create-timeout-ms 120000 start-timeout-ms 10000}}]
+  workspace/runtime-paths data. image/docker are trusted host options, never
+  HTTP fields. Network defaults to :none; :bridge is an explicit administrator
+  choice for dependency downloads. No ports are published."
+  [{:keys [resolve-workspace image docker network uid gid create-timeout-ms]
+    :or {image "tolglow-dev:local" docker "docker" network :none create-timeout-ms 120000}}]
   (when-not (and (ifn? resolve-workspace) (clean-string? image) (not (str/starts-with? image "-"))
-                 (clean-string? docker) (clean-string? python) (#{:none :bridge} network)
-                 (bounded-int? max-sessions 1 8) (bounded-int? output-bytes 4096 8388608)
-                 (bounded-int? create-timeout-ms 1 300000) (bounded-int? start-timeout-ms 1 120000)
+                 (clean-string? docker) (#{:none :bridge} network)
+                 (bounded-int? create-timeout-ms 1 300000)
                  (or (nil? uid) (bounded-int? uid 1 2147483647)) (or (nil? gid) (bounded-int? gid 1 2147483647)))
     (fail! :invalid-options "Terminal service needs a trusted resolver and bounded configuration"))
   (let [unix (UnixSystem.)]
-    {:resolve-workspace resolve-workspace :image image :docker docker :python python
-     :bridge-path bridge-path
+    {:resolve-workspace resolve-workspace :image image :docker docker
      :uid (or uid (.getUid unix)) :gid (or gid (.getGid unix)) :network network
-     :max-sessions max-sessions :output-bytes output-bytes :id (str (UUID/randomUUID)) :lock (Object.)
-     :create-timeout-ms create-timeout-ms :start-timeout-ms start-timeout-ms
-     :state (atom {:closed? false :sessions {} :jobs {} :containers {}})}))
-
-(defn- bridge-file! [manager]
-  (locking (:lock manager)
-    (when (:closed? @(:state manager)) (fail! :closed "Terminal manager is closed"))
-    (let [path (or (:bridge-path manager) (:bridge-temp @(:state manager)))]
-      (if path
-        (if (.isFile (io/file path)) (str path)
-            (fail! :bridge-unavailable "Configured PTY transport script is unavailable"))
-        (if-let [resource (io/resource "tolglow/terminal/pty_bridge.py")]
-          (if (= "file" (.getProtocol resource))
-            (str (io/file resource))
-            (let [path (Files/createTempFile "tolglow-pty-" ".py" (make-array java.nio.file.attribute.FileAttribute 0))]
-              (try
-                (with-open [input (io/input-stream resource) output (io/output-stream (.toFile path))]
-                  (io/copy input output))
-                (swap! (:state manager) assoc :bridge-temp (str path))
-                (str path)
-                (catch Throwable error (Files/deleteIfExists path) (throw error)))))
-          (fail! :bridge-unavailable "Packaged PTY transport script is unavailable"))))))
+     :id (str (UUID/randomUUID)) :lock (Object.) :create-timeout-ms create-timeout-ms
+     :state (atom {:closed? false :jobs {} :containers {}})}))
 
 (defn- resolved [manager id]
   (when (:closed? @(:state manager)) (fail! :closed "Terminal manager is closed"))
@@ -147,7 +115,7 @@
                (mapcat (fn [repo] ["--mount" (str "type=bind,src=" (:git-dir repo) ",dst=" (:git-dir repo))])
                        (vals (:repositories data))))))
 
-(defn- docker-argv [manager data name cwd interactive? command & [environment-names]]
+(defn- docker-argv [manager data name cwd command & [environment-names]]
   (vec (concat [(:docker manager) "create" "--init" "--name" name "--label" (str "tolglow.owner=" (:id manager))
                 "--network" (clojure.core/name (:network manager)) "--read-only" "--cap-drop" "ALL"
                 "--security-opt" "no-new-privileges" "--pids-limit" "256" "--memory" "2g" "--cpus" "2"
@@ -156,7 +124,6 @@
                 "--tmpfs" (str "/home/tolglow:rw,nosuid,nodev,size=268435456,mode=700,uid=" (:uid manager) ",gid=" (:gid manager))
                 "--env" "HOME=/home/tolglow" "--env" "TERM=xterm-256color" "--env" "GIT_OPTIONAL_LOCKS=0"
                 "--workdir" cwd "-i"]
-               (when interactive? ["-t"])
                (mount-arguments data) (mapcat (fn [k] ["--env" k]) environment-names) [(:image manager)] command)))
 
 (def ^:private provider-environment
@@ -200,7 +167,7 @@
     (locking (:lock manager)
       (when (:closed? @(:state manager)) (fail! :closed "Terminal manager is closed"))
       ;; Include pending creates in capacity even after their callers cancel.
-      (when (>= (count (:containers @(:state manager))) (+ 4 (:max-sessions manager)))
+      (when (>= (count (:containers @(:state manager))) 8)
         (fail! :capacity "Container ownership capacity is full; pending cleanup must finish"))
       (swap! (:state manager) assoc-in [:containers name] entry)
       ;; Keep the cleanup owner alive through ordinary JVM shutdown as well.
@@ -302,7 +269,7 @@
         (when (:closed? @(:state manager)) (fail! :closed "Terminal manager is closed"))
         (when (>= (count (:jobs @(:state manager))) 4) (fail! :capacity "Container worker capacity is full"))
         (swap! (:state manager) assoc-in [:jobs name] {:thread (Thread/currentThread) :workspace-id workspace-id}))
-      (try (create-container! manager name (docker-argv manager data name cwd false argv (sort (keys env))) env)
+      (try (create-container! manager name (docker-argv manager data name cwd argv (sort (keys env))) env)
            (stream-process! (start-argv manager name) (dissoc request :env))
            (finally (cleanup-container! manager name) (swap! (:state manager) update :jobs dissoc name))))))
 
@@ -325,222 +292,22 @@
         (when (:closed? @(:state manager)) (fail! :closed "Terminal manager is closed"))
         (when (>= (count (:jobs @(:state manager))) 4) (fail! :capacity "Container check capacity is full"))
         (swap! (:state manager) assoc-in [:jobs name] {:thread (Thread/currentThread) :workspace-id workspace-id}))
-      (try (create-container! manager name (docker-argv manager data name cwd false argv) {})
+      (try (create-container! manager name (docker-argv manager data name cwd argv) {})
            (workspace/run-trusted-process! (assoc (select-keys request [:timeout-ms :max-output-bytes :stdin])
                                                  :argv (start-argv manager name) :cwd "/tmp"))
            (finally (cleanup-container! manager name) (swap! (:state manager) update :jobs dissoc name))))))
 
-(defn- public-session [session]
-  (select-keys session [:session-id :workspace-id :repo :cwd :state :rows :cols :exit-code :error :started-at-ms :closed-at-ms :cursor :first-cursor]))
-
 (defn status [manager]
   {:closed? (:closed? @(:state manager)) :image (:image manager) :network (:network manager)
-   :sessions (mapv public-session (sort-by :started-at-ms (vals (:sessions @(:state manager)))))
    :running-checks (count (:jobs @(:state manager)))
    :pending-containers (mapv (fn [[name entry]] (assoc (select-keys @entry [:phase :cancelled? :error]) :name name))
                              (:containers @(:state manager)))})
 
-(defn- session [manager id]
-  (or (get-in @(:state manager) [:sessions id]) (fail! :unknown-session "Unknown owned terminal session")))
-
-(defn- append-output [session bytes capacity]
-  (let [n (alength ^bytes bytes) end (+ (:cursor session) n)
-        chunks (conj (:chunks session) {:start (:cursor session) :bytes bytes})
-        cutoff (max 0 (- end capacity))
-        chunks (vec (drop-while #(<= (+ (:start %) (alength ^bytes (:bytes %))) cutoff) chunks))
-        first-chunk (first chunks)
-        chunks (if (and first-chunk (< (:start first-chunk) cutoff))
-                 (assoc chunks 0 {:start cutoff :bytes (java.util.Arrays/copyOfRange ^bytes (:bytes first-chunk)
-                                                                                    (int (- cutoff (:start first-chunk))) (alength ^bytes (:bytes first-chunk)))}) chunks)]
-    (assoc session :chunks chunks :cursor end :first-cursor (or (:start (first chunks)) end))))
-
-(defn- send! [session message]
-  (let [queue ^ArrayBlockingQueue (:input-queue session)]
-    (when-not queue (fail! :not-running "Terminal is not ready for input"))
-    (when-not (.offer queue message) (fail! :input-capacity "Terminal input queue is full; wait for the reader"))))
-
-(defn- exited-bridge-diagnostic
-  "Bounded, non-blocking read of what an already exited bridge left in its
-  pipes, so Docker's own start error reaches Studio as error details."
-  [^Process process]
-  (let [drain (fn [^java.io.InputStream in]
-                (let [n (min 65536 (max 0 (.available in))) buffer (byte-array n)]
-                  (String. buffer 0 (max 0 (.read in buffer 0 n)) StandardCharsets/UTF_8)))
-        events (keep #(try (json/read-str % :key-fn keyword) (catch Exception _ nil))
-                     (str/split-lines (try (drain (.getInputStream process)) (catch Exception _ ""))))
-        output (apply str (for [{:keys [kind data]} events :when (= "output" kind)]
-                            (try (String. ^bytes (decode data) StandardCharsets/UTF_8) (catch Exception _ ""))))
-        stderr (try (drain (.getErrorStream process)) (catch Exception _ ""))
-        tail #(let [t (str/trim (str/replace % #"[\x00-\x08\x0b-\x1f\x7f]" ""))] (subs t (max 0 (- (count t) 2048))))]
-    (cond-> {:bridge-exit-code (.exitValue process)}
-      (some #(= "exit" (:kind %)) events) (assoc :exit-code (:exit-code (last (filter #(= "exit" (:kind %)) events))))
-      (seq (tail output)) (assoc :output (tail output))
-      (seq (tail stderr)) (assoc :bridge-error (tail stderr)))))
-
-(defn- await-container-start! [manager id name ^Process process]
-  ;; Launching the local bridge does not mean Docker has started the shell.
-  ;; Studio fits the viewport immediately after opening, so Docker must already
-  ;; be able to execute the resize in the container by then.
-  (let [deadline (+ (System/nanoTime) (.toNanos TimeUnit/MILLISECONDS (:start-timeout-ms manager 10000)))]
-    (loop []
-      (when (or (:closed? @(:state manager)) (= :closed (:state (session manager id))))
-        (throw (InterruptedException. "Terminal opening was cancelled")))
-      (when-not (.isAlive process)
-        (throw (ex-info "The terminal bridge exited before Docker started the shell"
-                        (assoc (exited-bridge-diagnostic process) :terminal/error :start-failed))))
-      (when (>= (System/nanoTime) deadline)
-        (fail! :start-timeout "Docker did not start the shell within the terminal startup budget"))
-      (let [{:keys [exit-code output timed-out?]}
-            (run-host! manager ["inspect" "--type" "container" "--format" "{{.State.Running}}" name] 1000)]
-        (when-not (and (not timed-out?) (= 0 exit-code) (= "true" (str/trim output)))
-          (Thread/sleep 50)
-          (recur))))))
-
-(defn open!
-  "Open a real Docker/zsh PTY for an owned workspace. No input is evaluated on
-  the host. Explicit operation; ordinary status/snapshot calls never open it."
-  [manager {:keys [workspace-id repo rows cols] :or {rows 24 cols 80}}]
-  (when-not (and (bounded-int? rows 2 200) (bounded-int? cols 2 500)) (fail! :invalid-size "Invalid terminal dimensions"))
-  (let [data (resolved manager workspace-id) repo (or repo (first (sort (keys (:repositories data)))))
-        cwd (or (get-in data [:repositories repo :path]) (fail! :unknown-repository "Unknown paired repository"))
-        name (container-name manager) id (str (UUID/randomUUID))
-        bridge-path (bridge-file! manager)
-        initial {:session-id id :container-name name :workspace-id workspace-id :repo repo :cwd cwd :rows rows :cols cols
-                 :state :starting :started-at-ms (System/currentTimeMillis) :chunks [] :cursor 0 :first-cursor 0}]
-    (ensure-image! manager)
-    (locking (:lock manager)
-      (when (:closed? @(:state manager)) (fail! :closed "Terminal manager is closed"))
-      (when (>= (count (filter #(#{:starting :running} (:state %)) (vals (:sessions @(:state manager))))) (:max-sessions manager))
-        (fail! :capacity "Terminal session capacity is full"))
-      (swap! (:state manager) update :sessions
-             (fn [sessions] (let [active (filter #(#{:starting :running} (:state (val %))) sessions)
-                                  retired (take-last (- 31 (count active)) (sort-by (comp :started-at-ms val)
-                                                                                 (remove #(#{:starting :running} (:state (val %))) sessions)))]
-                              (assoc (into {} (concat active retired)) id initial)))))
-    (try
-      (create-container! manager name (docker-argv manager data name cwd true ["/usr/bin/zsh" "-i"]) {})
-      (when (= :closed (:state (session manager id))) (throw (InterruptedException. "Terminal opening was cancelled")))
-      (let [argv (start-argv manager name)
-            process (.start (ProcessBuilder. ^java.util.List [(:python manager) bridge-path (json/write-str {:argv argv :rows rows :cols cols})]))
-            _ (try (await-container-start! manager id name process)
-                   (catch Throwable error
-                     (.destroyForcibly process)
-                     (throw error)))
-            writer (OutputStreamWriter. (.getOutputStream process) StandardCharsets/UTF_8)
-            input-queue (ArrayBlockingQueue. 8)
-            input-thread (Thread. (fn []
-                                    (try (loop [] (let [message (.take input-queue)]
-                                                   (.write writer (str (json/write-str message) "\n")) (.flush writer)
-                                                   (when-not (= "close" (:op message)) (recur))))
-                                         (catch Exception _))) (str "tolglow-terminal-input-" id))
-            reader (Thread.
-                     (fn []
-                       (try
-                         (with-open [lines (BufferedReader. (InputStreamReader. (.getInputStream process) StandardCharsets/UTF_8))]
-                           (loop []
-                             (when-let [line (.readLine lines)]
-                               (when (> (count line) 131072) (fail! :bridge-output "PTY transport exceeded its line limit"))
-                               (let [event (json/read-str line :key-fn keyword)]
-                                 (case (:kind event)
-                                   "output" (let [bytes (decode (:data event))]
-                                              (swap! (:state manager) update-in [:sessions id] append-output bytes (:output-bytes manager)))
-                                   "exit" (swap! (:state manager) update-in [:sessions id]
-                                                  #(cond-> (assoc % :exit-code (:exit-code event)) (not= :closed (:state %)) (assoc :state :exited)))
-                                   nil))
-                               (recur))))
-                         (catch Exception error
-                           (swap! (:state manager) update-in [:sessions id]
-                                  #(cond-> (assoc % :error (.getMessage error)) (not= :closed (:state %)) (assoc :state :exited))))
-                         (finally
-                           (cleanup-container! manager name)
-                           (when (.isAlive process) (.destroyForcibly process))
-                           (.interrupt input-thread)
-                           (swap! (:state manager) update-in [:sessions id]
-                                  #(cond-> % (#{:starting :running} (:state %)) (assoc :state :exited))))))
-                     (str "tolglow-terminal-" id))]
-        (locking (:lock manager)
-          (when (or (:closed? @(:state manager)) (= :closed (:state (session manager id))))
-            (.destroyForcibly process)
-            (throw (InterruptedException. "Terminal opening was cancelled")))
-          (swap! (:state manager) update-in [:sessions id] assoc :state :running :process process :writer writer :reader reader
-                 :input-queue input-queue :input-thread input-thread)
-          (.setDaemon input-thread true) (.start input-thread)
-          (.setDaemon reader true) (.start reader))
-        (public-session (session manager id)))
-      (catch Throwable error
-        (swap! (:state manager) update-in [:sessions id]
-               #(cond-> (assoc % :error (.getMessage error)) (not= :closed (:state %)) (assoc :state :exited)))
-        (cleanup-container! manager name) (throw error)))))
-
-(defn input! [manager id data]
-  (let [s (session manager id) bytes (decode data)]
-    (when-not (= :running (:state s)) (fail! :not-running "Terminal is not running"))
-    (send! s {:op "input" :data (encode bytes)}) {:accepted-bytes (alength bytes)}))
-
-(defn resize! [manager id rows cols]
-  (when-not (and (bounded-int? rows 2 200) (bounded-int? cols 2 500)) (fail! :invalid-size "Invalid terminal dimensions"))
-  (let [s (session manager id)]
-    (when-not (= :running (:state s)) (fail! :not-running "Terminal is not running"))
-    (send! s {:op "resize" :rows rows :cols cols})
-    ;; Docker's SIGWINCH forwarding is asynchronous. Resize the owned container
-    ;; init process's actual input PTY as well, so later accepted input observes
-    ;; the new size after this function returns. No shell or guessed pts number.
-    (let [result (run-host! manager ["exec" (:container-name s) "/usr/bin/stty" "-F" "/proc/1/fd/0"
-                                     "rows" (str rows) "cols" (str cols)] 5000)]
-      (when-not (= 0 (:exit-code result)) (fail! :resize-failed "The owned container PTY could not be resized")))
-    (swap! (:state manager) update-in [:sessions id] assoc :rows rows :cols cols)
-    (public-session (session manager id))))
-
-(defn- output-page [s cursor]
-  (when-not (and (integer? cursor) (<= 0 cursor (:cursor s))) (fail! :invalid-cursor "Cursor is outside this terminal's byte history"))
-  (let [start (max cursor (:first-cursor s)) end (min (:cursor s) (+ start 65536))
-        out (java.io.ByteArrayOutputStream.)]
-    (doseq [{:keys [start bytes] :as chunk} (:chunks s)
-            :let [left (max 0 (- (max cursor (:first-cursor s)) start)) right (min (alength ^bytes bytes) (- end start))]
-            :when (> right left)]
-      (.write out ^bytes bytes (int left) (int (- right left))))
-    (assoc (public-session s) :data (encode (.toByteArray out)) :cursor end :available-cursor (:cursor s)
-           :dropped? (< cursor (:first-cursor s)))))
-
-(defn read-output
-  "Read at most 64 KiB from an absolute byte cursor. dropped? reports overwritten
-  history; cursor is the next read position. Bytes may split UTF-8/ANSI sequences,
-  which xterm's streaming byte input handles. Calls never consume another reader."
-  [manager id cursor]
-  (output-page (session manager id) cursor))
-
-(defn output-source [manager [_ workspace repo id cursor :as query]]
-  (if (and manager (= 5 (count query)) (string? workspace) (<= 1 (count workspace) 64)
-           (#{:tolglow :afterglow} repo) (string? id) (<= 1 (count id) 128)
-           (integer? cursor) (<= 0 cursor Long/MAX_VALUE))
-    (let [select (fn [state]
-                   (let [session (get-in state [:sessions id])]
-                     (when (and (= workspace (:workspace-id session)) (= repo (:repo session))) session)))]
-      (if (select @(:state manager))
-        (observation/selected (:state manager) select #(when % (output-page % cursor)))
-        observation/unavailable))
-    observation/unavailable))
-
-(defn close-session! [manager id]
-  (let [s (locking (:lock manager)
-            (let [s (session manager id)]
-              (swap! (:state manager) update-in [:sessions id] assoc :state :closed :closed-at-ms (System/currentTimeMillis))
-              s))]
-    (when (:writer s) (try (send! s {:op "close"}) (catch Exception _)))
-    (cleanup-container! manager (:container-name s))
-    (when-let [^Process p (:process s)] (when-not (.waitFor p 1000 TimeUnit/MILLISECONDS) (.destroyForcibly p)))
-    (when-let [^Thread t (:input-thread s)] (.interrupt t))
-    (public-session (session manager id))))
-
 (defn close! [manager]
   (locking (:lock manager) (swap! (:state manager) assoc :closed? true))
-  (doseq [[id s] (:sessions @(:state manager)) :when (#{:starting :running} (:state s))] (close-session! manager id))
   (doseq [[name job] (:jobs @(:state manager))]
     (.interrupt ^Thread (:thread job)) (cleanup-container! manager name))
   (doseq [name (keys (:containers @(:state manager)))] (cleanup-container! manager name))
-  (when-let [path (:bridge-temp @(:state manager))]
-    (Files/deleteIfExists (.toPath (io/file path)))
-    (swap! (:state manager) dissoc :bridge-temp))
   (cond-> {:closed? true}
     (seq (:containers @(:state manager)))
     (assoc :pending-cleanup (count (:containers @(:state manager))))))

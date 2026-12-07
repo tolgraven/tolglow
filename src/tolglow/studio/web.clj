@@ -593,7 +593,7 @@
     "/api/repl" (read-action repl! :snapshot "REPL unavailable" #(query-fields % {:session-id "main"}))
     "/api/repl/complete" (read-action repl! :complete "REPL unavailable" #(query-fields % {:session-id "main" :prefix ""}))
     "/api/repl/doc" (read-action repl! :doc "REPL unavailable" #(query-fields % {:session-id "main" :symbol ""}))
-    "/api/terminal" (available terminal! "Docker terminal unavailable"
+    "/api/terminal" (available terminal! "Studio terminal unavailable"
                                (fn [request]
                                  (let [args (query-fields request {:session-id nil :cursor nil})]
                                    (ok (terminal! (if (:session-id args) :read :status) args)))))}

@@ -1,10 +1,80 @@
-# Docker development terminal and check runner
+# Studio terminal and Docker check runner
 
-`tolglow.development.terminal` runs actual zsh PTYs and fixed check commands in owned
+## Studio terminal: login shell, optional tmux
+
+`tolglow.development.shell` gives each workspace repository a real PTY running
+the operator's **login shell**, in that repository's owned worktree.
+
+- The shell comes from the account database, so `chsh` takes effect: Directory
+  Services (`dscl . -read /Users/<user> UserShell`) on macOS, `getent passwd`
+  elsewhere, then `$SHELL`, then `/bin/sh`. A trusted host can pin `:shell`.
+- It starts as a login shell: argv0 carries the `login(1)` dash (`-zsh`), which
+  zsh, bash, fish and dash all honour. Profiles run and `PATH` is complete even
+  when the shipped .app starts under launchd's minimal environment.
+- The session gets `TERM=xterm-256color`, `COLORTERM=truecolor` and
+  `TERM_PROGRAM=tolglow`; inherited `TMUX`/`TMUX_PANE` are removed.
+- **tmux**: Studio's launch selector can attach to a session, and optionally a
+  window and pane, instead. Each missing one is created and an existing one is
+  reused. Windows match the `@tolglow-window` tag Studio sets, then a window the
+  operator named by hand. Panes match the `@tolglow-pane` tag. Studio attaches
+  through its own grouped session, so it never moves another client attached to
+  the same session, and closing the Studio terminal detaches and removes only that
+  view. The packaged `resources/tolglow/terminal/tmux_attach.sh` runs through the
+  login shell, so tmux resolves on the login `PATH`. Names must match
+  `[A-Za-z0-9_.-]{1,64}` and reach the script only as environment variables.
+- **Docker** only matters when Tolglow itself runs from a container image
+  (`/.dockerenv` or `/run/.containerenv`). The login shell is then the
+  container's shell; status reports `:environment :container`. No sibling
+  container is started for interactive use.
+
+Studio operators can already evaluate Clojure in this JVM through the REPL route,
+so a shell for the same operator adds no authority. LAN exposure follows the
+listener's `:auth` / `:trusted-lan?` rules.
+
+```clojure
+(def sh (shell/create-manager {:resolve-workspace #(workspace/runtime-paths workspaces %)}))
+(shell/availability sh)   ; {:available? true :shell "/bin/zsh" :shell-source :account :tmux? true ...}
+(shell/open! sh {:workspace-id "cue-editor" :repo :tolglow :rows 24 :cols 80
+                 :launch {:kind :tmux :session "show" :window "studio"}})
+(shell/input! sh session-id base64-bytes)
+(shell/read-output sh session-id cursor)
+(shell/resize! sh session-id 40 120)
+(shell/close-session! sh session-id)
+(shell/close! sh)
+```
+
+`open!` returns plain session data including `:shell` and `:launch`. Output is a
+bounded byte ring, default one MiB, with an absolute cursor. A read returns at most
+64 KiB in `:data` base64 and the next `:cursor`, plus `:available-cursor`,
+`:first-cursor`, `:dropped?` and lifecycle `:state`. Re-reading a cursor does not
+consume another client's output. Send decoded `Uint8Array` bytes to xterm; UTF-8
+and ANSI sequences may cross chunks. When history was overwritten, the client
+reports that gap and resumes at the returned cursor.
+
+The Develop pane follows `[:development/terminal-output workspace-id repo session-id cursor]`
+over the operator's Transit socket. Switching panes releases the watch; returning
+replays the retained byte window into a new xterm. An exited shell drains any
+remaining bytes before the subscription ends. The server checks that both the
+workspace and repository own the session.
+
+Each input request accepts at most 64 KiB. An eight-entry queue bounds pending
+input and keeps a blocked PTY writer off the HTTP/show owner; backpressure rejects
+new input visibly. Resize travels through the same queue, so input accepted after
+`resize!` returns observes the new size. The Python bridge uses `pty.fork` and a
+bounded JSON/base64 protocol; it never evaluates terminal text itself. Historical
+output is bounded to 32 session entries, active sessions first.
+
+`shell-test` runs the real bridge: account-shell resolution, a login bash PTY with
+cwd, resize and byte replay, natural exit, and tmux create-then-reuse against a
+private tmux server (`TMUX_TMPDIR`). It needs `tmux` and `bash` installed.
+
+# Docker check runner and agent CLIs
+
+`tolglow.development.terminal` runs fixed check commands and application-agent CLIs in owned
 Docker containers. Its constructor and `status` are inert. `availability!` is an
 explicit bounded image inspection; it does not pull, build or start anything.
 An unavailable Docker executable/image produces a visible error, with no host
-shell fallback.
+fallback for checks.
 
 ## Build and tools
 
@@ -62,7 +132,7 @@ The service default network is `:none`. The application may explicitly configure
 not publish inbound ports. The root application's development manager chooses
 that policy. Container lifetime is independent of live-show output ownership.
 
-## API and byte protocol
+## Runner API
 
 ```clojure
 (def tm (terminal/create-manager
@@ -70,48 +140,13 @@ that policy. Container lifetime is independent of live-show output ownership.
            :image "tolglow-dev:local" :network :bridge}))
 (terminal/availability! tm)
 (def isolated-runner (terminal/runner tm))
-(terminal/open! tm {:workspace-id "cue-editor" :repo :tolglow :rows 24 :cols 80})
-(terminal/input! tm session-id base64-bytes)
-(terminal/read-output tm session-id cursor)
-(terminal/resize! tm session-id 40 120)
-(terminal/close-session! tm session-id)
 (terminal/close! tm)
 ```
 
-`open!` returns plain session data. Output is a bounded byte ring, default one MiB,
-with an absolute cursor. A read returns at most 64 KiB in `:data` base64 and the
-next `:cursor`, plus `:available-cursor`, `:first-cursor`, `:dropped?` and lifecycle
-`:state`. Re-reading a cursor does not consume another client's output. Send
-decoded `Uint8Array` bytes to xterm; UTF-8 and ANSI sequences may cross chunks.
-When history was overwritten, the client reports that gap and resumes at the
-returned cursor rather than pretending every byte was retained.
-
-The Develop pane follows `[:development/terminal-output workspace-id repo session-id cursor]` over the operator’s Transit socket. It requests the selected repository’s next page when xterm consumes the current one. Switching panes releases the watch. Returning replays the retained byte window into the new xterm instance. An exited shell drains any remaining bytes before the subscription ends. The server also checks that both the workspace and repository own the session.
-
-Each input request accepts at most 64 KiB. An eight-entry queue bounds pending
-input and keeps a blocked PTY writer off the HTTP/show owner. Backpressure rejects
-new input visibly; clients retain order and must not replay an uncertain accepted
-request. PTY resize changes both the Docker client terminal and the container
-init process's actual PTY before returning. Closing a session removes its uniquely
-named container and terminates its PTY bridge. Manager close also interrupts owned
-checks and removes their containers. Historical output remains bounded to 32
-session entries, retaining active sessions first.
-
-The host Python bridge uses `pty.fork`, argv execution and a bounded JSON/base64
-protocol. It does not evaluate terminal text as host code. Docker/zsh receives
-that text only inside the owned container. The check runner similarly runs a
-fixed argv vector in its own named container. Docker creation and execution have
+The check runner runs a fixed argv vector in its own named container. Docker creation and execution have
 separate lifetimes. The execution timeout begins only at start/attach; the
 creation wait budget defaults to 120 seconds and is configurable by the trusted
 host through `:create-timeout-ms`.
-
-An interactive open is acknowledged only after Docker reports the container
-running, so Studio's first fit/resize reaches the container's PTY. That start
-wait polls `docker inspect`, defaults to 10 seconds and is configurable through
-`:start-timeout-ms`. A timeout fails with `:start-timeout`. If the bridge exits
-first, the open fails with `:start-failed` and the error details carry Docker's
-bounded output and exit code. Closing the session or manager during the wait
-cancels the open. Every failure removes the owned container.
 
 Cancellation during creation marks the named resource for cleanup and returns
 without killing the outstanding create request. A separately owned thread waits
@@ -143,8 +178,9 @@ lein test :docker
 
 That gate creates disposable paired Git worktrees and actual containers, executes
 tools, writes only the owned tree, checks the main Git reference mount is read-only,
-exercises output truncation/timeouts/cancellation, sends input to a real zsh PTY,
-resizes it, reconnects by cursor and closes resources. Missing Docker or image is
+exercises output truncation/timeouts/cancellation and closes resources. (Until
+#1231 it also drove an interactive zsh PTY inside the container; interactive
+sessions are now the host login shell covered by `shell-test`.) Missing Docker or image is
 a failing gate rather than a skip. Browser xterm behavior and actual mobile IME,
 virtual keyboard, focus and resize remain additional frontend/device gates.
 

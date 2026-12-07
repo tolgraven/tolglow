@@ -19,7 +19,7 @@ stdout/stderr/result events, completion and documentation metadata, cooperative
 interruption, text history/scratch and lazily owned sessions. The module owner
 reports 29 tests / 241 assertions together with existing connections tests. This
 is backend evidence; a completed browser popup, complete repository editor,
-application-agent worktrees and Docker terminal do not follow from that gate.
+application-agent worktrees and terminal do not follow from that gate.
 
 ## Quake-style popup and Bruvbox interface
 
@@ -125,18 +125,23 @@ target, running cue reload, concurrent preview cleanup, epoch/revision protectio
 and a demonstrable after-turn path. The existing effect hot-reload engine alone
 does not satisfy this whole-workspace workflow.
 
-## Docker-backed zsh terminal
+## Login-shell terminal
 
-The integrated terminal should run a real zsh shell in a configured development
-container, with a visible workspace mount, working directory and lifecycle.
+The integrated terminal runs the operator's login shell (the account's `chsh`
+choice, started as a login shell) in the selected workspace repository, with a
+visible working directory and lifecycle. It can instead attach to a tmux session,
+window or pane, creating each that is missing and reusing it otherwise (#1231).
 Provide terminal resize, interactive input, process interrupt, reconnect and
-bounded output/history. Verify actual Docker and shell availability; an inert
+bounded output/history. When Tolglow runs from a container image, that login
+shell is the container's shell. Verify actual shell and tmux execution; an inert
 configuration or fake prompt is not an implemented terminal.
 
+Fixed checks and application-agent CLIs run in the development container.
 The container image and mounted source/build caches must be documented and
 reproducible. Keep device/output ownership in the explicitly selected host; a
-terminal session does not automatically inherit every MIDI, USB, audio or network
-resource. The terminal, REPL evaluator and agent task are distinct resource types
+check or agent container does not automatically inherit every MIDI, USB, audio or
+network resource. The login shell is the operator's own host session and is not
+a show resource owner. The terminal, REPL evaluator and agent task are distinct resource types
 with independent cleanup and status. Stopping one must not orphan the others or
 stop the show unexpectedly.
 

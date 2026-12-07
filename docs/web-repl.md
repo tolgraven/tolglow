@@ -10,7 +10,7 @@ The service lives in `tolglow.repl`. `tolglow.repl.sessions` owns up
 to eight named sessions and is part of the connection bundle. The Ring layer
 and re-frame popup are adapters around these services; their UI behavior needs
 separate browser verification. Full-codebase file editing, branch/worktree
-isolation, git actions and a Docker terminal are separate development services,
+isolation, git actions and a login-shell terminal are separate development services,
 not capabilities implied by a working REPL.
 
 ## Lifecycle and runtime access

@@ -29,7 +29,7 @@
   --bruvbox-info-bg: #172533;
 }
 /* Scope development surfaces; live show controls retain their own palette. */
-#repl-console, .workspace-view, .docker-terminal {
+#repl-console, .workspace-view, .studio-terminal {
   --line: var(--bruvbox-bg2);
   --border: var(--bruvbox-bg2);
   --text: var(--bruvbox-fg);
@@ -39,7 +39,7 @@
   color: var(--bruvbox-fg);
 }
 .workspace-view .panel { background: var(--bruvbox-bg); }
-#repl-console .button, .workspace-view .button, .docker-terminal .button {
+#repl-console .button, .workspace-view .button, .studio-terminal .button {
   background: var(--bruvbox-bg1); border-color: var(--bruvbox-bg2); color: var(--bruvbox-fg);
 }
 #repl-console select, #repl-console .repl-session-row input,

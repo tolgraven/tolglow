@@ -47,7 +47,7 @@ try {
   await photo('agent-completed');
 
   await pane('Terminal').click();
-  await page.getByRole('button', {name: 'Open Docker shell', exact: true}).click();
+  await page.getByRole('button', {name: 'Open shell', exact: true}).click();
   const running = page.getByRole('button', {name: 'End shell', exact: true});
   await running.waitFor();
   const term = page.locator('.xterm-helper-textarea');
@@ -75,7 +75,7 @@ try {
   const show = await (await page.request.get(origin + '/api/state', {headers: {Accept: 'application/json'}})).json();
   assert.equal(show['frame-number'], 0);
   await writeFile(join(output, 'results.json'), JSON.stringify({
-    agent: 'fixture messages replayed and completed', terminal: 'Docker zsh remount replay and exit 0',
+    agent: 'fixture messages replayed and completed', terminal: 'login shell remount replay and exit 0',
     finalPane: 'Files', frame: 0, outputPollingRequests: reads, pageErrors: errors
   }, null, 2) + '\n');
 } catch (error) {
