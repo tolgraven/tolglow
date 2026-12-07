@@ -57,11 +57,25 @@
 
 (defn- instance-cue
   "The cue an instance-addressed destination belongs to, so instance and cue
-  forms of one destination are the same resource."
+  forms of one destination are the same resource. An instance the snapshot
+  does not know is :unknown, which every closed lane closes."
   [model instance-id]
   (or (id (get-in model [:instances instance-id :cue-id]))
       (id (some (fn [[k v]] (when (= (id k) (id instance-id)) (:cue-id v))) (:instances model)))
-      (str "instance:" (id instance-id))))
+      :unknown))
+
+(defn- selected-cues
+  "Cue IDs an event's selection names: its IDs, plus every cue in a selected
+  category."
+  [model select]
+  (let [cats (set (map id (:categories select)))]
+    (vec (distinct
+          (concat (map id (:ids select))
+                  (when (seq cats)
+                    (for [[k cue] (sort-by (comp id key) (get-in model [:registry :cues]))
+                          :let [effect (get-in model [:registry :effects (:effect-id cue)])]
+                          :when (some cats (map id (launch-params/cue-categories effect cue)))]
+                      (id k))))))))
 
 (defn- destination-resources [model {:keys [target param variable instance-id]} cue-ids]
   (case (id target)
@@ -80,14 +94,20 @@
         meter (get-in model [:transport :meter])]
     (double (first (subscribers/step-due event beat beat meter)))))
 
+(def ^:private cue-ops
+  "Ops that act on the selected cues as a whole: claimed as their launch line."
+  #{"cue/launch" "effect/launch" "instance/end" "instance/kill" "instance/retry"})
+
 (defn event-claims
   "Claims of one proposed (lowered) event, against snapshot model, in a window
-  ending at window-end."
+  ending at window-end. An op whose resources cannot be worked out here
+  (a macro, a scene) gets an [:opaque op] claim that any hold or closed lane
+  refuses."
   [model window-end event]
   (let [op (id (:op event))
         meter (get-in model [:transport :meter])
         due (event-due model event)
-        ids (map id (get-in event [:select :ids]))
+        ids (selected-cues model (:select event))
         until (fn [over] (if-let [b (beats over meter)] (+ due b) (max due window-end)))
         claim (fn [resource end] {:resource resource :from due :to end})]
     (case op
@@ -96,9 +116,10 @@
         (mapv #(claim % (until (when (= op "param/ramp") (:over event))))
               (destination-resources model (assoc event :target target) ids)))
       "variable/set" [(claim [:variable (id (:variable event))] (max due window-end))]
-      "cue/launch" (mapv #(claim [:launch %] due) ids)
       "auto/configure" [(claim [:mood] due)]
-      [])))
+      (if (cue-ops op)
+        (mapv #(claim [:launch %] due) ids)
+        [(claim [:opaque op] (max due window-end))]))))
 
 (defn- incumbent-claims
   "Claims of the committed schedule: pending events and running ramps."
@@ -108,7 +129,7 @@
     (concat
      (for [{:keys [event-id op due-beat source select over] :as entry} upcoming
            :let [op (id op)
-                 ids (map id (:ids select))
+                 ids (selected-cues model select)
                  end (cond (= op "param/ramp") (+ due-beat (or (beats over meter) 0.0))
                            (#{"param/set" "instance/opacity" "variable/set"} op) (max due-beat window-end)
                            :else due-beat)
@@ -116,17 +137,23 @@
                              ("param/set" "param/ramp") (destination-resources model entry ids)
                              "instance/opacity" (destination-resources model (assoc entry :target :opacity) ids)
                              "variable/set" [[:variable (id (:variable entry))]]
-                             "cue/launch" (mapv (fn [c] [:launch c]) ids)
                              "auto/configure" [[:mood]]
-                             [])]
+                             (if (cue-ops op) (mapv (fn [c] [:launch c]) ids) [[:opaque op]]))]
            resource resources]
        {:resource resource :from due-beat :to end :event-id event-id :source source})
      (for [{:keys [event-id destination start end source]} ramps
            resource (destination-resources model destination [])]
        {:resource resource :from start :to end :event-id event-id :source source}))))
 
-(defn- overlap? [a b]
-  (and (= (:resource a) (:resource b)) (<= (:from a) (:to b)) (<= (:from b) (:to a))))
+(defn- overlap?
+  "One resource over overlapping spans. Spans that only touch (a ramp ending
+  on the beat the next write starts) do not overlap; instants on one beat do."
+  [a b]
+  (and (= (:resource a) (:resource b))
+       (let [instant? (fn [c] (= (:from c) (:to c)))]
+         (if (or (instant? a) (instant? b))
+           (and (<= (:from a) (:to b)) (<= (:from b) (:to a)))
+           (and (< (:from a) (:to b)) (< (:from b) (:to a)))))))
 
 ;; Lanes and holds ------------------------------------------------------------------
 
@@ -142,12 +169,15 @@
 (defn- closed-lane
   "The lane that closes resource to agents: the most restrictive of the lanes
   that touch it (nobody over me over agent). A lane is
-  {:owner :me|:agent|:nobody} with :category, :cue-id or :variable."
+  {:owner :me|:agent|:nobody} with :category, :cue-id or :variable. An opaque
+  claim or an unknown instance is touched by every lane."
   [model lanes resource]
   (let [[kind a] resource
-        cats (when (#{:param :opacity :launch} kind) (cue-categories model a))
+        unresolved? (or (= :opaque kind) (= :unknown a))
+        cats (when (and (#{:param :opacity :launch} kind) (not unresolved?)) (cue-categories model a))
         touching (filter (fn [{:keys [category cue-id variable]}]
-                           (or (and category (contains? cats (id category)))
+                           (or unresolved?
+                               (and category (contains? cats (id category)))
                                (and cue-id (#{:param :opacity :launch} kind) (= (id cue-id) a))
                                (and variable (= kind :variable) (= (id variable) a))))
                          lanes)
@@ -165,9 +195,9 @@
 
 (defn- event-required? [proposal event]
   (let [group (some #(when (= (:group %) (:label event)) %) (:groups proposal))]
-    (not (true? (:optional group)))))
+    (not (or (true? (:optional? group)) (true? (:optional group))))))
 
-(defn- key-of [{:keys [source proposal]}] [(select-keys source [:adapter :session-id]) proposal])
+(defn- key-of [d] (:index d))
 
 (defn arbitrate
   "Decide one window. Inputs:
@@ -194,13 +224,16 @@
         held (held-resources model)
         incumbents (vec (incumbent-claims model window-end))
         tie-seed (random/derive-seed (long (or seed 0)) :arbitration (:show-id model) (:epoch model) window-end)
-        tie (fn [p] (second (random/next-random (random/derive-seed tie-seed (pr-str (:source p)) (:id p)))))
+        tie (fn [p] (second (random/next-random (random/derive-seed tie-seed (id (get-in p [:source :adapter]))
+                                                                     (str (get-in p [:source :session-id])) (str (:id p))))))
         ;; Steps 1 and 2 per proposal: drop or trim.
         screened
-        (for [p (map #(cond-> % (nil? (:source %)) (assoc :source (get-in % [:basis :source]))) proposals)]
+        (for [[index p] (map-indexed vector (map #(cond-> % (nil? (:source %)) (assoc :source (get-in % [:basis :source])))
+                                                  proposals))]
           (let [src (:source p)
                 [s reasons] (score model p)
-                base {:source src :proposal (:id p) :score s :reasons reasons}]
+                s (if (number? s) (double s) 0.0)
+                base {:index index :source src :proposal (:id p) :score s :reasons reasons}]
             (cond
               (contains? (set muted) (select-keys src [:adapter :session-id]))
               (assoc base :code :not-allowed :why :muted)
@@ -209,13 +242,18 @@
               :else
               (let [blocked (fn [e] (some (fn [{:keys [resource]}]
                                             (or (when (held resource) :held)
+                                                (when (and (= :opaque (first resource)) (seq held)) :held)
                                                 (when-let [o (closed-lane model lanes resource)] o)))
                                           (event-claims model window-end e)))
                     kept (remove blocked (:events p))
                     lost (filter blocked (:events p))]
-                (if (some #(event-required? p %) lost)
+                (if (or (some #(event-required? p %) lost) (and (seq lost) (empty? kept)))
                   (assoc base :code :human-held :conflicts (mapv #(select-keys % [:id :op]) lost))
-                  (assoc base :code :candidate :p (assoc p :events (vec kept))
+                  (assoc base :code :candidate
+                         ;; The owner would number an ID-less event itself; naming
+                         ;; it here lets the ledger follow it.
+                         :p (assoc p :events (vec (map-indexed (fn [j e] (cond-> e (nil? (:id e)) (assoc :id (str (or (:id p) "proposal") "-" j))))
+                                                               kept)))
                          :trimmed (mapv :id lost)
                          :claims (vec (mapcat #(event-claims model window-end %) kept))))))))
         ;; Steps 3 and 4: incumbents.
@@ -253,7 +291,7 @@
                          (recur more (conj accepted d) (conj sources src)
                                 (assoc out (key-of d) (assoc d :code :accepted)))))))
         decisions (mapv (fn [d] (let [d (get resolved (key-of d) d)]
-                                  (dissoc d :p :claims)))
+                                  (dissoc d :p :claims :index)))
                         floored)
         winners (filter #(= :accepted (:code %)) (map #(get resolved (key-of %) %) floored))
         cancel (vec (distinct (mapcat :replaces winners)))

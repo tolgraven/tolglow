@@ -106,11 +106,40 @@
                                   {:adapter :push-3 :session-id "push"} "gesture-1")
                 r (arbitration/arbitrate {:proposals [(proposal "a" "a1" 0.9 [(assoc (ramp "a-swell" "wash" 1 2 0.9) :label "opt")
                                                                              (launch "a-launch" "wash-b" 1)]
-                                                                [{:group "opt" :optional true}])]
+                                                                [{:group "opt" :optional? true}])]
                                           :model held :window window :seed 1})]
             (is (= {["a" "a1"] :accepted} (codes r)))
             (is (= ["a-launch"] (map :id (:events r))))
             (is (= ["a-swell"] (:trimmed (first (:decisions r)))))))
+        (testing "a proposal whose every event is trimmed is held, and its source's other alternative still counts"
+          (let [held (holds/touch m [{:target :param :instance-id instance-id :param :level}]
+                                  {:adapter :push-3 :session-id "push"} "gesture-1")
+                r (arbitration/arbitrate {:proposals [(proposal "a" "a1" 0.9 [(assoc (ramp "a-swell" "wash" 1 2 0.9) :label "opt")]
+                                                                [{:group "opt" :optional? true}])
+                                                      (proposal "a" "a2" 0.5 [(launch "a-launch" "wash-b" 1)])]
+                                          :model held :window window :seed 1})]
+            (is (= {["a" "a1"] :human-held ["a" "a2"] :accepted} (codes r)))))
+        (testing "a category selection claims every cue in the category"
+          (let [held (holds/touch m [{:target :param :instance-id instance-id :param :level}]
+                                  {:adapter :push-3 :session-id "push"} "gesture-1")
+                by-category (assoc (ramp "a-swell" "wash" 1 2 0.9) :select {:categories [:colour] :pick "all"})
+                r (arbitration/arbitrate {:proposals [(proposal "a" "a1" 0.9 [by-category])]
+                                          :model held :window window :seed 1})]
+            (is (= {["a" "a1"] :human-held} (codes r)))
+            (is (= {["a" "a1"] :human-held}
+                   (codes (arbitration/arbitrate {:proposals [(proposal "a" "a1" 0.9 [by-category])]
+                                                  :model m :lanes [{:cue-id :wash :owner :me}] :window window :seed 1}))))))
+        (testing "an op whose resources are unknown here is refused under any hold or closed lane"
+          (let [held (holds/touch m [{:target :param :instance-id instance-id :param :level}]
+                                  {:adapter :push-3 :session-id "push"} "gesture-1")
+                macro {:op "macro/run" :id "a-macro" :at {:bar 1} :macro-id :drop}]
+            (is (= {["a" "a1"] :human-held}
+                   (codes (arbitration/arbitrate {:proposals [(proposal "a" "a1" 0.9 [macro])] :model held :window window :seed 1}))))
+            (is (= {["a" "a1"] :human-held}
+                   (codes (arbitration/arbitrate {:proposals [(proposal "a" "a1" 0.9 [macro])] :model m
+                                                  :lanes [{:category :movement :owner :me}] :window window :seed 1}))))
+            (is (= {["a" "a1"] :accepted}
+                   (codes (arbitration/arbitrate {:proposals [(proposal "a" "a1" 0.9 [macro])] :model m :window window :seed 1}))))))
         (testing "lanes: the most restrictive lane touching a cue wins"
           (doseq [[lanes code] [[[{:category :colour :owner :me}] :human-held]
                                 [[{:category :colour :owner :agent} {:cue-id :wash :owner :nobody}] :human-held]
@@ -210,3 +239,22 @@
                                   :model m :window window :muted #{(src "b")} :seed 1})]
     (is (= {["a" "a1"] :not-allowed ["b" "b1"] :not-allowed} (codes r)))
     (is (empty? (:events r)))))
+
+(deftest touching-spans-do-not-clash-and-id-less-events-enter-the-ledger
+  (let [rt (runtime)]
+    (try
+      (let [m (model rt)
+            r (arbitration/arbitrate {:proposals [(proposal "a" "a1" 0.9 [(ramp "a-swell" "wash" 1 2 0.9)])
+                                                  (proposal "b" "b1" 0.8 [(dissoc (ramp nil "wash" 3 1 0.2) :id)])]
+                                      :model m :window window :seed 1})]
+        (is (= {["a" "a1"] :accepted ["b" "b1"] :accepted} (codes r))
+            "a ramp ending on bar 3 and one starting there share only the boundary")
+        (is (= {"a-swell" 0.9 "b1-0" 0.8} (:ledger r)))
+        (is (= ["a-swell" "b1-0"] (sort (map :id (:events r)))))
+        (testing "repeated proposal IDs from one source are kept apart"
+          (let [r (arbitration/arbitrate {:proposals [(proposal "a" "p" 0.9 [(launch "x" "wash" 1)])
+                                                      (proposal "a" "p" 0.8 [(launch "y" "wash-b" 1)])]
+                                          :model m :window window :seed 1})]
+            (is (= [:accepted :outranked] (map :code (:decisions r))))
+            (is (= :one-per-source (:why (second (:decisions r))))))))
+      (finally (show/stop! rt)))))
