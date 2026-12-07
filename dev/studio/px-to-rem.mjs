@@ -28,7 +28,7 @@ const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 // Custom properties that ClojureScript or JS read back as numbers
 // (getPropertyValue + parseFloat) keep px; the rest convert like any length.
-function scriptReadProps(roots = ['src/studio', 'js'].map(d => join(repoRoot, d))) {
+function scriptReadProps(roots = ['src/studio', 'js', 'dev/studio'].map(d => join(repoRoot, d))) {
   const names = new Set();
   const walk = dir => {
     let entries = [];
@@ -109,7 +109,26 @@ export function convertPrelude(prelude) {
 
 // A small CSS walker: comments and strings pass through, at-rule preludes
 // and declarations are converted. Enough for Studio's hand-written sheets.
+const isRoot = selector => selector != null && selector.replace(/\/\*[\s\S]*?\*\//g, '').split(',')
+  .some(part => /^\s*(:root|html|html:root)\s*$/.test(part));
+
+// A custom property script reads keeps px, and so does any property its value
+// takes through var() (--slot-col: var(--slot-detail-col, 172px)).
+function withIndirect(css, names) {
+  const kept = new Set(names);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const [, name, value] of css.matchAll(/(--[\w-]+)\s*:([^;}]*)/g))
+      if (kept.has(name)) for (const [, ref] of value.matchAll(/var\(\s*(--[\w-]+)/g))
+        if (!kept.has(ref)) { kept.add(ref); grew = true; }
+  }
+  return kept;
+}
+
 export function convert(css, {preludesOnly = false} = {}) {
+  readProps ??= scriptReadProps();
+  const keep = withIndirect(css, readProps);
   let out = '', i = 0;
   const stack = [];
   let buf = '';
@@ -120,9 +139,10 @@ export function convert(css, {preludesOnly = false} = {}) {
     const prop = m && m[2].toLowerCase();
     // The root's own size can't be rem (that is the browser's 16px): it
     // becomes a percentage of the browser size, 14px -> 87.5%.
-    if (m && !preludesOnly && /^(font|font-size)$/.test(prop) && /^\s*(:root|html)\s*$/.test(stack.at(-1)?.selector ?? ''))
-      out += m[1] + m[2] + m[3] + m[4].replace(pxRe, (w, pre, n) => pre + num(Number(n) / 16 * 100) + '%');
-    else if (m && !preludesOnly && !(m[2].startsWith('--') && readProps.has(m[2]))) out += m[1] + m[2] + m[3] + convertValue(prop, m[4]);
+    if (m && !preludesOnly && /^(font|font-size)$/.test(prop) && isRoot(stack.at(-1)?.selector))
+      // Only the size: a px line-height after the / is left for a person.
+      out += m[1] + m[2] + m[3] + m[4].replace(/^(\s*(?:[^/\d\s][^\s]*\s+)*)(\d*\.?\d+)px\b/, (w, pre, n) => pre + num(Number(n) / 16 * 100) + '%');
+    else if (m && !preludesOnly && !(m[2].startsWith('--') && keep.has(m[2]))) out += m[1] + m[2] + m[3] + convertValue(prop, m[4]);
     else out += buf;
     buf = '';
   };

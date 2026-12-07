@@ -66,10 +66,10 @@ converts JS numbers to rem for the same reason).
 
 ### Root size
 
-Studio's `:root` sets the font size; today it is `14px`. Migrate it to
-`87.5%` (14px at the browser default) so the user's browser text size still
-applies, and keep `1rem` meaning "Studio body text" so the existing rem values
-keep their size (chosen here: `100%` would grow every existing rem value by
+Studio's `:root` sets the font size to `87.5%`, which is 14px at the
+browser default (`px-to-rem.mjs` writes a root size as a percentage). The
+user's browser text size still applies, and `1rem` keeps meaning "Studio body
+text", so the existing rem values keep their size (chosen here: `100%` would grow every existing rem value by
 14%). All rem values in this guide are relative to that root, except the
 media-query breakpoints.
 
