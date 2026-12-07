@@ -768,8 +768,10 @@ live, when the show has changed, and from any source other than people's
 controllers and UIs. With no claiming tab, the pads show
 owner-command actions only, as described above.
 
-Later slices add a palette list on the display, flashing a pad when its
-action is refused, Push 2 support, and per-view pad arranging.
+While the mode is open, the display shows the views over the view buttons,
+with the current one marked, and the top pad row's actions in their category
+colours. Later slices add flashing a pad when its action is refused, Push 2
+support, and per-view pad arranging.
 
 ## Windows and tabs
 

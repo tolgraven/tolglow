@@ -18,7 +18,8 @@
   Pads light in their category's colour; unavailable ones are dark.
   Closing gives the pads back to the layers below. Every other control
   passes through while the mode is open."
-  (:require [tolglow.studio.actions :as actions]
+  (:require [clojure.string]
+            [tolglow.studio.actions :as actions]
             [tolglow.studio.page-routes :as page-routes]
             [tolglow.surface.pad-takeover :as takeover]
             [tolglow.surface.push :as push]))
@@ -87,6 +88,22 @@
   "The action under pad xy, or nil."
   ([xy] (pad-action nil xy))
   ([report xy] (get (shown-actions report) (pad-index xy))))
+
+(defn display-overlay
+  "The display's :pad-overlay while the mode is open: the views over the
+  view buttons (the current one marked), and the first 8 pad actions, the
+  top pad row, by title and category colour."
+  [report shown]
+  (let [current (some->> (:view report) name (keyword "view"))
+        titles (into {} (map (juxt :id :title)) (filter #(= :view (:category %)) actions/actions))]
+    {:layout :studio :title "Studio" :claimed? (some? report) :count (count shown)
+     :views (mapv (fn [id] {:id id :label (some-> (get titles id) (clojure.string/replace #"^Go to " ""))
+                           :current? (= id current)})
+                  view-actions)
+     :actions (mapv (fn [{:keys [id title category available?]}]
+                      {:id id :title (or title (:title (actions/by-id id)) (name id))
+                       :color (get category-colors category) :available? (not (false? available?))})
+                    (take 8 shown))}))
 
 (defn- run-command
   "The command a Push press of action id sends: its owner command, or a
@@ -175,12 +192,19 @@
         current (cond-> current
                   ;; The layers below repaint what this mode covered.
                   closing? (#(reduce (fn [state k] (if (vector? k) (assoc-in state k {}) (assoc state k {}))) % pad-caches)))
-        kept (if closing? (into {} (remove (comp #{:pad} first key)) (merge sent desired)) (merge sent desired))]
-    (-> base
-        ;; While open the mode owns every pad LED.
-        (cond-> open? (update :midi #(into [] (remove pad-led?) %)))
-        (assoc :state (assoc current ::studio (assoc studio :sent kept :shown shown)))
-        (update :midi (fnil into []) messages))))
+        kept (if closing? (into {} (remove (comp #{:pad} first key)) (merge sent desired)) (merge sent desired))
+        ;; The display shows the mode over whatever view the device last drew.
+        view (or (:display base) (get-in current [:controls :last-display]) (:last-display current))
+        drawn (:drawn studio)
+        decorated (when (and open? view) (assoc view :pad-overlay (display-overlay report shown)))
+        display (cond decorated (when (or (:display base) (not= decorated drawn)) decorated)
+                      drawn view)]
+    (cond-> (-> base
+                ;; While open the mode owns every pad LED.
+                (cond-> open? (update :midi #(into [] (remove pad-led?) %)))
+                (assoc :state (assoc current ::studio (assoc studio :sent kept :shown shown :drawn decorated)))
+                (update :midi (fnil into []) messages))
+      display (assoc :display display))))
 
 (defn- studio-stop [{:keys [leds]} state result disconnected?]
   (let [lit (keep (fn [[k message]]

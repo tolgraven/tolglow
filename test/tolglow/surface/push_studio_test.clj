@@ -36,6 +36,7 @@
         (refresh!)
         (let [lit (filter (fn [[status note]] (and (= 0x90 (bit-and status 0xf0)) (#{92 93} note))) (#'capture/take-sent! h "push3"))]
           (is (= #{92 93} (set (map second lit))) "Pads with an action light"))
+        (is (= :studio (get-in (last (get @(:views h) "push3")) [:pad-overlay :layout])) "The display shows the mode")
         (apply input! "push3" (tap [0 7])) (tick!)
         (is (true? (playing? h)) "The top-left pad plays the transport")
         (apply input! "push3" (tap [1 7])) (tick!)
@@ -53,8 +54,19 @@
         (is (every? #(= 0x80 (bit-and (first %) 0xf0))
                     (filter (fn [[status note]] (and (#{0x80 0x90} (bit-and status 0xf0)) (#{92 93} note)))
                             (#'capture/take-sent! h "push3")))
-            "Closing turns off what it lit"))
+            "Closing turns off what it lit")
+        (is (not= :studio (get-in (last (get @(:views h) "push3")) [:pad-overlay :layout])) "Closing redraws the display without it"))
       (finally (show/stop! runtime)))))
+
+(deftest the-display-shows-views-and-the-top-row
+  (let [overlay (studio/display-overlay {:view :compose} [{:id :view/rig :title "Go to Rig" :category :view}
+                                                          {:id :show/play :title "Play" :category :show :available? false}])]
+    (is (= :studio (:layout overlay)))
+    (is (= 8 (count (:views overlay))))
+    (is (= [{:id :view/compose :label "Compose" :current? true}] (filter :current? (:views overlay))))
+    (is (= ["Go to Rig" "Play"] (map :title (:actions overlay))))
+    (is (false? (:available? (second (:actions overlay)))))
+    (is (false? (:claimed? (studio/display-overlay nil []))))))
 
 (deftest the-studio-mode-refuses-buttons-it-cannot-own
   (let [{:keys [runtime] :as h} (#'capture/harness)]
