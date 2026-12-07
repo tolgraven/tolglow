@@ -79,6 +79,22 @@ try {
   await page.waitForTimeout(500);
   const auditioning = await sample();
   pass('audition-staged');
+  // The side-by-side look: the Room worker draws the live rig and the audition's target rig from the same cameras.
+  const lit = side => panel.evaluate((root, side) => {
+    const canvas = root.querySelector(`canvas[data-look="${side}-foh"]`);
+    const data = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+    let sum = 0; for (let i = 0; i < data.length; i += 4) sum += data[i] + data[i + 1] + data[i + 2];
+    return {sum, status: root.querySelector(`[data-look-status="${side}"]`)?.textContent};
+  }, side);
+  let looks;
+  for (let i = 0; i < 60; i++) {
+    looks = {source: await lit('source'), target: await lit('target')};
+    if (looks.source.sum > 0 && looks.target.sum > 0) break;
+    await page.waitForTimeout(500);
+  }
+  assert.ok(looks.source.sum > 0 && looks.target.sum > 0, 'both looks drew: ' + JSON.stringify(looks));
+  assert.match(looks.target.status, /^frame /);
+  pass('side-by-side-look', looks);
   await panel.screenshot({path: join(output, 'auditioning.png')});
   await panel.getByRole('button', {name: 'End audition', exact: true}).click();
   await panel.getByRole('button', {name: 'Audition', exact: true}).waitFor({timeout: 15000});

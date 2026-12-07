@@ -2185,9 +2185,15 @@ is the ordinary show restore.
 candidate. Refusals come back with a `:code` (`:unknown-decision`,
 `:not-a-candidate`, `:review-not-ready`, …).
 
-**Tracked gap.** Studio's Room draws the live rig, so it does not show a
-translation audition yet (the draft is omitted from `:draft-output`); the
-target-rig view and the side-by-side look are next (#889). Pin, lost and confirm edits are
+While an audition runs, `{:op :translation/look :review-id id}` (REPL:
+`(show/translation-look runtime)`) returns the live frame and the audition's
+newest frame, each as a Room snapshot on its own rig. Studio's panel draws
+both with the fixed-camera look renderer (`room-look/1`), from the source
+rig's three cameras.
+
+**Tracked gap.** Studio's main Room draws the live rig, so a translation
+audition shows only in the review panel's look, not in the Room (the draft is
+omitted from `:draft-output`) (#889). Pin, lost and confirm edits are
 logged but do not change the translated show yet. A sharing export of the record
 waits for portable packages (#270). Volumes, literal aim points and aim
 paths (including `:sync-arrival?`
