@@ -703,7 +703,7 @@
    (post-actions "/api/section-reference/" section-reference! acknowledgement
                  {"reconnect" :reconnect "select-profile" :select-profile})
    ;; Reopen a retired MIDI controller session (#928), as show/reconnect-device! does.
-   (post-actions "/api/devices/" device! acknowledgement {"reconnect" :reconnect} "Device sessions unavailable")
+   (post-actions "/api/devices/" device! acknowledgement {"reconnect" :reconnect "learn" :learn} "Device sessions unavailable")
    ;; Studio uses the host's checkpoint store and returns without waiting for arming.
    (post-actions "/api/rehearsal/"
                  (when rehearsal! (fn [op request] (rehearsal! op (dissoc request :checkpoint-path :wait-ms))))

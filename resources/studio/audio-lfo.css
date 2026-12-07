@@ -1,13 +1,13 @@
 /* Audio-shaped LFOs (#676): src/studio/tolglow/studio/audio_lfo.cljs */
 .audio-lfo-panel{margin-top:1.5715rem}
-.audio-lfo-body{display:grid;gap:var(--space-m);padding:var(--space-m) 1.1429rem 1.1429rem}
+.audio-lfo-body{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--space-m);padding:var(--space-m) 1.1429rem 1.1429rem}
 .audio-lfo-card{border:var(--line-width-hair) solid var(--line);border-radius:.7143rem;background:var(--raised);padding:.8572rem var(--space-m);display:grid;gap:.7143rem;min-width:0}
 .audio-lfo-head{display:flex;flex-wrap:wrap;align-items:center;gap:.4286rem .8572rem}
 .audio-lfo-head strong{font-size:.9286rem;font-weight:500}
 .audio-lfo-band{font-size:.7858rem;color:var(--muted);margin-right:auto}
 .audio-lfo-status{font-size:.7143rem;padding:.2143rem .5715rem;border-radius:71.3572rem;border:var(--line-width-hair) solid var(--line);color:var(--muted)}
-.audio-lfo-status[data-status=ok]{color:#cadfb8;border-color:#566b46}
-.audio-lfo-status[data-status=silent],.audio-lfo-status[data-status=low-confidence]{color:#e2c48f;border-color:#6d5a3a}
+.audio-lfo-status[data-status=ok]{color:var(--status-success);border-color:var(--status-success-line)}
+.audio-lfo-status[data-status=silent],.audio-lfo-status[data-status=low-confidence]{color:var(--status-warning);border-color:var(--status-warning-line)}
 .audio-lfo-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(6.8572rem,1fr));gap:.5715rem}
 .audio-lfo-metric{display:grid;gap:.2143rem;min-width:0}
 .audio-lfo-metric small{font-size:.6429rem;color:var(--muted)}

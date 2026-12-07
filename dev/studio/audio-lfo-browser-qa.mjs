@@ -210,11 +210,14 @@ try {
   await until('phone cards', async () => (await cards(phone.page)).length === 2);
   const overflow = await phone.page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
   assert.ok(overflow <= 1, 'no horizontal page scroll at phone width: ' + overflow);
+  // The panel clips (overflow:hidden), so page scroll can't see content wider than it.
+  const clipped = await phonePanel.evaluate(el => el.scrollWidth - el.clientWidth);
+  assert.ok(clipped <= 1, 'audio LFO panel content fits its width at phone size: ' + clipped);
   await phonePanel.locator('.audio-lfo-card').first().scrollIntoViewIfNeeded();
   await sleep(300);
   await phonePanel.locator('.audio-lfo-card').first().screenshot({path: join(output, 'audio-lfo-phone.png')});
   assert.deepEqual(phone.problems, []);
-  pass('phone width fits without horizontal scroll', {overflow});
+  pass('phone width fits without horizontal scroll', {overflow, clipped});
   await phone.context.close();
   report.result = 'pass';
 } catch (error) {

@@ -61,6 +61,7 @@
             [afterglow.control.devices.push-view :as push-view]
             [afterglow.control.views :as views]
             [tolglow.surface.action-bindings :as action-bindings]
+            [tolglow.surface.velocity-target :as velocity-target]
             [tolglow.surface.cue-grid :as cue-grid]
             [tolglow.surface.descriptor :as descriptor]
             [tolglow.surface.push :as push]
@@ -109,7 +110,18 @@
   LEDs ::grid-sent, the knob page LED ::knob-sent, Capture ::push/capture,
   the vector takeover ::push/vector, its button LEDs ::vector-sent and the
   display view it last decorated ::vector-shown."
-  [::push/grid ::grid-sent ::knob-sent ::push/capture ::push/vector ::vector-sent ::vector-shown ::period-sent])
+  [::push/grid ::grid-sent ::knob-sent ::push/capture ::push/vector ::vector-sent ::vector-shown ::period-sent
+   ::velocity-held ::velocity-sent action-bindings/held-key])
+
+(defn expression-device-id
+  "The expressive mapping ID of a session: :mapping-id, else the session ID."
+  [options]
+  (or (:mapping-id options) (:session-id options)))
+
+(defn mode
+  "The Push mode of tolglow.studio.actions/modes this session is in."
+  [state]
+  (if (cue-grid/open? (::push/grid state)) :push/cue-grid :push/live))
 
 (def default-vector-buttons
   "The upper row of display buttons, one under each track encoder (Push 2
@@ -294,12 +306,18 @@
             period-buttons (:period-buttons options)
             used (cond-> (into (into occupied profile-ccs) selection-ccs)
                    period (conj period)
-                   (:host-button pad-overlay) (conj (:host-button pad-overlay)))]
-        (action-bindings/validate! (:action-bindings options)
-                                   ;; Buttons only: an encoder CC would fire on every detent.
-                                   #(and (cc? %) (not (used %)) (not (contains? period-buttons %))
-                                         (not (contains? push-2-encoder-ccs %)))
-                                   :push-2/error)
+                   (:host-button pad-overlay) (conj (:host-button pad-overlay)))
+            ;; Buttons only: an encoder CC would fire on every detent.
+            binding-free? #(and (cc? %) (not (used %)) (not (contains? period-buttons %))
+                                (not (contains? push-2-encoder-ccs %))
+                                (not= % (:velocity-button options)))]
+        (let [b (:velocity-button options)]
+          (when (and (some? b) (not (and (cc? b) (not (used b)) (not (contains? period-buttons b))
+                                         (not (contains? push-2-encoder-ccs b))
+                                         (not (contains? (:action-bindings options) b)))))
+            (throw (ex-info "Push 2 :velocity-button needs a button CC no other Push 2 control uses"
+                            {:push-2/error :invalid-velocity-button :velocity-button b}))))
+        (action-bindings/validate! (:action-bindings options) binding-free? :push-2/error)
         (when (and (some? period-buttons)
                    (not (and (map? period-buttons) (seq period-buttons)
                              (every? (fn [[cc beats]] (and (cc? cc) (not (used cc)) (period-buttons/beats? beats)))
@@ -309,7 +327,8 @@
                           {:push-2/error :invalid-period-buttons :period-buttons period-buttons})))
         {:grid grid :capture capture-button :knob-button knob-button
          :vectors vectors :history-button history-button :timeline-encoder timeline-encoder
-         :selection-ccs selection-ccs :period-button period :period-buttons period-buttons}))))
+         :selection-ccs selection-ccs :period-button period :period-buttons period-buttons
+         :binding-free? binding-free?}))))
 
 (defn period-button!
   "Fixed Length (CC 90) when free on a displayed session, or an explicit free CC."
@@ -323,7 +342,7 @@
                (not (false? (:timeline-zoom-encoder options)))
                (not (false? (:effect-selection? options)))
                (period-button! options) (some? (:period-buttons options)) (some? (:action-bindings options))
-               (grid-options options) (some? (:knob-page options)) (some? (:capture-button options))
+               (some? (:velocity-button options)) (grid-options options) (some? (:knob-page options)) (some? (:capture-button options))
                (and (some? (:staged-cue-launch options)) (not (false? (:staged-cue-launch options))))
                (and (some? (:vector-encoders options)) (not (false? (:vector-encoders options)))))))
 
@@ -794,15 +813,18 @@
   runs the Tolglow grid instead."
   [options]
   (let [{:keys [grid capture knob-button vectors history-button timeline-encoder selection-ccs period-button
-                period-buttons]}
+                period-buttons binding-free?]}
         (validate-options! options)
         surface-id (:surface-id options (:session-id options))
         grid-config {:surface-id surface-id :content (content options)}
         host (cond-> (:pad-overlay options) period-button (period/overlay period-button false))
         afterglow-options (cond-> (-> (dissoc options :active-cue-grid? :cue-grid :vector-encoders :staged-cue-launch
                                              :history-button :timeline-zoom-encoder :period-button :period-buttons
-                                             :action-bindings)
+                                             :action-bindings :velocity-button action-bindings/learning-key)
                                       (assoc :effect-selection-buttons selection-ccs))
+                            ;; Pads follow this device's expressive policy, which the button sets.
+                            (some? (:velocity-button options))
+                            (assoc :expression-device-id (expression-device-id options))
                             host (assoc :pad-overlay host)
                             grid (assoc :pad-overlay (pad-overlay grid-config host))
                             timeline-encoder (update :encoder-overlay timeline-overlay timeline-encoder))]
@@ -825,9 +847,28 @@
       history-button (history/with-navigation (partial history-event history-button)
                                               (partial button-message default-leds history-button)
                                               (and (:staged-cue-launch options) (= 119 history-button)))
+      ;; Hold it and touch a track encoder: pad velocity drives that parameter (#470).
+      (:velocity-button options)
+      (velocity-target/wrap {:own-key ::velocity-held :sent-key ::velocity-sent
+                             :device-id (expression-device-id options)
+                             :defaults (select-keys options [:mapping-policy :param-mappings :cue-mappings])
+                             :legacy-velocity? true
+                             :button (fn [{:keys [type channel controller value]}]
+                                       (when (and (= :control-change type) (= 0 channel) (= (:velocity-button options) controller))
+                                         (if (pos? (or value 0)) :down :up)))
+                             :touched (fn [before after {:keys [type note]} _]
+                                        (when (and (= :note-on type) (integer? note) (<= 0 note 7)
+                                                   (contains? (:touches after) note) (not (contains? (:touches before) note)))
+                                          (let [{:keys [instance-id param]} (get (:touches after) note)]
+                                            (when (and instance-id param) {:instance-id instance-id :param param}))))
+                             :led (partial button-message default-leds (:velocity-button options))})
       ;; Outermost: a bound button runs its registry action and nothing else.
-      (:action-bindings options)
-      (action-bindings/wrap {:bindings (:action-bindings options)
+      ;; The show's stored bindings apply live, so the wrap is always there.
+      true
+      (action-bindings/wrap {:bindings (or (:action-bindings options) {})
+                             :kind :push-2 :free? binding-free?
+                             :learning? (get options action-bindings/learning-key)
+                             :mode mode
                              :button (fn [{:keys [type channel controller value]}]
                                        (when (and (= :control-change type) (= 0 channel))
                                          [controller (pos? (or value 0))]))}))))

@@ -205,13 +205,47 @@ try {
   await waitFor(async () => (await evaluated()) === 1, 'REPL evaluation did not run', 15000);
   await page.keyboard.press('Control+`');
   await source.waitFor({state: 'detached'});
-  await waitFor(async () => /· 1 step$/m.test(await page.locator('#macro-recording').innerText()), 'REPL step not recorded');
+  await waitFor(async () => /· 1 step$/m.test(await page.locator('#macro-recording').innerText()), 'REPL step not recorded', 15000);
   await page.keyboard.press('q');
   await page.locator('#macro-recording').waitFor({state: 'detached'});
   await page.keyboard.press('@');
   await page.keyboard.press('c');
   await waitFor(async () => (await evaluated()) === 2, '@c did not evaluate the REPL step', 15000);
   assert.equal(await source.count(), 0, 'replaying a REPL step opened the console');
+
+  // Option+Enter on a row captures its new shortcut; it replaces the default,
+  // survives a reload and resets with the ↺ button.
+  await page.keyboard.press('Control+k');
+  await page.keyboard.type('toggle blackout');
+  await waitFor(async () => (await palette.locator('li.selected .palette-title').innerText()) === 'Toggle blackout', 'blackout not first');
+  await page.keyboard.press('Alt+Enter');
+  const capture = palette.locator('.palette-capture-key');
+  await capture.waitFor();
+  await page.keyboard.press('q');
+  await capture.waitFor();  // reserved: still capturing
+  await page.keyboard.press('x');
+  await capture.waitFor({state: 'detached'});
+  await waitFor(async () => (await palette.locator('li.selected .palette-keys').innerText()) === 'X', 'new key not shown');
+  await page.screenshot({path: join(directory, 'palette-rebound.png')});
+  await page.keyboard.press('Escape');
+  await palette.waitFor({state: 'hidden'});
+  await page.reload();
+  await page.locator('#blackout').waitFor();
+  await page.keyboard.press('b');
+  await page.waitForTimeout(300);
+  assert.equal(await blackout(), false, 'the old default key still fires');
+  await page.keyboard.press('x');
+  await waitFor(blackout, 'rebound x did not toggle blackout');
+  await page.keyboard.press('x');
+  await waitFor(async () => !(await blackout()), 'rebound x did not toggle back');
+  await page.keyboard.press('Control+k');
+  await page.keyboard.type('toggle blackout');
+  await waitFor(async () => (await palette.locator('li.selected .palette-title').innerText()) === 'Toggle blackout', 'blackout not first again');
+  await page.keyboard.press('Alt+Enter');
+  await palette.locator('.palette-capture button').click();
+  await waitFor(async () => (await palette.locator('li.selected .palette-keys').innerText()) === 'B', 'reset did not restore B');
+  await page.keyboard.press('Escape');
+  await palette.waitFor({state: 'hidden'});
 
   // The HTTP API lists owner-command actions and runs one through /api/command.
   const catalog = await (await fetch(origin + '/api/actions', {headers: {accept: 'application/json'}})).json();

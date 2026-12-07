@@ -524,7 +524,27 @@ recording also asks it for a short title (`POST /api/actions/title {"steps":
 [step titles]}`, one non-streamed request without tools on an agent worker,
 cancelled after 20 s and stopped by Assistant's cancel-all) and uses it unless
 you have typed or cleared one. REPL steps go to the provider as "Evaluate REPL
-code", never their source. Without a provider the step title stays; F2 or the pencil renames one inline, × deletes it. Per Joen's
+code", never their source. Without a provider the step title stays; F2 or the pencil renames one inline, × deletes it.
+
+Change any keyboard action's shortcut from the palette: Option/Alt+Enter on a
+row (or its ⌨ button) waits for one key or chord, which replaces the action's
+keys and is taken from whatever action had it (the toast names it). Escape
+cancels, Backspace removes the shortcut, ↺ restores the defaults. `q`, `@`,
+Shift and Escape are reserved, recording (`q`) and macros (`@a`) keep their
+Vim keys, and sequences stay built in. Overrides are per user, saved as EDN in
+this browser's local storage beside the macros (`tolglow.key-bindings`). A
+Cmd/Ctrl chord for the palette or the REPL console keeps working while you type,
+whichever chord it is.
+
+With a Push connected, capture also waits for a Push button: Studio turns on
+learn (`POST /api/devices/learn`), and the next free button pressed binds that
+row's action for this show (`/api/settings` scope `controllers`,
+`:action-bindings`). Only
+owner-command actions offered on Push (blackout, master, play/pause...) can
+take a button; Studio-only actions say so. Rows show their Push button beside
+the keys while a Push is connected, Backspace and ↺ clear Push bindings too,
+and a chip in the corner names the mode of any Push not in live mode
+(`[:status :push-modes]`, titles from `actions/modes`). Per Joen's
 decision, a macro whose steps name a show ID would be saved with the show;
 no registry action takes a show ID yet, so today every macro is a per-user
 macro saved as EDN in this browser's local storage. Toggles (B, Space) flip from their
@@ -557,8 +577,63 @@ it, and a button another part already owns is refused before the port opens.
 Default Period, Undo and pad-overlay buttons stay where they are unless you
 disable them; on Push 2 so do Mute and Solo (`:effect-selection? false`
 frees them), and encoder CCs cannot be bound. `device-control-label` names a binding for hints ("Push 3:
-Note"). Storing bindings per show, generic MIDI devices, Push overlays as
-actions and Push modes follow in later slices.
+Note").
+
+A binding can also apply in only some Push modes. Give rows instead of a
+target: `{:mode m :target t}` or a vector of them. A row without `:mode` is
+the fallback for every other mode. In a mode the button has no row for, it
+reaches the Push as if it were unbound, and a release always goes where its
+press went. The modes are in `actions/modes`, with `:source :push`:
+
+| Mode | When |
+|---|---|
+| `:push/live` | No overlay is open |
+| `:push/cue-grid` | The Select or Reorder cue grid is open |
+| `:push/step-editor` | The Push 3 step editor is open |
+| `:push/macro-draft` | The Push 3 macro draft is open |
+
+```clojure
+:action-bindings {:new [{:mode :push/step-editor :target [:show/blackout-set {:value false}]}
+                        {:target :show/play}]}
+```
+
+Palette hints name the mode: "Push 3: New (Push: step editor)". The
+snapshot publishes each connected Push session's mode at
+`[:status :push-modes]`, as `{session-id mode}`.
+
+A show can also store bindings, so they come back with the show and apply to
+every Push of that kind without REPL options. Write them through the
+`:controllers` settings scope (`/api/settings` or `show/submit! runtime
+:settings`) under `:action-bindings`, keyed by `:push-2` (CCs) or `:push-3`
+(captured button IDs):
+
+```clojure
+(show/submit! runtime :settings
+  {:scope :controllers
+   :values {:action-bindings {:push-2 {87 [:show/blackout-set {:value true}]}
+                              :push-3 {:note :show/play}}}})
+```
+
+The owner checks each one when it is written: a known kind, a button rather
+than an encoder CC, and a device action, with mode rows as above. JSON may
+send kinds, buttons, action IDs and modes as text. Connected sessions read
+stored bindings live, on the buttons their own `:action-bindings` could take.
+A session's own `:action-bindings` win per button, and a stored binding on a
+button another part of that session uses is ignored there. One exception: a
+Push 3 session connected with none of Tolglow's own Push 3 parts runs the
+plain Afterglow profile, so it picks up stored bindings only at its next
+connect or Reconnect.
+
+To bind from a press, Studio turns learn on with `POST /api/devices/learn
+{"on?": true}` (`show/controller-learn!` at the REPL). For the next 10 s, the
+next press of a free button on any connected Push runs nothing. It appears at
+`[:status :controller-learn :learned]` as `{:device-kind :control :session-id
+:at}`, and learn ends; `{"on?": false}` ends it early. `actions/device-rebind`,
+`device-unbind` and `device-reset` turn the stored map into the next one, with
+keyboard rebinding's rules: the action's other control on that device is
+cleared, and a control taken from another action moves over. Editing stored
+bindings in Studio, generic MIDI devices and Push overlays as actions follow
+in later slices.
 
 ## Windows and tabs
 

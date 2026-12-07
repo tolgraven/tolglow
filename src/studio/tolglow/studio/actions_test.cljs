@@ -150,3 +150,60 @@
     (testing "a macro naming a show ID is saved with the show"
       (is (= :user (actions/macro-scope {:steps [{:id :show/blackout-toggle}]})))
       (is (= :show (actions/macro-scope {:steps [{:id :x/launch :args {:cue-id :wash}}]}))))))
+
+(deftest user-rebinding
+  (testing "rebinding moves an action's keys and takes the key from its old action"
+    (let [o (actions/rebind {} :show/blackout-toggle "space")
+          bindings (actions/effective-bindings o)]
+      (is (= ["space"] (actions/bindings-for bindings :show/blackout-toggle)))
+      (is (= [] (actions/bindings-for bindings :show/transport-toggle)))
+      (is (nil? (get bindings "b")))
+      (is (actions/overridden? o :show/blackout-toggle))
+      (testing "resetting restores the defaults and gives the taken key back"
+        (let [reset (actions/reset-binding o :show/blackout-toggle)
+              bindings (actions/effective-bindings reset)]
+          (is (= ["b"] (actions/bindings-for bindings :show/blackout-toggle)))
+          (is (not (actions/overridden? reset :show/blackout-toggle)))
+          (is (= ["space"] (actions/bindings-for bindings :show/transport-toggle)))))
+      (testing "an action whose key was taken shows as changed, and reset takes it back"
+        (let [o (actions/rebind {} :show/transport-toggle "b")
+              bindings (actions/effective-bindings (actions/reset-binding o :show/blackout-toggle))]
+          (is (actions/overridden? o :show/blackout-toggle))
+          (is (= :show/blackout-toggle (get bindings "b")))))
+      (testing "moving off a taken key gives it back"
+        (let [o (actions/rebind o :show/blackout-toggle "x")
+              bindings (actions/effective-bindings o)]
+          (is (= ["space"] (actions/bindings-for bindings :show/transport-toggle)))
+          (is (= ["x"] (actions/bindings-for bindings :show/blackout-toggle)))))))
+  (testing "rebinding to a fresh key and again drops the previous user key"
+    (let [o (-> {} (actions/rebind :tabs/next "x") (actions/rebind :tabs/next "y"))]
+      (is (= ["y"] (actions/bindings-for (actions/effective-bindings o) :tabs/next)))
+      (is (not (contains? o "x")))))
+  (testing "unbinding removes single keys; sequences (shift shift) stay"
+    (is (= ["shift shift"] (actions/bindings-for (actions/effective-bindings (actions/unbind {} :palette/open)) :palette/open))))
+  (testing "page keys and bare modifiers can't be bound"
+    (is (actions/binding-problem "enter"))
+    (is (actions/binding-problem "tab"))
+    (is (actions/binding-problem "mod+shift"))
+    (is (nil? (actions/binding-problem "mod+enter"))))
+  (testing "the footer drops the view range once a view key moves"
+    (let [moved (actions/effective-bindings (actions/rebind {} :view/perform "x"))]
+      (is (not-any? #(= "views" (second %)) (actions/footer-hints moved true)))
+      (is (some #(= "views" (second %)) (actions/footer-hints actions/default-bindings true)))))
+  (testing "reserved keys, sequences and macros can't be bound"
+    (is (actions/binding-problem "q"))
+    (is (actions/binding-problem "@"))
+    (is (actions/binding-problem "g 1"))
+    (is (nil? (actions/binding-problem "mod+shift+p")))
+    (is (not (actions/rebindable? (actions/by-id :action-macro/record))))
+    (is (not (actions/rebindable? (actions/macro-action "a" {:steps [{:id :tabs/next :title "Next tab"}]}))))
+    (is (actions/rebindable? (actions/by-id :show/blackout-toggle))))
+  (testing "a rebound chord of a global action still works while typing"
+    (is (actions/global-binding? "mod+p" :palette/open))
+    (is (not (actions/global-binding? "shift shift" :palette/open)))
+    (is (not (actions/global-binding? "mod+k" :show/blackout-toggle)))
+    (is (actions/editor-binding? "mod+`" :repl/toggle)))
+  (testing "mode bindings sit over the user's bindings"
+    (let [base (actions/effective-bindings (actions/rebind {} :show/blackout-toggle "x"))]
+      (is (= :show/blackout-toggle (get (actions/mode-bindings :normal base) "x")))
+      (is (= :action-macro/stop (get (actions/mode-bindings :recording base) "q"))))))

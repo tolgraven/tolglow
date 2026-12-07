@@ -15,7 +15,7 @@
 .audience-inclusion input { flex:none; accent-color:var(--accent); }
 .audience-inclusion span { display:grid; min-width:0; }
 .audience-inclusion strong { font-size:.9286rem; overflow-wrap:anywhere; }
-.audience-zone[data-status=armed] small { color:var(--accent); }
+.audience-zone[data-status=armed] small { color:var(--status-active); }
 .audience-zone .button { min-height:3.1429rem; min-width:3.1429rem; }
 @media(max-width:30rem) {
   .audience-heading { padding-inline:.7143rem; }

@@ -44,11 +44,13 @@ Unknown names remain unmapped. Explicit annotation can use any supported type.
 ## Choose what velocity drives from Push
 
 Give a Push 3 session with `:cue-gestures? true` a `:velocity-button`, a free
-captured button ID ([#470](https://github.com/tolgraven/tolglow/issues/470)).
+captured button ID. On Push 2, use a free channel 0 button CC
+([#470](https://github.com/tolgraven/tolglow/issues/470)).
 
 ```clojure
 (show/connect-device! runtime :push-3
   {:session-id "push" :layout my-capture :cue-gestures? true :velocity-button :note})
+(show/connect-device! runtime :push-2 {:session-id "push-2" :velocity-button 87})
 ```
 
 Hold the button and touch a parameter encoder. Pad velocity (Strike) on this
@@ -62,9 +64,13 @@ parameter keeps its other axes. The owner refuses the choice when this
 device's policy turns expression or Strike off. The next pad launch of the cue plays
 it, and Studio's mapping preview shows it. Only number and integer parameters
 can be chosen. The touch still reaches the encoder as usual, and the button
-lights while held. The LED bytes need a hardware check. Push 2 launches read velocity from
-schema `:velocity` flags rather than this policy, so Push 2 has no velocity
-button yet.
+lights while held. The LED bytes need a hardware check.
+
+A Push 2 session with a velocity button reads pad velocity and pressure
+through this policy (Afterglow's `:expression-device-id`). Schema `:velocity`
+flags stay its default mapping for parameters the policy doesn't name, so
+nothing changes until you choose. Push 2 sessions without the button keep
+reading the flags alone.
 
 ## Typed mappings
 

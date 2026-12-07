@@ -1,7 +1,10 @@
 (ns tolglow.surface.action-bindings-test
-  (:require [clojure.test :refer [deftest is testing]]
+  (:require [afterglow.control.devices.session :as session]
+            [clojure.test :refer [deftest is testing]]
             [tolglow.show :as show]
             [tolglow.studio.actions :as actions]
+            [tolglow.surface.action-bindings :as action-bindings]
+            [tolglow.surface.push-2 :as push-2]
             [tolglow.surface.push-vector-encoders-test :as capture]))
 
 (def ^:private layout
@@ -21,6 +24,102 @@
   (is (= {:show/play ["Push 3: Note" "Push 2: CC 85"]}
          (actions/device-binding-labels [{:device-kind :push-3 :control :note :target :show/play}
                                          {:device-kind :push-2 :control 85 :target [:show/play nil]}]))))
+
+(deftest bindings-can-be-limited-to-a-push-mode
+  (let [rows [{:mode :push/cue-grid :target :show/pause} {:target :show/play}]]
+    (is (= :show/pause (actions/device-target rows :push/cue-grid)))
+    (is (= :show/play (actions/device-target rows :push/live)) "A row without :mode is the fallback")
+    (is (nil? (actions/device-target {:mode :push/cue-grid :target :show/play} :push/live)))
+    (is (= :show/play (actions/device-target :show/play :push/step-editor)))
+    (is (nil? (actions/device-rows-error rows :push)))
+    (is (actions/device-rows-error [{:mode :normal :target :show/play}] :push) "A Studio mode")
+    (is (actions/device-rows-error [{:mode :push/live :target :show/play} {:mode :push/live :target :show/pause}] :push))
+    (is (actions/device-rows-error [{:mode :push/live}] :push) "A row needs a target")
+    (is (actions/device-rows-error [] :push))
+    (is (= {:show/pause ["Push 2: CC 87 (Push: cue grid (Select or Reorder))"] :show/play ["Push 2: CC 87"]}
+           (actions/device-binding-labels [{:device-kind :push-2 :control 87 :target rows}]))))
+  (let [{:keys [runtime input! tick!] :as h} (#'capture/harness)]
+    (try
+      (let [device (#'capture/connect-2! h "modes" {:active-cue-grid? true :action-bindings {87 {:mode :push/cue-grid :target [:show/blackout-set {:value true}]}}})]
+      (input! "modes" [0xb0 87 127]) (input! "modes" [0xb0 87 0]) (tick!)
+      (is (false? (blackout? runtime)) "Outside the cue grid the button is unbound")
+      (is (= {"modes" :push/live} (get-in (show/snapshot runtime) [:status :push-modes])))
+      (input! "modes" [0xb0 48 127]) (input! "modes" [0xb0 48 0]) (tick!)
+      (is (= :push/cue-grid (push-2/mode (:local (session/snapshot device)))))
+      (is (= {"modes" :push/cue-grid} (get-in (show/snapshot runtime) [:status :push-modes]))
+          "Studio sees the session's mode")
+      (input! "modes" [0xb0 87 127]) (tick!)
+      (is (true? (blackout? runtime)) "In the cue grid it runs its action"))
+      (finally (show/stop! runtime)))))
+
+(deftest a-show-stores-bindings-every-push-of-that-kind-reads-live
+  (testing "JSON text becomes typed bindings"
+    (is (= {:action-bindings {:push-2 {87 :show/play 89 [{:mode :push/cue-grid :target [:show/blackout-set {:value true}]}]}
+                              :push-3 {:note :show/pause}}}
+           (action-bindings/normalize-settings
+            {:action-bindings {:push-2 {:87 "show/play" "89" [{:mode "push/cue-grid" :target ["show/blackout-set" {:value true}]}]}
+                               "push-3" {"note" "show/pause"}}}))))
+  (testing "stored bindings are checked when written"
+    (doseq [bad [{:action-bindings {:x-touch {1 :show/play}}}
+                 {:action-bindings {:push-2 {71 :show/play}}}
+                 {:action-bindings {:push-2 {87 :show/blackout-toggle}}}
+                 {:action-bindings {:push-3 {"note" :show/play}}}
+                 {:action-bindings []}]]
+      (is (thrown? clojure.lang.ExceptionInfo (action-bindings/validate-settings! bad)) (pr-str bad))))
+  (let [{:keys [runtime input! tick!] :as h} (#'capture/harness)]
+    (try
+      (#'capture/connect-2! h "stored" {})
+      (let [store! (fn [bindings]
+                     (let [reply (show/submit! runtime :settings {:scope :controllers :values {:action-bindings bindings}})]
+                       (tick!)
+                       (:status (deref reply 1000 ::missing))))]
+        (is (= :accepted (store! {"push-2" {"87" ["show/blackout-set" {:value true}]}})))
+        (input! "stored" [0xb0 87 127] [0xb0 87 0]) (tick!)
+        (is (true? (blackout? runtime)) "A session already connected picks up the stored binding")
+        (is (= :rejected (store! {:push-2 {71 :show/play}})) "An encoder CC is refused")
+        (testing "a Push 3 with no Tolglow parts of its own still reads them"
+          (is (= :accepted (store! {:push-3 {"note" ["show/blackout-set" {:value false}]}})))
+          (#'capture/connect-3! h "stored-3" {:layout layout :vector-encoders nil})
+          (input! "stored-3" [0xb4 28 127] [0xb4 28 0]) (tick!)
+          (is (false? (blackout? runtime)))))
+      (finally (show/stop! runtime)))))
+
+(deftest device-rebinding-matches-keyboard-rebinding
+  (let [stored {:push-2 {87 :show/play 89 [:show/blackout-set {:value true}]} :push-3 {:note :show/play}}]
+    (is (= {:push-2 {86 :show/play 89 [:show/blackout-set {:value true}]} :push-3 {:note :show/play}}
+           (actions/device-rebind stored :push-2 86 :show/play))
+        "The action's other control on that device is cleared, other devices keep theirs")
+    (is (= {:push-2 {87 :show/play 89 :show/pause} :push-3 {:note :show/play}}
+           (actions/device-rebind stored :push-2 89 :show/pause))
+        "A control taken from another action moves over")
+    (is (= {:push-2 {89 [:show/blackout-set {:value true}]} :push-3 {:note :show/play}}
+           (actions/device-unbind stored :push-2 :show/play)))
+    (is (= {:push-2 {87 :show/play 89 [:show/blackout-set {:value true}]}}
+           (actions/device-reset stored :push-3 :show/play)))
+    (is (= {:push-3 {:new :show/pause}} (actions/device-rebind nil :push-3 :new :show/pause)))))
+
+(deftest learn-names-the-next-push-press-instead-of-running-it
+  (let [{:keys [runtime input! tick!] :as h} (#'capture/harness)
+        learn #(get-in (show/snapshot runtime) [:status :controller-learn])]
+    (try
+      (#'capture/connect-2! h "learn" {:action-bindings {88 [:show/blackout-set {:value true}]}})
+      (is (= {:status :accepted :learning? true} (show/controller-learn! runtime {:on? true})))
+      (is (true? (:learning? (learn))))
+      (input! "learn" [0xb0 88 127] [0xb0 88 0]) (tick!)
+      (is (true? (blackout? runtime)) "A button the session binds itself still runs while learning")
+      (is (true? (:learning? (learn))))
+      (#'capture/submit! h {:op :blackout/set :value false})
+      (input! "learn" [0xb0 87 127] [0xb0 87 0]) (tick!)
+      (is (= {:device-kind :push-2 :control 87 :session-id "learn"}
+             (select-keys (:learned (learn)) [:device-kind :control :session-id])))
+      (is (nil? (:learning? (learn))) "One press ends learn")
+      (input! "learn" [0xb0 88 127] [0xb0 88 0]) (tick!)
+      (is (true? (blackout? runtime)) "After learn, bindings run again")
+      (show/controller-learn! runtime {:on? true})
+      (show/controller-learn! runtime {:on? false})
+      (is (nil? (:learning? (learn))) "Learn can be turned off")
+      (is (not (#'show/controller-learning? runtime (+ (#'show/now-ms runtime) show/controller-learn-ms 1))))
+      (finally (show/stop! runtime)))))
 
 (deftest push-buttons-run-their-bound-registry-actions
   (doseq [[device-family press release]

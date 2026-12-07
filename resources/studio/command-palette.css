@@ -26,3 +26,11 @@ dialog.command-palette{width:min(44.2858rem,calc(100vw - 2.2858rem));max-width:m
 .macro-recording button{border:var(--line-width-hair) solid #7a4a3e;background:none;color:var(--text);border-radius:7.0715rem;font-size:.7143rem;padding:.2143rem .6429rem}
 @keyframes macro-rec{to{opacity:.3}}
 @media(prefers-reduced-motion:reduce){.macro-recording-dot{animation:none}}
+.palette-rebind{opacity:0}
+.palette-list li.selected .palette-rebind,.palette-list li:hover .palette-rebind,.palette-rebind:focus-visible{opacity:1}
+.palette-capture{display:flex;align-items:center;gap:var(--space-xxs)}
+.palette-capture-key{border:.0625rem dashed var(--accent);border-radius:var(--space-xxs);padding:0 .4rem;font-size:.75rem;line-height:1.25rem;color:var(--text)}
+.palette-capture-key:focus-visible{outline:.125rem solid var(--accent);outline-offset:.125rem}
+.palette-device-key{font-size:.6875rem;opacity:.85}
+.push-mode{position:fixed;right:var(--space-m);bottom:1.2858rem;z-index:59;display:flex;gap:var(--space-xxs);padding:var(--space-xxs) var(--space-xs);border:var(--line-width-hair) solid var(--accent);border-radius:7.0715rem;background:var(--raised);font-size:.7858rem;color:var(--text)}
+.push-mode span+span::before{content:"· ";color:var(--muted)}

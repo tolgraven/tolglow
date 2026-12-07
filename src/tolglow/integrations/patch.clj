@@ -275,7 +275,10 @@
                                        :observed-clock observed :effective-clock effective}))})))
           {:state state :diagnostics []} observations))
 
-(defn- fraction [route value]
+(defn fraction
+  "Where a source value lands in a validated route's output, 0–1: through its
+  source range, inversion, curve and steps (before envelope and smoothing)."
+  [route value]
   (let [[low high] (:source-range route) value (clamp (/ (- value low) (- high low)) 0.0 1.0)
         value (if (:invert? route) (- 1.0 value) value)
         value (tween/curve (:curve route) value)]

@@ -43,6 +43,7 @@
             [tolglow.surface.period-picker :as period-picker]
             [tolglow.surface.push-2 :as push-2-surface]
             [tolglow.surface.push-3 :as push-3-surface]
+            [tolglow.surface.action-bindings :as action-bindings]
             [tolglow.surface.push-staging :as push-staging]
             [tolglow.surface.x-touch :as x-touch]
             [tolglow.effects.variable-blocks :as variable-blocks]
@@ -59,6 +60,7 @@
             [tolglow.registry :as registry]
             [tolglow.integrations.ableton :as ableton]
             [tolglow.integrations.live-runs :as live-runs]
+            [tolglow.rig.passage-audition :as passage-audition]
             [tolglow.integrations.live-devices :as live-devices]
             [tolglow.integrations.live-launcher :as live-launcher]
             [tolglow.integrations.live-connection :as live-connection]
@@ -322,7 +324,7 @@
         held (into #{} (remove #(contains? admitted %)) (keys configs))]
     (cond-> video (seq held) (assoc :held-sources held))))
 
-(declare device-reconnect-view)
+(declare device-reconnect-view push-mode-view controller-learn-view controller-learning? controller-learned!)
 
 (defn project-snapshot [runtime {:keys [model output status modulation-view parameter-samples] :as snapshot}]
   (let [sources (parameter-sources/source-index model (assoc parameter-samples :diagnostics (:diagnostics modulation-view)))
@@ -472,6 +474,8 @@
                                    :output-scheduler (output-scheduler/status (:publisher runtime))
                                    :device-retirement (some-> (:device-retirement-state runtime) deref)
                                    :device-reconnect (device-reconnect-view runtime)
+                                   :push-modes (push-mode-view runtime)
+                                   :controller-learn (controller-learn-view runtime (now-ms runtime))
                                    :output (or (get-in runtime [:sink :description]) {:type :preview})})})))
 
 (defn snapshot [runtime] (project-snapshot runtime @(:state runtime)))
@@ -926,7 +930,9 @@
              (cadence/settings config))
          _ (when-let [s (get-in model [:settings :spatial])] (spatial/settings s))
          _ (when-let [opts (get-in model [:settings :lighting-capacity])] (capacity/settings opts))
-         _ (when-let [opts (get-in model [:settings :controllers])] (surface/validate-settings! opts))
+         _ (when-let [opts (get-in model [:settings :controllers])]
+             (surface/validate-settings! opts)
+             (action-bindings/validate-settings! opts))
          _ (surface/validate-state! model)
          _ (rig/validate-rig (:rig model))
          _ (venue-fog/validate-saved! model)
@@ -1066,7 +1072,7 @@
       ;; Shared parameter-visualization frames (#625), started by the first view.
       :parameter-frames (delay (parameter-frames/create (merge {:snapshot! #(deref (:state @runtime-ref))}
                                                                (:parameter-frames options))))
-      :connections owned :midi-provider midi-provider :devices (atom {}) :device-reconnects (atom {})
+      :connections owned :midi-provider midi-provider :devices (atom {}) :device-reconnects (atom {}) :controller-learn (atom {})
       ;; Studio reconnect of MIDI controller sessions (#928).
       :device-recipes (atom {}) :device-reconnect-state (atom {:connecting #{}})
       ;; Session IDs whose ports are opening, outside the device monitor (#1318).
@@ -1792,7 +1798,7 @@
   rig, with :cue-ids launched in it; :discard drops it. Neither changes the
   show model, and live output keeps the committed frame. The draft can never
   be applied: a translation is applied as a new show document."
-  [runtime model {:keys [op cue-ids preview source review-id] translated :model} time-ms]
+  [runtime model {:keys [op cue-ids preview source review-id passage] translated :model} time-ms]
   (let [state (draft-state runtime)
         {:keys [draft pending-apply]} @state
         reply (fn [status details]
@@ -1834,7 +1840,10 @@
         (when staged
           ;; The live frame's state belongs to another rig: the private
           ;; timeline starts from an empty frame of the target rig.
-          (reset! state (assoc (begin-audition runtime staged) :frame {:model (:model staged)})))
+          (reset! state (cond-> (assoc (begin-audition runtime staged) :frame {:model (:model staged)})
+                          ;; A recorded passage replays on the private timeline from this beat.
+                          passage (assoc :passage (-> (passage-audition/start passage (get-in model [:transport :beat] 0.0))
+                                                      (assoc :source (or source {:adapter :studio})))))))
         {:model model :ack ack}))))
 
 (defn- knob-candidate-audition
@@ -2708,7 +2717,10 @@
               _ (when (= scope :section-patterns) (section-patterns/override-settings settings))
               _ (when (= scope :studio) (registry/validate-public-query-ids! (:public-queries settings)))
               _ (when (= scope :lighting-capacity) (capacity/settings settings))
-              _ (when (= scope :controllers) (surface/validate-settings! settings))
+              settings (cond-> settings (= scope :controllers) action-bindings/normalize-settings)
+              _ (when (= scope :controllers)
+                  (surface/validate-settings! settings)
+                  (action-bindings/validate-settings! settings))
               ;; The grace that keeps agents off a touched control is the operator's (#854).
               _ (when (= scope human-holds/settings-scope)
                   (when (human-holds/agent-source? (:source payload))
@@ -5341,7 +5353,7 @@
   (let [state (:scene-draft runtime)
         same? #(identical? timeline (:timeline %))]
     (try
-      (when-let [{:keys [draft frame caches next-model rebases retune retuned]} (let [current @state] (when (same? current) current))]
+      (when-let [{:keys [draft frame caches next-model rebases retune retuned passage]} (let [current @state] (when (same? current) current))]
         (let [retune? (and retune (not= (:seq retune) retuned))
               ;; Shift the private musical anchors by each offset the live model took.
               model (-> (reduce (fn [model step]
@@ -5355,12 +5367,17 @@
                         ;; model, so the Room shows the live track feel.
                         (personalities/adopt-state live)
                         (composition/advance time-ms))
+              [passage model] (if passage
+                                (passage-audition/step passage model (get-in model [:transport :beat] 0.0)
+                                                       #(command %1 (assoc %2 :source (:source passage)) time-ms nil))
+                                [nil model])
               rendered (render-audition-frame (merge runtime caches) frame model time-ms
                                               (audition-ramps live time-ms))]
           (swap! state #(if (same? %)
                         (-> % (dissoc :next-model)
                             (taken-rebases (count rebases))
-                            (cond-> retune? (assoc :retuned (:seq retune)))
+                            (cond-> retune? (assoc :retuned (:seq retune))
+                                    passage (assoc :passage passage))
                             ;; The draft revision this frame rendered: a retune bumps the
                             ;; revision before the worker renders the new value.
                             (assoc :frame-revision (:revision draft))
@@ -6849,6 +6866,52 @@
                                               :else :reconnectable)}))}
         last-result (assoc :last-result last-result)))))
 
+(def controller-learn-ms
+  "How long Studio's learn waits for a press."
+  10000)
+
+(defn- controller-learning? [runtime time-ms]
+  (when-let [learn (:controller-learn runtime)]
+    (let [{:keys [until]} @learn] (and until (< (or time-ms (now-ms runtime)) until)))))
+
+(defn controller-learn!
+  "Turn learn on ({:on? true}) or off (#1326). While it is on, for
+  controller-learn-ms, the next press of a free button on any connected Push
+  runs nothing; it is published at [:status :controller-learn :learned] as
+  {:device-kind :control :session-id :at} for Studio to bind, and learn ends."
+  [runtime {:keys [on?]}]
+  (let [now (now-ms runtime)]
+    (swap! (:controller-learn runtime)
+           #(if (true? on?) (assoc (dissoc % :learned) :until (+ now controller-learn-ms) :started now) (dissoc % :until)))
+    {:status :accepted :learning? (true? on?)}))
+
+(defn- controller-learned! [runtime session-id {:keys [device-kind control time-ms]}]
+  (let [learn (:controller-learn runtime)
+        result (atom nil)]
+    (swap! learn (fn [{:keys [until] :as current}]
+                   (if (and until (< (or time-ms (now-ms runtime)) until))
+                     (do (reset! result :accepted)
+                         (-> current (dissoc :until)
+                             (assoc :learned {:device-kind device-kind :control control :session-id session-id
+                                              :at (or time-ms (now-ms runtime))})))
+                     (do (reset! result :rejected) current))))
+    {:status @result}))
+
+(defn- controller-learn-view [runtime now]
+  (when-let [learn (some-> (:controller-learn runtime) deref not-empty)]
+    (cond-> (select-keys learn [:learned])
+      (and (:until learn) (< now (:until learn))) (assoc :learning? true :until (:until learn)))))
+
+(defn- push-mode-view
+  "{session-id mode} for each connected Push session: the mode of
+  tolglow.studio.actions/modes its overlays put it in (#1326)."
+  [runtime]
+  (not-empty (into (sorted-map)
+                   (keep (fn [[id device]]
+                           (when-let [mode-of (::push-mode device)]
+                             [id (mode-of (:local @(:state device)))])))
+                   @(:devices runtime))))
+
 (defn- midi-lease
   "[transport handle] of a device session's open MIDI lease, or nil."
   [device]
@@ -7044,9 +7107,8 @@
             _ (when (and (some? (:period-buttons options)) (not (#{:push-2 :push-3} kind)))
                 (throw (ex-info "Period buttons are available on Push 2 and Push 3 only" {:kind kind :code :invalid-period-buttons})))
             ;; Buttons bound to registry actions (#1326).
-            ;; Push 2 launches read velocity from schema flags, not the expressive policy.
-            _ (when (and (some? (:velocity-button options)) (not= :push-3 kind))
-                (throw (ex-info "The velocity button is available on Push 3 only" {:kind kind :code :invalid-velocity-button})))
+            _ (when (and (some? (:velocity-button options)) (not (#{:push-2 :push-3} kind)))
+                (throw (ex-info "The velocity button is available on Push 2 and Push 3 only" {:kind kind :code :invalid-velocity-button})))
             _ (when (and (some? (:action-bindings options)) (not (#{:push-2 :push-3} kind)))
                 (throw (ex-info "Action bindings are available on Push 2 and Push 3 only" {:kind kind :code :invalid-action-bindings})))
             _ (when (and (some? (:step-editor options)) (not= :push-3 kind))
@@ -7063,6 +7125,8 @@
                                      (some? (:vector-encoders options)) (some? (:staged-cue-launch options))
                                      (some? (:period-buttons options)) (some? (:step-editor options))
                                      (some? (:macro-editor options)) (some? (:action-bindings options))
+                                     ;; Bindings the show stores for Push 3 (#1326).
+                                     (seq (get-in (:model @(:state runtime)) (conj action-bindings/settings-path :push-3)))
                                      (some? (:velocity-button options))
                                      (push-3-surface/timeline-encoder! options)))
             push-3-history? (and (= :push-3 kind) (push-3-surface/history-button! options))
@@ -7096,6 +7160,9 @@
                       knob-page (assoc :encoder-overlay knob-page)
                       ;; A selection the Push picks itself is published without waiting on the owner.
                       surface-grid? (assoc :surface-id id :publish! #(surface-command! runtime epoch id %))
+                      ;; Studio's learn (#1326): the next free button press names a control.
+                      (or push-2-surface? push-3-surface?)
+                      (assoc action-bindings/learning-key (fn [time-ms] (controller-learning? runtime time-ms)))
                       ;; Capture runs outside the session lock, after the press (#671).
                       ;; Sending to Live from Push, (capture-action! runtime :send {:handoff? true}), is tracked in #706.
                       (and (#{:push-2 :push-3} kind) (some? (:capture-button options)))
@@ -7149,7 +7216,11 @@
                                                              step-edit? (= :composition/step (:op command))
                                                              draft-save? (= :composition/save-draft (:op command))
                                                              velocity-target? (= :expressive/velocity-target (:op command))
+                                                             learned? (= :controllers/learned (:op command))
                                                              reply (cond
+                                                                     learned?
+                                                                     (doto (promise) (deliver (controller-learned! runtime id command)))
+
                                                                      velocity-target?
                                                                      ;; Hold the velocity button and touch an encoder (#470).
                                                                      (submit! runtime :expressive-velocity-target
@@ -7209,6 +7280,9 @@
                                                            :else receipt)))}))
             registered (atom nil)
             device (cond-> device
+                     ;; Its Push mode, for bindings and Studio (#1326).
+                     (= :push-2 kind) (assoc ::push-mode push-2-surface/mode)
+                     (= :push-3 kind) (assoc ::push-mode push-3-surface/mode)
                      (or x-touch? surface-grid?) (assoc ::surface-id id)
                      push-3-variation-pads? (assoc ::pad-overlay-operator operator-id)
                      restore-lease (assoc ::restore-lease restore-lease))
