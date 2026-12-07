@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# Room GPU benchmark on a real Apple GPU (headless Chrome, ANGLE Metal).
+#
+#   dev/preview/gpu-bench OUT [BASE_CHECKOUT]
+#
+# Runs dev/preview/room-gpu-profile.mjs on this checkout's js/preview and, when
+# BASE_CHECKOUT is given, on that checkout's js/preview with the same page,
+# alternating base/head runs so drift spreads over both. Then runs the look
+# renderer harness (#851) once. Writes OUT/summary.md and OUT/summary.json.
+#
+# The tolglow-ci host lane `tolglow-preview-gpu` runs this (through bash: its
+# sandbox executes nothing from the checkout) for PRs that touch
+# the preview (.github/workflows/preview-gpu.yml). Numbers are engineering
+# evidence from headless Chrome, not foreground cadence or qualification.
+# Exit: 0 ran clean, 1 page errors or a harness failure, 69 setup missing.
+set -uo pipefail
+
+out=${1:?usage: dev/preview/gpu-bench OUT [BASE_CHECKOUT]}
+base=${2:-}
+root=$(cd "$(dirname "$0")/../.." && pwd)
+cd "$root"
+export CHROMIUM_PATH=${CHROMIUM_PATH:-/Applications/Google Chrome.app/Contents/MacOS/Google Chrome}
+[[ -x "$CHROMIUM_PATH" ]] || { echo "::error::Chrome is missing at $CHROMIUM_PATH"; exit 69; }
+command -v node >/dev/null || { echo "::error::node is missing"; exit 69; }
+[[ -z "$base" || -d "$base/js/preview" ]] || { echo "::error::$base has no js/preview"; exit 69; }
+mkdir -p "$out"
+if [[ ! -d node_modules/playwright-core ]]; then
+  npm ci --ignore-scripts --no-audit --no-fund || exit 69
+fi
+
+{
+  echo "chrome: $("$CHROMIUM_PATH" --version 2>/dev/null)"
+  echo "node: $(node --version)"
+  echo "host: $(sysctl -n hw.model 2>/dev/null || uname -m) $(sysctl -n machdep.cpu.brand_string 2>/dev/null)"
+  echo "load: $(uptime | sed 's/.*load averages*: //')"
+} > "$out/environment.txt"
+cat "$out/environment.txt"
+
+# One fixed matrix so runs compare across PRs. Each config toggles one pass.
+profile=(--sizes "${GPU_BENCH_SIZES:-1920x1080}" --fixtures "${GPU_BENCH_FIXTURES:-32,128}"
+         --configs "${GPU_BENCH_CONFIGS:-full,no-fog,no-bloom,no-shadows,no-footprints,no-faked-beams,haze,tier-low}"
+         --rounds 2 --out "$out/profile")
+status=0
+for pass in 1 2; do
+  if [[ -n "$base" ]]; then
+    node dev/preview/room-gpu-profile.mjs "${profile[@]}" --label "base-$pass" --source "$base" || status=1
+  fi
+  node dev/preview/room-gpu-profile.mjs "${profile[@]}" --label "head-$pass" || status=1
+done
+node dev/preview/room-look.mjs --angle metal --out "$out/look" || status=1
+node dev/preview/gpu-bench-summary.mjs "$out" || status=1
+exit $status

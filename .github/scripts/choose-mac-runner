@@ -10,8 +10,9 @@ import time
 from urllib.error import URLError
 from urllib.request import Request, urlopen
 
-# Copied from Afterglow; this repository's Mac lane reports the compiled Studio.
-CONTEXT = "local-mac/native-image"
+# Copied from Afterglow. The compiled Studio lane is the default; another
+# workflow names its lane's status context in MAC_CONTEXT.
+CONTEXT = os.environ.get("MAC_CONTEXT", "local-mac/native-image")
 OWNER_ID = 9143357
 CLAIM_WAIT = 90
 HEARTBEAT_LIFETIME = timedelta(seconds=150)
