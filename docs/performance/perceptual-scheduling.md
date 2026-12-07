@@ -108,4 +108,4 @@ aim displacement was 2.23 × 10⁻¹⁶ m. Both sets of ArtDMX packets had SHA-2
 lein run -m tolglow.perf.musical-ceilings target/musical-ceilings.edn 1024 128
 ```
 
-[Small and large rig captures](captures/musical-ceilings.zip) · [Authoring in Studio](../effect-keyframes.md)
+[Small and large rig captures](https://github.com/tolgraven/tolglow/blob/72284ace9c217dcec0c7e29d70b2cfe8816d46aa/docs/performance/captures/musical-ceilings.zip) · [Authoring in Studio](../effect-keyframes.md)

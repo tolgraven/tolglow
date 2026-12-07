@@ -175,10 +175,10 @@ connection workflow are coordinated separately. Injected PCM and headless
 display transport tests establish software behavior, not physical audio or
 controller verification.
 
-The retained [summary benchmark](benchmarks/2026-11-21-audio-waveform.edn)
+The retained [summary benchmark](https://github.com/tolgraven/tolglow/blob/72284ace9c217dcec0c7e29d70b2cfe8816d46aa/docs/benchmarks/2026-11-21-audio-waveform.edn)
 measured 1,000 blocks after 200 warmups: 48 kHz, 480 samples/block and a 256-column
 history. Summary plus immutable view median/p99 were **0.080/0.284 ms**, maximum
 **1.045 ms**, on Clojure 1.12.7 and Java 21.0.13. The
-[harness](benchmarks/audio-waveform-bench.clj) excludes device capture, decode,
+[harness](../dev/bench-scripts/audio-waveform-bench.clj) excludes device capture, decode,
 the existing analyzer, scheduling, JSON/HTTP, Push IPC and browser rendering.
 This stage result is not a complete audio or lighting deadline guarantee.

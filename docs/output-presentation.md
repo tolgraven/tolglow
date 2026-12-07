@@ -149,9 +149,9 @@ clock rejection, RGBW ratios, hardware dimmer/master behavior, blackout,
 nonlinear/discrete holding, inverted/cross-universe/fine-first channels and the
 coarse-boundary interpolation regression.
 
-The retained [100-universe report](benchmarks/2026-11-21-presentation.edn) measures
+The retained [100-universe report](https://github.com/tolgraven/tolglow/blob/72284ace9c217dcec0c7e29d70b2cfe8816d46aa/docs/benchmarks/2026-11-21-presentation.edn) measures
 12,800 RGBW fixtures / 51,200 bytes, 30 warmup and 100 samples on Java 21.0.13.
-The [exact harness](benchmarks/presentation-bench.clj) runs from the Afterglow
+The [exact harness](../dev/bench-scripts/presentation-bench.clj) runs from the Afterglow
 classpath. Median/p95/p99 milliseconds were:
 
 | Stage | Median | p95 | p99 |

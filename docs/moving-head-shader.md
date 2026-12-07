@@ -37,7 +37,7 @@ Chromium 156 used ANGLE/Vulkan SwiftShader on an AMD EPYC 9V74 running Linux. Th
 | 64 | 3 | 10,240 | 1 / 9 | 71 of 80 | 5.46 / 9.72 / 16.89 ms | 0 |
 | 128 | 4 | 20,480 | 1 / 19 | 62 of 80 | 6.09 / 25.46 / 31.21 ms | 5 |
 
-Both sets agreed on reachability for every head. The largest difference in the emitted unsigned 16-bit pan or tilt word was **1**. The 128-head corpus exercised 1,409 wrapped pan solutions and 623 unreachable head/target pairs. Fence waits dominated the median, at 4.17 ms for 64 heads and 4.29 ms for 128. A sample of 80 makes p99 the largest observation. The raw report includes per-stage timing distributions and independent rolling FNV-1a digests over all DMX universes. [Measured results](benchmarks/2026-11-21-moving-head-shader.json)
+Both sets agreed on reachability for every head. The largest difference in the emitted unsigned 16-bit pan or tilt word was **1**. The 128-head corpus exercised 1,409 wrapped pan solutions and 623 unreachable head/target pairs. Fence waits dominated the median, at 4.17 ms for 64 heads and 4.29 ms for 128. A sample of 80 makes p99 the largest observation. The raw report includes per-stage timing distributions and independent rolling FNV-1a digests over all DMX universes. [Measured results](https://github.com/tolgraven/tolglow/blob/72284ace9c217dcec0c7e29d70b2cfe8816d46aa/docs/benchmarks/2026-11-21-moving-head-shader.json)
 
 After moving the GLSL and execution module into Afterglow, the same 80-frame corpus ran through the packaged solver at fork revision `4bec8d6`. It reproduced the byte differences, reachability flags and maximum 16-bit error in the table for both rigs. Tolglow loads both sources from the paired dependency at benchmark startup.
 

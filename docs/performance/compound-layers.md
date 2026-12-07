@@ -23,20 +23,4 @@ Allocation counts include the frame owner and the effect workers. The master
 performance workflow retains the EDN report, including both repository revisions,
 CPU, JVM and heap size, as `compound-layers.edn`.
 
-## Opaque layer optimization
-
-The following measurements used the same corpus, two workers and a fixed 768 MiB
-heap with OpenJDK 21.0.13 on a shared AMD EPYC 9V74 host. The comparison used Tolglow `1d4606d` and
-Afterglow `c15bb7e` and `6feda96`. [Full measurements](../benchmarks/2026-11-22-compound-layer-batches.edn)
-
-| Case | Previous median MB/frame | Optimized median MB/frame | Previous median ms | Optimized median ms |
-| --- | ---: | ---: | ---: | ---: |
-| Individual cues | 3.190 | 3.206 | 7.01 | 6.61 |
-| Opaque compound | 8.201 | 3.253 | 14.65 | 6.02 |
-| Fractional compound with transforms | 8.719 | 8.732 | 16.31 | 14.79 |
-
-An opaque compound of direct physical replacements retains the original typed
-buffers through slot ordering and fixture packing. Native colors, musical
-fields, transforms and alpha blends use the typed field compositor. The
-optimized opaque case still exceeded 25 ms on 16 of 200 frames under the
-shared runner load. Timings reflect these two captures.
+Recorded results: [#1236](https://github.com/tolgraven/tolglow/issues/1236). Post new runs there as comments.

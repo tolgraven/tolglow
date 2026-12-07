@@ -81,7 +81,7 @@ to verify that `npm run studio:test` exits 1; the probe is not retained. This
 avoids shadow-cljs compilation returning success after autorun prints failures.
 
 Reproduce wire measurements with
-`lein run -m clojure.main docs/benchmarks/state-delta-bench.clj`. Its actual Studio runtime uses
+`lein run -m clojure.main dev/bench-scripts/state-delta-bench.clj`. Its actual Studio runtime uses
 1000 patched RGBW pixels, 1012 cues and one active effect, alternates parameter
 edits and ordinary ticks, and compares full, conditional and delta Ring bodies.
 The measurements exclude physical output, network transport and browser work.
@@ -112,9 +112,9 @@ All 40 measured updates used patches. Parameter-edit updates were approximately
 were around 0.4KB; initial effect output changes can produce larger patches.
 These are UTF-8 JSON body bytes before HTTP compression, not network throughput.
 
-The [initial report](benchmarks/2026-11-21-state-delta-before.edn) at checkpoint
+The [initial report](https://github.com/tolgraven/tolglow/blob/72284ace9c217dcec0c7e29d70b2cfe8816d46aa/docs/benchmarks/2026-11-21-state-delta-before.edn) at checkpoint
 `16b1e08` measured HTTP projection/diff/encoding at median 31.031ms / p95 110.134ms.
-The [incremental report](benchmarks/2026-11-21-state-delta-incremental.edn), after
+The [incremental report](https://github.com/tolgraven/tolglow/blob/72284ace9c217dcec0c7e29d70b2cfe8816d46aa/docs/benchmarks/2026-11-21-state-delta-incremental.edn), after
 reusing unchanged wire subtrees and exact incremental size accounting, measured
 median 2.295ms / p95 12.615ms. Both timing summaries exclude the first five samples;
 35 observations remain. The second run's maximum was 16.526ms. These are small

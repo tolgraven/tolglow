@@ -202,7 +202,7 @@ An ordinary effect wrapping an independently scheduled producer is enough for th
 
 ## Measurements
 
-`lein with-profile +native-gpu run -m tolglow.bench-shader-cues 8 docs/benchmarks/2026-11-26-shader-cues.edn` ([raw report](benchmarks/2026-11-26-shader-cues.edn)).
+`lein with-profile +native-gpu run -m tolglow.bench-shader-cues 8 target/shader-cues.edn` ([raw report](https://github.com/tolgraven/tolglow/blob/72284ace9c217dcec0c7e29d70b2cfe8816d46aa/docs/benchmarks/2026-11-26-shader-cues.edn)).
 
 **Setup**
 - A scheduled 40 Hz show with a capture sink, so no physical output.
@@ -233,7 +233,7 @@ An ordinary effect wrapping an independently scheduled producer is enough for th
 - "GPU draw time" sums the time from the first GL call to the signalled fence, per second, over all cues. It bounds GPU execution. At 8 cues it was 15 % of one second.
 - Apple's timer query returned negative values on this driver, so no driver-timed GPU figure is reported.
 
-**Large frames** (`… bench-shader-cues 8 docs/benchmarks/2026-11-26-shader-cues-large.edn large`, [raw](benchmarks/2026-11-26-shader-cues-large.edn)): one 2D plasma at 30 fps, after the review's fixes.
+**Large frames** (`… bench-shader-cues 8 target/shader-cues-large.edn large`, [raw](https://github.com/tolgraven/tolglow/blob/72284ace9c217dcec0c7e29d70b2cfe8816d46aa/docs/benchmarks/2026-11-26-shader-cues-large.edn)): one 2D plasma at 30 fps, after the review's fixes.
 
 | Target | Lighting interval p50 / p95 / p99 / max (ms) | Intervals > 5 ms off | Rendered / dropped | Render p50 / p95 (ms) | GC in 8 s |
 | --- | --- | ---: | --- | --- | --- |

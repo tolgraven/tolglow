@@ -77,6 +77,11 @@ musical Live patchbay, dual-host Link/AbleSet, rich device widgets and sharing.
   do not weaken backup fidelity or publish as a side effect of saving.
 - Record measured workloads and excluded costs. Neither a synthetic loop nor
   software WebGL execution establishes complete show throughput or GPU benefit.
+- Benchmark and profiling results live in GitHub issues labelled `benchmark`,
+  not in the repository. To recall a past result, search them, closed ones
+  included: `gh issue list -R tolgraven/tolglow -l benchmark -s all -S '<terms>'`. Post a new run as a comment on the matching issue, or
+  open one, with commits, machine, command and raw reports attached or linked.
+  Docs keep only how to reproduce a measurement and link the issue.
 
 ## Parallel work and completion
 

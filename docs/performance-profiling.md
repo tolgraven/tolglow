@@ -169,8 +169,10 @@ AFTERGLOW_ROOT=../afterglow bin/profile-master \
 ```
 
 Use the full matrix before accepting an optimization. Compare identical options,
-source revisions and machine configuration; retain raw before/after reports under
-`docs/benchmarks/master-performance/`. Investigate p95/p99, allocations and complete
+source revisions and machine configuration. Post the before/after summary, both
+commits and the machine to the matching GitHub issue labelled `benchmark` (open a
+new one if none fits) and attach or link the raw reports there; do not commit
+results to the repository. Investigate p95/p99, allocations and complete
 host ticks, not just favorable medians. Timing changes are evidence to investigate,
 not portable pass/fail CI thresholds. Hardware output always remains injected.
 

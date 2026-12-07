@@ -70,10 +70,9 @@ cleanup and connection resumption occur outside the frame-owner lock.
 | [Distributed rendering](performance/distributed-compute.md) | Enable browser GPU workers and reproduce the two-universe output measurements |
 | [Rendering implementation](rendering-progress.md) | Working typed/batch pipeline, projection and measured limits |
 | [Rendering](architecture/rendering.md) | CPU rendering, Afterglow GPU ownership and remaining acceleration work |
-| [Benchmark evidence](benchmarks/README.md) | Retained CPU and software WebGL reports with provenance |
+| [Benchmark records](https://github.com/tolgraven/tolglow/issues?q=label%3Abenchmark) | GitHub issues labelled `benchmark`: retained reports, profiling runs and their provenance |
 | [Spatial level of detail for LED rigs](research/led-spatial-lod.md) | Research: where a mixed-rig frame goes at 1,000 to 40,000 pixels, chunk-head prototypes with error and shimmer, and the recommendation |
 | [WebGL preview versus Unity or Unreal WASM](research/webgl-vs-unity-wasm.md) | Room render costs, versioned Unity and Unreal browser support, M4 measurements and criteria for an engine comparison |
-| [Original stage baseline](benchmark-baseline.md) | Legacy assignment/packing measurement and exclusions |
 | [GPU experiment](gpu-experiment.md) | Executed WebGL2 shaders/readback, tolerances and limits |
 | [Controls and web](architecture/control-and-web.md) | Shared semantics, devices, touch UI and editors |
 | [Preview navigation](preview-navigation.md) | WASD, drag look, touch movement and active-fixture camera tours |

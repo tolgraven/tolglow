@@ -187,7 +187,7 @@ Remaining migration gates:
    fork: RGBW, movement calibration/history, coarse/fine channels, timing and
    controller/web color behavior.
 4. Compare output and allocations before changing dispatch/packing. The retained
-   [benchmark evidence](benchmarks/README.md) includes the new CPU backend and
+   [benchmark evidence](https://github.com/tolgraven/tolglow/issues/1232) includes the new CPU backend and
    explicitly distinguishes packing comparisons from full-frame measurements.
 5. Validate physical fixture calibration, Push traffic and DJ Link separately;
    no headless suite substitutes for those checks.

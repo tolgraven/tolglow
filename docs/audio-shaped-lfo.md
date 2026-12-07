@@ -15,7 +15,7 @@ waveform.
 [Passages](../src/tolglow/audio/fixtures.clj) ·
 [Studio panel](../src/studio/tolglow/studio/audio_lfo.cljs) ·
 [Offline report](../dev/tolglow/qa/audio_lfo.clj) ·
-[Benchmark](benchmarks/2026-11-26-audio-lfo.edn)
+[Benchmark](https://github.com/tolgraven/tolglow/blob/72284ace9c217dcec0c7e29d70b2cfe8816d46aa/docs/benchmarks/2026-11-26-audio-lfo.edn)
 
 ## How a shape is made
 
@@ -303,7 +303,7 @@ at 84 and 172 BPM, eight bars each, 48 kHz in 480-frame blocks with a 60 fps
 owner. The envelope runs use the bass band scanned once per bar; the cycle runs
 use the full range scanned once per beat, because the 60–250 Hz band strips a
 bass synth's harmonics and leaves a near-sine cycle. The retained report is
-[2026-11-26-audio-lfo.edn](benchmarks/2026-11-26-audio-lfo.edn).
+[2026-11-26-audio-lfo.edn](https://github.com/tolgraven/tolglow/blob/72284ace9c217dcec0c7e29d70b2cfe8816d46aa/docs/benchmarks/2026-11-26-audio-lfo.edn).
 
 | Passage | Envelope | Cycle |
 | --- | --- | --- |

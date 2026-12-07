@@ -319,7 +319,7 @@ Restores, new show sessions, rig changes no message makes (calibration and
 photometry progress the owner applies each cycle), auditions, shows with GPU
 expression groups and shows without a worker compile in the frame as before.
 
-Measurements: [reload takeover benchmark](benchmarks/README.md#hot-reload-takeover-frames).
+Measurements: [reload takeover benchmark](https://github.com/tolgraven/tolglow/issues/1232).
 
 Full backups preserve faults and event history. Restore remaps active diagnostic
 instance IDs/epochs; historical events remain historical evidence. Restore does

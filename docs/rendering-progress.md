@@ -145,8 +145,8 @@ universes and 41,870 encoded packet bytes per frame.
 | Batch, two workers, packet copy | 11.95 | 15.90 | 18.66 | 26.80 | 11.89 |
 | Batch, two workers, prior packet loop | 16.06 | 19.55 | 21.72 | 22.09 | 20.20 |
 
-Raw reports are retained as [pipeline before packet copy](benchmarks/2026-11-21-runtime-pipeline.edn)
-and [pipeline with packet copy](benchmarks/2026-11-21-runtime-pipeline-byte-copy.edn).
+Raw reports are retained as [pipeline before packet copy](https://github.com/tolgraven/tolglow/blob/72284ace9c217dcec0c7e29d70b2cfe8816d46aa/docs/benchmarks/2026-11-21-runtime-pipeline.edn)
+and [pipeline with packet copy](https://github.com/tolgraven/tolglow/blob/72284ace9c217dcec0c7e29d70b2cfe8816d46aa/docs/benchmarks/2026-11-21-runtime-pipeline-byte-copy.edn).
 The prior report also contains its scalar and serial results. Timing differences
 between runs include host/JIT/GC variation; the lower maximum in the prior run
 has not been hidden. The packet change materially reduces measured allocations.
@@ -160,7 +160,7 @@ and physical devices. The real studio is wired to these APIs, but its complete
 steady-state and stressed workloads require separate measurement.
 
 Earlier isolated rendering and GPU reports remain in the
-[benchmark index](benchmarks/README.md). They measure different workloads and
+[benchmark index](https://github.com/tolgraven/tolglow/issues/1232). They measure different workloads and
 must not be used as direct speedup comparisons with this three-effect pipeline.
 The WebGL experiment ran on software SwiftShader; it provides no hardware GPU
 acceleration evidence.

@@ -112,7 +112,7 @@ window, 1,024 float samples at 48 kHz and a 0.5-amplitude sine exactly at FFT bi
 - Energy `127.999997998`, expected `128` within `1e-4`.
 - Spectral centroid `16.000020916`, expected bin `16` within `1e-3`.
 
-The [retained result](benchmarks/2026-11-21-meyda-smoke.json) also includes
+The [retained result](https://github.com/tolgraven/tolglow/blob/72284ace9c217dcec0c7e29d70b2cfe8816d46aa/docs/benchmarks/2026-11-21-meyda-smoke.json) also includes
 flatness and rolloff. Note the centroid unit: this API returns FFT bins for this
 extractor; convert with `sample-rate / buffer-size` before exposing Hz. Fix the
 window and normalization contract before comparing implementations. This test
@@ -133,7 +133,7 @@ clicks, sampled at 48 kHz with window 2,048 and hop 512. Across 5,625 blocks it
 reported final BPM **121.6867**, **16 beat callbacks** and **76 onset callbacks**
 for 120 source clicks. It failed a deliberately modest gate requiring more than
 30 beat callbacks, more than 30 onsets and BPM within 5 of 120. The
-[retained failed result](benchmarks/2026-11-21-aubiojs-smoke.json) is not relabeled
+[retained failed result](https://github.com/tolgraven/tolglow/blob/72284ace9c217dcec0c7e29d70b2cfe8816d46aa/docs/benchmarks/2026-11-21-aubiojs-smoke.json) is not relabeled
 as passing merely because a plausible BPM was returned. It does not prove
 native aubio fails, nor measure performance on normal music; it proves this
 package/configuration is not yet a qualified live clock for our adapter.
