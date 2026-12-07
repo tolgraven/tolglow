@@ -375,7 +375,9 @@
                                   :on-click #(rf/dispatch [::toggle id params param (owner-document %)])}
      [:span {:aria-hidden true :class (when (= state :base) "transport-symbol pause")}
       (case state :driving "∿" :base nil :pending "…" :error "!" "+")]
-     (cond components "Sources" stand-in "Stand-in" :else "Source")]))
+     ;; The symbol is the label (Joen: "+", not "+ Source"); the action and
+     ;; status are in the accessible name and title. A stand-in says so.
+     (when stand-in [:span.param-source-note "Stand-in"])]))
 
 (defn- options [schema]
   (or (when (seq (:choices schema)) (mapv :value (:choices schema))) (:values schema) (:options schema)))

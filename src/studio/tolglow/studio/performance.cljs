@@ -394,10 +394,15 @@
          [:div.performance-heading [:span.section-label "SYSTEM"]
           [:span.performance-state (if paused? "Evolution paused" "Evolving")]])
        [:div.performance-actions
-        [action-button target (if paused? "instance/resume" "instance/pause") (if paused? "Resume" "Pause")
-         {:disabled disabled? :aria-pressed paused? :title "Pause evolution; manual parameters remain adjustable."}]
-        [action-button target "instance/opacity-toggle" (if zero? "Restore" "Zero")
-         {:disabled disabled? :aria-pressed zero? :title "Zero contribution; restore the previous opacity."}]
+        ;; Icon and digit labels keep the strip to one short row (Joen); the
+        ;; aria-label keeps the spoken name.
+        [action-button target (if paused? "instance/resume" "instance/pause") nil
+         {:disabled disabled? :aria-pressed paused? :aria-label (if paused? "Resume" "Pause")
+          :data-icon (if paused? "play" "pause") :class "performance-icon-action"
+          :title (if paused? "Resume evolution" "Pause evolution; manual parameters remain adjustable.")}]
+        [action-button target "instance/opacity-toggle" (if zero? "↺" "0")
+         {:disabled disabled? :aria-pressed zero? :aria-label (if zero? "Restore" "Zero") :class "performance-icon-action"
+          :title (if zero? "Restore the previous opacity" "Zero contribution; restore the previous opacity.")}]
         [action-button target "instance/end" "Release" {:disabled disabled? :title "End through the release envelope."}]
         (when-not compact?
           [action-button target "instance/remove" "Remove" {:disabled disabled? :class "performance-remove" :title "Remove immediately."}])]
@@ -563,6 +568,37 @@
     {:columns (fitting-columns width unit gap)
      :slot-style (when (< unit preferred) {"--slot-col" (str unit "px")})}))
 
+(defn- css-length-px
+  "A custom property's length in px: rem resolves against the root font
+  size, px passes through, anything else is nil."
+  [node style property]
+  (let [text (str/trim (.getPropertyValue style property))
+        n (js/parseFloat text)]
+    (when (js/Number.isFinite n)
+      (cond (str/ends-with? text "rem")
+            (* n (js/parseFloat (.-fontSize (.getComputedStyle (element-window node) (.. node -ownerDocument -documentElement)))))
+            (str/ends-with? text "px") n))))
+
+(defn inline-fits?
+  "Whether `count` one-slot controls fit side by side in `width` px as
+  inline slots `unit` wide with `gap` between them."
+  [count width unit gap]
+  (and (pos? count) (pos? width) (<= (- (* count (+ unit gap)) gap) width)))
+
+(defn- inline-slot-measure
+  "Like live-slot-measure, but a strip of few one-slot controls that fits on
+  one row of --slot-inline-col slots lays each control out as title, widget,
+  source from left to right (Joen: no vertical space spent on the title and
+  source when there is room beside the knob)."
+  [control-count all-compact?]
+  (fn [node]
+    (let [style (.getComputedStyle (element-window node) node)
+          unit (css-length-px node style "--slot-inline-col")
+          gap (or (css-px style "--slot-gap") 6)]
+      (if (and all-compact? unit (inline-fits? control-count (.-clientWidth node) unit gap))
+        {:columns control-count :layout "inline"}
+        (live-slot-measure node)))))
+
 (def fluid-units
   "Smallest track and row:track proportion of a macro card's bank, which
   stretches its tracks to the card's own width (#795). Tracks grow up to
@@ -651,8 +687,13 @@
   (fixed-width slot tracks). Cards are drawn in reading order, so DOM and
   tab order follow the screen; they are keyed, so moving one never remounts
   it."
-  [{:keys [attrs measure spans render keys exact? fluid in-order? grow-down? control-count]}]
+  [{:keys [attrs measure measure-key spans render keys exact? fluid in-order? grow-down? control-count]}]
   (r/with-let [limit (r/atom nil)
+               ;; The latest `measure` and the key it was last measured for: a
+               ;; measure that depends on the controls (inline strips) is
+               ;; rerun when they change, not only on resize.
+               measure-ref (atom measure)
+               measured-key (atom measure-key)
                ;; Bumped when an exact layout computed while idle arrives.
                upgraded (r/atom 0)
                ;; The idle job in flight, [key handle window], cancelled when a
@@ -665,7 +706,7 @@
                node (atom nil)
                observer (atom nil)
                resized (atom nil)
-               remeasure! #(when-let [n @node] (reset! limit (measure n)))
+               remeasure! #(when-let [n @node] (reset! limit (@measure-ref n)))
                detach! (fn []
                          (some-> @observer .disconnect)
                          (reset! observer nil)
@@ -675,7 +716,7 @@
                          (detach!)
                          (reset! node element)
                          (when element
-                           (reset! limit (measure element))
+                           (reset! limit (@measure-ref element))
                            (let [win (element-window element)]
                              ;; The window's own resize event backs up the
                              ;; observer, e.g. for a popped-out panel.
@@ -685,6 +726,10 @@
                                (let [o (Observer. remeasure!)]
                                  (.observe o element)
                                  (reset! observer o))))))]
+    (reset! measure-ref measure)
+    (when (not= measure-key @measured-key)
+      (reset! measured-key measure-key)
+      (remeasure!))
     (let [reading @limit
           measured (if (map? reading) (:columns reading) reading)
           span-list (spans (or measured 4))
@@ -712,6 +757,7 @@
       (into [:div (merge attrs {:ref attach! :data-columns columns :data-rows rows
                                 :data-packing (if exact "final" "quick")
                                 :data-slot-scale (when fluid "fluid")
+                                :data-slot-layout (when (map? reading) (:layout reading))
                                 :style (merge (:style attrs) {"--slot-columns" columns "--slot-rows" (max 1 rows)}
                                               (:slot-style reading)
                                               (when (and fluid (map? reading)) (fluid-style fluid columns (:width reading) control-count)))})]
@@ -748,7 +794,10 @@
               :data-slot-grid surface
               :role "group" :aria-label (if compact? "Parameter strip" "Detailed parameter controls")}
       ;; A macro card's bank stretches its tracks to the card (#795).
-      :measure (if fluid? (fluid-measure surface) live-slot-measure)
+      :measure (cond fluid? (fluid-measure surface)
+                     compact? (inline-slot-measure (count controls) (every? #{[1 1]} spans))
+                     :else live-slot-measure)
+      :measure-key (when (and compact? (not fluid?)) spans)
       :fluid (when fluid? surface)
       :control-count (count controls)
       :spans (constantly spans)
