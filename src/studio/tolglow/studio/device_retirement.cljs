@@ -5,7 +5,9 @@
   last connect refused with :device/closing, from whichever surface asked,
   in the REPL's message and code. Read-only: Studio does not open devices.
   The status changes only when a session retires, closes, is refused or
-  connects, never per frame, and this panel subscribes to that slice alone."
+  connects, never per frame, and this panel subscribes to that slice alone.
+  A connected session whose MIDI lease ends is disconnected and counted
+  under :lease-lost (#1124, #1130)."
   (:require [re-frame.core :as rf]
             [tolglow.studio.events :as events]))
 
@@ -13,7 +15,8 @@
   "Counter key, label and whether a non-zero value is a problem."
   [[:pending "Closing" false] [:retired "Closed" false] [:failed "Close failed" true]
    [:reopen-failed "Reopen failed" true] [:abandoned "Abandoned at stop" true]
-   [:late "Closed after stop" false] [:refused "Refused connects" false]])
+   [:late "Closed after stop" false] [:refused "Refused connects" false]
+   [:lease-lost "MIDI lease lost" true]])
 
 (defn closing-ids
   "The session IDs still closing, sorted."
@@ -44,7 +47,7 @@
   (let [status @(rf/subscribe [::status])
         skin (some-> @(rf/subscribe [:ui/knob-skin]) name)
         ids (closing-ids status)
-        {:keys [last-error last-refusal]} status]
+        {:keys [last-error last-refusal last-lease-loss]} status]
     [:section.panel.device-retirement {:aria-label "Device sessions" :data-skin skin}
      [:div.panel-top [:span.section-label "DEVICE SESSIONS"]
       [:span.connection-chip {:class (when (empty? ids) "active")} [:i]
@@ -74,4 +77,10 @@
       (when last-refusal
         [:p.retirement-refusal {:role "status"} [:span.small.muted "Last refused connect · "]
          [refusal-line (refusal last-refusal)]])
+      (when last-lease-loss
+        [:p.retirement-refusal {:role "status"} [:span.small.muted "Last MIDI lease lost · "]
+         [:span.retirement-refusal-text
+          [:span "Disconnected"]
+          (when-let [reason (:reason last-lease-loss)] [:code.retirement-code (code-text reason)])
+          [:span.retirement-id (:session-id last-lease-loss)]]])
       [:p.small.muted "At the REPL: (get-in (show/snapshot runtime) [:status :device-retirement])."]]]))

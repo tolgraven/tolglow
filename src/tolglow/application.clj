@@ -5,6 +5,7 @@
             [afterglow.control.devices.repl :as devices]
             [tolglow.data :as data]
             [tolglow.modules :as modules]
+            [tolglow.output :as output]
             [tolglow.show :as show]
             [tolglow.studio.display :as display]
             [tolglow.rig.rdm :as rdm]
@@ -245,7 +246,7 @@
               (flags "--host") (assoc-in [:web-server :host] (:host opts)))
         output-options (select-keys opts [:ola :artnet :event-callback-options])
         explicit-output? (some flags ["--output" "--ola-host" "--artnet-host" "--ola-port" "--artnet-port"])]
-    (start! (update cfg :show #(merge (cond-> (if (map? %) % {}) explicit-output? (dissoc :ola :artnet))
+    (start! (update cfg :show #(merge (cond-> (if (map? %) % {}) explicit-output? output/without-output)
                                      output-options)))))
 
 (defn -main [& args]

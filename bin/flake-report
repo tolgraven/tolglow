@@ -1,0 +1,168 @@
+#!/usr/bin/env python3
+"""Count failing clojure.test tests across recent GitHub Actions runs.
+
+Reads failed jobs (including failed earlier attempts of re-run workflows) and
+groups the FAIL/ERROR lines by fully qualified test. A test that failed on a
+commit where another attempt or another job of the same test step passed is
+marked as a flake candidate. Needs an authenticated `gh`.
+
+  bin/flake-report                      # last 7 days, all branches
+  bin/flake-report --days 14 --branch master
+  bin/flake-report --json > flakes.json
+"""
+import argparse
+import collections
+from concurrent import futures
+import datetime as dt
+import json
+import re
+import subprocess
+import sys
+
+REPO_DEFAULT = "tolgraven/tolglow"
+WORKFLOWS_DEFAULT = ["tests.yml"]
+TESTING = re.compile(r"^(?:Testing|lein test) ([\w.\-]+)\s*$")
+FAILURE = re.compile(r"^(FAIL|ERROR) in \(([^)]+)\)(?: \(([^)]+)\))?")
+TIMESTAMP = re.compile(r"^\d{4}-\d\d-\d\dT[\d:.]+Z ")
+
+
+def gh(path, raw=False):
+    out = subprocess.run(["gh", "api", path], capture_output=True, text=True)
+    if out.returncode:
+        raise RuntimeError(f"gh api {path}: {out.stderr.strip()}")
+    return out.stdout if raw else json.loads(out.stdout)
+
+
+def pages(path, key):
+    sep = "&" if "?" in path else "?"
+    page = 1
+    while True:
+        items = gh(f"{path}{sep}per_page=100&page={page}")[key]
+        yield from items
+        if len(items) < 100:
+            return
+        page += 1
+
+
+def failures_in(log):
+    """Yield (kind, ns/test, location) for each clojure.test failure in a job log."""
+    namespace = None
+    for line in log.splitlines():
+        line = TIMESTAMP.sub("", line).rstrip()
+        m = TESTING.match(line)
+        if m:
+            namespace = m.group(1)
+            continue
+        m = FAILURE.match(line)
+        if m:
+            kind, name, location = m.groups()
+            # Nested `testing` contexts print "(outer inner)"; the var is first.
+            var = name.split()[0]
+            yield kind, f"{namespace}/{var}" if namespace else var, location
+
+
+def tail(log, n=6):
+    lines = [TIMESTAMP.sub("", l).rstrip() for l in log.splitlines() if l.strip()]
+    lines = [l for l in lines if not l.startswith("##[") and "Post job cleanup" not in l]
+    return lines[-n:]
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--repo", default=REPO_DEFAULT)
+    ap.add_argument("--workflow", action="append", help="workflow file (repeatable); default tests.yml")
+    ap.add_argument("--days", type=int, default=7)
+    ap.add_argument("--branch")
+    ap.add_argument("--json", action="store_true", help="print machine-readable results")
+    ap.add_argument("--parallel", type=int, default=8, help="concurrent GitHub API requests")
+    args = ap.parse_args()
+    if args.days < 1:
+        ap.error("--days must be at least 1")
+    if args.parallel < 1:
+        ap.error("--parallel must be at least 1")
+    workflows = args.workflow or WORKFLOWS_DEFAULT
+    since = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=args.days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    tests = collections.defaultdict(list)   # test -> [occurrence]
+    unexplained = []                        # failed jobs without a test failure line
+    passed_steps = collections.defaultdict(set)  # head_sha -> job names that passed
+    runs = []
+    for wf in workflows:
+        query = f"repos/{args.repo}/actions/workflows/{wf}/runs?created=>={since}"
+        if args.branch:
+            query += f"&branch={args.branch}"
+        runs.extend(pages(query, "workflow_runs"))
+    attempts = [(run, n) for run in runs for n in range(1, run["run_attempt"] + 1)]
+
+    def jobs_of(item):
+        run, n = item
+        return run, n, list(pages(f"repos/{args.repo}/actions/runs/{run['id']}/attempts/{n}/jobs", "jobs"))
+
+    failed = []
+    with futures.ThreadPoolExecutor(args.parallel) as pool:
+        for run, attempt, jobs in pool.map(jobs_of, attempts):
+            for job in jobs:
+                if job["conclusion"] == "success":
+                    passed_steps[run["head_sha"]].add(job["name"])
+                elif job["conclusion"] == "failure":
+                    failed.append((run, attempt, job))
+
+        def log_of(item):
+            try:
+                return gh(f"repos/{args.repo}/actions/jobs/{item[2]['id']}/logs", raw=True), None
+            except RuntimeError as e:  # logs expire after the retention period
+                return None, str(e)
+
+        for (run, attempt, job), (log, error) in zip(failed, pool.map(log_of, failed)):
+            if log is None:
+                unexplained.append({"job": job["html_url"], "name": job["name"],
+                                    "branch": run["head_branch"], "tail": [error]})
+                continue
+            found = list(failures_in(log))
+            base = {"run": run["id"], "attempt": attempt, "job": job["name"], "url": job["html_url"],
+                    "branch": run["head_branch"], "sha": run["head_sha"], "at": job["started_at"]}
+            for kind, test, location in found:
+                tests[test].append({**base, "kind": kind, "location": location})
+            if not found:
+                unexplained.append({"job": job["html_url"], "name": job["name"],
+                                    "branch": run["head_branch"], "tail": tail(log)})
+    scanned = len(failed)
+
+    for occurrences in tests.values():
+        for o in occurrences:
+            o["flake"] = o["job"] in passed_steps[o["sha"]]
+
+    if args.json:
+        json.dump({"since": since, "failed_jobs": scanned, "tests": tests, "unexplained": unexplained},
+                  sys.stdout, indent=2)
+        print()
+        return
+
+    print(f"{scanned} failed jobs in {', '.join(workflows)} since {since}"
+          + (f" on {args.branch}" if args.branch else ""))
+    if tests:
+        print("\nFailing tests (failed jobs; flaky = the same job passed on the same commit):")
+    def per_job(occ):
+        jobs = {}
+        for o in occ:
+            jobs.setdefault(o["url"], o)
+        return list(jobs.values())
+
+    for test, occ in sorted(tests.items(), key=lambda kv: (-len(per_job(kv[1])), kv[0])):
+        jobs = per_job(occ)
+        flakes = sum(o["flake"] for o in jobs)
+        branches = sorted({o["branch"] for o in jobs})
+        last = max(o["at"] for o in jobs)[:10]
+        print(f"{len(jobs):4d}  flaky {flakes:<3d} last {last}  {test}  [{', '.join(branches)}]")
+        for o in jobs[:3]:
+            print(f"        {o['at'][:16]} {o['kind']} {o['location'] or ''} {o['url']}")
+    if unexplained:
+        print(f"\n{len(unexplained)} failed jobs with no FAIL/ERROR line (timeout, build or setup failure):")
+        for u in unexplained:
+            print(f"  {u['name']} [{u.get('branch', '?')}] {u['job']}")
+            for line in u["tail"]:
+                print(f"      {line[:160]}")
+
+
+if __name__ == "__main__":
+    main()

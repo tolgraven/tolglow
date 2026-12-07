@@ -141,6 +141,7 @@ export class WorkerRoomPreview {
       generation: this.generation, paused: this.paused,
       reducedMotion: this.reducedMotion.matches, coarsePointer: this.coarsePointer.matches,
       quality: this.qualityChoice, lightBudget: this.lightBudgetChoice, displayHz: this.displayHz, film: this.filmSettings, fog: this.fogOverride, workLight: this.workLight,
+      walkthroughView: this.walkthroughView ?? null,
       camera: {position: this.camera.position.toArray(), target: this.controls.target.toArray(), up: this.camera.up.toArray(), fov: this.camera.fov, name: this.cameraName,
         quaternion: this.navigation?.trackedQuaternion() ?? null},
       actions: this.actions.slice()});
@@ -408,6 +409,10 @@ export class WorkerRoomPreview {
   setNavigationMode(mode) {if (this.fallback) return this.fallback.setNavigationMode(mode); this.navigation.setMode(mode);}
   setNavigationSpeed(speed) {if (this.fallback) return this.fallback.setNavigationSpeed(speed); this.navigation.setSpeed(speed);}
   setTrackedPose(pose) {if (this.fallback) return this.fallback.setTrackedPose(pose); this.navigation.setTrackedPose(pose);}
+  setWalkthroughView(view = null) {
+    if (![null, 'venue', 'field'].includes(view)) throw new Error('Walkthrough view must be venue, field or null');
+    this.walkthroughView = view; if (this.fallback) return this.fallback.setWalkthroughView(view); this.sendState();
+  }
   setInteractionActive(active) {if (this.fallback) return this.fallback.setInteractionActive(active); this.navigation.setInteractionActive(active);}
   moveCamera(direction, pressed) {if (this.fallback) return this.fallback.moveCamera(direction, pressed); this.navigation.move(direction, pressed);}
   getNavigationState() {return this.fallback ? this.fallback.getNavigationState() : this.navigation.state();}
@@ -470,7 +475,7 @@ export class WorkerRoomPreview {
       this.fallbackReason = reason; this.fallback = new SceneRenderer(this.canvas, this.status); this.canvas.tolglowPreview = this;
       Object.defineProperty(this.fallback, 'observedFrame', {get: () => this.observedFrame});
       if (this.fallback.error) {this.resolveReady(false); this.drawRequest?.resolve(false); this.drawRequest = null; return;}
-      this.fallback.setLightingMode(this.lightingMode); this.fallback.setQuality(this.qualityChoice); this.fallback.setLightBudget(this.lightBudgetChoice); this.fallback.setFilm(this.filmSettings); this.fallback.setWorkLight(this.workLight); this.fallback.setFog(this.fogOverride);
+      this.fallback.setLightingMode(this.lightingMode); this.fallback.setQuality(this.qualityChoice); this.fallback.setLightBudget(this.lightBudgetChoice); this.fallback.setFilm(this.filmSettings); this.fallback.setWorkLight(this.workLight); this.fallback.setFog(this.fogOverride); this.fallback.setWalkthroughView(this.walkthroughView ?? null);
       if (this.snapshot) this.fallback.update(this.snapshot);
       this.fallback.camera.position.copy(this.camera.position); this.fallback.controls.target.copy(this.controls.target); this.fallback.controls.update();
       this.camera = this.fallback.camera; this.controls = this.fallback.controls;

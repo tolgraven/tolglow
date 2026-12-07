@@ -37,7 +37,7 @@
     tolglow.recorded-signal-grid-test
     tolglow.signal-run-session-lifecycle-test
     tolglow.rig.roles-test tolglow.rig.reference-test tolglow.rig.retarget-test tolglow.rig.cue-intent-test
-    tolglow.rig.capability-substitution-test tolglow.rig.block-assignment-test
+    tolglow.rig.capability-substitution-test tolglow.rig.block-assignment-test tolglow.rig.translate-test
     tolglow.integrations.fixtures-test tolglow.integrations.ableton-test
     tolglow.integrations.audio-test tolglow.studio.audio-return-test tolglow.integrations.providers-test
     tolglow.integrations.agent-test tolglow.integrations.agent-wire-test tolglow.integrations.agent-wire-host-test
@@ -60,7 +60,7 @@
     tolglow.qa.naut-hardware-test tolglow.qa.naut-display-features-test
     tolglow.fixtures.definitions-test tolglow.fixtures.library-test
     tolglow.connections-test tolglow.studio.connections-host-test
-    tolglow.studio.output-options-test
+    tolglow.studio.output-options-test tolglow.output-routes-test
     tolglow.studio.fixture-host-test tolglow.rig-placement-test tolglow.rig-test tolglow.pixel-layout-test tolglow.pixel-layout-host-test tolglow.rig-surfaces-test
     tolglow.reflected-surfaces-test tolglow.fixture-photometry-test
     tolglow.rig.rdm-test tolglow.studio.rdm-host-test

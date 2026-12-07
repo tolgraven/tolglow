@@ -1983,6 +1983,23 @@ can confirm a proposal and see each fixture's role in the rig editor
 ([issue #858](https://github.com/tolgraven/tolglow/issues/858); review in
 #889 for translation).
 
+## Translate a show onto another rig
+
+The deterministic pass (#883) is a REPL operation. It writes a new show
+document and a record of every decision; it does not touch the running show.
+
+```clojure
+(require '[tolglow.rig.translate :as translate]
+         '[tolglow.rig.reference :as reference])
+(def result (translate/translate (show/model runtime) :pars-strip)) ; or a target show model
+(println (translate/summary result))   ; open, blocked and lost items
+(get-in result [:record :digest])      ; same inputs, same digest
+```
+
+**Tracked gap.** Studio cannot run, audition or review a translation; that is
+#889. Volumes, literal aim points and `:sync-arrival?` republication are still
+reported rather than translated (#883).
+
 ## Inspect a saved cue on another rig
 
 In **Rig & space → Fixture translation preview**, choose the source show's export,

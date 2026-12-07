@@ -47,3 +47,13 @@
     (is (re-find #"None closing" page))
     (is (not (re-find #"retirement-session" page)))
     (is (not (re-find #"Last refused" page)))))
+
+(deftest a-lost-midi-lease-is-counted-and-named
+  (let [page (html {:show {:status {:device-retirement
+                                    (projection/presentation
+                                     {:pending 0 :retired 1 :lease-lost 1 :closing #{}
+                                      :last-lease-loss {:session-id "xt-ext" :reason :midi/endpoint-removed}})}}})]
+    (is (re-find #"MIDI lease lost</dt><dd>1" page))
+    (is (re-find #"Last MIDI lease lost" page))
+    (is (re-find #":midi/endpoint-removed" page))
+    (is (re-find #"retirement-id\">xt-ext" page))))

@@ -22,9 +22,11 @@ class WalkthroughContract(unittest.TestCase):
         self.assertNotIn('userContentController', display)
         self.assertIn("'tolglow:head-pose'", display)
         self.assertIn('"tolglow:head-pose"', page)
+        self.assertIn('#{"venue" "field"}', page)
+        self.assertIn('case venue, field', display)
         self.assertIn('appendingPathComponent("walkthrough")', display)
         self.assertIn('if inFlight { pending = .some(pose); return }', display)
-        for key in ['\\"position\\"', '\\"orientation\\"', '\\"diagonal-fov\\"']:
+        for key in ['\\"position\\"', '\\"orientation\\"', '\\"diagonal-fov\\"', '\\"view\\"']:
             self.assertIn(key, display)
 
     def test_backgrounding_and_tracking_loss_stop_the_walkthrough(self):

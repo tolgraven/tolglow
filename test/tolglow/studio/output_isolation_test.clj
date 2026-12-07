@@ -707,7 +707,7 @@
                                                                             :display direct})))))
                 (deliver release true)
                 (eventually "the blocked session to retire" #(zero? (:pending (retirements runtime))))
-                (is (= {:pending 0 :retired 2 :failed 0 :reopen-failed 0 :abandoned 0 :late 0 :refused 1 :closing #{}}
+                (is (= {:pending 0 :retired 2 :failed 0 :reopen-failed 0 :abandoned 0 :late 0 :refused 1 :lease-lost 0 :closing #{}}
                        (dissoc (retirements runtime) :last-refusal)))
                 (is (= {:session-id "direct-push" :code :device/closing :message "Previous device session is still closing"}
                        (:last-refusal (retirements runtime)))

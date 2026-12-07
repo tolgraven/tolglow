@@ -182,7 +182,11 @@
       :component-did-mount
       (fn [_]
         (let [terminal (Terminal. #js {:cursorBlink true :fontSize 13 :scrollback 3000
-                                       :fontFamily "'SFMono-Regular', Consolas, monospace"
+                                       ;; Locally installed Nerd Font families come first so
+                                       ;; Powerline/Nerd glyphs from prompts and tmux themes render.
+                                       :fontFamily (str "'Symbols Nerd Font Mono', 'MesloLGS NF', 'MesloLGS Nerd Font Mono', "
+                                                        "'JetBrainsMono Nerd Font Mono', 'Hack Nerd Font Mono', "
+                                                        "'FiraCode Nerd Font Mono', 'SFMono-Regular', Menlo, Consolas, monospace")
                                        ;; Exact Bruvbox dark terminal_color_0..15 mapping;
                                        ;; native source/provenance lives in vendor/neovim/bruvbox.
                                        :theme #js {:background "#262525" :foreground "#f0e3ba" :cursor "#f0e3ba"
@@ -253,8 +257,20 @@
           (if (= "tmux" (:kind launch)) "Attach tmux" "Open shell")])
        [:button.text-button {:disabled (not= "running" (:status s)) :on-click #(rf/dispatch [:terminal/input key "\u0003"])} "Ctrl-C"]]]
      [launch-controls key launch (boolean active?)]
-     [:p.muted (or (:shell s) "Your login shell") " · " (launch-label (or (:launch s) (launch-request launch) launch))
+     ;; In tmux mode the login shell only runs the attach wrapper; panes use
+     ;; tmux's own default-shell, so naming the login shell there would mislead.
+     [:p.muted (let [shown (or (:launch s) (launch-request launch) launch)]
+                 (if (= "tmux" (some-> shown :kind name))
+                   (launch-label shown)
+                   (str (or (:shell s) "Your login shell") " · " (launch-label shown))))
       " · " (events/wire-id repo) " worktree of this development workspace"]
      (when (:error s) [:p.form-error {:role "alert"} (:error s)])
      ^{:key key} [viewport key]
-     (when (some? (:exit-code s)) [:p.muted "Process exited with code " (:exit-code s)])]))
+     (cond
+       ;; Closing hangs up the PTY, so its exit status is the hangup, not the shell's.
+       (= "closed" (:status s))
+       (when (:session-id s)
+         [:p.muted (if (= "tmux" (some-> (:launch s) :kind name))
+                     "Detached. The tmux session keeps running."
+                     "Shell ended.")])
+       (some? (:exit-code s)) [:p.muted "Process exited with code " (:exit-code s)])]))

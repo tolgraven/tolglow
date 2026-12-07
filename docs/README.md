@@ -1,6 +1,6 @@
 # Tolglow / Afterglow architecture program
 
-[Conversation request register](request-coverage.md) · [Active work and handoff](request-handoff.md) · [REPL and Studio parity](repl-studio-parity.md)
+[Conversation request register](request-coverage.md) · [Open work](https://github.com/tolgraven/tolglow/issues) · [REPL and Studio parity](repl-studio-parity.md)
 
 Use the [repository map](../README.md#repository-map) to find the Clojure show
 runtime, re-frame Studio, JavaScript renderer, packaged device scripts, tests
@@ -44,6 +44,7 @@ cleanup and connection resumption occur outside the frame-owner lock.
 | [Track-feel personalities](personalities.md) | Choose or blend a palette, concurrency, shape vocabulary and motion character, read its icon and projection, and let a volume cue follow it |
 | [Headless show modules](headless-modules.md) | Use the show APIs from code and controllers |
 | [Feature parity inventory](feature-parity-inventory.md) | Source-linked operator and authoring behaviors from Afterglow, Tolglow effects and tolglow-web, with acceptance cases |
+| [Active effect group channels](effect-group-channels.md) | Stable group IDs, committed levels and member lists for Push and X-Touch mixers |
 | [Studio control layouts](studio-control-layouts.md) | Mix running instances with compact controls, live scopes and declarative parameter layouts |
 | [Studio Debug](studio-debug.md) | Live event and DMX inspection, subscriber editing and musical action sequences |
 | [Event subscribers and musical actions](event-subscribers.md) | Filter registered cues, launch effects on audio or transport events, sequence musical delays and save custom callbacks |
@@ -57,7 +58,7 @@ cleanup and connection resumption occur outside the frame-owner lock.
 | [Event and DMX inspection](studio-event-stream.md) | Committed typed events, actual handler delivery and raw channel data for a selected universe |
 | [Agent observation](agent-observation.md) | What a show-control agent reads: `tolglow-agent-obs/1` snapshots, deltas, profiles and token caps |
 | [Studio state stream](state-stream.md) | Typed show snapshots, acknowledged deltas, backpressure and reconnect |
-| [Codebase survey](codebase-survey.md) | Historical entry points, behavior and coupling |
+| [Codebase survey (record)](https://github.com/tolgraven/tolglow/issues/1280) | Historical entry points, behavior and coupling, 2026-11-21 |
 | [Branch compatibility](branch-compatibility.md) | Original fork audit and current merged source baseline |
 | [Compatibility repairs](compatibility-progress.md) | Actual namespace and legacy API repairs |
 | [V1 implementation contract](implementation-contract-v1.md) | Shared model/command/runtime boundaries |
@@ -67,6 +68,10 @@ cleanup and connection resumption occur outside the frame-owner lock.
 | [Effect error recovery](effect-fault-isolation.md) | Per-effect isolation, last-good reloads, Retry, reactive events and asynchronous logs |
 | [Musical effect keyframes](effect-keyframes.md) | Project effect output, shape transitions and inspect a head while a cue runs |
 | [Colour modifiers on 2,048 pixels](performance/pixel-modifiers.md) | What a keyhole, guard, shading or sparkle modifier adds to a show tick, typed against general native layers |
+| [Adaptive effect cadence](performance/adaptive-keyframes.md) | Reproduce the measured evaluator time and extended prediction intervals |
+| [Adaptive scheduling and visual fidelity](performance/perceptual-scheduling.md) | Compare proposed scheduling against full-rate runs of the same seeded show |
+| [Live publication in the weighted venue](performance/live-weighted-publication.md) | Real 40 Hz show with two effect workers and the independent publisher |
+| [Venue fog frame budget](performance/venue-fog.md) | Reproduce the fogger tracking cost on 2,048 RGBW pixels |
 | [Distributed rendering](performance/distributed-compute.md) | Enable browser GPU workers and reproduce the two-universe output measurements |
 | [Rendering implementation](rendering-progress.md) | Working typed/batch pipeline, projection and measured limits |
 | [Rendering](architecture/rendering.md) | CPU rendering, Afterglow GPU ownership and remaining acceleration work |
@@ -104,6 +109,7 @@ cleanup and connection resumption occur outside the frame-owner lock.
 | [Studio UI](studio-ui.md) | Frontend implementation and browser verification |
 | [Expressive performance](product/expressive-performance.md) | Modulation/categories, MPE/controllers, lighting synth, musical patchbay and sharing |
 | [System controls](system-controls.md) | Instance/category pause, opacity and independent musical AR |
+| [Expressive mapping in Studio](expressive-mapping-ui.md) | Edit the shared Push 3, Seaboard and MPE expression policies from Connections |
 | [Modulation](modulation.md) | Seeded typed modulation, targeting and holds |
 | [Compound cues and native layers](native-composition.md) | Ordered color, aim and musical transforms, reusable modifier effects and layer opacity |
 | [Effect recipes](effect-recipes.md) | Declarative musical/spatial construction helpers |
@@ -111,6 +117,8 @@ cleanup and connection resumption occur outside the frame-owner lock.
 | [Shared variable chains](global-variable-blocks.md) | Authoring and tracing global material chains in Studio, the REPL and Ring |
 | [Effect building blocks](effect-blocks.md) | Shader materials, parameter and variable bindings, stage inspection |
 | [Registered signals](signals.md) | Waveform versions, selectors and derivative units |
+| [Push preset and global control feedback](push-global-control-widgets.md) | Cue preset state and the compact global control panel on the Push display |
+| [Parameter visualization on Push and Studio](push-parameter-visualizations.md) | Vector, bounds and magnitude widgets shared by Studio and Push |
 | [Push page overview](push-page-overview.md) | Browse cue layouts, authored swatches and type colors |
 | [Live waveform projections](waveform-projections.md) | Current signal parameters, captured PCM history and bounded Push data |
 | [Audio-shaped LFOs](audio-shaped-lfo.md) | A band of the captured input shaped once per window into a live registered waveform that morphs slowly; REPL, Studio and two-tempo measurements |

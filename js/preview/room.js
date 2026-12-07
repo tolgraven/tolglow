@@ -89,3 +89,26 @@ export function createRoom(dimensions, materials, surfaces = []) {
   }
   return root;
 }
+
+const OCCLUDER = new THREE.MeshBasicMaterial({color: 0x000000, colorWrite: false});
+OCCLUDER.name = 'walkthrough-occluder';
+
+/** Glasses walkthrough views of the venue context (#1256), reversible in place.
+ * 'venue': the real room is there, so its surfaces only write depth. They still
+ * hide beams and fog behind them but draw no colour. 'field': nothing is
+ * there, so the room is drawn closed, including the audience-side wall the
+ * preview normally cuts away. null: the ordinary preview. */
+export function walkthroughRoom(room, view, [width, height, depth], materials) {
+  let front = room.getObjectByName('field-front-wall');
+  if (view === 'field' && !front) {
+    front = box(room, [width, height, .18], [0, height / 2, depth / 2 + .09], materials.wall);
+    front.name = 'field-front-wall'; front.userData.receiver = 'front';
+  } else if (view !== 'field' && front) {
+    room.remove(front); front.geometry.dispose();
+  }
+  room.traverse(object => {
+    if (!object.isMesh) return;
+    object.userData.surfaceMaterial ??= object.material;
+    object.material = view === 'venue' ? OCCLUDER : object.userData.surfaceMaterial;
+  });
+}

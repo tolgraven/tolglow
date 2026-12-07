@@ -41,6 +41,15 @@ struct WalkthroughView: View {
                             LabeledContent("Pose rate", value: String(format: "%.0f Hz", tracker.poseRate))
                         }
                     }
+                    Section {
+                        Picker("Room", selection: $controller.view) {
+                            ForEach(WalkthroughRoomView.allCases) { Text($0.label).tag($0) }
+                        }.pickerStyle(.segmented)
+                    } footer: {
+                        Text(controller.view == .venue
+                             ? "Only light and haze are drawn; the room's walls hide beams behind them but stay see-through."
+                             : "The venue's walls, stage and curtain are drawn, including the audience-side wall.")
+                    }
                     Section("Fit") {
                         Picker("Phone mount", selection: $controller.mount) {
                             ForEach(HeadMount.allCases) { Text($0.label).tag($0) }

@@ -2,6 +2,7 @@
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
             [tolglow.modules :as modules]
+            [tolglow.output :as output]
             [tolglow.show.recovery :as recovery])
   (:import [java.io File IOException]
            [java.nio.file CopyOption Files Path StandardCopyOption]
@@ -48,7 +49,7 @@
   [cfg owner]
   (reduce (fn [cfg id] (assoc cfg id (assoc (modules/settings cfg id) :enabled false)))
           (assoc cfg :show (-> (modules/settings cfg :show)
-                               (dissoc :ola :artnet)
+                               output/without-output
                                (assoc :preview-only (cond-> {:message (preview-only-message owner)}
                                                       (not (str/blank? owner)) (assoc :owner owner)))))
           device-modules))
