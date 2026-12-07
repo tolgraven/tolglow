@@ -130,6 +130,29 @@
     (is (= [{:op :composition/step :id :chase :step-op :copy :step-id :a :epoch 0}]
            (:commands (run (assoc-in state [::steps/steps :sequence-id] :chase) {:type :button :control-id :copy :pressed? false}))))))
 
+(deftest a-plain-tap-picks-the-step-the-display-shows
+  (let [profile (steps/with-step-overlay {:feedback (fn [state _ _] {:state state :display {:title "Tolglow"}})}
+                                         (assoc editor :sequence-id :chase :layout layout :leds push-3/default-leds
+                                                :pad-message push-3/pad-message :button-message push-3/button-message
+                                                :viewport-position push-3/viewport-position :pad-caches []))
+        model {:epoch 0
+               :registry {:effects {:rig {:id :rig :params {:level {:type :number :name "Level"}}}}
+                          :cues {:c0 {:id :c0 :name "Wash" :effect-id :rig}}}
+               :compositions {:chase {:id :chase :name "Chase" :mode :sequence
+                                      :slots [{:id :a :cue-id :c0 :duration {:beats 2} :params {:level 0.5}}
+                                              {:id :b :kind :empty :duration-ms 1000 :muted? true}]}}}
+        step (fn [state event] (:state ((:input profile) state event model {})))
+        feedback (fn [state] ((:feedback profile) state model {}))
+        opened (:state (feedback (step (:initial-state profile) {:type :button :control-id :steps :pressed? true})))
+        overlay #(get-in (feedback %) [:display :pad-overlay])]
+    (is (= {:layout :step-editor :title "Chase" :page 1 :pages 1 :count 2} (overlay opened)))
+    (let [picked (step opened {:type :pad :control-id [0 7] :pressed? true})]
+      (is (= {:index 0 :name "Wash" :duration "2 beats" :muted? false :playing? false :params [{:name "Level" :value 0.5}]}
+             (:selected (overlay picked))))
+      (is (= {:index 1 :name "Empty step" :duration "1000 ms" :muted? true :playing? false :params []}
+             (:selected (overlay (step picked {:type :pad :control-id [1 7] :pressed? true})))))
+      (is (nil? (:selected (overlay (step picked {:type :pad :control-id [0 7] :pressed? true})))) "A second tap clears it"))))
+
 (deftest the-step-editor-refuses-buttons-it-cannot-own
   (doseq [options [{:step-editor (assoc editor :mute-button :steps)}
                    {:step-editor (assoc editor :button :not-captured)}

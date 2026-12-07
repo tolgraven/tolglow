@@ -16,6 +16,7 @@
   the caller passes in (see tolglow.surface.push-3)."
   (:require [taoensso.timbre :as timbre]
             [tolglow.composition.sequence :as sequence]
+            [tolglow.registry :as registry]
             [tolglow.surface.pad-takeover :as takeover]
             [tolglow.surface.push :as push]))
 
@@ -105,6 +106,34 @@
   (push/fence model [(cond-> {:op :composition/step :id sequence :step-op :copy :step-id step-id}
                        after-id (assoc :after-id after-id))]))
 
+(defn- duration-text [{:keys [duration duration-ms duration-beats]}]
+  (let [[unit value] (cond (map? duration) (first duration) duration-ms [:ms duration-ms] duration-beats [:beats duration-beats])
+        number (if (and (number? value) (== value (Math/rint (double value)))) (long value) value)]
+    (when unit
+      (str number " " (case unit :ms "ms" :beats (if (= 1 number) "beat" "beats")
+                        :bars (if (= 1 number) "bar" "bars") :phrases (if (= 1 number) "phrase" "phrases") (name unit))))))
+
+(defn display-overlay
+  "The display's :pad-overlay while the overlay is open: the sequence, its
+  page, and the step a plain tap picked (cue, duration, mute, whether it is
+  playing and its parameter values by name)."
+  [model {:keys [id slots run]} {:keys [selected page pages]}]
+  (let [cue (fn [cue-id] (get-in model [:registry :cues cue-id]))
+        index (when selected (first (keep-indexed #(when (= (sequence/step-key selected) (sequence/step-key (:id %2))) %1) slots)))
+        step (when index (nth slots index))
+        schemas (when (:cue-id step) (:params (registry/cue-effect (:registry model) (cue (:cue-id step)))))
+        label #(if (keyword? %) (name %) (str %))]
+    (cond-> {:layout :step-editor :title (or (get-in model [:compositions id :name]) (label id))
+             :page (inc (or page 0)) :pages (or pages 1) :count (count slots)}
+      step (assoc :selected
+                  {:index index
+                   :name (if (= "empty" (some-> (:kind step) name)) "Empty step"
+                             (or (:name (cue (:cue-id step))) (some-> (:cue-id step) label) "Step"))
+                   :duration (duration-text step) :muted? (boolean (:muted? step))
+                   :playing? (= (playing-id run) (sequence/step-key (:id step)))
+                   :params (vec (for [[param value] (sort-by (comp str key) (:params step))]
+                                  {:name (or (get-in schemas [param :name]) (label param)) :value value}))}))))
+
 (defn- step-input [{:keys [button mute-button page-buttons copy-button]} underlying state event model envelope]
   (let [{:keys [type control-id pressed?]} event
         steps (::steps state)
@@ -173,7 +202,11 @@
             {:state (update state ::steps assoc :takeover takeover :copy-source nil :copy-sequence nil)
              :commands []})
 
-          :else {:state (assoc-in state [::steps :takeover] takeover) :commands []}))
+          ;; A plain tap picks the step the display inspects; a second tap clears it.
+          :else {:state (update state ::steps assoc :takeover takeover
+                                :selected (when-not (= (sequence/step-key step-id) (some-> (:selected steps) sequence/step-key))
+                                            step-id))
+                 :commands []}))
 
       :else (below steps))))
 
@@ -216,25 +249,33 @@
         current (cond-> current
                   ;; The layers below repaint what this overlay covered.
                   closing? (#(reduce (fn [state k] (assoc state k {})) % pad-caches)))
-        sent (cond-> sent closing? (#(into {} (remove (comp #{:pad} first key)) %)))]
-    (-> base
+        sent (cond-> sent closing? (#(into {} (remove (comp #{:pad} first key)) %)))
+        ;; The display shows the sequence and the picked step over the device's last view.
+        view (or (:display base) (get-in current [:controls :last-display]) (:last-display current))
+        shown (:shown steps)
+        decorated (when (and open? found view)
+                    (assoc view :pad-overlay (display-overlay model found {:selected (:selected steps) :page page :pages pages})))
+        display (cond decorated (when (or (:display base) (not= decorated shown)) decorated)
+                      shown view)]
+    (cond-> (-> base
         ;; While open the overlay owns every pad LED.
         (cond-> open? (update :midi #(into [] (remove pad-led?) %)))
         (assoc :state (assoc current ::steps (assoc steps :page page :pages pages
                                                     :sent (merge sent (cond->> desired closing? (remove (comp #{:pad} first key))
                                                                                 closing? (into {})))
-                                                    :sequence-id (:id found)
+                                                    :sequence-id (:id found) :shown decorated
                                                     :pads (into {} (map (fn [[xy {:keys [step-id]}]] [xy step-id])) pads))))
-        (update :midi (fnil into []) messages))))
+        (update :midi (fnil into []) messages))
+      display (assoc :display display))))
 
 (def initial-state {:open? false :page 0 :pages 1 :mute-held? false :copy-held? false :copy-source nil :copy-sequence nil
-                    :pasted? false
+                    :pasted? false :selected nil :shown nil
                     :pads {} :sent {} :takeover takeover/initial})
 
 (defn- reset-steps
   "A new show closes the overlay. Its LED cache and held pads' owners stay."
   [state]
-  (assoc state ::steps (merge initial-state (select-keys (::steps state) [:sent :takeover]))))
+  (assoc state ::steps (merge initial-state (select-keys (::steps state) [:sent :takeover :shown]))))
 
 (defn- step-stop [{:keys [leds button-message]} state result disconnected?]
   (let [lit (keep (fn [[k message]]
