@@ -794,8 +794,8 @@ A session's own `:cue-grid` or `:studio-mode` replaces the default.
 Undo (CC 119) steps edit history, as it already did when captured, and Shift
 plus Undo redoes. Mute and Solo keep the effect selection. The Period button
 default still follows the capture alone. Other buttons that no part uses get a
-dim backlight; with the stock palette that is dark grey until the custom
-backlight slot (#1439) lands. A binding (stored or
+dim blue backlight. The session writes that colour into Push palette slot 121
+at connect (#1439: `F0 00 21 1D 01 01 03 79 …` and then `…05 F7`). A binding (stored or
 `:action-bindings`) replaces a role on its button. `:button-roles {id role}`
 moves a role to another button, or turns one off with `false`, and
 `:factory-buttons? false` turns the whole layer off. A session still needs a
