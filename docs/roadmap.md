@@ -1,6 +1,6 @@
 # Delivery roadmap and parallel work
 
-[Conversation request register](request-coverage.md) · [Active work and handoff](request-handoff.md)
+[Conversation request register](request-coverage.md) · [Open work](https://github.com/tolgraven/tolglow/issues)
 
 Use [GitHub Issues](https://github.com/tolgraven/tolglow/issues) to find work across Tolglow and Afterglow. Each issue records its scope and verification. Closed issues retain the delivery history.
 
