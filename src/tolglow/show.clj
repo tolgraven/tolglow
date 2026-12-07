@@ -410,7 +410,7 @@
             :recent-page (recent-page-snapshot model)
             :auto (let [{:keys [started-at duration]} (get-in model [:auto :state :section :timer])
                         pending (subscribers/upcoming model :auto/configure)]
-                    (cond-> (select-keys (:auto model) [:enabled? :config :reasons])
+                    (cond-> (select-keys (:auto model) [:enabled? :config :reasons :configured-by])
                       (get-in model [:auto :state :section]) (assoc :section (get-in model [:auto :state :section :id]))
                       ;; The session an agent names as its suggestion's basis (#670).
                       (get-in model [:auto :enabled?]) (assoc :session (suggestion/auto-session model))
@@ -1900,12 +1900,20 @@
                         {:config config}))))
     {:config config :enabled? enabled?}))
 
+(defn- auto-provenance
+  "The agent session an auto request came from, kept as [:auto :configured-by]
+  so the policy's later launches answer to a bound budget limit as that agent
+  would (#901); nil for the operator, Studio and the REPL."
+  [source]
+  (when (budget-policy/agent-source? source) (select-keys source [:adapter :session-id])))
+
 (defn- configure-auto
   "Install an auto request now: end the looks the previous session still
-  owns, then start a new session named owner-id. Returns the model with the
-  installed :config, :enabled? and :state."
-  [model request time-ms owner-id replay-session]
+  owns, then start a new session named owner-id, configured by source.
+  Returns the model with the installed :config, :enabled? and :state."
+  [model request time-ms owner-id replay-session source]
   (let [{:keys [config enabled?]} (auto-request model request)
+        prior-mark (get-in model [:auto :configured-by])
         old-state (get-in model [:auto :state])
         model (if old-state
                 (reduce (fn [m c] (:model (command m c time-ms))) model
@@ -1916,6 +1924,10 @@
                   replay-session (assoc ::policy/replay-session replay-session)))]
     {:config config :enabled? enabled? :state state
      :model (assoc model :auto (cond-> {:enabled? enabled? :config config :state state}
+                                 ;; The mark follows the plan: Start/Stop with :keep-plan? keeps
+                                 ;; an agent's plan, so it keeps the agent's mark too.
+                                 (or (auto-provenance source) (when (:keep-plan? request) prior-mark))
+                                 (assoc :configured-by (or (auto-provenance source) prior-mark))
                                  ;; Settings another build wrote travel with a kept plan.
                                  (and (:keep-plan? request) (get-in model [:auto :unrecognized]))
                                  (assoc :unrecognized (get-in model [:auto :unrecognized]))))}))
@@ -1926,11 +1938,14 @@
   looks, so the edit never replays the plan's opening; the plan edit count
   in the session's basis moves on. A current section the new plan no longer
   has plays out its line under the base settings, then the next section is
-  chosen."
-  [model config]
+  chosen. A plan edit by an agent marks the session as configured by it;
+  an operator's edit leaves an agent's mark, since the agent's plan still
+  shapes what the policy launches."
+  [model config source]
   (cond-> (-> model (assoc-in [:auto :config] config)
               (update-in [:auto :state :plan-edits] (fnil inc 0)))
-    (empty? (:sections config)) (update-in [:auto :state] dissoc :section)))
+    (empty? (:sections config)) (update-in [:auto :state] dissoc :section)
+    (auto-provenance source) (assoc-in [:auto :configured-by] (auto-provenance source))))
 
 (defn- auto-timing
   "Scheduler timing for an auto request's :at: a zero-based position
@@ -2075,7 +2090,7 @@
   planner, is rejected and recorded in the schedule's recent outcomes,
   leaving auto mode and its looks as they were. The step's command ID names
   the new session, so a replay is deterministic."
-  [runtime model {:keys [request command-id time-ms ::subscribers/auto-post]}]
+  [runtime model {:keys [request command-id time-ms ::subscribers/auto-post] :as step}]
   (when-let [refused (suggestion/refusal model (:suggestion request))]
     (throw (ex-info (:message refused) {:control/error suggestion/code})))
   (try
@@ -2083,12 +2098,14 @@
       ;; A plan edit on its line (#217) goes on with the running session; it never starts auto.
       (let [{:keys [config]} (auto-request model request)]
         (if (get-in model [:auto :enabled?])
-          (let [model (continue-auto model config)]
+          (let [model (continue-auto model config (:source step))]
             (trial-auto-plan runtime model time-ms)
             {:model model :events [] :result {:enabled? true :plan-edit? true}})
-          {:model (assoc-in model [:auto :config] config) :events [] :result {:enabled? false :plan-edit? true}}))
+          {:model (cond-> (assoc-in model [:auto :config] config)
+                    (auto-provenance (:source step)) (assoc-in [:auto :configured-by] (auto-provenance (:source step))))
+           :events [] :result {:enabled? false :plan-edit? true}}))
       (let [replay-session (when auto-post [:schedule (:command-id auto-post) (:event-id auto-post)])
-            {:keys [model enabled?]} (configure-auto model request time-ms command-id replay-session)
+            {:keys [model enabled?]} (configure-auto model request time-ms command-id replay-session (:source step))
             planned (trial-auto-plan runtime model time-ms)
             model (if planned (advance-auto-plan runtime model time-ms planned) model)]
         {:model model :events [] :result {:enabled? enabled?}}))
@@ -2763,7 +2780,7 @@
           owner-id (str "auto/" (:epoch model) "/" (:revision model))
           replay-session (when (:capture-auto-turns? runtime) [:configure (or (:command-id payload) owner-id)])
           model (:model (subscribers/admit-immediate-auto model (:source payload) request))
-          {:keys [model enabled?]} (configure-auto model request time-ms owner-id replay-session)
+          {:keys [model enabled?]} (configure-auto model request time-ms owner-id replay-session (:source payload))
           ;; Stop auto means stop: a change still waiting on its line would start it again.
           {model :model withdrawn :event-ids} (if enabled? {:model model}
                                                 ;; A plan edit on its line is authoring, not a start: it stays,
@@ -2802,7 +2819,9 @@
     (cond
       (not enabled?)
       ;; A show that never ran auto gets a complete auto entry, so it still saves.
-      {:model (-> model (update :auto #(-> (or % {}) (assoc :config config) (update :enabled? boolean))) (update :revision inc))
+      {:model (-> model (update :auto #(cond-> (-> (or % {}) (assoc :config config) (update :enabled? boolean))
+                                         (auto-provenance (:source payload)) (assoc :configured-by (auto-provenance (:source payload)))))
+                  (update :revision inc))
        :ack {:status :accepted :enabled? false :plan (policy/plan config) :basis (suggestion/basis model)}}
 
       (some? (:at payload))
@@ -2812,7 +2831,7 @@
               :ack assoc :plan (policy/plan config) :basis (suggestion/basis model))
 
       :else
-      (let [model (continue-auto model config)]
+      (let [model (continue-auto model config (:source payload))]
         (trial-auto-plan runtime model time-ms)
         {:model (update model :revision inc)
          :ack {:status :accepted :enabled? true :plan (policy/plan config) :basis (suggestion/basis model)}}))))
@@ -2945,9 +2964,12 @@
   (let [fixtures (get-in model [:rig :fixtures])
         before (get-in model [:auto :state])
         capture? (and (:capture-auto-turns? runtime) (not= (:tick before) (:tick state)))
+        configured-by (get-in model [:auto :configured-by])
         [model state rejected launches]
         (reduce (fn [[m s rejected launches] c]
-                  (let [{:keys [model ack]} (command m c time-ms)
+                  (let [{:keys [model ack]} (cond->> (command m c time-ms)
+                                              ;; Auto an agent configured launches as that agent for a bound budget limit (#901).
+                                              configured-by (budget-policy/guard-result m (assoc c :source configured-by)))
                         launch? (= :cue/launch (:op c))]
                     (cond
                       (and launch? (= :accepted (:status ack)) (:instance-id ack))
