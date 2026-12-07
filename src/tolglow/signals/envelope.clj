@@ -36,6 +36,9 @@
    :params {:attack (stage 0.1 "Attack") :decay (stage 0.2 "Decay")
             :sustain (stage 0.6 "Sustain level") :release (stage 0.3 "Release")}
    :expression expression
+   ;; The cycle wraps from the release's end into the attack: a jump when
+   ;; either stage has zero width.
    :discontinuities [{:channel :value :phase 0.0 :when {:attack 0.0}}
+                     {:channel :value :phase 0.0 :when {:release 0.0}}
                      {:channel :slope :phase 0.0}
                      {:channel :slope :phase-param :attack}]})
