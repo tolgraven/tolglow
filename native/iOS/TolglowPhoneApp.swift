@@ -76,12 +76,14 @@ import TolglowSensorCore
     func suspend() {
         audience.enterBackground()
         rigCalibration.suspend()
+        WalkthroughController.shared.stop()
         disarmPhone(); disarmRelay(); motion.stop(); relay.cancelPending(); osc.close(); studio.disconnect()
         status = "Backgrounded: disarmed and disconnected"
     }
 }
 
 @main struct TolglowPhoneApp: App {
+    @UIApplicationDelegateAdaptor(PhoneAppDelegate.self) private var appDelegate
     @StateObject private var model = PhoneModel()
     @State private var tab = PhoneTab.perform
     @Environment(\.scenePhase) private var scenePhase
