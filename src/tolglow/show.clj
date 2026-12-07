@@ -7,6 +7,8 @@
             [afterglow.control.instance-order :as instance-order]
             [afterglow.control.pages :as cue-pages]
             [tolglow.studio.actions :as actions]
+            [tolglow.surface.push :as push]
+            [afterglow.control.devices.session :as device-session]
             [tolglow.studio.parameter-precision :as precision]
             [afterglow.control.categories :as categories]
             [afterglow.control.effect-selection :as effect-selection]
@@ -6083,7 +6085,24 @@
 
 (declare ^:private check-restored-signal-save!)
 
-(defn- enqueue! [runtime type payload authority {:keys [checkpoint-request staged-outcome? sidecar-directory timeline-restore?]}]
+(declare push-mode-set! enqueue-owner!)
+
+(defn- enqueue! [runtime type payload authority {:keys [checkpoint-request staged-outcome? sidecar-directory timeline-restore?] :as options}]
+   (if (and (= :command type) (= :push/mode-set (keyword (:op payload))))
+     ;; Push modes live in device sessions, not the model (#1326). Off the
+     ;; caller's thread: a bound Push button arrives holding its session lock.
+     (let [reply (promise)
+           epoch (get payload :expected-epoch (:epoch (:model @(:state runtime))))]
+       (future (deliver reply (try (if (and @(:running runtime) (= epoch (:epoch (:model @(:state runtime))))
+                                            (or (nil? (:runtime-id payload)) (= (:id runtime) (:runtime-id payload))))
+                                     (push-mode-set! runtime payload)
+                                     {:status :rejected :code :stale-epoch :message "Show stopped or session changed"
+                                      :command-id (:command-id payload)})
+                                   (catch Exception error {:status :rejected :message (.getMessage error)}))))
+       reply)
+     (enqueue-owner! runtime type payload authority options)))
+
+(defn- enqueue-owner! [runtime type payload authority {:keys [checkpoint-request staged-outcome? sidecar-directory timeline-restore?]}]
    (let [reply (promise) candidate (volatile! nil)]
      (try
        (let [before (:model @(:state runtime))
@@ -6922,6 +6941,58 @@
                              [id (mode-of (:local @(:state device)))])))
                    @(:devices runtime))))
 
+(defn push-mode-set!
+  "Move connected Push sessions to a mode of tolglow.studio.actions/modes
+  (#1326) by pressing their overlay buttons, as a player would: the open
+  overlay's button until it closes, then the target's. Acts on session-id,
+  or on every Push session that has the target's overlay when it is nil.
+  Returns {:status :accepted :sessions {id mode}}; :rejected (with
+  :message) when no Push has that overlay, a Push did not get there, learn
+  is on (a press would be learned), or the source is an agent or the
+  scheduler. Commands {:op :push/mode-set :mode :session-id} from Studio,
+  the API and bound controls end up here.
+
+    (push-mode-set! runtime {:mode :push/step-editor})"
+  [runtime {:keys [session-id mode source command-id]}]
+  (let [mode (cond-> mode (string? mode) keyword)
+        title (get-in actions/modes [mode :title] (str mode))
+        candidates (filter (fn [[id device]]
+                             (let [buttons (::push-mode-buttons device)]
+                               (and (::push-mode device) (seq buttons)
+                                    (or (nil? session-id) (= session-id id))
+                                    (or (= :push/live mode) (contains? buttons mode)))))
+                           @(:devices runtime))
+        reject (fn [code message & [extra]]
+                 (cond-> (merge {:status :rejected :code code :message message} extra)
+                   command-id (assoc :command-id command-id)))]
+    (cond
+      (not= :push (get-in actions/modes [mode :source]))
+      (reject :invalid-push-mode (str mode " is not a Push mode"))
+      (#{:agent :scheduler} (keyword (:adapter source)))
+      (reject :human-only "Push modes stay with people: agents and the scheduler can't switch them")
+      (controller-learning? runtime nil)
+      (reject :controller-learning "Studio is learning a control; finish or cancel learn first")
+      (empty? candidates)
+      (reject :unavailable-push-mode (str (if session-id (str "Push " session-id) "No connected Push") " can't open " title))
+      :else
+      (let [sessions (into (sorted-map)
+                           (for [[id device] candidates
+                                 :let [buttons (::push-mode-buttons device)
+                                       now #((::push-mode device) (:local @(:state device)))
+                                       press! #(doseq [message %] (device-session/receive! device message))]]
+                             (do
+                               ;; A cue grid opened with Reorder needs Select twice to close.
+                               (loop [n 0]
+                                 (let [current (now)]
+                                   (when (and (< n 3) (not= :push/live current) (not= mode current))
+                                     (when-let [b (get buttons current)] (press! b) (recur (inc n))))))
+                               (when (and (not= :push/live mode) (not= mode (now)))
+                                 (press! (get buttons mode)))
+                               [id (now)])))]
+        (if (every? #(= mode %) (vals sessions))
+          (cond-> {:status :accepted :sessions sessions} command-id (assoc :command-id command-id))
+          (reject :push-mode-not-reached (str "A Push did not reach " title) {:sessions sessions}))))))
+
 (defn- midi-lease
   "[transport handle] of a device session's open MIDI lease, or nil."
   [device]
@@ -7216,6 +7287,8 @@
                                                                             (and (= :cue/launch (:op command))
                                                                                  (contains? command :grid)))
                                                              deferred? (or period-edit? quantized?
+                                                                           ;; Pressing this Push's own overlay buttons needs its lock (#1326).
+                                                                           (= :push/mode-set (:op command))
                                                                            (and x-touch? gesture?
                                                                                 (or (= :gesture/sample (:op command))
                                                                                     (::x-touch/retried-begin? command))))
@@ -7293,6 +7366,9 @@
                      ;; Its Push mode, for bindings and Studio (#1326).
                      (= :push-2 kind) (assoc ::push-mode push-2-surface/mode)
                      (= :push-3 kind) (assoc ::push-mode push-3-surface/mode)
+                     ;; The overlay buttons push-mode-set! presses (#1326).
+                     push-2-surface? (assoc ::push-mode-buttons (push-2-surface/mode-buttons options))
+                     push-3-surface? (assoc ::push-mode-buttons (push-3-surface/mode-buttons options))
                      (or x-touch? surface-grid?) (assoc ::surface-id id)
                      push-3-variation-pads? (assoc ::pad-overlay-operator operator-id)
                      restore-lease (assoc ::restore-lease restore-lease))

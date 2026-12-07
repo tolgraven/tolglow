@@ -169,6 +169,14 @@
   (cond (some? cue-grid) cue-grid
         (true? active-cue-grid?) {:buttons default-buttons}))
 
+(defn mode-buttons
+  "{mode [press release]} raw CC messages of the overlay buttons a Push 2
+  connection has: the cue grid's Select button."
+  [options]
+  (when-let [cc (some (fn [[cc action]] (when (= :cue-grid/select action) cc))
+                      (:buttons (grid-options options)))]
+    {:push/cue-grid [[0xb0 cc 127] [0xb0 cc 0]]}))
+
 (defn- modifier-cc [{:keys [temporary-encoder-modifier]}]
   (if (integer? temporary-encoder-modifier) temporary-encoder-modifier 57))
 
