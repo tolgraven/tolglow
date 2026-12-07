@@ -1210,3 +1210,85 @@
           (is (= held (get-in (model-of h) [:instances id :params :level])) "The last accepted value stays")
           (is (not-any? :touched? (:holds (show/schedule runtime))))))
       (finally (show/stop! runtime)))))
+
+;; Studio reconnect of MIDI controller sessions (#928)
+
+(defn- reconnect-sessions [runtime]
+  (get-in (show/snapshot runtime) [:status :device-reconnect :sessions]))
+
+(defn- await-until [pred]
+  (loop [tries 0]
+    (cond (pred) true
+          (< tries 400) (do (Thread/sleep 5) (recur (inc tries)))
+          :else false)))
+
+(deftest a-retired-midi-controller-reconnects-through-the-shared-request
+  (let [{:keys [runtime transport owner! tick!]} (harness)
+        leases (atom [])
+        gate (atom nil)
+        ;; The host's CoreMIDI provider, as an injected factory: each open is a fresh lease.
+        runtime (assoc runtime :midi-provider
+                       {:transport (fn [_]
+                                     (some-> @gate deref)
+                                     (let [{:keys [ended] leased-transport :transport} (leased (transport :ext))]
+                                       (swap! leases conj ended)
+                                       leased-transport))})
+        epoch #(get-in (show/snapshot runtime) [:model :epoch])
+        request (fn [& [overrides]] (merge {:session-id "xt-ext" :runtime-id (:id runtime) :expected-epoch (epoch)} overrides))
+        code #(:code (show/reconnect-device! runtime %))]
+    (try
+      (show/connect-device! runtime :x-touch {:session-id "xt-ext" :schedule! nil :extender? true})
+      (tick!)
+      (is (= [] (reconnect-sessions runtime)) "A connected session is not offered")
+      (is (= :device/connected (code (request))))
+      (owner! (fn [] (reset! (first @leases) :midi/endpoint-removed) (await-lease-losses! runtime 1)))
+      (tick!)
+      (is (= [{:session-id "xt-ext" :kind :x-touch :state :reconnectable}] (reconnect-sessions runtime)))
+      (testing "the request must carry the show session it was chosen in"
+        (is (= :invalid-request (code (dissoc (request) :runtime-id))))
+        (is (= :invalid-request (code (dissoc (request) :expected-epoch))))
+        (is (= :stale-show-session (code (request {:runtime-id "another-host"}))))
+        (is (= :stale-show-session (code (request {:expected-epoch (inc (epoch))}))))
+        (is (= :device/unknown (code (request {:session-id "never-connected"})))))
+      (testing "a restore's pending reopen is never taken over"
+        (swap! (:device-reconnects runtime) assoc "xt-ext" (Object.))
+        (is (= :device/restoring (code (request))))
+        (is (= :restoring (:state (first (reconnect-sessions runtime)))))
+        (swap! (:device-reconnects runtime) dissoc "xt-ext"))
+      (testing "a hanging open holds neither the caller nor a second click"
+        (reset! gate (promise))
+        (let [reply (future (show/reconnect-device! runtime (request)))]
+          (is (= {:status :accepted :operation :reconnect :session-id "xt-ext" :state :connecting}
+                 (deref reply 1000 ::blocked)))
+          (is (= :device/connecting (code (request))))
+          (is (= :connecting (:state (first (reconnect-sessions runtime)))))
+          (deliver @gate true)
+          (reset! gate nil)
+          (is (await-until #(contains? @(:devices runtime) "xt-ext")))
+          (is (await-until #(= {:session-id "xt-ext" :status :accepted}
+                               (get-in (show/snapshot runtime) [:status :device-reconnect :last-result]))))
+          (tick!)
+          (is (= 2 (count @leases)) "The reconnect opened a fresh lease")
+          (is (= [] (reconnect-sessions runtime)))))
+      (testing "an explicit disconnect forgets the session"
+        (show/disconnect-device! runtime "xt-ext")
+        (tick!)
+        (is (= [] (reconnect-sessions runtime)))
+        (is (= :device/unknown (code (request)))))
+      (finally (show/stop! runtime)))))
+
+(deftest sessions-built-from-objects-or-non-midi-kinds-reconnect-at-the-repl
+  (let [{:keys [runtime transport owner! tick!]} (harness)
+        {:keys [ended] leased-transport :transport} (leased (transport :main))]
+    (try
+      (show/connect-device! runtime :x-touch {:session-id "xt" :schedule! nil :transport leased-transport})
+      (tick!)
+      (owner! (fn [] (reset! ended :midi/helper-exited) (await-lease-losses! runtime 1)))
+      (tick!)
+      (is (= [{:session-id "xt" :kind :x-touch :state :repl-only}] (reconnect-sessions runtime)))
+      (is (= :device/repl-only
+             (:code (show/reconnect-device! runtime {:session-id "xt" :runtime-id (:id runtime)
+                                                     :expected-epoch (get-in (show/snapshot runtime) [:model :epoch])}))))
+      (is (nil? (get-in (show/snapshot runtime) [:status :device-reconnect :sessions 0 :options]))
+          "Options are never projected")
+      (finally (show/stop! runtime)))))

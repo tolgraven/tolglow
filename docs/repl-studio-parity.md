@@ -1589,12 +1589,40 @@ Studio's **Connections → Device sessions** panel shows the counters, each ID
 still closing, the last close or reopen error, and the last refused connect
 with the REPL's message, its `:code` as `:device/closing` and the session ID.
 A REPL refusal appears in an open Studio with the next state frame, and a
-successful REPL connect of that ID clears it there. The panel is read-only.
+successful REPL connect of that ID clears it there.
 
-Gap: Studio cannot connect or reconnect a device session; the REPL's
-`connect-device!` is the only path. Reconnecting from Studio needs an operator
-decision and owner-supplied reconnect paths, tracked in
-[#928](https://github.com/tolgraven/tolglow/issues/928).
+A connected session whose CoreMIDI lease ends (endpoint removed, helper
+exited) retires itself through the disconnect path and is counted as
+`:lease-lost`, with `:last-lease-loss {:session-id :reason}`
+([#1124](https://github.com/tolgraven/tolglow/issues/1124),
+[#1130](https://github.com/tolgraven/tolglow/issues/1130)).
+
+### Reconnect a retired MIDI controller
+
+Studio may reopen retired MIDI controller sessions (Push 2, Push 3, Push 3 MIDI,
+X-Touch, Seaboard, generic MIDI) whose connect options were plain data; OSC,
+sensors and sessions built with injected transports, displays or callbacks
+reconnect at the REPL (operator decision on
+[#928](https://github.com/tolgraven/tolglow/issues/928)). Both surfaces send
+the same request, with the show session it was chosen in, and read the same
+`:status :device-reconnect` projection. An explicit `disconnect-device!`
+forgets the session, so it is no longer offered.
+
+```clojure
+(get-in (show/snapshot runtime) [:status :device-reconnect])
+;; => {:sessions [{:session-id "xt-ext" :kind :x-touch :state :reconnectable}]}
+(show/reconnect-device! runtime {:session-id "xt-ext" :runtime-id (:id runtime)
+                                 :expected-epoch (get-in (show/snapshot runtime) [:model :epoch])})
+;; => {:status :accepted :operation :reconnect :session-id "xt-ext" :state :connecting}
+```
+
+The open runs on its own thread; the session shows `:connecting` and then
+`:last-result`. Refusals carry the same message and `:code` on both surfaces:
+`:invalid-request`, `:stale-show-session`, `:device/unknown`,
+`:device/connected`, `:device/closing`, `:device/restoring` (a restore's own
+reopen is pending), `:device/connecting` and `:device/repl-only`. Studio's
+**Device sessions** panel lists each retired session with its state and a
+**Reconnect** button for the reconnectable ones.
 
 Checked by `tolglow.studio.output-isolation-test`, Studio's event tests
 (`tolglow.studio.device-retirement-test`), and
