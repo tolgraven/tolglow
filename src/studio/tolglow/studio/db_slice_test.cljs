@@ -153,6 +153,21 @@
       (same-render (assoc-in db [:ui :view] :compose) @#'views/composition-paths @#'views/composition-view)
       (same-render (assoc-in db [:ui :view] :rig) @#'views/rig-paths @#'views/rig-view))))
 
+(deftest the-knob-candidate-picker-offers-running-destinations-from-its-slice
+  ;; A ready candidate shows the destination picker, which lists the running
+  ;; launches' typed parameters from their definitions.
+  (let [definition {:id "ember" :version 2 :params {:level {:type :number :bounds [0 1]}
+                                                    :shape {:type :enum :values [:soft :hard]}}}
+        db (-> (installed)
+               (assoc-in [:show :instances 0 :definition] definition)
+               (assoc-in [:show :knob-candidates] {:status :ready
+                                                   :candidate {:id "c1" :seed 3 :character-name "Calm"
+                                                               :score {:total 0.5} :links []}}))]
+    (is (= ["ember · level" "ember · shape"] (mapv :label (knobs/destination-choices (:show db)))))
+    (same-render db @#'views/knob-candidates-paths knob-candidates/panel)
+    (let [sliced (db-slice/slice db @#'views/knob-candidates-paths)]
+      (is (= (knobs/destination-choices (:show db)) (knobs/destination-choices (:show sliced)))))))
+
 (deftest assistant-keystrokes-leave-the-perform-slices-equal
   (let [db (installed)
         typed (assoc-in db [:ui :chat-draft] "hello there")]

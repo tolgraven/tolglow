@@ -871,8 +871,12 @@
   [[:show :knob-presets :slots] [:show :knobs :knobs] [:connection :connected?] [:ui :knob-presets :error]])
 
 (def ^:private knob-candidates-paths
-  [[:show :knob-candidates] [:show :knobs :knobs] {:path [:show :instances] :select [:cue-id :phase :order]}
-   [:connection :connected?] [:ui :knob-candidates]])
+  ;; The candidate card's destination picker (`knobs/add-link-form`) reads each
+  ;; running launch's definition and LFO sources, the bound waveforms and the
+  ;; knob form drafts.
+  [[:show :knob-candidates] [:show :knobs :knobs] [:show :parameter-waveforms]
+   {:path [:show :instances] :select [:id :cue-id :phase :order :definition :parameter-sources]}
+   [:connection :connected?] [:ui :knob-candidates] [:ui :knobs :forms]])
 
 (declare with-db)
 
