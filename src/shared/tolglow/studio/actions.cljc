@@ -105,6 +105,11 @@
   "Bindings that also work while typing in a field."
   #{"mod+k" "mod+`"})
 
+(def editor-bindings
+  "Bindings that also reach past the Neovim host, which otherwise keeps every
+  key (Ctrl-K is a Vim digraph)."
+  #{"mod+`"})
+
 (def ^:private named-keys
   {" " "space" "Spacebar" "space" "Escape" "escape" "Esc" "escape" "Enter" "enter" "Tab" "tab"
    "ArrowUp" "up" "ArrowDown" "down" "ArrowLeft" "left" "ArrowRight" "right"
@@ -113,18 +118,22 @@
 
 (defn key-step
   "The binding step for a key event map {:key :ctrl? :meta? :alt? :shift?},
-  or nil for a lone Control, Meta or Alt press. Letters are lower-cased and
-  Shift is implied by printable characters (\"?\", \"@\"), so it only shows
-  for named keys (shift+enter) and as the lone step \"shift\"."
+  or nil for a lone Control, Meta or Alt press. Letters are lower-cased.
+  A printable character already carries the modifiers that typed it, so
+  Shift (\"?\", \"@\"), Option and AltGr (Ctrl+Alt, \"@\" on Nordic and
+  German layouts) are dropped from it; Shift stays on named keys
+  (shift+enter) and on Cmd/Ctrl chords (mod+shift+k), never on Space."
   [{:keys [key ctrl? meta? alt? shift?]}]
   (let [k (or (named-keys key)
               (when (= 1 (count key)) (str/lower-case key))
               (some-> key str/lower-case))
-        printable? (= 1 (count key))]
+        printable? (= 1 (count key))
+        alt-gr? (and printable? alt? ctrl? (not meta?))
+        mod? (and (or ctrl? meta?) (not alt-gr?))]
     (when (and k (not (#{"control" "meta" "alt"} k)))
-      (str (when (or ctrl? meta?) "mod+")
-           (when alt? "alt+")
-           (when (and shift? (not printable?) (not= "shift" k)) "shift+")
+      (str (when mod? "mod+")
+           (when (and alt? (not printable?)) "alt+")
+           (when (and shift? (or mod? (not printable?)) (not (#{"shift" "space"} k))) "shift+")
            k))))
 
 (defn- prefix? [steps binding-steps]
@@ -156,6 +165,9 @@
                     (when (some #(prefix? steps %) (keys compiled))
                       {:state {:pending steps :at now} :action nil :binding nil})))]
     (or (when held (attempt (conj held step)))
+        ;; Shift pressed to type the next character of a held sequence (the
+        ;; second @ of @ @) keeps the sequence rather than starting Shift Shift.
+        (when (and held (= "shift" step)) {:state {:pending held :at now} :action nil :binding nil})
         (attempt [step])
         {:state nil :action nil :binding nil})))
 

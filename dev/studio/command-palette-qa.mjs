@@ -71,6 +71,13 @@ try {
   await page.waitForTimeout(200);
   assert.equal(await palette.count(), 0, 'slow Shift Shift opened the palette');
 
+  // A click between the Shifts (Shift-click twice to add to a selection) is not Shift Shift.
+  await page.keyboard.press('Shift');
+  await page.mouse.click(700, 20);
+  await page.keyboard.press('Shift');
+  await page.waitForTimeout(200);
+  assert.equal(await palette.count(), 0, 'Shift, click, Shift opened the palette');
+
   // ? lists only bound actions, with their keys.
   await page.keyboard.press('?');
   await palette.waitFor();

@@ -26,7 +26,10 @@
   [db action surface]
   (let [{:keys [id run view]} action
         here (get-in db [:ui :view])]
-    {:db (cond-> (update-in db [:actions :recent] #(vec (take 20 (cons id (remove #{id} %)))))
+    {:db (cond-> db
+           ;; Palette, shortcut list and repeat are how you reach actions, not actions to suggest.
+           (not (false? (:recordable? action)))
+           (update-in [:actions :recent] #(vec (take 20 (cons id (remove #{id} %)))))
            (not (false? (:repeatable? action))) (assoc-in [:actions :last] {:id id :surface surface}))
      :fx (cond-> []
            (and view (not= view here)) (conj [:dispatch [:studio/set-view view]])
@@ -83,6 +86,9 @@
       (update-in db [:ui :palette :selected] #(mod (+ (or % 0) delta) count))
       db)))
 
+(rf/reg-event-db :palette/select
+  (fn [db [_ index]] (assoc-in db [:ui :palette :selected] index)))
+
 (rf/reg-event-fx :palette/run
   (fn [{:keys [db]} [_ id]]
     {:db (update db :ui dissoc :palette)
@@ -100,24 +106,33 @@
 (defn- text-target? [target]
   (some? (.closest target "input,textarea,select,[contenteditable=true],.cue-cell")))
 
+(defn reset-sequence!
+  "Drop a held key prefix. A pointer press between two Shifts (Shift-click
+  twice to add to a selection) is not Shift Shift."
+  []
+  (reset! sequence-state nil))
+
 (defn handle-keydown!
   "The document keydown listener. Resolves the key through the bindings and
-  invokes the action. Neovim always keeps its keys; text fields and open
-  dialogs keep everything but the global bindings."
+  invokes the action. The Neovim host keeps its keys except
+  `editor-bindings`; text fields and open dialogs keep everything but the
+  global bindings."
   [event]
   (let [target (.-target event)]
-    (when-not (or (.-defaultPrevented event) (.-repeat event)
-                  (.closest target "#neovim-host"))
-      (let [typing? (or (text-target? target) (some? (.querySelector js/document "dialog[open]")))
+    (when-not (or (.-defaultPrevented event) (.-repeat event))
+      (let [editor? (some? (.closest target "#neovim-host"))
+            typing? (or (text-target? target) (some? (.querySelector js/document "dialog[open]")))
             step (actions/key-step {:key (.-key event) :ctrl? (.-ctrlKey event) :meta? (.-metaKey event)
                                     :alt? (.-altKey event) :shift? (.-shiftKey event)})]
         ;; Only a physical keyboard reaches non-text targets; a soft keyboard types into fields.
-        (when-not (text-target? target) (rf/dispatch [:actions/keyboard-present true]))
+        (when-not (or editor? (text-target? target)) (rf/dispatch [:actions/keyboard-present true]))
         (when step
           (let [{:keys [state action binding]} (actions/resolve-key compiled-bindings @sequence-state step (.now js/Date))]
             (reset! sequence-state state)
             (when (and action
-                       (or (not typing?) (contains? actions/global-bindings binding))
+                       (if editor?
+                         (contains? actions/editor-bindings binding)
+                         (or (not typing?) (contains? actions/global-bindings binding)))
                        ;; Space on a focused button presses the button.
                        (not (and (= "space" binding) (.closest target "button,[role=button]"))))
               (.preventDefault event)
@@ -145,6 +160,8 @@
           [:dialog#command-palette.command-palette
            {:ref dialog-ref :aria-label "Command palette"
             :on-cancel (fn [e] (.preventDefault e) (rf/dispatch [:palette/close]))
+            ;; The browser can close a modal itself (a repeated Escape); follow it.
+            :on-close #(rf/dispatch [:palette/close])
             :on-click (fn [e] (when (= (.-target e) (.-currentTarget e)) (rf/dispatch [:palette/close])))}
            [:div.palette-search
             [:input#command-palette-input
@@ -174,7 +191,7 @@
                       [:li {:id (option-id i) :role "option"
                             :aria-selected (= i selected) :aria-disabled (not available?)
                             :class [(when (= i selected) "selected") (when-not available? "unavailable")]
-                            :on-mouse-move #(when (not= i selected) (rf/dispatch [:palette/move (- i selected) n]))
+                            :on-mouse-move #(when (not= i selected) (rf/dispatch [:palette/select i]))
                             :on-click #(when available? (rf/dispatch [:palette/run id]))}
                        [:span.palette-title title]
                        [:span.palette-category (actions/category-labels category (name category))]

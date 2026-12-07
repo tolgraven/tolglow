@@ -26,13 +26,18 @@
     (is (= "b" (actions/key-step {:key "b"}))))
   (testing "Cmd and Ctrl are both mod"
     (is (= "mod+k" (actions/key-step {:key "k" :meta? true})))
-    (is (= "mod+k" (actions/key-step {:key "K" :ctrl? true :shift? true})))
+    (is (= "mod+shift+k" (actions/key-step {:key "K" :ctrl? true :shift? true})))
     (is (= "mod+`" (actions/key-step {:key "`" :ctrl? true}))))
   (testing "printable characters imply Shift, named keys keep it"
     (is (= "?" (actions/key-step {:key "?" :shift? true})))
     (is (= "shift+enter" (actions/key-step {:key "Enter" :shift? true})))
     (is (= "space" (actions/key-step {:key " "})))
+    (is (= "space" (actions/key-step {:key " " :shift? true})) "Shift+Space still toggles transport")
     (is (= "shift" (actions/key-step {:key "Shift" :shift? true}))))
+  (testing "Option and AltGr that type a character are part of it"
+    (is (= "@" (actions/key-step {:key "@" :alt? true})))
+    (is (= "@" (actions/key-step {:key "@" :alt? true :ctrl? true})))
+    (is (= "alt+enter" (actions/key-step {:key "Enter" :alt? true}))))
   (testing "lone modifier presses are no step"
     (is (nil? (actions/key-step {:key "Control" :ctrl? true})))
     (is (nil? (actions/key-step {:key "Meta" :meta? true})))))
@@ -53,7 +58,9 @@
     (is (= [:palette/shortcuts] (press [["shift" 0] ["?" 30]]))))
   (testing "@ @ repeats the last action; a lone @ waits"
     (is (= [] (press [["@" 0]])))
-    (is (= [:action/repeat-last] (press [["@" 0] ["@" 100]]))))
+    (is (= [:action/repeat-last] (press [["@" 0] ["@" 100]])))
+    (is (= [:action/repeat-last] (press [["shift" 0] ["@" 20] ["shift" 80] ["@" 100]]))
+        "re-pressing Shift to type the second @ keeps the sequence"))
   (testing "unbound keys fire nothing"
     (is (= [] (press [["z" 0] ["mod+z" 10]])))))
 
