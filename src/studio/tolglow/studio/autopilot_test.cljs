@@ -1,5 +1,5 @@
 (ns tolglow.studio.autopilot-test
-  (:require [cljs.test :refer-macros [deftest is]]
+  (:require [cljs.test :refer-macros [deftest is testing]]
             [tolglow.studio.autopilot :as autopilot]
             [tolglow.studio.autopilot-signal :as signal]
             [tolglow.studio.events-test :refer [transition]]
@@ -122,3 +122,43 @@
       (is (= :quadratic (save picked)))
       (is (= [curve "Restore authored curve · 4 points"] (last choices)))
       (is (= curve (save (autopilot/edit-db picked :hdr [:falloff] (first (last choices)))))))))
+
+(deftest an-authored-falloff-curve-is-edited-point-by-point-and-saved-through-settings
+  (let [curve [[0 1] [0.3 1] [0.6 0.8] [1 0]]
+        db (assoc-in db [:server-projection :view :settings :hdr] {:enabled? true :falloff curve})
+        save #(get-in (autopilot/write-settings % :hdr nil) [:studio/http :body :values :falloff])
+        error #(get-in (autopilot/write-settings % :hdr nil) [:db :lighting-policy-ui :error])]
+    (testing "moving a point, typed as text, saves numbers"
+      (is (= [[0 1] [0.25 0.9] [0.6 0.8] [1 0]]
+             (save (autopilot/edit-db db :hdr [:falloff] [[0 1] ["1/4" "0.9"] [0.6 0.8] [1 0]])))))
+    (testing "adding splits the widest gap; removing drops an interior point"
+      (is (= [[0 1] [0.3 1] [0.6 0.8] [0.8 0.4] [1 0]] (autopilot/add-falloff-point curve)))
+      (is (= [[0 1] [1 0]] (save (autopilot/edit-db db :hdr [:falloff] [[0 1] [1 0]])))))
+    (testing "the renderer's rules are refused with the rule broken, and nothing is sent"
+      (doseq [[points message] [[[[0 1] [0.6 0.5] [0.4 0.2] [1 0]] #"increase"]
+                                [[[0 1] [0.5 1.2] [1 0]] #"between 0 and 1"]
+                                [[[0 1] [0.5 0.5] [0.9 0]] #"from distance 0"]
+                                [[[0 1]] #"2 to 64"]
+                                [(vec (for [i (range 65)] [(/ i 64) 0.5])) #"2 to 64"]
+                                [[[0 1] ["x" 0.5] [1 0]] #"Falloff distance"]]]
+        (let [edited (autopilot/edit-db db :hdr [:falloff] points)]
+          (is (re-find message (str (error edited))) (pr-str points))
+          (is (nil? (:studio/http (autopilot/write-settings edited :hdr nil))))
+          (is (= (error edited) (autopilot/falloff-problem points))))))
+    (testing "a preset starts a curve from its own response"
+      (is (= [[0 1] [0.25 0.75] [0.5 0.5] [0.75 0.25] [1 0]] (autopilot/falloff-points :linear)))
+      (is (= [[0 1] [0.25 0.844] [0.5 0.5] [0.75 0.156] [1 0]] (autopilot/falloff-points :smoothstep))))
+    (testing "the autopilot's highlight section edits the same way"
+      (is (= [[0 1] [1 0]]
+             (get-in (autopilot/write-settings (autopilot/edit-db db :autopilot [:hdr :falloff] [[0 1] [1 0]]) :autopilot nil)
+                     [:studio/http :body :values :hdr :falloff]))))))
+
+(deftest each-energy-panel-shows-only-its-own-refusals
+  (let [curve [[0 1] [0.6 0.5] [0.4 0.2] [1 0]]
+        refused (:db (autopilot/write-settings (autopilot/edit-db db :hdr [:falloff] curve) :hdr nil))
+        ui (policy/form refused)]
+    (is (re-find #"increase" (policy/error-for ui :hdr)))
+    (is (nil? (policy/error-for ui :autopilot)) "the autopilot panel does not show an HDR refusal")
+    (is (nil? (policy/error-for ui)) "nor does the lighting policies panel")
+    (is (= "budget refused" (policy/error-for {:error "budget refused" :error-section :budget})))
+    (is (= "old refusal" (policy/error-for {:error "old refusal"})) "an unsectioned refusal shows in lighting policies")))

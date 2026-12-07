@@ -48,11 +48,65 @@
         (throw (js/Error. "Target response needs a nonnegative duration.")))
       {u n})))
 
+(def max-falloff-points
+  "afterglow.render.hdr/max-falloff-points: the renderer refuses longer curves."
+  64)
+
+(defn- preset-weight [preset u]
+  (let [t (- 1 u)]
+    (case preset :quadratic (* t t) :smoothstep (* t t (- 3 (* 2 t))) t)))
+
+(defn falloff-points
+  "The points to edit for falloff: an authored curve as it is, a preset sampled
+  at five distances so editing starts from the response the operator sees."
+  [falloff]
+  (if (vector? falloff)
+    falloff
+    (mapv (fn [u] [u (/ (js/Math.round (* 1000 (preset-weight falloff u))) 1000)]) [0 0.25 0.5 0.75 1])))
+
+(defn parse-falloff
+  "An authored spill falloff from edited [distance weight] points, held to the
+  renderer's rules (afterglow.render.hdr/falloff-curve?) so Studio refuses
+  what the REPL path would, with a message that says which rule."
+  [points]
+  (let [pts (mapv (fn [[d w]] [(modulation/number-value d "Falloff distance") (modulation/number-value w "Falloff weight")])
+                  points)
+        ds (map first pts)]
+    (cond
+      (not (<= 2 (count pts) max-falloff-points))
+      (throw (js/Error. (str "A spill falloff curve needs 2 to " max-falloff-points " points.")))
+      (not-every? (fn [[d w]] (and (<= 0 d 1) (<= 0 w 1))) pts)
+      (throw (js/Error. "Falloff distances and weights must be between 0 and 1."))
+      (not (and (zero? (first ds)) (== 1 (last ds))))
+      (throw (js/Error. "A spill falloff curve runs from distance 0 at the source to 1 at the spill radius."))
+      (not (apply < ds))
+      (throw (js/Error. "Falloff distances must increase from each point to the next."))
+      :else pts)))
+
+(defn falloff-problem
+  "Why points cannot be applied yet, or nil."
+  [points]
+  (try (parse-falloff points) nil (catch js/Error e (.-message e))))
+
+(defn add-falloff-point
+  "points with a point halfway across the widest distance gap, on the line
+  between its neighbours. Unparsed edits leave the curve as it is."
+  [points]
+  (if-let [pts (try (mapv (fn [[d w]] [(modulation/number-value d "") (modulation/number-value w "")]) points)
+                    (catch js/Error _ nil))]
+    (let [i (apply max-key #(- (first (pts (inc %))) (first (pts %))) (range (dec (count pts))))
+          [[d0 w0] [d1 w1]] [(pts i) (pts (inc i))]
+          round #(/ (js/Math.round (* 1000 %)) 1000)]
+      (into (conj (subvec points 0 (inc i)) [(round (/ (+ d0 d1) 2)) (round (/ (+ w0 w1) 2))])
+            (subvec points (inc i))))
+    points))
+
 (defn patch [draft]
   (reduce-kv
     (fn [m path v]
       (assoc-in m path
-        (case (first path)
+        (case (if (= :falloff (peek path)) :falloff (first path))
+          :falloff (if (vector? v) (parse-falloff v) v)
           :target-response (target-stage v)
           (:window :interval :duration) (signal/parse-duration v (name (first path)))
           :seed (let [n (modulation/number-value v "Rotation seed")]
@@ -69,7 +123,8 @@
         (or (some? enable) (seq draft))
         (or (policy/save-request db section (cond-> (patch draft) enable (assoc :enabled? true)) k) {})
         :else {})
-      (catch js/Error e {:db (assoc db :lighting-policy-ui (assoc ui :error (.-message e)))}))))
+      ;; The section says which panel shows the refusal (policy/error-for).
+      (catch js/Error e {:db (assoc db :lighting-policy-ui (assoc ui :error (.-message e) :error-section section))}))))
 
 (rf/reg-event-fx ::save (fn [{:keys [db]} [_ section]] (write-settings db section nil)))
 (rf/reg-event-fx ::enable (fn [{:keys [db]} [_ section on?]] (write-settings db section on?)))
@@ -172,6 +227,44 @@
     (and (vector? saved) (not= saved current))
     (conj [saved (str "Restore authored curve · " (count saved) " points")])))
 
+(defn- falloff-plot [points]
+  (when-let [pts (try (parse-falloff points) (catch js/Error _ nil))]
+    [:svg.falloff-plot {:view-box "0 0 100 40" :preserve-aspect-ratio "none" :aria-hidden true}
+     ;; The plot stretches to the panel, so points are drawn as vertical ticks
+     ;; (non-scaling strokes) rather than circles that would squash.
+     [:polyline {:points (str/join " " (for [[d w] pts] (str (* 100 d) "," (- 38 (* 36 w)))))}]
+     (for [[i [d w]] (map-indexed vector pts)
+           :let [y (- 38 (* 36 w))]]
+       ^{:key i} [:line {:x1 (* 100 d) :x2 (* 100 d) :y1 (- y 3) :y2 (+ y 3)}])]))
+
+(defn- falloff-editor
+  "Rows for an authored falloff's points. The end distances are fixed at the
+  source (0) and the spill radius (1), so only interior points can go."
+  [section path points]
+  (let [n (count points) last-i (dec n) write! #(edit! section path %)
+        problem (falloff-problem points)]
+    [:div.falloff-editor {:role "group" :aria-label "Spill falloff points"}
+     [falloff-plot points]
+     (for [[i [d w]] (map-indexed vector points)
+           :let [end? (or (zero? i) (= i last-i))]]
+       ^{:key i}
+       [:div.falloff-point
+        [:label "Distance"
+         [:input {:type "text" :input-mode "decimal" :value (str d) :disabled end?
+                  :aria-label (str "Point " (inc i) " distance")
+                  :on-change #(write! (assoc-in points [i 0] (.. % -target -value)))}]]
+        [:label "Weight"
+         [:input {:type "text" :input-mode "decimal" :value (str w)
+                  :aria-label (str "Point " (inc i) " weight")
+                  :on-change #(write! (assoc-in points [i 1] (.. % -target -value)))}]]
+        [:button.text-button {:type "button" :disabled end? :aria-label (str "Remove point " (inc i))
+                              :on-click #(write! (into (subvec points 0 i) (subvec points (inc i))))} "Remove"]])
+     [:div.falloff-actions
+      [:button.text-button {:type "button" :disabled (or (>= n max-falloff-points) (some? problem))
+                            :on-click #(write! (add-falloff-point points))} "Add point"]
+      [:span.small.muted (str n " of " max-falloff-points " points")]]
+     (when problem [:p.performance-error {:role "status"} problem])]))
+
 (defn- hdr-fields [section base controls signals saved-falloff]
   [:<>
    [:div.conduct-fields
@@ -180,11 +273,16 @@
                           [:radius "Spill radius (m)" {:min 0 :max 20 :step 0.05}]
                           [:spill-white-mix "Neighbor whitening" unit-opts]]]
       ^{:key k} [bound section controls signals (conj base k) label opts])]
-   ;; An authored [[distance-fraction weight] ...] curve from the REPL or a
-   ;; show file stays selected. Its points are edited from the REPL.
-   (let [falloff (get-in controls (conj base :falloff))]
-     [signal/choice "Spill falloff" falloff (falloff-choices falloff saved-falloff)
-      #(edit! section (conj base :falloff) %)])])
+   ;; A preset, or an authored [[distance-fraction weight] ...] curve from
+   ;; Studio, the REPL or a show file. Edits go through the settings command
+   ;; with the rest of the draft (#1271).
+   (let [path (conj base :falloff) falloff (get-in controls path)]
+     [:<>
+      [signal/choice "Spill falloff" falloff (falloff-choices falloff saved-falloff) #(edit! section path %)]
+      (if (vector? falloff)
+        [falloff-editor section path falloff]
+        [:button.text-button {:type "button" :on-click #(edit! section path (falloff-points falloff))}
+         "Edit as a curve"])])])
 
 (defn- apply-button [section label draft busy?]
   [:div.performance-actions [:button.button {:type "button" :disabled (or busy? (empty? draft))
@@ -290,16 +388,17 @@
        [:p.conduct-action (str "Running with cue " (events/wire-id (:enable-cue settings)))])
      [telemetry]
      [settings-panel controls draft (:signals controls {}) busy? (get-in settings [:hdr :falloff])]
-     (when-let [error (:error ui)] [:p.performance-error {:role "alert"} error])]))
+     (when-let [error (policy/error-for ui :autopilot)] [:p.performance-error {:role "alert"} error])]))
 
 (defn hdr-panel []
   (let [settings @(rf/subscribe [::policy/settings :hdr]) draft @(rf/subscribe [::draft :hdr])
         controls (edited :hdr settings draft) signals (:signals @(rf/subscribe [::policy/settings :autopilot]))
-        busy? @(rf/subscribe [::busy])]
+        busy? @(rf/subscribe [::busy]) ui @(rf/subscribe [::policy/form])]
     [:section.panel.scene-controls.conduct {:aria-label "HDR emission"}
      [:header [:h2 "HDR emission"] [enable :hdr "Enable HDR emission" (:enabled? settings) busy?]]
      [:fieldset {:disabled busy?}
       [scope-field (:scope controls) #(edit! :hdr [:scope] %)]
       [:details.source-readings [:summary "Gain and spatial spill"] [hdr-fields :hdr [] controls signals (:falloff settings)]]
       [gain-override controls signals]
-      [apply-button :hdr "Apply HDR settings" draft busy?]]]))
+      [apply-button :hdr "Apply HDR settings" draft busy?]]
+     (when-let [error (policy/error-for ui :hdr)] [:p.performance-error {:role "alert"} error])]))
