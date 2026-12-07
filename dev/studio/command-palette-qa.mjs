@@ -170,7 +170,24 @@ try {
   await page.keyboard.press('Control+k');
   await page.keyboard.type('flip');
   await waitFor(async () => (await palette.locator('.palette-title').allInnerTexts()).includes('Blackout flip to rig'), 'macro lost on reload');
+  // Escape in the rename field cancels it.
+  await page.keyboard.press('F2');
+  await rename.waitFor();
+  await rename.fill('oops');
   await page.keyboard.press('Escape');
+  await rename.waitFor({state: 'detached'});
+  assert.ok((await palette.locator('.palette-title').allInnerTexts()).includes('Blackout flip to rig'), 'Escape saved the rename');
+  await page.keyboard.press('Escape');
+  await palette.waitFor({state: 'detached'});
+  // And the reloaded macro still runs.
+  await page.keyboard.press('1');
+  await page.waitForURL(/\/perform$/);
+  await page.keyboard.press('@');
+  await page.keyboard.press('a');
+  await page.waitForURL(/\/rig$/);
+  await waitFor(blackout, 'reloaded @a did not toggle blackout');
+  await page.keyboard.press('b');
+  await waitFor(async () => !(await blackout()), 'blackout stuck after reloaded macro');
 
   // The HTTP API lists owner-command actions and runs one through /api/command.
   const catalog = await (await fetch(origin + '/api/actions', {headers: {accept: 'application/json'}})).json();

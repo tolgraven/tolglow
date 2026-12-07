@@ -738,8 +738,8 @@
     (when-not (selected-recent-page db)
       {:db (update-in db [:ui :edit?] not) :dispatch [:studio/release-pointers]})))
 (rf/reg-event-fx :studio/command
-  (fn [{:keys [db]} [_ op fields]]
-    (if (:show db) {:fx [(command db op fields)]} {:dispatch [:studio/failure "Wait for the studio to connect."]})))
+  (fn [{:keys [db]} [_ op fields on-success]]
+    (if (:show db) {:fx [(command db op fields on-success)]} {:dispatch [:studio/failure "Wait for the studio to connect."]})))
 (rf/reg-cofx ::now (fn [cofx _] (assoc cofx :now (.now js/Date))))
 
 (def ^:private toggle-intent-ms
@@ -758,13 +758,13 @@
     [next (assoc-in db [:ui :toggle-intent key] {:value next :at now})]))
 
 (rf/reg-event-fx :studio/blackout-toggle [(rf/inject-cofx ::now)]
-  (fn [{:keys [db now]} _]
+  (fn [{:keys [db now]} [_ then]]
     (let [[value db] (toggled db :blackout? (boolean (get-in db [:show :blackout?])) now)]
-      {:db db :dispatch [:studio/command "blackout/set" {:value value}]})))
+      {:db db :dispatch [:studio/command "blackout/set" {:value value} then]})))
 (rf/reg-event-fx :studio/transport-toggle [(rf/inject-cofx ::now)]
-  (fn [{:keys [db now]} _]
+  (fn [{:keys [db now]} [_ then]]
     (let [[playing? db] (toggled db :playing? (get-in db [:show :transport :playing?] true) now)]
-      {:db db :dispatch [:studio/command "transport/set" {:transport {:playing? playing?}}]})))
+      {:db db :dispatch [:studio/command "transport/set" {:transport {:playing? playing?}} then]})))
 
 (rf/reg-cofx :studio/unique (fn [cofx _] (assoc cofx :unique (str (random-uuid)))))
 

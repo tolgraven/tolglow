@@ -2,7 +2,8 @@
   "The command palette (Cmd/Ctrl-K, Shift Shift, ?) and the keyboard path into
   the shared action registry (#1326). Every keyboard shortcut and palette row
   runs through :actions/invoke, which records the last action for `@ @`."
-  (:require [clojure.string :as str]
+  (:require [cljs.reader :as reader]
+            [clojure.string :as str]
             [re-frame.core :as rf]
             [reagent.core :as r]
             [tolglow.studio.actions :as actions]
@@ -27,13 +28,14 @@
 (rf/reg-cofx :action-macro/stored
   (fn [cofx _]
     (assoc cofx :stored-macros
-           (try (some-> (storage) (.getItem storage-key) js/JSON.parse (js->clj :keywordize-keys true))
+           ;; EDN, so namespaced step ids (:show/blackout-toggle) survive a reload.
+           (try (some-> (storage) (.getItem storage-key) reader/read-string)
                 (catch :default _ nil)))))
 
 (rf/reg-fx :action-macro/store
   (fn [macros]
     ;; Per-user macros (no show IDs in their steps) live in this browser (#1326).
-    (try (some-> (storage) (.setItem storage-key (js/JSON.stringify (clj->js macros))))
+    (try (some-> (storage) (.setItem storage-key (pr-str macros)))
          (catch :default _ nil))))
 
 (defn mac?
@@ -77,7 +79,7 @@
                      ;; A macro can't contain itself.
                      (not= (:register action) (:register recording)))
         step (if (:run action)
-               [:dispatch (cond-> (:run action) (seq args) (conj args))]
+               [:dispatch (cond-> (:run action) (seq args) (conj args) (and then (:continues? action)) (conj then))]
                (let [{:keys [op] :as command} (actions/command-for action args)]
                  (events/command db (subs (str op) 1) (dissoc command :op) then)))]
     {:db (cond-> db
@@ -90,7 +92,7 @@
      :fx (cond-> []
            (and view (not= view here)) (conj [:dispatch [:studio/set-view view]])
            :always (conj step)
-           (and then (:run action)) (conj [:dispatch then]))}))
+           (and then (:run action) (not (:continues? action))) (conj [:dispatch then]))}))
 
 (rf/reg-event-fx :actions/invoke
   (fn [{:keys [db]} [_ id surface args then]]
@@ -98,14 +100,17 @@
           surface (or surface :palette)
           problem (when (:command action) (:error (actions/command-for action args)))]
       (cond
+        (and (nil? action) (= "action-macro" (namespace id)))
+        {:dispatch [:studio/toast (str "@" (name id) " is empty.")]}
         (not (actions/allowed? action surface))
         (when (= :macro surface) {:dispatch [:studio/failure (str "Macro stopped: " (name id) " can't run from a macro.")]})
         ;; Surfaces that can't pass arguments (palette, keys) can't run these yet.
         problem {:dispatch [:studio/failure (str (:title action) ": " problem)]}
         (not (actions/available? action (context db)))
-        {:dispatch [:studio/failure (str (:title action) (if (actions/available? action (assoc (context db) :recording true))
-                                                           ": wait for the studio to connect."
-                                                           ": nothing is recording."))]}
+        {:dispatch [:studio/failure (str (:title action)
+                                         (cond (not (actions/available? action (assoc (context db) :connected? true)))
+                                               (if (get-in db [:actions :recording]) ": a macro is already recording." ": nothing is recording.")
+                                               :else ": wait for the studio to connect."))]}
         :else (run-fx db action surface args then)))))
 
 (rf/reg-event-fx :actions/repeat-last
@@ -123,13 +128,13 @@
 
 (rf/reg-event-fx :action-macro/record
   (fn [{:keys [db]} [_ {:keys [register]}]]
-    (let [register (or register
-                       ;; From the palette: the first empty register.
-                       (first (remove #(contains? (macros db) (keyword %)) actions/registers))
-                       "q")]
+    (if-let [register (or register
+                          ;; From the palette: the first empty register.
+                          (first (remove #(contains? (macros db) (keyword %)) actions/registers)))]
       {:db (assoc-in db [:actions :recording] {:register register :steps []})
        :actions/key-mode :recording
-       :dispatch [:studio/toast (str "Recording @" register ". Press q to stop.")]})))
+       :dispatch [:studio/toast (str "Recording @" register ". Press q to stop.")]}
+      {:dispatch [:studio/failure "Every register holds a macro; record into one with q and its letter."]})))
 
 (rf/reg-event-fx :action-macro/stop
   (fn [{:keys [db]} _]
@@ -144,19 +149,21 @@
 
 (defn- inline-steps
   "Replace steps that run another macro by its steps, so nested macros run
-  in order; depth-limited against a cycle."
-  [db steps depth]
+  in order. A macro already being expanded (a -> b -> a) is skipped, so a
+  cycle runs each macro's own steps once."
+  [db steps expanding]
   (vec (mapcat (fn [{:keys [id] :as step}]
-                 (if-let [macro (and (= "action-macro" (namespace id)) (get (macros db) (keyword (name id))))]
-                   (if (< depth 4) (inline-steps db (:steps macro) (inc depth)) [])
-                   [step]))
+                 (let [register (when (= "action-macro" (namespace id)) (keyword (name id)))]
+                   (cond (nil? register) [step]
+                         (contains? expanding register) []
+                         :else (inline-steps db (get-in (macros db) [register :steps]) (conj expanding register)))))
                steps)))
 
 (rf/reg-event-fx :action-macro/run
   (fn [{:keys [db]} [_ {:keys [register count]}]]
     (if-let [macro (get (macros db) (keyword register))]
       (let [run-id (str (random-uuid))
-            steps (actions/expand-steps (inline-steps db (:steps macro) 0) count)]
+            steps (actions/expand-steps (inline-steps db (:steps macro) #{(keyword register)}) count)]
         {:db (cond-> (assoc-in db [:actions :running] {:register register :run-id run-id})
                ;; @@ after @a repeats @a, as in Vim.
                :always (assoc-in [:actions :last] {:id (keyword "action-macro" register) :surface :keyboard}))
@@ -289,9 +296,11 @@
 
 (defn- key-hints [{:keys [id register]} mac?]
   (into [:span.palette-keys]
-        (if register
+        (cond
           ;; Registers read as Vim writes them.
-          [^{:key register} [:kbd (str "@" register)]]
+          register [^{:key register} [:kbd (str "@" register)]]
+          (= :action-macro/record id) [^{:key "q"} [:kbd "q a–z"]]
+          :else
           (for [binding (take 2 (actions/bindings-for hint-bindings id))]
             ^{:key binding} [:kbd (actions/binding-label binding mac?)]))))
 
@@ -299,20 +308,21 @@
   (fn [db [_ register]] (assoc-in db [:ui :palette :editing] register)))
 
 (defn- macro-title-editor [register title]
-  (let [draft (r/atom title)]
+  (let [draft (r/atom title)
+        cancelled? (atom false)]
     (fn [register _]
       [:input.palette-rename
        {:type "text" :auto-focus true :value @draft :aria-label (str "Title of macro @" register)
         :max-length 120
         :on-click #(.stopPropagation %)
         :on-change #(reset! draft (.. % -target -value))
-        :on-blur #(rf/dispatch [:action-macro/rename register @draft])
+        :on-blur #(when-not @cancelled? (rf/dispatch [:action-macro/rename register @draft]))
         :on-key-down (fn [e]
                        (.stopPropagation e)
                        (case (.-key e)
                          "Enter" (do (.preventDefault e) (rf/dispatch [:action-macro/rename register @draft])
                                      (some-> (.getElementById js/document "command-palette-input") .focus))
-                         "Escape" (do (.preventDefault e) (rf/dispatch [:palette/edit nil])
+                         "Escape" (do (.preventDefault e) (reset! cancelled? true) (rf/dispatch [:palette/edit nil])
                                       (some-> (.getElementById js/document "command-palette-input") .focus))
                          nil))}])))
 

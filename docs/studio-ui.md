@@ -506,16 +506,19 @@ action whose op needs one must add `/api/actions/invoke` there.
 A recording collects registry invocations (action, args), not keys, so palette
 rows, shortcuts and repeats all record; the palette, shortcut list, repeat and
 recording controls themselves don't. `@` then the letter replays the steps in
-order, each after the previous one finished (an owner command after its
-acknowledgement); a refusal stops the run. A macro may run another macro
-(inlined, depth-limited) but never itself. `@ @` after `@a` repeats `@a`.
+order, each after the previous one finished (an owner command, including the
+B/Space toggles, after its acknowledgement); a refusal stops the run. A macro
+may run another macro (inlined; a macro already being expanded is skipped, so
+a cycle runs each macro's steps once) but never records itself. Record is
+refused while recording or when all 26 registers are full. `@ @` after `@a` repeats `@a`.
 Macros appear in the palette titled from their steps ("Toggle blackout, then Go
 to Rig & space"); F2 or the pencil renames one inline, × deletes it. Per Joen's
 decision, a macro whose steps name a show ID would be saved with the show;
 no registry action takes a show ID yet, so today every macro is a per-user
-macro saved in this browser's local storage. Toggles (B, Space) flip from their
+macro saved as EDN in this browser's local storage. Toggles (B, Space) flip from their
 own value for 1.5 s, so two toggles in a row (or in a macro) flip twice even
-before the committed state streams back.
+before the committed state streams back; a refused toggle keeps that intent
+for the same 1.5 s.
 
 Owner commands keep their own validation and authority rules; an action's
 surfaces only narrow where it is offered. Counts (`3@a`), REPL steps, generated

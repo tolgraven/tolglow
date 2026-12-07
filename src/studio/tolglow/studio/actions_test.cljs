@@ -134,7 +134,7 @@
                                 {} steps)))]
     (testing "q <register> records, @ <register> runs, q alone stops while recording"
       (is (= [:action-macro/record {:register "a"}] (fire normal [["q" 0] ["a" 600]])))
-      (is (= [:action-macro/run {:register "z"}] (fire normal [["@" 0] ["z" 900]])))
+      (is (= :action-macro/z (fire normal [["@" 0] ["z" 900]])))
       (is (= :action-macro/stop (fire recording [["q" 0]])))
       (is (= :action/repeat-last (fire normal [["@" 0] ["@" 10]])) "@ @ still repeats")
       (is (nil? (fire normal [["q" 0] ["a" (inc actions/register-timeout-ms)]]))

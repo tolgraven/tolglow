@@ -10,6 +10,8 @@
   keep their own validation and authority rules; :surfaces can only narrow
   where an action is offered, never grant something the owner refuses.
   :params declares the arguments a command action takes from its caller.
+  :continues? marks an event action whose event takes a trailing event to
+  dispatch once its owner command is acknowledged (a macro's next step).
 
   Bindings are a separate table from actions. A binding is a sequence of key
   steps separated by spaces: \"b\", \"mod+k\", \"shift shift\", \"@ @\". A
@@ -47,7 +49,7 @@
      :recordable? false :repeatable? false}
     {:id :action-macro/record :title "Record macro" :category :macro
      :keywords ["vim" "q" "record" "sequence"] :run [:action-macro/record]
-     :recordable? false :repeatable? false}
+     :recordable? false :repeatable? false :requires #{:not-recording}}
     {:id :action-macro/stop :title "Stop recording macro" :category :macro
      :keywords ["vim" "q" "finish"] :run [:action-macro/stop]
      :recordable? false :repeatable? false :requires #{:recording}}
@@ -55,9 +57,9 @@
      :keywords ["vim" "@" "play" "replay"] :run [:action-macro/run]
      :recordable? false :palette? false}
     {:id :show/blackout-toggle :title "Toggle blackout" :category :show
-     :keywords ["dark" "kill" "black"] :run [:studio/blackout-toggle] :requires #{:connected}}
+     :keywords ["dark" "kill" "black"] :run [:studio/blackout-toggle] :requires #{:connected} :continues? true}
     {:id :show/transport-toggle :title "Play or pause transport" :category :show
-     :keywords ["play" "pause" "stop" "start" "clock"] :run [:studio/transport-toggle] :requires #{:connected}}
+     :keywords ["play" "pause" "stop" "start" "clock"] :run [:studio/transport-toggle] :requires #{:connected} :continues? true}
     {:id :show/end-all :title "End every running cue" :category :show
      :keywords ["stop" "release" "clear" "instances"] :run [:studio/end-all] :requires #{:connected}}
     {:id :show/export :title "Export show" :category :show
@@ -156,7 +158,11 @@
 (defn available?
   "Whether action can run now, given context {:connected? bool}."
   [action {:keys [connected? recording]}]
-  (every? (fn [requirement] (case requirement :connected connected? :recording (some? recording) true))
+  (every? (fn [requirement] (case requirement
+                               :connected connected?
+                               :recording (some? recording)
+                               :not-recording (nil? recording)
+                               true))
           (:requires action)))
 
 ;; Keyboard bindings
@@ -232,7 +238,9 @@
   defaults; :recording replaces the q-prefixes with a bare `q` that stops,
   as in Vim."
   [mode]
-  (let [runs (into {} (map (fn [r] [(str "@ " r) [:action-macro/run {:register r}]])) registers)]
+  ;; @ <register> names the macro's own action, so running it is a step like
+  ;; any other when another macro records.
+  (let [runs (into {} (map (fn [r] [(str "@ " r) (keyword "action-macro" r)])) registers)]
     (case mode
       :recording (merge default-bindings runs {"q" :action-macro/stop})
       (merge default-bindings runs

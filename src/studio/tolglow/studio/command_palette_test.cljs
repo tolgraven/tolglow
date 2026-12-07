@@ -1,11 +1,13 @@
 (ns tolglow.studio.command-palette-test
   "Action invocation, @ @ and vim-style action macros (#1326) through the
   registered events, without running their effects."
-  (:require [cljs.test :refer-macros [deftest is testing]]
+  (:require [cljs.reader]
+            [cljs.test :refer-macros [deftest is testing]]
             [re-frame.core :as rf]
             [re-frame.db :as rf-db]
             [re-frame.interceptor :as interceptor]
             [re-frame.registrar :as registrar]
+            [tolglow.studio.actions]
             [tolglow.studio.command-palette]
             [tolglow.studio.events]))
 
@@ -23,6 +25,9 @@
   (let [effects (transition connected [:actions/invoke :show/blackout-toggle :keyboard])]
     (is (= [[:studio/blackout-toggle]] (dispatched effects)))
     (is (= {:id :show/blackout-toggle :surface :keyboard :args nil} (get-in effects [:db :actions :last])))
+    (testing "macros survive storage: namespaced step ids round-trip through EDN"
+      (let [macros {:a {:steps [{:id :show/blackout-toggle :title "Toggle blackout"}] :title "x"}}]
+        (is (= macros (cljs.reader/read-string (pr-str macros))))))
     (is (= [:show/blackout-toggle] (get-in effects [:db :actions :recent]))))
   (testing "an action of another view switches there first"
     (is (= [[:studio/set-view :perform] [:studio/toggle-edit]]
@@ -62,7 +67,11 @@
           (is (= [:show/blackout-toggle :macro] [id surface]))
           (is (= [:action-macro/step run-id steps 1] then))
           (let [invoked (transition (:db run) (:dispatch step))]
-            (is (= [[:studio/blackout-toggle] then] (dispatched invoked)) "the next step follows the action")
+            (is (= [[:studio/blackout-toggle then]] (dispatched invoked))
+                "a toggle continues with the next step once its command is acknowledged")
+            (is (= [[:view-tabs/step 1 true] [:action-macro/step run-id steps 9]]
+                   (dispatched (transition (:db run) [:actions/invoke :tabs/next :macro nil [:action-macro/step run-id steps 9]])))
+                "a client-only action is followed at once by the next step")
             (is (= (get-in run [:db :actions :last]) (get-in invoked [:db :actions :last]))
                 "steps don't replace @@'s last action")))
         (is (= {:id :action-macro/a :surface :keyboard} (get-in run [:db :actions :last])) "@@ after @a repeats @a")
@@ -97,8 +106,24 @@
                         :c {:steps [{:id :action-macro/c} {:id :tabs/next}]}})]
       (is (= [:tabs/next :tabs/previous]
              (mapv :id (nth (:dispatch (transition db [:action-macro/run {:register "a"}])) 2))))
-      (is (= 5 (count (nth (:dispatch (transition db [:action-macro/run {:register "c"}])) 2)))
-          "a self-referencing macro expands only to the depth limit")))
+      (is (= [:tabs/next] (mapv :id (nth (:dispatch (transition db [:action-macro/run {:register "c"}])) 2)))
+          "a self-reference is skipped")
+      (let [db (assoc-in connected [:actions :macros]
+                         {:a {:steps [{:id :tabs/next} {:id :action-macro/b}]}
+                          :b {:steps [{:id :show/blackout-toggle} {:id :action-macro/a}]}})]
+        (is (= [:tabs/next :show/blackout-toggle]
+               (mapv :id (nth (:dispatch (transition db [:action-macro/run {:register "a"}])) 2)))
+            "a -> b -> a runs each macro's steps once"))))
+  (testing "@ on an empty register says so"
+    (is (= [:studio/toast "@x is empty."] (:dispatch (transition connected [:actions/invoke :action-macro/x :keyboard])))))
+  (testing "Record is refused while recording and when every register is full"
+    (is (= :studio/failure (first (:dispatch (transition (assoc-in connected [:actions :recording] {:register "a" :steps []})
+                                                         [:actions/invoke :action-macro/record :palette])))))
+    (let [full (assoc-in connected [:actions :macros] (into {} (map (fn [r] [(keyword r) {:steps [{:id :tabs/next}]}])) tolglow.studio.actions/registers))]
+      (is (= :studio/failure (first (:dispatch (transition full [:action-macro/record {}])))))))
+  (testing "offline actions say to wait for the connection, not that nothing records"
+    (is (= [:studio/failure "Toggle blackout: wait for the studio to connect."]
+           (:dispatch (transition {:ui {:view :perform}} [:actions/invoke :show/blackout-toggle :keyboard])))))
   (testing "Stop with nothing recording says so"
     (is (= :studio/failure (first (:dispatch (transition connected [:actions/invoke :action-macro/stop :keyboard])))))))
 
