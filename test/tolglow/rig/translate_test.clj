@@ -73,6 +73,18 @@
     (is (= {} (:instances model)))
     (is (some #(= :XR16 (:rule %)) (:decisions record)))))
 
+(deftest same-rig-output-is-byte-identical
+  (let [{:keys [model]} (translate/translate @source @source)
+        render (fn [m cue-id beat]
+                 (let [cue (get-in m [:registry :cues cue-id])
+                       frame (prediction/frame m (render/compile-patch (get-in m [:rig :fixtures]))
+                                               [(assoc (select-keys cue [:id :effect-id]) :prediction-launch {:params {}})]
+                                               beat)]
+                   (update-vals (:universes frame) vec)))]
+    (doseq [cue-id (sort (keys (get-in @source [:registry :cues]))) beat [0.0 0.25 1.5]]
+      (is (= (render @source cue-id beat) (render model cue-id beat)) [cue-id beat]))
+    (is (some #(not (zero? %)) (mapcat val (render model :odd 0.0))) "something is lit")))
+
 (deftest repatching-addresses-is-still-the-same-rig
   (let [repatched (update-in @source [:rig :fixtures]
                              (fn [fs] (mapv #(cond-> % (:address %) (update :address inc)) fs)))]
