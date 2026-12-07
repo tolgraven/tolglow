@@ -33,6 +33,11 @@ on:
         type: choice
         options: ['21', '25', '17']
         default: '21'
+      profile:
+        description: none, or jfr to record a JDK Flight Recording (profile settings) per run
+        type: choice
+        options: [none, jfr]
+        default: none
   # A pull request touching this file runs a short self-check of the workflow.
   pull_request:
     branches: [master]
@@ -51,6 +56,7 @@ jobs:
       ARGS: ${{ github.event_name == 'pull_request' && '3 mixed inline background bursts' || inputs.args }}
       REPEATS: ${{ inputs.repeats || '1' }}
       HAS_BASELINE: ${{ inputs.baseline_ref != '' }}
+      PROFILE: ${{ github.event_name == 'pull_request' && 'jfr' || inputs.profile }}
     steps:
       - name: Validate inputs
         run: |
@@ -123,8 +129,12 @@ jobs:
             for tree in "${order[@]}"; do
               before=$(cut -d' ' -f1 /proc/loadavg)
               started=$(date -u +%FT%TZ)
+              jvm_opts=""
+              [[ "$PROFILE" == jfr ]] && \
+                jvm_opts="-XX:StartFlightRecording=filename=$out/$tree-$i.jfr,settings=profile,dumponexit=true"
               set +e
-              (cd "$tree" && lein with-profile +benchmark run -m "$MAIN" "${argv[@]}") \
+              # Lein adds JVM_OPTS to the project JVM only.
+              (cd "$tree" && JVM_OPTS="$jvm_opts" lein with-profile +benchmark run -m "$MAIN" "${argv[@]}") \
                 > "$out/$tree-$i.edn" 2> "$out/$tree-$i.log"
               code=$?
               set -e

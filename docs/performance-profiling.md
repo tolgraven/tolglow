@@ -199,7 +199,8 @@ The comparison report records exclusions.
 GitHub-hosted runner and samples `/proc/loadavg` every five seconds, so a
 quiet-host gate (load < 4) can be checked without an attended Mac. With
 `baseline_ref` set, baseline and candidate alternate `repeats` times on the
-same runner, each in a fresh JVM. Dispatch it with, for example:
+same runner, each in a fresh JVM. `profile=jfr` records a JDK Flight
+Recording of each run into the artifact. Dispatch it with, for example:
 
 ```shell
 gh api -X POST repos/tolgraven/tolglow/actions/workflows/bench.yml/dispatches \
