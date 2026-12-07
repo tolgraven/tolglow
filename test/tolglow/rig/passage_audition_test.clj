@@ -28,6 +28,7 @@
   (is (= ["r.1" "r.2" "r.3"] (:take-ids (passage/schedule record 0 32))))
   (is (= {1 "r.1"} (:take-order (passage/within record 0 8))))
   (is (not (passage/valid-range? 8 8)))
+  (is (not (passage/valid-range? 4 4.5)) "a pass is at least a beat")
   (is (not (passage/valid-range? 0 (inc passage/max-length-beats))))
   (is (not (passage/valid-range? 0 ##Inf))))
 
@@ -60,11 +61,10 @@
             (is (= "translation-passage:0:1:0" (:command-id (peek @log))) "a fresh command ID each pass")
             (testing "a seek back ends what runs and restarts from the new beat"
               (let [[p m] (passage/step p m 50.0 apply!)]
-                (is (empty? (:instances m)))
-                (is (= [50.0 0 0 1] ((juxt :origin :loop :cursor :run) p)))
-                (let [[_ m] (passage/step p m 50.0 apply!)]
-                  (is (= 1 (count (:instances m))))
-                  (is (= "translation-passage:1:0:0" (:command-id (peek @log)))))))))))))
+                (is (= [:instance/end :cue/launch] (mapv :op (take-last 2 @log))))
+                (is (= [:i4] (keys (:instances m))))
+                (is (= [50.0 0 1 1] ((juxt :origin :loop :cursor :run) p)))
+                (is (= "translation-passage:1:0:0" (:command-id (peek @log))))))))))))
 
 (deftest a-refused-launch-leaves-its-moves-and-end-with-nothing-to-act-on
   (let [log (atom [])
@@ -73,3 +73,33 @@
     (is (= [:cue/launch] @log))
     (is (= 1 (:refused p)))
     (is (= 3 (:cursor p)))))
+
+(deftest on-one-beat-an-end-comes-before-another-takes-launch
+  (let [r {:takes {"a" {:take-id "a" :cue-id :a :start-beat 0 :release-beat 4 :launch {} :params {} :moves []}
+                   "b" {:take-id "b" :cue-id :b :start-beat 4 :release-beat 4 :launch {} :params {} :moves []}}
+           :take-order {1 "a" 2 "b"}}]
+    (is (= [[0.0 :launch "a"] [4.0 :end "a"] [4.0 :launch "b"] [4.0 :end "b"]]
+           (mapv (fn [[beat {:keys [op take-id]}]] [beat op take-id]) (:events (passage/schedule r 0 8))))
+        "a zero-length take still launches before it ends")))
+
+(deftest a-jump-forward-skips-the-passes-it-missed
+  (let [log (atom [])
+        apply! (fake-owner log)
+        [p m] (passage/step (passage/start (passage/schedule record 4 16) 100.0) {:instances {}} 100.0 apply!)
+        _ (reset! log [])
+        [p m] (passage/step p m 10006.5 apply!)]
+    (is (= 825 (:loop p)) "straight to the pass the beat falls in")
+    (is (= [:instance/end :cue/launch :param/set :instance/end :cue/launch] (mapv :op @log))
+        "what ran ends, then that pass plays from its start up to the beat")
+    (is (= 1 (count (:instances m))))))
+
+(deftest a-seek-back-inside-a-pass-replays-what-it-passed
+  (let [log (atom [])
+        apply! (fake-owner log)
+        [p m] (passage/step (passage/start (passage/schedule record 4 16) 100.0) {:instances {}} 107.0 apply!)
+        _ (reset! log [])
+        [p m] (passage/step p m 101.0 apply!)]
+    (is (= [0 1 1] ((juxt :loop :cursor :run) p)))
+    (is (= [:instance/end :cue/launch] (mapv :op @log)) "the second take ends; the first launches again")
+    (is (= ["r.1"] (keys (:instances p))))
+    (is (= "translation-passage:1:0:0" (:command-id (peek @log))))))

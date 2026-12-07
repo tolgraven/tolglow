@@ -18,11 +18,15 @@
   "The most takes one passage replays."
   256)
 
+(def min-length-beats
+  "The shortest passage an audition replays, so a pass is never shorter than a beat."
+  1)
+
 (defn valid-range?
-  "A passage range: finite beats, from before to, at most max-length-beats."
+  "A passage range: finite beats, min-length-beats to max-length-beats long."
   [from to]
   (and (number? from) (number? to) (Double/isFinite (double from)) (Double/isFinite (double to))
-       (< from to) (<= (- to from) max-length-beats)))
+       (<= min-length-beats (- to from) max-length-beats)))
 
 (defn takes-in
   "Takes of record launched in [from, to), in launch order."
@@ -42,21 +46,25 @@
   sorted by beat, then launch order. A take launches with its recorded launch
   (live-runs/replay-launch), plays its moves and ends after its held length,
   or at the range end. A take still running when it was recorded ends at the
-  range end. Returns {:length-beats :events :take-ids}."
+  range end. On one beat, ends of other takes come before launches, as they
+  did live. Takes past max-takes are listed under :skipped-take-ids.
+  Returns {:length-beats :events :take-ids :skipped-take-ids}."
   [record from to]
   (let [length (- (double to) (double from))
-        takes (take max-takes (takes-in record from to))]
+        [takes skipped] (split-at max-takes (takes-in record from to))]
     {:length-beats length
      :take-ids (mapv :take-id takes)
+     :skipped-take-ids (mapv :take-id skipped)
      :events (->> (for [[order {:keys [take-id cue-id start-beat moves] :as t}] (map-indexed vector takes)
                         :let [rel (- (double start-beat) (double from))
                               end (min length (+ rel (double (or (live-runs/held-beats t) length))))]]
-                    (concat [[rel order 0 {:op :launch :take-id take-id :cue-id cue-id :launch (live-runs/replay-launch t)}]]
+                    (concat [[rel order 1 {:op :launch :take-id take-id :cue-id cue-id :launch (live-runs/replay-launch t)}]]
                             (for [{move-beat :beat :keys [param value at]} moves
                                   :let [m (+ rel (double (or at (- move-beat start-beat))))]
                                   :when (and (<= rel m) (< m end))]
-                              [m order 1 {:op :param :take-id take-id :param param :value value}])
-                            [[end order 2 {:op :end :take-id take-id}]]))
+                              [m order 2 {:op :param :take-id take-id :param param :value value}])
+                            ;; A zero-length take still launches before it ends.
+                            [[end order (if (= end rel) 3 0) {:op :end :take-id take-id}]]))
                   (apply concat)
                   (sort-by (fn [[beat order kind]] [beat kind order]))
                   (mapv (fn [[beat _ _ event]] [beat event])))}))
@@ -94,27 +102,45 @@
   (reduce (fn [[p m] [take-id _]] (fire p m (str "end-" take-id) [0 {:op :end :take-id take-id}] apply!))
           [player model] (sort-by (comp str key) (:instances player))))
 
+(defn- jump
+  "End what runs and continue from the start of pass n."
+  [player model n apply! back?]
+  (let [[p m] (end-all player model apply!)]
+    [(cond-> (assoc p :loop n :cursor 0 :fired-beat nil) back? (update :run inc)) m]))
+
 (defn step
   "Fire every event model has reached at show beat. apply! takes a model and
-  a command and returns {:model :ack}. A beat before the origin (a seek back)
-  restarts the passage from there. Returns [player model]."
+  a command and returns {:model :ack}. A beat before the origin restarts the
+  passage from there. A seek back before an event already fired, or a jump
+  forward past the next pass, ends what runs and continues from the start of
+  the pass the beat falls in, so no missed pass is replayed. Returns
+  [player model]."
   [player model beat apply!]
-  (let [beat (double beat)]
-    (if (< beat (:origin player))
-      (let [[p m] (end-all player model apply!)]
-        [(-> p (assoc :origin beat :loop 0 :cursor 0) (update :run inc)) m])
-      (loop [p player m model]
-        (let [{:keys [events cursor origin length-beats]} p
-              base (+ origin (* (:loop p) length-beats))]
-          (cond
-            (< cursor (count events))
-            (let [[rel :as e] (nth events cursor)]
-              (if (<= (+ base rel) beat)
-                (let [[p' m'] (fire p m cursor e apply!)] (recur (update p' :cursor inc) m'))
-                [p m]))
+  (let [beat (double beat)
+        {:keys [origin length-beats fired-beat]} player
+        pass (long (Math/floor (/ (- beat origin) length-beats)))
+        [player model] (cond
+                         (< beat origin)
+                         (let [[p m] (jump player model 0 apply! true)] [(assoc p :origin beat) m])
 
-            (<= (+ base length-beats) beat)
-            (let [[p' m'] (end-all p m apply!)]
-              (recur (-> p' (update :loop inc) (assoc :cursor 0)) m'))
+                         (and fired-beat (< beat fired-beat)) (jump player model pass apply! true)
 
-            :else [p m]))))))
+                         (> pass (inc (:loop player))) (jump player model pass apply! false)
+
+                         :else [player model])]
+    (loop [p player m model]
+      (let [{:keys [events cursor origin length-beats]} p
+            base (+ origin (* (:loop p) length-beats))]
+        (cond
+          (< cursor (count events))
+          (let [[rel :as e] (nth events cursor)]
+            (if (<= (+ base rel) beat)
+              (let [[p' m'] (fire p m cursor e apply!)]
+                (recur (-> p' (update :cursor inc) (assoc :fired-beat (+ base rel))) m'))
+              [p m]))
+
+          (<= (+ base length-beats) beat)
+          (let [[p' m'] (end-all p m apply!)]
+            (recur (-> p' (update :loop inc) (assoc :cursor 0)) m'))
+
+          :else [p m])))))
