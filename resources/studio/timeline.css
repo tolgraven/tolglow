@@ -112,7 +112,7 @@
 .timeline-tick[data-kind=phrase]::before{height:100%;border-left:2px solid var(--accent);margin-left:-.5px}
 .timeline-tick>span{position:absolute;left:5px;top:16px;font-size:9px;font-variant-numeric:tabular-nums;color:var(--muted);white-space:nowrap}
 .timeline-tick[data-kind=phrase]>span{top:6px;font-size:11px;font-weight:650;color:var(--accent)}
-.timeline-tick>small{position:absolute;left:6px;top:23px;font-size:8px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);white-space:nowrap}
+.timeline-tick>small{position:absolute;left:6px;top:30px;font-size:8px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);white-space:nowrap}
 
 /* Meters and the feel slot */
 .timeline-meters{display:flex;flex-direction:column;gap:8px;padding:8px 10px 6px;border-left:1px solid var(--line);background:var(--panel)}
