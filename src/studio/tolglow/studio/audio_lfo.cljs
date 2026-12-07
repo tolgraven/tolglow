@@ -10,6 +10,7 @@
             [re-frame.core :as rf]
             [tolglow.studio.audio-lfo-drafts :as drafts]
             [tolglow.studio.events :as events]
+            [tolglow.studio.ui.status :as ui-status]
             [tolglow.studio.knobs :as knobs]
             [tolglow.studio.projection :as projection]
             [tolglow.studio.numeric-display :as display]
@@ -33,6 +34,8 @@
 (def silence-policies [["hold" "Hold the last shape"] ["release" "Release to rest"]])
 
 (def statuses {"ok" "Shaping" "silent" "Silent" "low-confidence" "Low confidence" "waiting" "Waiting for a whole window"})
+
+(def ^:private status-tones {"ok" :success "silent" :warning "low-confidence" :warning})
 
 (defn- finite? [x] (and (number? x) (js/isFinite x)))
 
@@ -391,7 +394,8 @@
      [:div.audio-lfo-head
       [:strong (:name config)]
       [:span.audio-lfo-band (:band-label lfo)]
-      [:span.audio-lfo-status {:data-status status} (get statuses status status)]
+      [ui-status/<status-badge> {:status (status-tones status) :class "audio-lfo-status" :props {:data-status status}}
+       (get statuses status status)]
       [:button.text-button {:type "button" :disabled (not connected?) :aria-label (str "Remove audio LFO " (:name config))
                             :on-click #(rf/dispatch [::remove (:id lfo)])} "Remove"]]
      [:div.audio-lfo-metrics

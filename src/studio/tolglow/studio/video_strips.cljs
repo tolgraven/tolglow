@@ -9,6 +9,7 @@
             [reagent.core :as r]
             [tolglow.studio.events :as events]
             [tolglow.studio.projection :as projection]
+            [tolglow.studio.ui.status :as ui-status]
             [tolglow.studio.video-controls :as video-controls]
             [tolglow.studio.video-strip-tools :as tools]
             [tolglow.video.mapping :as mapping]))
@@ -159,12 +160,15 @@
 (defn- syphon-id [{:keys [app name]}]
   (keyword "syphon" (str/replace (str/lower-case (str app "-" name)) #"[^a-z0-9]+" "-")))
 
+(def ^:private video-tones {"live" :running "stale" :warning "error" :error "frozen" :info})
+
 (defn- source-row [{:keys [id kind label width height stale? frozen? error age-ms held?]} selected?]
   [:li.video-source {:class (when selected? "selected")}
    [:button.text-button {:type "button" :aria-pressed (boolean selected?) :on-click #(ui! [:source] id)}
     [:strong (or label (wire-id id))]]
    [:span.small.muted (str (name (or kind :unknown)) (when width (str " · " width "×" height)))]
-   [:span.video-state {:class (cond held? "stale" error "error" stale? "stale" frozen? "frozen" :else "live")}
+   [:span.video-state (let [state (cond held? "stale" error "error" stale? "stale" frozen? "frozen" :else "live")]
+                        (ui-status/with-status {:class state} (video-tones state)))
     (cond held? "Waiting for connection" error "unavailable" stale? "stale" frozen? "frozen · transport stopped" :else
           (str "live" (when age-ms (str " · " (js/Math.round age-ms) " ms"))))]
    (when held?
