@@ -359,3 +359,11 @@
     (is (= [:figcaption "0.50001 · 0.498 · 0.000123"] caption))
     (is (= ["X 0.50001" "Y 0.498" "Z 0.000123"]
            (mapv #(apply str (drop 2 %)) readings)))))
+
+(deftest inline-strip-slots-only-when-every-control-fits-on-one-row
+  ;; Two 168 px slots and a 6 px gap need 342 px.
+  (is (performance/inline-fits? 2 342 168 6))
+  (is (not (performance/inline-fits? 2 341 168 6)))
+  (is (performance/inline-fits? 1 200 168 6))
+  (is (not (performance/inline-fits? 0 400 168 6)) "an empty strip has nothing to lay out")
+  (is (not (performance/inline-fits? 2 0 168 6)) "an unmeasured strip keeps stacked slots"))
