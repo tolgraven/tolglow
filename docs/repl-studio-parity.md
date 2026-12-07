@@ -929,6 +929,34 @@ Read the same values from the running REPL:
 
 Studio submits the same settings command through Transit at `POST /api/settings`. It includes the runtime ID, epoch and the configured value the operator began editing. The editor also checks the show ID before applying a reply. If a second operator saves first, the first editor sees the conflict and can review the new value before applying another change.
 
+## Limit what agents schedule
+
+The show owner limits agent schedule posts (#831, setting scope
+`:agent-event-limits`, `tolglow.agent-event-limits`). Events count in the bar
+they fall due: 16 per bar from all agents and 8 per agent session, 4 looks
+(persistent launches) per bar, 1 mood change per bar and 2 per phrase,
+1 palette change per phrase, at most 128 pending agent events and 8 own
+cancellations per phrase (standing down is never refused). An agent cannot
+end a look another agent launched until a bar after it started. A batch over
+any limit is refused whole as `:rate-limited`, naming the limit. Human
+sources are never counted. A mood change is an `auto/configure` that starts or
+reconfigures auto, scheduled or applied at once through `configure_auto`;
+pending and applied changes count, a withdrawn one does not, and stopping
+auto is never limited. A changed per-bar limit applies from the next bar, a
+per-phrase one from the next phrase.
+
+```clojure
+(:agent-event-limits (show/snapshot runtime))   ; limits in force, next limits, this bar's counts
+(show/submit! runtime :settings {:scope :agent-event-limits :values {:looks-per-bar 2}
+                                 :source {:adapter :repl :session-id "repl"}})
+```
+
+Studio: Perform → Live → Goals → "Agent schedule limits" shows this bar's
+agent events by source and edits each limit. A save names the value it was
+edited from (`:expected-event-limits`) and is refused as
+`:stale-agent-event-limits` when another operator changed it first; a REPL
+change reaches the open panel.
+
 ## Schedule events and ramps on the beat clock
 
 Both surfaces read and change one projection: `:schedule` in the show
