@@ -64,6 +64,20 @@ new input visibly. Resize travels through the same queue, so input accepted afte
 bounded JSON/base64 protocol; it never evaluates terminal text itself. Historical
 output is bounded to 32 session entries, active sessions first.
 
+### Browser emulator
+
+Studio renders the PTY bytes with Ghostty's emulator core,
+[ghostty-web](https://github.com/coder/ghostty-web) (libghostty-vt compiled to WASM,
+canvas renderer, xterm.js-compatible API). xterm.js remains a fallback that
+can be selected in the terminal's Emulator field; the choice is stored in
+`localStorage`. If Ghostty's WASM fails to initialise, the view falls back to
+xterm.js for that page. Switching engines remounts the view and replays the
+retained byte history, so the session continues. ghostty-web is pinned to
+`0.4.0-next.25.g835eb27`: the older `0.4.0` stable build crashes the whole tab
+after about 1,000 lines of multi-codepoint graphemes (#1334). Compare engines with
+`node dev/studio/terminal-bench.mjs [out-dir] [reps]`; results go on #1334.
+A native libghostty surface for the macOS app is tracked in #1335.
+
 `shell-test` runs the real bridge: account-shell resolution, a login bash PTY with
 cwd, resize and byte replay, natural exit, and tmux create-then-reuse against a
 private tmux server (`TMUX_TMPDIR`). It needs `tmux` and `bash` installed.
