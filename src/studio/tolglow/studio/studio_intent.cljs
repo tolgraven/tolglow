@@ -23,8 +23,11 @@
             [tolglow.studio.command-palette :as palette]))
 
 (def claim-interval-ms 1000)
+
 (def renew-ms 10000)
+
 (def report-debounce-ms 100)
+
 (def ack-deadline-ms
   "An intent not finished by then (its command failed, or invoke stopped
   without running it) is acked as refused."
