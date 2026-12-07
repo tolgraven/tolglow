@@ -648,7 +648,7 @@
 
 (rf/reg-sub ::spatial-settings (fn [db _] (get-in db [:server-projection :view :settings :spatial])))
 
-(defn- room-scene
+(defn room-scene
   "The Perform Room. Its structural input changes with each show revision, so
   only this component, not the panel's controls, follows it."
   []

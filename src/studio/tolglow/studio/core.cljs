@@ -9,7 +9,8 @@
             [tolglow.studio.interop]
             [tolglow.studio.views :as views]
             [tolglow.studio.push-display :as push-display]
-            [tolglow.studio.repl :as repl]))
+            [tolglow.studio.repl :as repl]
+            [tolglow.studio.walkthrough :as walkthrough]))
 
 (defonce root (atom nil))
 
@@ -21,6 +22,7 @@
                (case (get-in (nav/current-match) [:data :surface])
                  :push-display [push-display/component]
                  :repl [repl/console-view]
+                 :walkthrough [walkthrough/view]
                  :studio [views/studio]
                  [:main [:h1 "Page not found"] [:a {:href (nav/href :home)} "Open Studio"]])))
 
@@ -67,5 +69,7 @@
                   (rf/dispatch-sync [:panel-layout/initialize])
                   (nav/start!)
                   (install-listeners!))
+      :walkthrough (do (.add (.-classList (.-body js/document)) "walkthrough-body")
+                       (rf/dispatch-sync [:studio/initialize (str (random-uuid))]))
       nil))
   (mount!))
