@@ -681,3 +681,17 @@
       (doseq [source [{:adapter :agent} {:adapter :brand-new} nil]]
         (is (= :accepted (:status (accept-or-refuse rt (cond-> {:op :cue/launch :cue-id :room}
                                                          source (assoc :source source))))) (pr-str source))))))
+
+(deftest a-bloom-band-can-swing-past-the-edge-of-its-reach
+  ;; #474: :min and :max are fractions of :reach up to 1.5, so the band can
+  ;; leave the rig (and a waveform with :clip? true can hold it there).
+  (let [run (fn [fraction]
+              (with-runtime (model [(wash :under [1.0 0.0 0.0])
+                                    (post/bloom-shade :drain {:defaults {:dim 1.0 :min fraction :max fraction
+                                                                          :center-x 0.0 :center-y 1.0 :reach 4.0
+                                                                          :width 0.1 :halo 0.0}})]
+                                   [(cue :under 0) (cue :drain 30 :selector {:group-id :strip})])
+                true
+                (fn [rt] (launch rt 0 :under) (launch rt 25 :drain) (strip rt))))]
+    (is (some #(not= [255 0 0] %) (run 0.0)) "at the centre the band shades the strip")
+    (is (every? #(= [255 0 0] %) (run 1.5)) "half a reach past the edge it shades nothing")))
