@@ -1,6 +1,8 @@
 (ns tolglow.surface.push-studio-test
-  (:require [clojure.test :refer [deftest is testing]]
+  (:require [afterglow.control.devices.session :as session]
+            [clojure.test :refer [deftest is testing]]
             [tolglow.show :as show]
+            [tolglow.surface.push-2 :as push-2]
             [tolglow.surface.push-studio :as studio]
             [tolglow.surface.push-vector-encoders-test :as capture]))
 
@@ -118,4 +120,91 @@
           (apply input! "push3" (tap [1 7])) (tick!)
           (is (true? (playing? h)))
           (is (= 2 (:seq (intent))) "An owner action sends no intent")))
+      (finally (show/stop! runtime)))))
+
+(defn- local [device] (:local (session/snapshot device)))
+
+(deftest refusals-flash-the-pads-of-the-refused-action
+  (let [studio {:refusal-seq nil}
+        refusal {:seq 3 :action :view/rig :message "No such rig"}]
+    (is (nil? (:flash (studio/track-refusal {} refusal true 0))) "The first frame only records")
+    (is (nil? (:flash (studio/track-refusal studio refusal false 0))) "Not while closed")
+    (let [flashed (studio/track-refusal studio refusal true 100)]
+      (is (= {:action :view/rig :until (+ 100 studio/flash-ms) :message "No such rig"} (:flash flashed)))
+      (is (:flash (studio/track-refusal flashed refusal true 200)) "Still flashing")
+      (is (nil? (:flash (studio/track-refusal flashed refusal true (+ 100 studio/flash-ms)))) "Then it stops"))))
+
+(deftest push-2-runs-the-studio-mode-through-its-pad-overlay
+  (let [{:keys [input! runtime tick!] :as h} (#'capture/harness)
+        intent #(get-in (show/snapshot runtime) [:status :studio-intent])
+        top-left (+ 36 56)
+        tap #(do (input! "p2" [0x90 % 127]) (input! "p2" [0x80 % 0]) (tick!))]
+    (try
+      (let [device (#'capture/connect-2! h "p2" {:vector-encoders false :studio-mode {:button 30 :view-buttons [102 103]}})
+            refresh! #(#'capture/refresh! h "p2" device)
+            mode #(push-2/mode (local device))]
+        (is (= {:push/studio [[0xb0 30 127] [0xb0 30 0]]} (push-2/mode-buttons {:studio-mode {:button 30}})))
+        (input! "p2" [0xb0 30 127]) (input! "p2" [0xb0 30 0])
+        (is (= :push/studio (mode)))
+        (refresh!)
+        (is (= :studio (get-in (#'capture/view h "p2") [:pad-overlay :layout])) "The display shows the mode")
+        (is (= [:show/play :show/pause] (mapv :id (take 2 (get-in (local device) [:pad-overlay-presented ::studio/shown]))))
+            "The Push acknowledged the pads")
+        (tap top-left)
+        (is (true? (playing? h)) "The top-left pad plays the transport")
+        (testing "a refused Studio action flashes its pads red"
+          (show/studio-claim! runtime {:tab-id "a"})
+          (show/studio-report! runtime {:tab-id "a" :view "perform" :actions [{:id "view/rig" :title "Go to Rig" :category "view"}]})
+          (refresh!)
+          (tap top-left)
+          (is (= {:seq 1 :action :view/rig} (select-keys (intent) [:seq :action])))
+          (show/studio-ack! runtime {:tab-id "a" :seq 1 :status "refused" :message "No such rig"})
+          (refresh!)
+          (is (= [255 0 0] (get-in (local device) [:pad-overlay-projection :colors [0 7]])))
+          (is (= "No such rig" (get-in (#'capture/view h "p2") [:pad-overlay :refused]))))
+        (testing "the view buttons ask for views, the current one lit"
+          (let [sent (#'capture/take-sent! h "p2")
+                last-of (fn [cc] (last (filter #(= [0xb0 cc] (subvec % 0 2)) sent)))]
+            (is (= 122 (peek (last-of 102))) "Perform is current")
+            (is (= 124 (peek (last-of 103)))))
+          (input! "p2" [0xb0 103 127]) (input! "p2" [0xb0 103 0]) (tick!)
+          (is (= :view/compose (:action (intent)))))
+        (testing "closing gives the pads back and darkens its buttons"
+          (input! "p2" [0xb0 30 127]) (input! "p2" [0xb0 30 0])
+          (is (= :push/live (mode)))
+          (refresh!)
+          (is (nil? (:pad-overlay (local device))))
+          (let [sent (#'capture/take-sent! h "p2")]
+            (is (= #{[0xb0 30 0] [0xb0 102 0] [0xb0 103 0]} (set (filter #(#{30 102 103} (second %)) sent))))))
+        (testing "the registry action opens it"
+          (is (= :accepted (:status (show/push-mode-set! runtime {:mode :push/studio}))))
+          (is (= :push/studio (mode)))))
+      (finally (show/stop! runtime)))))
+
+(deftest push-2-switches-between-studio-and-the-cue-grid
+  (is (not-any? #{:push/open-step-editor :push/open-macro-draft}
+                (map :id (studio/pad-actions #{:push/cue-grid :push/studio})))
+      "Pads skip Push overlays this Push lacks")
+  (is (some #{:push/open-cue-grid :push/close-overlay} (map :id (studio/pad-actions #{:push/cue-grid}))))
+  (let [{:keys [runtime] :as h} (#'capture/harness)]
+    (try
+      (let [device (#'capture/connect-2! h "p2" {:vector-encoders false :active-cue-grid? true :studio-mode {:button 30}})
+            mode #(push-2/mode (local device))]
+        (is (= :accepted (:status (show/push-mode-set! runtime {:mode :push/studio}))))
+        (is (= :push/studio (mode)))
+        (is (= :accepted (:status (show/push-mode-set! runtime {:mode :push/cue-grid}))) "Straight from Studio to the grid")
+        (is (= :push/cue-grid (mode)))
+        (is (= :accepted (:status (show/push-mode-set! runtime {:mode :push/studio}))) "And back")
+        (is (= :push/studio (mode))))
+      (finally (show/stop! runtime)))))
+
+(deftest push-2-refuses-studio-buttons-it-cannot-own
+  (let [{:keys [runtime] :as h} (#'capture/harness)]
+    (try
+      (doseq [options [{:studio-mode {:button 49}} {:studio-mode {:button 30 :view-buttons [30]}}
+                       {:studio-mode {:button 30 :view-buttons [102]} :vector-encoders true}
+                       {:studio-mode {:button 71}} {:studio-mode {}}
+                       {:studio-mode {:button 30 :view-buttons [102 nil]}} {:studio-mode {:button 30 :view-buttons 5}}]]
+        (is (thrown? clojure.lang.ExceptionInfo (#'capture/connect-2! h "bad" (merge {:vector-encoders false} options)))
+            (pr-str options)))
       (finally (show/stop! runtime)))))

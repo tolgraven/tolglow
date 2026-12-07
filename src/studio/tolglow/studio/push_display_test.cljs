@@ -480,7 +480,10 @@
     (is (str/includes? html "12 actions"))
     (is (str/includes? html "View 1"))
     (is (str/includes? html "Play transport"))
-    (is (str/includes? html "Pads follow the Studio tab"))))
+    (is (str/includes? html "Pads follow the Studio tab"))
+    (let [refused (renderToStaticMarkup (r/as-element [display/display (display/normalize-view
+                                                                        {:pad-overlay (assoc overlay :refused "No such rig")})]))]
+      (is (str/includes? refused "Refused: No such rig") "A refusal replaces the hint while the pads flash"))))
 
 (deftest the-step-editor-shows-its-page-and-the-picked-step
   (let [overlay {:layout "step-editor" :title "Chase" :page 2 :pages 3 :count 20 :ignored 1}

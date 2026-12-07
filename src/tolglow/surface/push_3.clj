@@ -857,6 +857,7 @@
                      (every? keyword? ids) (apply distinct? ids)
                      (every? (partial free-button? options) ids) (not-any? taken ids)
                      (or (nil? (:report studio-mode)) (fn? (:report studio-mode)))
+                     (or (nil? (:refusal studio-mode)) (fn? (:refusal studio-mode)))
                      (seq (:pads layout)) (#{:poly-aftertouch :mono-aftertouch} expression-mode))
         (throw (ex-info (str "A Push 3 Studio mode needs a captured, unbound :button (and up to 8 :view-buttons) "
                              "no other part owns, and captured pads in an aftertouch mode")
@@ -985,6 +986,7 @@
       (studio/with-studio-mode (assoc studio-mode :layout (:layout options) :leds (merge default-leds (:pad-leds options))
                                       :pad-message pad-message :button-message button-message
                                       :session-id (:session-id options)
+                                      :modes (set (keys (mode-buttons options)))
                                       :pad-caches (cond-> [::overlay-sent]
                                                     (:cue-grid options) (conj ::sent)
                                                     step-editor (conj [::steps/steps :sent])
