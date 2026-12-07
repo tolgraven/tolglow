@@ -57,3 +57,23 @@
     (is (re-find #"Last MIDI lease lost" page))
     (is (re-find #":midi/endpoint-removed" page))
     (is (re-find #"retirement-id\">xt-ext" page))))
+
+(deftest retired-midi-controllers-offer-reconnect-and-others-point-to-the-repl
+  (let [reconnect (projection/presentation
+                   {:sessions [{:session-id "xt-ext" :kind :x-touch :state :reconnectable}
+                               {:session-id "osc-in" :kind :osc :state :repl-only}
+                               {:session-id "push" :kind :push-3 :state :closing}]
+                    :last-result {:session-id "seaboard" :status :rejected :code :device/open-failed
+                                  :message "Selected CoreMIDI endpoint is unavailable"}})
+        page (html {:show {:status {:device-retirement status :device-reconnect reconnect}}
+                    :device-reconnect {:errors {"xt-ext" "Reconnect belongs to a previous show session"}}})]
+    (is (= 1 (count (re-seq #"<button" page))) "Only the reconnectable MIDI session gets a button")
+    (is (re-find #"Reconnect at the REPL" page))
+    (is (re-find #"Closing" page))
+    (is (re-find #"Reconnect belongs to a previous show session" page))
+    (is (re-find #"Last reconnect" page))
+    (is (re-find #":device/open-failed" page))))
+
+(deftest a-reconnect-sends-only-the-session-and-show-identity
+  (is (= {:session-id "xt-ext" :runtime-id "host-a" :expected-epoch 4}
+         (retirement/reconnect-request {:show {:runtime-id "host-a" :epoch 4 :cues []}} "xt-ext"))))
