@@ -67,6 +67,11 @@ claim same-repository PRs and run `native/Packaging/qualify-compiled-mac` on
 the operator's Mac (`local-mac/native-image` status). Unclaimed runs fall back to
 the hosted package job. Apple native checks do not block merges.
 
+`studio-qa.yml` runs every nightly Studio browser QA entry (`bin/studio-qa`)
+on a hosted runner at 02:17 UTC, or chosen entries on workflow dispatch, and
+uploads logs, screenshots and `report.json`; its step summary tables the
+results. PRs only run `bin/studio-qa --check`, in `tests.yml`'s preview job.
+
 Cross-repository CI must check out the reviewed new
 Afterglow revision in every lane that consumes its APIs. A green old-master
 fixture baseline cannot validate the new application.
@@ -99,9 +104,7 @@ timeout and `target/studio-qa/<name>/log.txt`; the run writes
 `target/studio-qa/report.json`. `CHROMIUM_PATH` names the browser. A new
 browser script needs a manifest entry.
 
-`.github/workflows/studio-qa.yml` runs every nightly entry at 02:17 UTC (or
-chosen entries via workflow dispatch) and uploads the logs, screenshots and
-report; PRs touching the scripts only run `--check`.
+CI runs them nightly; see CI lanes.
 
 ## Dependency and loading policy
 

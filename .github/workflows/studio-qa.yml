@@ -1,7 +1,7 @@
 name: Studio browser QA
 # Runs every unattended Studio browser script (dev/studio/qa-manifest.mjs)
-# through bin/studio-qa once a night, off the PR path (#1290). PRs that touch
-# the scripts or the manifest only run the cheap coverage check.
+# through bin/studio-qa once a night, off the PR path (#1290). The manifest
+# coverage check runs on PRs in tests.yml's preview job.
 on:
   schedule:
     - cron: '17 2 * * *'
@@ -11,29 +11,11 @@ on:
         description: 'Manifest entries to run, space separated (empty runs every nightly entry)'
         required: false
         default: ''
-  pull_request:
-    paths:
-      - 'dev/studio/**'
-      - 'test/studio/**'
-      - 'bin/studio-qa'
-      - '.github/workflows/studio-qa.yml'
 concurrency:
-  group: studio-qa-${{ github.event.pull_request.number || github.ref }}
+  group: studio-qa-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  check:
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v7.0.1
-      - uses: actions/setup-node@v7.1.0
-        with:
-          node-version: '26'
-      - name: Check every browser script has a manifest entry
-        run: node dev/studio/qa-runner.mjs --check
   run:
-    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
