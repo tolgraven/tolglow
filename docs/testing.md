@@ -99,6 +99,10 @@ timeout and `target/studio-qa/<name>/log.txt`; the run writes
 `target/studio-qa/report.json`. `CHROMIUM_PATH` names the browser. A new
 browser script needs a manifest entry.
 
+`.github/workflows/studio-qa.yml` runs every nightly entry at 02:17 UTC (or
+chosen entries via workflow dispatch) and uploads the logs, screenshots and
+report; PRs touching the scripts only run `--check`.
+
 ## Dependency and loading policy
 
 The parity helper reads dependencies/repository URLs from Afterglow's
