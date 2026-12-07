@@ -666,14 +666,35 @@ connect or Reconnect.
 
 To bind from a press, Studio turns learn on with `POST /api/devices/learn
 {"on?": true}` (`show/controller-learn!` at the REPL). For the next 10 s, the
-next press of a free button on any connected Push runs nothing. It appears at
+next press of a free button on any connected Push, or of a free control on
+a generic MIDI session, runs nothing. It appears at
 `[:status :controller-learn :learned]` as `{:device-kind :control :session-id
 :at}`, and learn ends; `{"on?": false}` ends it early. `actions/device-rebind`,
 `device-unbind` and `device-reset` turn the stored map into the next one, with
 keyboard rebinding's rules: the action's other control on that device is
-cleared, and a control taken from another action moves over. Editing stored
-bindings in Studio, generic MIDI devices and Push overlays as actions follow
-in later slices.
+cleared, and a control taken from another action moves over. Studio's
+palette binds and clears Push controls this way (#1399).
+
+Generic MIDI sessions (`show/connect-device! runtime :midi ...`) read stored
+bindings under `:midi`, one table shared by every generic MIDI session. A
+control is a keyword naming its channel (from 1), type and number:
+`:ch1-note-36` or `:ch10-cc-20`. Notes press on note-on and release on
+note-off; a CC presses above 0 and releases at 0, so a CC button or a fader
+runs its action once per press. A CC that never returns to 0 (a relative
+encoder, a toggle-mode button) runs once and then stays held, so bind
+momentary controls. Only actions offered on `:midi` can be
+bound, and generic MIDI has no modes, so mode rows are refused. A control
+that the session's own `:bindings` match keeps working as before, and learn
+names any other control the same way it names a Push button.
+
+```clojure
+(show/submit! runtime :settings
+  {:scope :controllers
+   :values {:action-bindings {:midi {:ch1-note-36 :show/play
+                                     :ch1-cc-20 [:show/blackout-set {:value true}]}}}})
+```
+
+Push overlays as actions follow in a later slice.
 
 ## Windows and tabs
 
