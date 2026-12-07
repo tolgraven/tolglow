@@ -212,9 +212,9 @@
         (catch :default error (rf/dispatch [:sensors/capture-failed request-token (events/error-message error)]))))))
 (rf/reg-fx :sensors/start start-capture!)
 (rf/reg-fx :sensors/pulse
-  (fn [_] (when (:run @resources)
+  (fn [type] (when (:run @resources)
             (swap! resources update :run #(-> % (assoc :dirty? true)
-                                               (update :gestures (fn [gestures] (vec (take-last 16 (conj gestures {:id (str (random-uuid)) :type :primary-action :phase :pulse})))) ))))))
+                                               (update :gestures (fn [gestures] (vec (take-last 16 (conj gestures {:id (str (random-uuid)) :type type :phase :pulse})))) ))))))
 
 (defn- request [db path body success]
   (cond-> {:path path :on-success [success (token db)] :on-failure [:sensors/failed (token db)]}
@@ -334,7 +334,9 @@
     (when (current? db t) {:db (update db :sensors #(assoc % :pending #{} :error nil)) :dispatch [:sensors/poll]})))
 (rf/reg-event-fx :sensors/accent
   (fn [{:keys [db]} _]
-    (when (and (:armed? (source-state (state db))) (= :listening (:capture (state db)))) {:sensors/pulse true})))
+    (when (and (:armed? (source-state (state db))) (= :listening (:capture (state db))))
+      ;; Fires the selected trigger so the operator can test a shake/twist mapping from the browser.
+      {:sensors/pulse (accent-gesture (get-in (state db) [:mapping :gesture]))})))
 
 (defn- edit! [path value] (rf/dispatch-sync [:sensors/edit path value]))
 

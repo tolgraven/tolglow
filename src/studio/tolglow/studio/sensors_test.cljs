@@ -74,6 +74,15 @@
     (is (true? (:sensors/stop changed)))
     (is (false? (get-in changed [:db :sensors :paired?])))))
 
+(deftest accent-button-fires-the-selected-trigger-only-while-armed-and-listening
+  (let [armed (-> base (assoc-in [:sensors :capture] :listening)
+                  (assoc-in [:sensors :status :sources] [{:device-id "browser-test" :armed? true}]))]
+    (is (= :primary-action (:sensors/pulse (transition armed [:sensors/accent]))))
+    (is (= :twist-negative (:sensors/pulse (transition (assoc-in armed [:sensors :mapping :gesture] "twist-negative")
+                                                       [:sensors/accent]))))
+    (is (nil? (:sensors/pulse (transition (assoc-in armed [:sensors :capture] :stopped) [:sensors/accent]))))
+    (is (nil? (:sensors/pulse (transition base [:sensors/accent]))))))
+
 (deftest calibration-and-arming-have-explicit-preconditions
   (let [silent (transition base [:sensors/action :arm true])
         db (-> base (assoc-in [:sensors :capture] :listening) (assoc-in [:sensors :values] {:orientation-beta 0}))
