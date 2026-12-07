@@ -121,6 +121,9 @@
                                :unreachable (count (filter #(contains? (:flags %) :unreachable) items))
                                :edited (count edits)})))))
 
+(defn- projection-summary [runtime review-id]
+  (select-keys (projection runtime review-id) [:review-id :status :target :counts :requested-at-ms]))
+
 (defn reviews-of
   "Review IDs held for runtime, oldest first."
   [runtime]
@@ -233,3 +236,17 @@
         (if (and (= :planning (:status p)) (< (System/currentTimeMillis) deadline))
           (do (Thread/sleep 10) (recur))
           p)))))
+
+(defn request
+  "One Studio request: a review operation, or `{:op :translation/projection
+  :review-id …}` to read a review (`{:op :translation/reviews}` lists the
+  held ones, newest last). Every edit is the Studio operator's: a client
+  cannot name another actor. Studio plans onto named reference rigs only."
+  [runtime {:keys [op review-id target] :as operation}]
+  (case op
+    :translation/projection (or (projection runtime review-id)
+                                (rejected :unknown-review "No translation review with this ID"))
+    :translation/reviews {:reviews (mapv #(projection-summary runtime %) (reviews-of runtime))}
+    (if (and (= :translation/plan op) (not (keyword? target)))
+      (rejected :invalid-target "Studio plans onto a named reference rig")
+      (operate! runtime (assoc operation :actor {:adapter :studio})))))

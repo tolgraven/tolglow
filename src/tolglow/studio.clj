@@ -19,6 +19,7 @@
             [tolglow.visualization.cue-pads :as cue-pads]
             [tolglow.agents :as agents]
             [tolglow.rig.calibration :as calibration]
+            [tolglow.rig.translation-review :as translation-review]
             [tolglow.rig.venue-scan :as venue-scan]
             [tolglow.rig.reflectance :as reflectance]
             [tolglow.rig.photometry :as photometry]
@@ -330,6 +331,8 @@
             :expressive! (partial show/expressive-preview runtime)
             :cue-variation-preview! (partial show/cue-variation-preview runtime)
             :block-assignment-query! (partial show/block-assignment-query runtime)
+            ;; Plan, review and edit a translation (#889), as tolglow.rig.translation-review does at the REPL.
+            :translation-review! (partial translation-review/request runtime)
             :patch! #(:patch (show/snapshot runtime))
             :repl! #(show/repl-action! runtime %1 %2)
             :repl-eval! #(show/repl-eval! runtime %1 %2 %3)
