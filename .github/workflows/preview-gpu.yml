@@ -4,7 +4,9 @@ name: Preview GPU benchmark
 # tolglow-preview-gpu), runs dev/preview/gpu-bench on the PR merge commit
 # against its base in headless Chrome with ANGLE Metal, and reports
 # local-mac/preview-gpu/<run>.<attempt>. Hosted runners have no comparable GPU,
-# so an unclaimed run only leaves a notice. Results are engineering evidence;
+# so an unclaimed run (Mac off, busy or without Chrome) only leaves a notice.
+# Set the repository variable LOCAL_MAC_PREVIEW_GPU to `disabled` to stop
+# offering runs. Results are engineering evidence;
 # post them on the matching `benchmark` issue.
 on:
   pull_request:
@@ -20,7 +22,7 @@ concurrency:
 jobs:
   choose-mac:
     if: >-
-      vars.LOCAL_MAC_PREVIEW_GPU == 'enabled' &&
+      vars.LOCAL_MAC_PREVIEW_GPU != 'disabled' &&
       github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 52
