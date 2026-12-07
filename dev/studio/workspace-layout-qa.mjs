@@ -75,10 +75,10 @@ async function terminalPane(page,height) {
   await page.getByRole('button',{name:'Terminal launch options'}).click();
   const options=page.locator('.studio-terminal__popover');
   // A wrapping label's text includes the option names, so find the select directly.
-  await options.locator('select').selectOption('tmux');
+  await options.locator('select:has(option[value="tmux"])').selectOption('tmux');
   await options.getByRole('textbox').first().waitFor();
   await screenshot(page,'desktop-terminal-options');
-  await options.locator('select').selectOption('shell');
+  await options.locator('select:has(option[value="tmux"])').selectOption('shell');
   await page.getByRole('button',{name:'Terminal launch options'}).click();
   await pane('Files').click();
 }
@@ -96,9 +96,9 @@ async function fieldVariants(page) {
     await pane('Terminal').click();
     await page.getByRole('button',{name:'Terminal launch options'}).click();
     const options=page.locator('.studio-terminal__popover');
-    await options.locator('select').selectOption('tmux');
+    await options.locator('select:has(option[value="tmux"])').selectOption('tmux');
     await options.screenshot({path:join(out,`field-${variant}-terminal.png`)});
-    await options.locator('select').selectOption('shell');
+    await options.locator('select:has(option[value="tmux"])').selectOption('shell');
     await page.keyboard.press('Escape');
     await pane('Files').click();
   }

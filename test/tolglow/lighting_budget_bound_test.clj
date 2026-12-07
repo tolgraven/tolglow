@@ -384,6 +384,67 @@
           (is (= 1.0 (effective h)))))
       (finally (show/stop! (:rt h))))))
 
+(def ^:private loud-auto
+  "Auto on the limit cue alone, launching it above the operator's value even
+  while the operator plays it."
+  {:enabled? true :scope {:cue-ids [:limit-cue]} :interval {:beats 1} :yield-to-performers? false
+   :launch {:mode :persistent :params {:level 1.0}}})
+
+(defn- submit-as!
+  "Submit a message of `type` as `source` and tick once."
+  [{:keys [rt tick!]} type source payload]
+  (let [reply (show/submit! rt type (assoc payload :source source))]
+    (tick!)
+    (deref reply 1000 ::missing)))
+
+(defn- auto-refusals [h]
+  (into [] (comp (filter #(= :launch-refused (:reason %))) (mapcat :refused) (map :code))
+        (get-in (model h) [:auto :reasons])))
+
+(deftest auto-an-agent-configured-cannot-raise-a-bound-limit
+  (testing "auto an agent configures launches as that agent, so its launches cannot raise the operator's limit"
+    (let [h (harness)]
+      (try
+        (operator-limit! h)
+        (is (= :accepted (:status (tool! h "configure_auto" {:configuration loud-auto}))))
+        (is (= agent-source (get-in (model h) [:auto :configured-by])))
+        (dotimes [_ 60] ((:tick! h)))
+        (is (= 0.5 (effective h)))
+        (is (some #{:agent-budget-loosening} (auto-refusals h)) (pr-str (get-in (model h) [:auto :reasons])))
+        (testing "an operator plan edit keeps the agent's mark"
+          (is (= :accepted (:status (submit-as! h :auto-plan studio {:plan {:max-lit 2}}))))
+          (is (= agent-source (get-in (model h) [:auto :configured-by]))))
+        (testing "Studio's Stop and Start keep the agent's plan, so they keep its mark"
+          (is (= :accepted (:status (submit-as! h :auto studio {:enabled? false :keep-plan? true}))))
+          (is (= :accepted (:status (submit-as! h :auto studio (assoc loud-auto :keep-plan? true)))))
+          (is (= agent-source (get-in (model h) [:auto :configured-by])))
+          (is (= agent-source (get-in (show/snapshot (:rt h)) [:auto :configured-by])) "Studio sees who configured it")
+          (dotimes [_ 60] ((:tick! h)))
+          (is (= 0.5 (effective h))))
+        (finally (show/stop! (:rt h))))))
+  (testing "auto an agent configures on a musical line is marked when the line fires"
+    (let [h (harness)]
+      (try
+        (operator-limit! h)
+        (is (= :accepted (:status (tool! h "configure_auto" {:configuration loud-auto :at "next-bar"}))))
+        (is (nil? (get-in (model h) [:auto :configured-by])) "nothing is installed before the line")
+        ;; The next bar at 120 BPM is 2 s away; play through it and a few decisions.
+        (dotimes [_ 140] ((:tick! h)))
+        (is (= agent-source (get-in (model h) [:auto :configured-by])))
+        (is (= 0.5 (effective h)))
+        (is (some #{:agent-budget-loosening} (auto-refusals h)) (pr-str (get-in (model h) [:auto :reasons])))
+        (finally (show/stop! (:rt h))))))
+  (testing "the same auto configured from Studio launches above it"
+    (let [h (harness)]
+      (try
+        (operator-limit! h)
+        (is (= :accepted (:status (submit-as! h :auto studio loud-auto))))
+        (is (nil? (get-in (model h) [:auto :configured-by])))
+        (dotimes [_ 60] ((:tick! h)))
+        (is (= 1.0 (effective h)))
+        (is (empty? (auto-refusals h)))
+        (finally (show/stop! (:rt h)))))))
+
 (deftest definitions-cannot-raise-a-bound-limit
   (let [h (harness)]
     (try
@@ -524,7 +585,7 @@
    "set_lighting_scene" :admit-scene
    "configure_energy_scene" :policy-gap
    "configure_energy_autopilot" :policy-gap
-   "configure_auto" :policy-gap})
+   "configure_auto" `auto-an-agent-configured-cannot-raise-a-bound-limit})
 
 (def ^:private action-coverage
   "How each scheduled action meets the check when it fires."
@@ -540,7 +601,7 @@
    :master/set :agent-refused :blackout/set :agent-refused
    :callback :variables-only
    :lighting/scene :admit-scene
-   :auto/configure :policy-gap})
+   :auto/configure `auto-an-agent-configured-cannot-raise-a-bound-limit})
 
 (def ^:private reducer-call-sites
   "Each Tolglow call into the shared control reducer outside `show/command`,

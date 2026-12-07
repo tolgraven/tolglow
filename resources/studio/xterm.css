@@ -165,9 +165,9 @@
 
 .xterm .live-region {
     position: absolute;
-    left: -9999px;
-    width: 1px;
-    height: 1px;
+    left: -714.2143rem;
+    width: .0715rem;
+    height: .0715rem;
     overflow: hidden;
 }
 
@@ -231,7 +231,7 @@
 /* Arrows */
 .xterm .xterm-scrollable-element > .scrollbar > .scra {
 	cursor: pointer;
-	font-size: 11px !important;
+	font-size: .7858rem !important;
 }
 
 .xterm .xterm-scrollable-element > .visible {
@@ -260,26 +260,26 @@
 .xterm .xterm-scrollable-element > .shadow.top {
 	display: block;
 	top: 0;
-	left: 3px;
-	height: 3px;
+	left: .2143rem;
+	height: .2143rem;
 	width: 100%;
-	box-shadow: var(--vscode-scrollbar-shadow, #000) 0 6px 6px -6px inset;
+	box-shadow: var(--vscode-scrollbar-shadow, #000) 0 .4286rem .4286rem -.4286rem inset;
 }
 .xterm .xterm-scrollable-element > .shadow.left {
 	display: block;
-	top: 3px;
+	top: .2143rem;
 	left: 0;
 	height: 100%;
-	width: 3px;
-	box-shadow: var(--vscode-scrollbar-shadow, #000) 6px 0 6px -6px inset;
+	width: .2143rem;
+	box-shadow: var(--vscode-scrollbar-shadow, #000) .4286rem 0 .4286rem -.4286rem inset;
 }
 .xterm .xterm-scrollable-element > .shadow.top-left-corner {
 	display: block;
 	top: 0;
 	left: 0;
-	height: 3px;
-	width: 3px;
+	height: .2143rem;
+	width: .2143rem;
 }
 .xterm .xterm-scrollable-element > .shadow.top.left {
-	box-shadow: var(--vscode-scrollbar-shadow, #000) 6px 0 6px -6px inset;
+	box-shadow: var(--vscode-scrollbar-shadow, #000) .4286rem 0 .4286rem -.4286rem inset;
 }

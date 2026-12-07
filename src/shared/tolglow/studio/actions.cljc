@@ -170,6 +170,53 @@
                                true))
           (:requires action)))
 
+;; MIDI and controller bindings
+
+(def device-labels
+  "Display names of controller kinds in binding labels."
+  {:push-2 "Push 2" :push-3 "Push 3" :x-touch "X-Touch" :midi "MIDI"})
+
+(defn binding-target
+  "[id args] for a binding target written as an action id or [id args]."
+  [target]
+  (if (vector? target) [(first target) (second target)] [target nil]))
+
+(defn- target-shape? [target]
+  (or (keyword? target) (and (vector? target) (<= 1 (count target) 2) (keyword? (first target)))))
+
+(defn device-command
+  "The owner command a controller binding runs on surface (:push or
+  :midi), or {:error message}. Only owner-command actions reach a JVM
+  surface; Studio's own actions run in the browser."
+  [target surface]
+  (let [[id args] (binding-target target)
+        action (by-id id)]
+    (cond
+      (not (target-shape? target)) {:error "A binding target is an action id or [id args]"}
+      (nil? action) {:error (str "Unknown action " id)}
+      (not (:command action)) {:error (str id " runs only in Studio")}
+      (not (allowed? action surface)) {:error (str id " is not offered on " (name surface))}
+      :else (command-for action args))))
+
+(defn device-control-label
+  "A controller binding's label: \"Push 3: Note\", \"Push 2: CC 90\",
+  \"MIDI: ch 1 CC 20\"."
+  [{:keys [device-kind control]}]
+  (str (get device-labels device-kind (some-> device-kind name)) ": "
+       (cond (keyword? control) (str/capitalize (str/replace (name control) "-" " "))
+             (integer? control) (str "CC " control)
+             (map? control) (str "ch " (inc (or (:channel control) 0))
+                                 (if (contains? control :note) (str " note " (:note control)) (str " CC " (:controller control))))
+             :else (str control))))
+
+(defn device-binding-labels
+  "{action-id [label ...]} for controller bindings [{:device-kind :control
+  :target}], for the palette's shortcut hints."
+  [bindings]
+  (reduce (fn [acc {:keys [target] :as b}]
+            (update acc (first (binding-target target)) (fnil conj []) (device-control-label b)))
+          {} bindings))
+
 ;; Keyboard bindings
 
 (def default-bindings

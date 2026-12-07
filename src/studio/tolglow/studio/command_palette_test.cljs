@@ -216,3 +216,29 @@
     (testing "reset drops the overrides"
       (let [db (assoc-in captured [:actions :key-overrides] {"b" nil "x" :show/blackout-toggle})]
         (is (= {} (:actions/store-bindings (transition db [:actions/reset-binding :show/blackout-toggle]))))))))
+
+(defn- key-event [key & {:keys [prevented?]}]
+  #js {:key key :shiftKey true :ctrlKey false :metaKey false :altKey false :repeat false
+       :defaultPrevented (boolean prevented?) :target #js {:closest (fn [_] nil)} :preventDefault (fn [])})
+
+(deftest shift-shift-is-not-two-shift-arrows
+  (let [sent (atom [])
+        had-document? (exists? js/document)]
+    ;; The node test runner has no DOM; the listener only asks it for an open dialog.
+    (when-not had-document? (set! (.-document js/globalThis) #js {:querySelector (fn [_] nil)}))
+    (try
+     (with-redefs [rf/dispatch #(swap! sent conj %) rf/dispatch-sync #(swap! sent conj %)]
+      (let [opened? #(some #{[:palette/open]} @sent)]
+        (tolglow.studio.command-palette/reset-sequence!)
+        (testing "Shift Shift opens the palette"
+          (tolglow.studio.command-palette/handle-keydown! (key-event "Shift"))
+          (tolglow.studio.command-palette/handle-keydown! (key-event "Shift"))
+          (is (opened?)))
+        (reset! sent [])
+        (testing "a Shift+Arrow another handler consumed (tile resize) ends the held Shift"
+          (tolglow.studio.command-palette/handle-keydown! (key-event "Shift"))
+          (tolglow.studio.command-palette/handle-keydown! (key-event "ArrowLeft" :prevented? true))
+          (tolglow.studio.command-palette/handle-keydown! (key-event "Shift"))
+          (is (not (opened?))))
+        (tolglow.studio.command-palette/reset-sequence!)))
+     (finally (when-not had-document? (js-delete js/globalThis "document"))))))

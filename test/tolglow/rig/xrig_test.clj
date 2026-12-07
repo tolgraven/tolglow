@@ -238,3 +238,24 @@
 (deftest no-capability-decision-when-every-head-takes-every-attribute
   (is (not-any? #(= "XJ3" (get % "rule")) (get (xrig/record (showcase/model) (showcase/model)) "decisions")))
   (is (not-any? #(= "XJ3" (get % "rule")) (get (xrig/record (source) @tt/doubled) "decisions"))))
+
+(deftest an-operator-drops-a-cue-on-purpose-and-can-keep-it-again
+  (let [s (source) record (xrig/record s :movers-pars)
+        dropped (xrig/refresh (xrig/drop-cue record :pair "2026-12-07T17:00:00Z") s :movers-pars)
+        d (get (by-id dropped) "d-drop-cue-pair")
+        applied (xrig/apply-record s :movers-pars dropped)]
+    (is (empty? (errors dropped)))
+    (is (= ["operator" "XO2" "lost" "human"] [(get d "class") (get d "rule") (get d "chosen") (get d "by")]))
+    (is (nil? (get-in applied [:model :registry :cues :pair])) "audition and apply leave the cue out")
+    (is (some? (get-in (xrig/apply-record s :movers-pars record) [:model :registry :cues :pair])))
+    (is (= (get-in dropped ["result" "digest"]) (:digest applied)) "the record still replays its own result")
+    (is (some #(= {"kind" "cue" "id" "pair" "reason" "dropped-by-operator"} %) (get-in dropped ["report" "lost"])))
+    (is (= [] (xrig/stale dropped s :movers-pars)))
+    (is (= "2026-12-07T17:00:00Z" (get d "at")) "refresh keeps when the operator dropped it")
+    (is (not-any? #(and (= "cue" (get % "kind")) (= "pair" (second (get % "subject")))) (get dropped "decisions"))
+        "the dropped cue's own decisions go with it")
+    (testing "dropping a cue the translation already lost lists it once"
+      (let [both (xrig/refresh (xrig/drop-cue record :strip) s :movers-pars)]
+        (is (= 1 (count (filter #(= "strip" (get % "id")) (get-in both ["report" "lost"])))))))
+    (let [kept (xrig/refresh (xrig/choose dropped "d-drop-cue-pair" "keep") s :movers-pars)]
+      (is (= (get-in record ["result" "digest"]) (get-in kept ["result" "digest"])) "keep brings the cue back"))))

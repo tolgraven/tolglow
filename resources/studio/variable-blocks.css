@@ -9,19 +9,19 @@
 .variable-block-workspace .form-body {display: grid; gap: .85rem}
 .variable-block-workspace .form-row {margin: 0}
 .variable-block-workspace select, .variable-block-workspace input {max-width: 100%; min-width: 0}
-.variable-block-workspace button, .variable-block-workspace select, .variable-block-workspace input {min-height: 44px}
-.variable-block-workspace summary {cursor: pointer; min-height: 44px; align-content: center}
-.variable-block-workspace .variable-block-editor {border-inline-start: 1px solid var(--line)}
+.variable-block-workspace button, .variable-block-workspace select, .variable-block-workspace input {min-height: 3.1429rem}
+.variable-block-workspace summary {cursor: pointer; min-height: 3.1429rem; align-content: center}
+.variable-block-workspace .variable-block-editor {border-inline-start: var(--line-width-hair) solid var(--line)}
 .variable-block-editor h3 {margin: 0; font-variant-numeric: tabular-nums}
-.variable-block-editor .block-trace-viewport {min-height: 32px}
+.variable-block-editor .block-trace-viewport {min-height: 2.2858rem}
 .variable-block-editor .button-row {display: flex; gap: .5rem; flex-wrap: wrap}
 .variable-blocks [role=alert] {color: var(--danger)}
 .variable-block-workspace > p {grid-column: 1 / -1; margin: 0}
-@media (max-width: 730px) {
+@media (max-width: 45.625rem) {
   .variable-block-workspace {grid-template-columns: minmax(0, 1fr)}
-  .variable-block-workspace .variable-block-editor {border-inline-start: 0; border-top: 1px solid var(--line)}
+  .variable-block-workspace .variable-block-editor {border-inline-start: 0; border-top: var(--line-width-hair) solid var(--line)}
 }
-.variable-block-workspace .secondary {border: 1px solid #48553f; border-radius: 7px; background: #283322; color: var(--text); padding: .55rem .9rem; font-size: .8rem}
+.variable-block-workspace .secondary {border: var(--line-width-hair) solid #48553f; border-radius: .5rem; background: #283322; color: var(--text); padding: .55rem .9rem; font-size: .8rem}
 .variable-block-workspace .secondary:hover {background: #35452d}
 .variable-block-workspace .block-stage-blend, .variable-block-workspace .block-input, .variable-block-workspace .block-stage-add {gap: .5rem .8rem}
 .variable-block-workspace .block-stage label {display: inline-flex; align-items: center; gap: .45rem}

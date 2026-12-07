@@ -127,7 +127,7 @@
   "Tell the layout how large panel `id`'s window is, so its content follows the
   window (:panel-layout/window-size)."
   [id ^js popup]
-  (rf/dispatch [:panel-layout/window-size id (.-innerWidth popup) (.-innerHeight popup)]))
+  (rf/dispatch [:panel-layout/window-size id (room-window/media-width popup) (.-innerHeight popup)]))
 
 (defn- open! [{:keys [id generation title width height document engine?]}]
   (let [fail! #(rf/dispatch [:panel-window/failed id generation %])

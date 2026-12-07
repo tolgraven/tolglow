@@ -373,6 +373,9 @@
   global bindings."
   [event]
   (let [target (.-target event)]
+    ;; A key another handler consumed (Shift+Arrow resizing a tile) still ends
+    ;; a held Shift: Shift+Arrow twice within the timeout is not Shift Shift.
+    (when (.-defaultPrevented event) (reset-sequence!))
     (when-not (or (.-defaultPrevented event) (.-repeat event))
       (let [editor? (some? (.closest target "#neovim-host"))
             typing? (or (text-target? target) (some? (.querySelector js/document "dialog[open]")))

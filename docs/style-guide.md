@@ -66,10 +66,10 @@ converts JS numbers to rem for the same reason).
 
 ### Root size
 
-Studio's `:root` sets the font size; today it is `14px`. Migrate it to
-`87.5%` (14px at the browser default) so the user's browser text size still
-applies, and keep `1rem` meaning "Studio body text" so the existing rem values
-keep their size (chosen here: `100%` would grow every existing rem value by
+Studio's `:root` sets the font size to `87.5%`, which is 14px at the
+browser default (`px-to-rem.mjs` writes a root size as a percentage). The
+user's browser text size still applies, and `1rem` keeps meaning "Studio body
+text", so the existing rem values keep their size (chosen here: `100%` would grow every existing rem value by
 14%). All rem values in this guide are relative to that root, except the
 media-query breakpoints.
 
@@ -105,6 +105,15 @@ font size (normally 16px), not `:root`, because there is no element to take
 it from. In a `@container` condition, `rem` uses the root font size and `em`
 the container's own. Both sources assumed a 16px root; dividing properties by
 16 shrinks Studio by 12.5%.
+
+Keep every breakpoint in the same unit, including `matchMedia` strings in
+ClojureScript. A rem breakpoint moves with the browser's text-size setting
+and a px one doesn't, so between them both halves of a paired rule (the
+sidebar and the bottom nav, for example) apply at once. `px-to-rem.mjs
+--preludes` converts breakpoints alone, and `--check` names any px one.
+Write the upper side of a pair with range syntax, `(width > 37.5rem)` next to
+`(max-width: 37.5rem)`: `min-width: 37.5625rem` only meets it at a 16px text
+size and leaves a gap at every other.
 
 ## 2. Tokens
 

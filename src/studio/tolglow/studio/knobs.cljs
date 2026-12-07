@@ -566,7 +566,7 @@
         window (.-defaultView document)
         input (.-activeElement document)]
     (when (and (.contains form input) (= "INPUT" (.-tagName input))
-               (.-matches (.matchMedia window "(max-width: 600px)")))
+               (.-matches (.matchMedia window "(max-width: 37.5rem)")))
       (let [viewport (.-visualViewport window)
             top (if viewport (.-offsetTop viewport) 0)
             bottom (if viewport (+ top (.-height viewport)) (.-innerHeight window))
