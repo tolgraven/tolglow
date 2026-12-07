@@ -15,6 +15,8 @@
             [tolglow.rig.roles :as roles]
             [tolglow.rig.translate :as translate]
             [tolglow.show :as show]
+            [tolglow.spatial :as spatial]
+            [tolglow.spatial.cues :as spatial-cues]
             [tolglow.transport-pause-test :as pause]))
 
 (defn- scale-rig
@@ -287,3 +289,47 @@
       (is (< 0 (at 1000) (at 2000) (second (last twin))) "the swell is still rising when the stop comes"))
     (is (= :frozen (pause/classify frames)))
     (is (pause/resumes-exactly? frames twin))))
+
+;; Volumes and literal aim points ------------------------------------------------------
+
+(defn- setup-command
+  "Apply one show command to model, as showcase setup does."
+  [model payload now]
+  (spatial/apply-command
+   model (merge {:command-id (str "translate-test/" (:revision model)) :show-id (:show-id model)
+                 :epoch (:epoch model) :source {:adapter :test :session-id "setup"} :time-ms now}
+                payload)))
+
+(deftest a-volume-moves-as-geometry
+  (let [spawned (:model (spatial-cues/spawn @source {:op :spawn :id :orb :page-id :main :cell [2 1]
+                                                     :volume {:shape :sphere :position [0.0 2.4 0.0] :radius 1.0
+                                                              :selection #{:position}
+                                                              :falloff {:inner-m 0.5 :outer-m 1.0 :curve :linear}}
+                                                     :paint {:red 1.0}}
+                                            0 setup-command))
+        {:keys [model record]} (translate/translate spawned @doubled)
+        volume (get-in model [:registry :effects :orb :spatial-volume :volume])
+        round3 (fn [v] (if (number? v) (/ (Math/round (* 1000.0 (double v))) 1000.0) (mapv #(/ (Math/round (* 1000.0 (double %))) 1000.0) v)))
+        uniform 2.0]
+    (is (some? (get-in spawned [:registry :effects :orb])))
+    (testing "centre keeps its rig-box place; radius and falloff scale uniformly"
+      (is (= [0.0 2.4 0.0] (round3 (:position volume))))
+      (is (= uniform (round3 (:radius volume))))
+      (is (= [1.0 2.0] (mapv round3 [(get-in volume [:falloff :inner-m]) (get-in volume [:falloff :outer-m])]))))
+    (testing "the volume's own parameters follow"
+      (is (= uniform (round3 (get-in model [:registry :effects :orb :params :radius :default])))))
+    (is (nil? (get-in model [:variables :spatial :members])) "membership is recomputed on the target")
+    (is (some #(and (= :XR5 (:rule %)) (= :volume-geometry (:reason %))) (:decisions record)))
+    (is (= {} (translate/definition-errors model)))))
+
+(deftest a-literal-aim-point-keeps-its-rig-box-place
+  (let [source (-> (reference/model :movers-pars)
+                   (update :registry registry/publish :effects
+                           {:id :point :version 1 :targets (movers (reference/model :movers-pars))
+                            :outputs {:aim {:op :vec3 :args [2.0 0.0 1.5]}}})
+                   (update :registry registry/publish :cues {:id :point :effect-id :point}))
+        target (update (reference/model :movers-pars) :rig scale-rig [2.0 1.0 2.0])
+        {:keys [model record]} (translate/translate source target)]
+    (is (= [4.0 0.0 3.0] (mapv #(/ (Math/round (* 1000.0 (double %))) 1000.0)
+                               (get-in model [:registry :effects :point :outputs :aim :args]))))
+    (is (not-any? #(= :computed-aim-point (:reason %)) (:decisions record)))))

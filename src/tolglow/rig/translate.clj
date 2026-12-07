@@ -39,9 +39,11 @@
     provenance entry under [:extensions ::provenance].
 
   Levels are kept as authored (D42). A parameter without a :unit is never
-  scaled; numeric ones are listed as open (XJ7). Volumes and literal world
-  points inside expressions are later slices of #883 and are reported, not
-  guessed.
+  scaled; numeric ones are listed as open (XJ7). Volumes (XR5) move as
+  geometry: centre by rig-box place, offsets per axis, radii, sizes and
+  falloffs uniformly; their membership is recomputed on the target. A literal
+  aim point keeps its rig-box place. An aim computed from anything else is
+  reported as open, not guessed.
 
     (require '[tolglow.rig.translate :as translate]
              '[tolglow.rig.reference :as reference])
@@ -316,13 +318,71 @@
 (defn- aim-path? [effect] (contains? aim-path-types (get-in effect [:editor :type])))
 
 (defn- literal-world-space
-  "Why effect still holds source-space geometry the params cannot carry, or nil."
+  "Why effect still holds source-space geometry the rules cannot carry, or nil.
+  Volumes and literal aim points are translated, so this is now only an aim
+  computed from something other than a position parameter or a literal."
   [effect]
-  (cond
-    (aim-path? effect) nil
-    (contains? effect :spatial-volume) :spatial-volume
-    (and (some #(= :aim (:attribute %)) (registry/output-entries (:outputs effect)))
-         (not-any? (comp position-schema? val) (:params effect))) :literal-aim-point))
+  (when (and (not (aim-path? effect)) (not (contains? effect :spatial-volume)))
+    (let [aims (filter #(= :aim (:attribute %)) (registry/output-entries (:outputs effect)))]
+      (when (and (seq aims)
+                 (not-any? (comp position-schema? val) (:params effect))
+                 (not-every? (fn [{:keys [value]}] (or (vec3? value) (and (map? value) (= :vec3 (:op value))
+                                                                           (every? number? (:args value)))))
+                             aims))
+        :computed-aim-point))))
+
+;; Volumes and literal points ----------------------------------------------------
+
+(def ^:private volume-point-keys #{:position})
+
+(def ^:private volume-offset-keys #{:translation})
+
+(def ^:private volume-length-keys #{:radius :shape-radius :inner-m :outer-m :size})
+
+(defn- translate-volume-value [ctx k v]
+  (cond (and (volume-point-keys k) (vec3? v)) (map-point (:source-box ctx) (:target-box ctx) v)
+        (and (volume-offset-keys k) (vec3? v)) (mapv #(* (double %1) %2) v (:ratios ctx))
+        (volume-length-keys k) (cond (number? v) (* (double v) (:uniform ctx))
+                                     (vector? v) (mapv #(* (double %) (:uniform ctx)) v)
+                                     :else v)
+        :else v))
+
+(defn- translate-volume
+  "XR5: a volume moves as geometry. Its centre keeps its rig-box place, an
+  offset scales per axis and every radius, size and falloff distance scales
+  uniformly so a sphere stays a sphere. Membership is computed again on the
+  target by the spatial owner."
+  [ctx volume]
+  (if-not (map? volume)
+    volume
+    (let [volume (into {} (map (fn [[k v]] [k (translate-volume-value ctx k v)])) volume)]
+      (cond-> volume
+        (map? (:falloff volume)) (update :falloff #(into {} (map (fn [[k v]] [k (translate-volume-value ctx k v)])) %))
+        (map? (:geometry volume)) (update :geometry #(translate-volume ctx %))))))
+
+(defn- translate-volume-schema [ctx k schema]
+  (if (and (map? schema) (or (volume-point-keys k) (volume-offset-keys k) (volume-length-keys k)))
+    (let [default (translate-volume-value ctx k (:default schema))
+          scaled-bound (fn [b] (translate-volume-value ctx k (if (vec3? default) [b b b] b)))]
+      (cond-> (assoc schema :default default)
+        (and (:bounds schema) (not (volume-point-keys k)))
+        (update :bounds (fn [[lo hi]] (widen [(double lo) (double hi)] [default])))
+        (and (:bounds schema) (volume-point-keys k))
+        (update :bounds (fn [[lo hi]] (widen [(double lo) (double hi)] [default (scaled-bound lo) (scaled-bound hi)])))))
+    schema))
+
+(defn- map-literal-aims
+  "XR1 for an aim written as a literal point: the point keeps its rig-box place."
+  [ctx outputs]
+  (let [point (fn [v] (map-point (:source-box ctx) (:target-box ctx) v))
+        fix (fn [value] (cond (vec3? value) (point value)
+                              (and (map? value) (= :vec3 (:op value)) (every? number? (:args value)))
+                              (assoc value :args (point (:args value)))
+                              :else value))]
+    (cond
+      (map? outputs) (into (empty outputs) (map (fn [[a v]] [a (if (= :aim a) (fix v) v)])) outputs)
+      (vector? outputs) (mapv #(if (= :aim (:attribute %)) (update % :value fix) %) outputs)
+      :else outputs)))
 
 (defn- republish-aim-path
   "XR1 + XR13: an aim path's editor points keep their rig-box place and the
@@ -373,6 +433,7 @@
         mapped (when (sequential? targets) (map-heads (:assignment ctx) targets))
         params (when (map? (:params effect)) (update-vals (:params effect) #(translate-schema ctx %)))
         world (literal-world-space effect)
+        volume? (map? (get-in effect [:spatial-volume :volume]))
         decisions (cond-> (vec (params-decisions ctx subject (:params effect)))
                     (sequential? targets)
                     (conj (merge subject {:rule :XR4 :resolution (if (seq mapped) :resolved :blocked)
@@ -383,8 +444,13 @@
       {:lost (merge subject {:reason :no-target-heads :source-heads (count targets)}) :decisions decisions}
       {:effect (cond-> effect
                  (sequential? targets) (assoc :targets mapped)
-                 params (assoc :params params))
-       :decisions decisions})))
+                 params (assoc :params params)
+                 (:outputs effect) (update :outputs #(map-literal-aims ctx %))
+                 volume? (update-in [:spatial-volume :volume] #(translate-volume ctx %))
+                 (and volume? (map? (:params effect)))
+                 (update :params #(into {} (map (fn [[k sch]] [k (translate-volume-schema ctx k sch)])) %)))
+       :decisions (cond-> decisions
+                    volume? (conj (merge subject {:rule :XR5 :resolution :resolved :reason :volume-geometry})))})))
 
 (defn- role-of
   "The target role whose heads are exactly ids, or nil."
@@ -408,7 +474,7 @@
     (cond
       (or (nil? selector) (keyword? selector)) [selector nil]
       (:volume-id selector)
-      [nil (merge subject {:rule :XR5 :resolution :blocked :reason :volume-selector})]
+      [selector (merge subject {:rule :XR5 :resolution :resolved :reason :volume-membership-recomputed})]
       (and role (roles/role? role) (contains? t-groups role))
       [selector (merge subject {:rule :XR5 :resolution :resolved :reason :same-role :role role})]
       (some? heads)
@@ -429,6 +495,24 @@
         :when (and (map? entry) (number? (:ms entry)) (= 1 (count entry)))]
     (merge subject {:rule :XR12 :resolution :resolved :reason :explicit-ms-kept :ms (:ms entry)})))
 
+(defn- translate-cue-params [ctx effect schemas values]
+  (if (and (map? values) (contains? effect :spatial-volume))
+    (into {} (map (fn [[k v]] [k (translate-volume-value ctx k v)])) values)
+    (translate-params-map ctx schemas values)))
+
+(defn- translate-settings
+  "XR5 for the spatial settings: configured volumes move as geometry and the
+  simulation bounds keep their rig-box place."
+  [ctx settings]
+  (cond-> settings
+    (map? (get-in settings [:spatial :volumes]))
+    (update-in [:spatial :volumes] update-vals #(translate-volume ctx %))
+    (map? (get-in settings [:spatial :bounds]))
+    (update-in [:spatial :bounds] (fn [{:keys [min max] :as b}]
+                                    (cond-> b
+                                      (vec3? min) (assoc :min (map-point (:source-box ctx) (:target-box ctx) min))
+                                      (vec3? max) (assoc :max (map-point (:source-box ctx) (:target-box ctx) max)))))))
+
 (defn- translate-cue [ctx effects cue]
   (let [subject {:kind :cue :id (:id cue)}
         effect (registry/cue-effect {:effects (:current effects) :versions (:versions effects)} cue)
@@ -444,8 +528,8 @@
       :else
       {:cue (cond-> cue
               selector? (assoc :selector selector)
-              (contains? cue :params) (update :params #(translate-params-map ctx schemas %))
-              (contains? cue :saved-params) (update :saved-params #(translate-params-map ctx schemas %)))
+              (contains? cue :params) (update :params #(translate-cue-params ctx effect schemas %))
+              (contains? cue :saved-params) (update :saved-params #(translate-cue-params ctx effect schemas %)))
        :decisions decisions})))
 
 ;; Assembly -----------------------------------------------------------------------
@@ -546,6 +630,10 @@
                            :instances {}})
                    (cond-> (contains? source-model :assignments) (assoc :assignments []))
                    (update :pages carried-pages (:cues translated))
+                   (cond-> (and (not same?) (map? (:settings source-model))) (update :settings #(translate-settings ctx %)))
+                   ;; Volume membership names source heads; the spatial owner recomputes it.
+                   (cond-> (get-in source-model [:variables :spatial :members])
+                     (update-in [:variables :spatial] dissoc :members))
                    (assoc-in [:extensions ::provenance]
                              {:rules (:id rules) :record digest :source-show-id (:show-id source-model)}))]
      {:model model :record (assoc record-body :digest digest)})))

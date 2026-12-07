@@ -1999,9 +1999,9 @@ document and a record of every decision; it does not touch the running show.
 ```
 
 **Tracked gap.** Studio cannot run, audition or review a translation; that is
-#889. Volumes and literal aim points in expressions are still reported rather
-than translated (#883); aim paths, including `:sync-arrival?` moves, are
-published again on the target.
+#889. Volumes, literal aim points and aim paths (including `:sync-arrival?`
+moves, published again on the target) are translated; an aim computed from
+anything else is reported as open (#883).
 
 ## Inspect a saved cue on another rig
 
