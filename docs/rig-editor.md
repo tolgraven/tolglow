@@ -182,7 +182,7 @@ explicit launching, file export/import, touch cancellation, fallback and teardow
 It also checks pixels from the presented canvas so a functioning form cannot
 hide an absent 3D path overlay.
 
-The [retained browser evidence](benchmarks/rig-editor-browser.json) records the
+The [retained browser evidence](https://github.com/tolgraven/tolglow/blob/72284ace9c217dcec0c7e29d70b2cfe8816d46aa/docs/benchmarks/rig-editor-browser.json) records the
 validated revision, workflows, pixel check and renderer telemetry. Final gates
 passed 164 frontend tests / 882 assertions, 516 JVM pure tests / 4,080 assertions,
 38 preview tests, and an optimized 179-file release with zero warnings.

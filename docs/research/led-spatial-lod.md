@@ -663,7 +663,7 @@ function that returns a show model, and `--timeline` one for a function of the
 runtime that starts its programme. The full `lod` scope takes several minutes.
 The reports record both source revisions, the working-tree state, JVM
 arguments and the load average. The reports behind the tables are in
-[`reports.zip`](../benchmarks/led-spatial-lod/reports.zip), with the worktree
+[`reports.zip`](https://github.com/tolgraven/tolglow/blob/72284ace9c217dcec0c7e29d70b2cfe8816d46aa/docs/benchmarks/led-spatial-lod/reports.zip), with the worktree
 path replaced by `.`.
 
 ### Provenance

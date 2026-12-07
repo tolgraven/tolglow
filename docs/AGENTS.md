@@ -4,8 +4,11 @@ Keep observed behavior, implemented changes, proposals and research clearly sepa
 Link source evidence to the surveyed revision and check local Markdown links.
 Keep implementation status, prerequisites, ownership and verification on the
 corresponding [GitHub issue](https://github.com/tolgraven/tolglow/issues).
-Document benchmark costs excluded from measurement. Changes to shared runtime,
-control, registry and rig schemas need coordinated consumer review.
+Document benchmark costs excluded from measurement. Benchmark results, raw
+reports and captures go on GitHub issues labelled `benchmark`, never under
+`docs/`; a doc keeps the reproduction steps and links the issue. Changes to
+shared runtime, control, registry and rig schemas need coordinated consumer
+review.
 
 ## Continuing a request
 

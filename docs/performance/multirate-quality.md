@@ -54,43 +54,7 @@ every universe byte, the shutter DMX byte, cue lifetime and effect intents.
 A maximum raw byte error of 255 can come from rollover of the fine byte of a
 16-bit movement channel. Angular and world-space errors quantify aiming.
 
-### Results on the shared Linux host
-
-Stride counts are frames between actual effect evaluations. They appear in
-wash / aim / pulse order. The discrete shutter always runs at show rate.
-
-| Policy | Strides | Missed / extra flash frames | Maximum OKLab distance | Maximum angle | Maximum aim-position error |
-| --- | --- | ---: | ---: | ---: | ---: |
-| Full CPU reference repeat | 1 / 1 / 1 | 0 / 0 | 0 | 0° | 0 m |
-| Uniform | 4 / 4 / 4 | 11 / 5 | 1.000 | 0.192° | 0.0161 m |
-| Selective | 4 / 2 / 1 | 0 / 0 | 0.00365 | 0.0482° | 0.00402 m |
-
-Both CPU and Mesa preserved all shutter transitions and cue lifetimes. Full-rate
-Mesa differed from the scalar oracle by at most 0.00000051 in OKLab and
-0.000024° in aim. The uniform and selective fidelity numbers round to the same
-values for CPU and Mesa.
-
-| Policy | CPU p95 tick / late frames | Mesa p95 tick / late frames | Mean process CPU per tick, CPU / Mesa | Mesa native dispatches / deadline fallbacks |
-| --- | ---: | ---: | ---: | ---: |
-| Full | 29.42 ms / 13 | 40.62 ms / 32 | 4.25 / 15.31 ms | 365 / 434 |
-| Uniform | 34.72 ms / 21 | 26.25 ms / 10 | 5.44 / 9.56 ms | 66 / 13 |
-| Selective | 38.44 ms / 27 | 32.15 ms / 18 | 7.13 / 8.19 ms | 247 / 72 |
-| Full repeat | 45.09 ms / 32 | 31.96 ms / 14 | 6.31 / 9.19 ms | 643 / 156 |
-
-A late tick exceeded the 25 ms frame budget. Timings cover the real show tick
-through capture, with projection and comparison outside that boundary. CPU time
-sums process threads. The repeat shows substantial host/JIT/GC variance.
-Mesa used software llvmpipe (LLVM 19.1.7) with a 12 ms dispatch budget.
-A last-frame CPU fallback also occurred on the full and selective movement
-lanes. These runs establish output fidelity. Physical GPU timings and
-headroom measurements on a dedicated machine remain open.
-
-Uniform interpolation erased short flashes and introduced flashes on dark
-frames. Reserving full rate for the pulse recovered every flash, and halving
-the mover interval reduced its peak error fourfold. On this scene the selective
-CPU lane cost more than full rate. A live governor should protect measured
-transients, slow only costly predictable inputs under sustained pressure, and
-recover in steps when the delivery deadline allows it.
+Recorded results: [#1244](https://github.com/tolgraven/tolglow/issues/1244). Post new runs there as comments.
 
 ## Worker CPU cost of direct, endpoint and interpolated frames
 
@@ -112,13 +76,6 @@ actually execute 25 endpoint frames and 75 interpolation frames per effect.
 The report includes sample counts, medians, p95 and mean thread CPU for each
 stage and the whole effect. Compare mean task CPU across the entire window
 when predicting savings. Endpoint and interpolation frames have different costs.
-
-In an eight-oscillator replay, the wash took 1.76–2.06 ms per frame
-at full rate and 0.69–1.31 ms at stride four. The 64-head aim program took
-0.12–0.16 ms directly and 0.29–0.82 ms with the same four-frame spacing.
-Its interpolated frames were cheap, but its 25 endpoint frames outweighed
-those savings. The existing 0.75 ms minimum cost already keeps these direct
-aim evaluations below the automatic slowdown threshold on this machine.
 
 ## Continuous evidence
 
@@ -173,35 +130,4 @@ fits the given fraction. The report then shows its worst second-bar error.
 This offline comparison uses the projected optical footprint and DMX commands.
 Actuator latency and physical response require separate hardware measurements.
 
-Across 160 frames at four-frame intervals, both calibrated packers measured
-3.438° near-target p95 angular error. Far-target p95 was 0.626° in
-`3fd49ef` and 0.627° in `68f87b2`. Each p95 column below gives projected
-spot radii in that same revision order.
-
-| Target depth | Beam angle | Two-frame p95 | Four-frame p95 | Eight-frame p95 | Chosen stride at a 0.25-radius budget |
-| --- | --- | --- | --- | --- | --- |
-| 0.7 m | 5° | 0.335 / 0.335 | 1.299 / 1.300 | 4.801 / 4.801 | 1 |
-| 0.7 m | 40° | 0.055 / 0.055 | 0.206 / 0.206 | 0.704 / 0.704 | 4 |
-| 6 m | 5° | 0.065 / 0.065 | 0.246 / 0.246 | 0.899 / 0.899 | 2 |
-| 6 m | 40° | 0.009 / 0.009 | 0.034 / 0.034 | 0.124 / 0.124 | 8 |
-
-Admission uses the maximum,
-so the narrow far beam chose stride two even though its stride-four p95 was
-below the cap. The worst second-bar displacement for these choices was 0,
-0.211, 0.068 and 0.138 radii respectively. A changing movement program or zoom
-can invalidate a calibrated interval. An online policy would have to detect
-that change or resample before relying on earlier measurements.
-
-A second replay exercises a continuous sine orbit with a four-frame period.
-For the 5° near beam, sampling only the midpoint of each four-frame window
-would report less than 0.001 radii of error on all 40 windows. The full
-command stream shows worst intermediate displacements of 10.818 radii on
-`3fd49ef` and 10.817 on `68f87b2`.
-All 40 midpoint checks would falsely admit the window at the example budget.
-The report includes these false admissions for each optical configuration.
-
-For the fixed-depth sine orbits in this rig, the report also evaluates an
-analytic error bound from the cue expression and fixture optics. It admits
-strides 1, 2, 2 and 8 before reading the measured frames. Every decoded
-full-rate comparison stayed inside its predicted limit.
 [Curvature assumptions and derivation](aim-curvature.md)

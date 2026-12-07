@@ -49,19 +49,7 @@ The first form uses headless Chrome with the real GPU. Its frame source is a syn
 
 Accepted presentations are canvas submissions. The browser commits a canvas once per display frame, so `distinctRefreshHz` estimates how many refreshes per second received a new image. Scanout itself is not instrumented by either form.
 
-## Physical M4 Air baseline
-
-The local operator measured Chrome 158, ANGLE Metal, with a 16 GB M4 Air (10 CPU cores, 8 GPU cores) on AC and macOS 27.2.1. DPR was 1.8, the canvas backing was 2806 × 1260, and the display delivered approximately 60 Hz. Both fixed tiers held scale 1. Each sample had eight emitting heads and verified pan motion in the dense scene.
-
-| Quality choice | Scene pixels | Fixed heads, room Hz | Moving heads, room Hz | Fixed / moving p95 interval |
-| --- | --- | ---: | ---: | --- |
-| Auto before the change | 412 × 185 through 914 × 410 | 9.55 | 10.35 | Unreported |
-| Desktop | 2670 × 1199 | 12.39 | 11.45 | 97.6 / 102.2 ms |
-| Mobile | 1828 × 821 | 23.45 | 23.90 | 67.7 / 64.8 ms |
-
-Desktop presented 248 and 229 frames. Mobile presented 469 and 478. The worker's completed-frame time, including scheduling, was about 40–52 ms on desktop and 21–30 ms on mobile. Direct GPU timer data was unavailable. These aggregates came from the local operator using sampler revision c5447c9b. The device owner retains the raw recordings.
-
-On the same M4 Air, the revised Auto policy at `3df8c9c` presented 28.7481 frames/s with fixed heads and 34.5978 with the moving sweep. Previous Auto measured 9.55 and 10.35. The backing stayed at 2806 × 1260 and the foreground callback clock measured 59.996 Hz. Both scenes remained below 40 fresh Room presentations/s. A separate desktop comparison with fog off and on measured 21.399 and 14.399 frames/s for fixed heads, and 20.699 and 13.999 frames/s for moving heads. The local operator supplied the aggregates. [Measurement and source](https://github.com/tolgraven/tolglow/pull/176)
+Recorded results: [#1235](https://github.com/tolgraven/tolglow/issues/1235). Post new runs there as comments.
 
 ## Attribute presentation and shader costs on one GPU
 
@@ -118,7 +106,7 @@ Contention from other GPU work comes and goes within a sample, so a sample's med
 
 The harness then compares the first and last `full` samples of each sequence (`diagnostic.comparisons`). Mean fog density may differ by at most 1%. Accepted Room frames per second and the median worker frame time may each differ by at most 2% (`ROOM_BRACKET_TOLERANCE`), and both brackets must be stationary. Quiet `full` samples in the headless runs spanned about 2% (11.15 to 11.37 ms). A sequence that fails is added to the top-level `invalid` list and the run exits 2. Each middle sample is reported relative to the mean of the two brackets. It reads `resolved` only when the brackets agree, the middle is stationary, and its distance from the bracket mean exceeds the largest of three values: the bracket gap, the bracket tolerance, and the middle's own block spread (`resolutionThreshold`). Otherwise it reads `not resolved`. A sample without stationarity evidence counts as not stationary. `full,full,full` is the null control, so its middle should never read `resolved`.
 
-The hold does not control frame cost. In the runs below, contended blocks switched between two levels, about 11.0 and 13.4 ms of worker frame time, on an identical medium. This does not follow the Slow sweep's beam phase: sample 1 starts at the same head pan in the quiet and the contended runs. Concurrent GPU work or a GPU clock change fits the pattern, but the cause was not isolated.
+The hold does not control frame cost. In the recorded headless runs ([#1235](https://github.com/tolgraven/tolglow/issues/1235)), contended blocks switched between two levels, about 11.0 and 13.4 ms of worker frame time, on an identical medium. This does not follow the Slow sweep's beam phase: sample 1 starts at the same head pan in the quiet and the contended runs. Concurrent GPU work or a GPU clock change fits the pattern, but the cause was not isolated.
 
 | Variable | Effect |
 | --- | --- |
@@ -126,16 +114,6 @@ The hold does not control frame cost. In the runs below, contended blocks switch
 | `ROOM_BRACKET_TOLERANCE` (fraction, default 0.02) | Largest allowed difference in Room frames per second and median worker frame time between the first and last `full` samples. |
 
 Each receipt records the SHA-256 of every Node-side harness file (`harness.sha256`) and lists any uncommitted changes under `dev/preview` and `js/preview` (`harness.uncommittedChanges`). The commit in `tolglow` alone does not identify which validity rules ran.
-
-### Headless runs on the M4 Pro (tooling, not evidence)
-
-On 2026-11-27 each controlled sequence ran at Auto in the dense scene with a 20-second warmup, in headless Chrome 155 with ANGLE Metal on the Apple M4 Pro. Five ran with master's harness (`d1770294`) and eight with the first version of the hold (`b5b05280`). Auto froze at desktop scale 1 (1235 × 528 scene, 617 × 264 fog, 48 ray steps). The callback clock was a synthetic 60 Hz, so only the worker frame time varies. A dozen other agents were loading the machine (1-minute load average 2.1 to 14.1). Headless runs always exit 2.
-
-These receipts are not desktop-session evidence. The console was locked, so the harness's `ioreg` read was answered by a synthetic unlocked record preloaded from outside the repository. Their `desktopSession` blocks look genuine apart from `readMs` (under 0.5 ms against 13 to 25 ms for a real read). Doing that is not permitted any more: a refusal by a session, headless or qualification guard needs the operator.
-
-What they do show about the hold: every held sample rendered mean density 0.07036 and fog time 31.7 s in every accepted frame. Without the hold the mean density fell from 0.069 to 0.021 over one three-sample sequence. The restore took about 5 µs per step (2,164 restores took 11.8 ms in one run).
-
-Re-checked offline with the stationarity and bracket rules above, none of the 13 recorded sequences qualifies. Twelve have at least one sample whose block medians spread beyond 5% and 0.25 ms (up to 33%). The master loop comparison is stationary throughout, with worker-frame brackets 0.6% apart, but its density fell 64% between the brackets. No middle sample in any run reads `resolved`. The earlier reading of the attribution run has no support: its `cached-shadows` middle spread 32% across its blocks. One headless run also cannot change a conclusion. No measurement recorded on master used these comparisons. The #307 and #489 results came from the superseded branch, which kept a constant haze. A foreground run on a physical display with stationary samples and agreeing brackets is still needed (#685).
 
 ## Other sample checks
 

@@ -155,7 +155,7 @@ ArtDMX capture. The two-worker byte-copy run reported **11.95/15.90/18.66 ms
 p50/p95/p99**, maximum **26.80 ms**, and **11.89 MB/frame** allocation versus
 20.20 MB before that copy improvement. It still excludes whole-host scheduling,
 network delivery and UI/simulator contention. See [rendering progress](rendering-progress.md)
-and the retained [benchmark reports](benchmarks/README.md). Software WebGL passed
+and the retained [benchmark reports](https://github.com/tolgraven/tolglow/issues/1232). Software WebGL passed
 eight oracle cases/992 compared components and nine lifecycle groups; it remains
 SwiftShader evidence, not physical GPU acceleration.
 
@@ -226,7 +226,7 @@ understand behavior before choosing what to preserve or deliberately change.
 
 The original assignment/packing benchmark measured 100/1,000/10,000-head
 workloads with 30 warmup and 100 measured frames. It is retained separately in
-[benchmark-baseline.md](benchmark-baseline.md). Its 1,000/10,000-head medians of
+[benchmark-baseline.md](https://github.com/tolgraven/tolglow/issues/1232#issuecomment-7477243625). Its 1,000/10,000-head medians of
 36.110/366.670 ms describe a different historical stage/workload from the newer
 backend reports and must not be casually divided into a speedup figure.
 

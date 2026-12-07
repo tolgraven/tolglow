@@ -29,7 +29,7 @@ implementation is small: `Motion.addListener("accel", callback)` maps to
 
 An executed Node 24.22.3 smoke test loaded the real Motion/core 8.0.1 packages and
 passed three assertions for multiple listeners, individual handle cleanup and
-orientation delivery using an injected EventTarget. The [retained report](benchmarks/2026-11-21-sensor-library-smoke.json)
+orientation delivery using an injected EventTarget. The [retained report](https://github.com/tolgraven/tolglow/blob/72284ace9c217dcec0c7e29d70b2cfe8816d46aa/docs/benchmarks/2026-11-21-sensor-library-smoke.json)
 records versions and package integrity. This establishes the package integration,
 not browser permission behavior or physical sensor availability.
 
