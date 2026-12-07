@@ -14,6 +14,7 @@
             [afterglow.render.easing :as easing]
             [afterglow.runtime.events :as staging]
             [afterglow.runtime.faults :as faults]
+            [tolglow.agent-event-limits :as event-limits]
             [tolglow.agent-launch-budget :as launch-budget]
             [tolglow.agent-retargets :as retargets]
             [tolglow.automation.random :as random]
@@ -1918,6 +1919,13 @@
           now (:time-ms command (:time-ms model 0))
           evicted-through (:launch-lines-evicted-through s)
           counts (when limit (pending-launch-counts model (:runs s) (into #{} (map (comp double :due)) prepared) evicted-through))
+          ;; Agent allowances (#831) admit or refuse the batch as a whole;
+          ;; only events the launch budget then keeps are charged.
+          {rate-limit :refusal} (event-limits/admit-events model source (:runs s) (map :due prepared))
+          _ (when rate-limit
+              (throw (ex-info (str "Agent event limit reached (" (name (:limit rate-limit)) " " (:max rate-limit)
+                                   (when (:bar rate-limit) (str " in bar " (inc (:bar rate-limit)))) ")")
+                              {:control/error :rate-limited :details rate-limit})))
           posted (reduce (fn [{:keys [model counts] :as posted} event]
                            (let [serial (inc (get-in model [:event-subscribers :next-run]))
                                  run (cond-> (posted-run serial source command-id beat event)
@@ -1934,7 +1942,8 @@
                                    (update :event-ids conj (:id event))
                                    (update :due-beats conj (double (:due event)))))))
                          {:model (ensure-state model) :counts counts :event-ids [] :due-beats [] :refusals []}
-                         prepared)]
+                         prepared)
+          posted (update posted :model #(or (:model (event-limits/admit-events % source (:runs s) (:due-beats posted))) %))]
       (check (<= (+ (count (filter :scheduled (:runs s))) (count (:event-ids posted))) scheduled-limit)
              "The schedule is full" {:limit scheduled-limit})
       (cond-> (dissoc posted :counts)
@@ -2007,7 +2016,21 @@
                       (assoc-in model [:event-subscribers :runs] (vec kept)) gone)
         ramp-hit? #(and (may-cancel? (:source %))
                         (selection-match? criteria (:event-id %) (:source %) (:label %) (:destination %) nil))
-        {stopped true kept false} (group-by (comp boolean ramp-hit?) (get-in model [:event-subscribers :ramps]))]
+        {stopped true kept false} (group-by (comp boolean ramp-hit?) (get-in model [:event-subscribers :ramps]))
+        ;; An agent's cancellations of its own work are an allowance per phrase (#831).
+        ;; Standing down (withdrawing everything it still has pending) is never
+        ;; refused, so an agent can always clear its plan; it is still counted.
+        stand-down? (and (not (human-source? source))
+                         (not-any? #(when-let [posted (get-in % [:scheduled :source])] (owner? source posted))
+                                   (get-in model [:event-subscribers :runs]))
+                         (not-any? #(owner? source (:source %)) kept))
+        {charged :model refusal :refusal} (event-limits/admit-cancel model source
+                                                                     (+ (count gone) (count stopped)) stand-down?)
+        _ (when refusal
+            (throw (ex-info (str "Agent cancellation limit reached for this phrase (" (:used refusal) " of " (:max refusal)
+                                 " used, " (:requested refusal) " requested)")
+                            {:control/error :rate-limited :details refusal})))
+        model charged]
     {:model (if (seq stopped)
               (reduce (fn [m ramp]
                         (let [held (hold-ramp m ramp now)
@@ -2054,7 +2077,17 @@
       (check (or (not (contains? action :at)) (>= due beat))
              (str "Position " (position-text (:at action)) " (beat " (double due) ") has already passed") {})
       (check-held model (get-in run [:scheduled :source]) action due)
-      (let [moved (assoc run :steps [action] :due-beat due :anchor anchor)]
+      (let [moved (assoc run :steps [action] :due-beat due :anchor anchor)
+            ;; A move into another bar is charged there (#831); the old charge stays.
+            {limited :model rate-limit :refusal}
+            (if (== due (:due-beat run))
+              {:model model}
+              ;; The requester's allowance: a human's move is never limited.
+              (event-limits/admit-events model source (remove #(= (:id run) (:id %)) runs) [due]))
+            _ (when rate-limit
+                (throw (ex-info (str "Agent event limit reached (" (name (:limit rate-limit)) " " (:max rate-limit) ")")
+                                {:control/error :rate-limited :details rate-limit})))
+            model limited]
         (when-let [limit (when (and (launch-slots moved) (not (== due (:due-beat run))))
                            (launch-budget/configured-limit model))]
           (let [evicted-through (get-in model [:event-subscribers :launch-lines-evicted-through])

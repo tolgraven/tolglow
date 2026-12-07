@@ -865,7 +865,11 @@
            ((juxt :event-id :status :reason :due-beat) (last (:recent (subscribers/schedule-view tightened))))))))
 
 (deftest a-phase-nudge-cannot-reopen-evicted-launch-lines
-  (let [model (assoc-in (live-model) [:settings :agent-launch-budget :launches-per-beat] 1)
+  (let [model (-> (live-model)
+                  (assoc-in [:settings :agent-launch-budget :launches-per-beat] 1)
+                  ;; Dense launch lines, not the #831 allowances, are under test.
+                  (assoc-in [:settings :agent-event-limits] {:events-per-bar 4096 :events-per-bar-per-source 4096
+                                                             :pending-events 256}))
         event (fn [id beat] {:id (str id) :op :cue/launch :cue-id :wash :at {:beat beat}})
         post (fn [model events] (subscribers/post model {:source agent :command-id "dense-lines" :events (vec events)}))
         post-batches (fn [model events] (reduce #(:model (post %1 %2)) model (partition-all 64 events)))
