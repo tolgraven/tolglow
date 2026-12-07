@@ -49,13 +49,12 @@
             [afterglow.control.devices.push-launch :as launch]
             [afterglow.control.views :as views]
             [tolglow.controllers.push-variations :as push-variations]
-            [tolglow.modulation :as modulation]
             [tolglow.surface.cue-grid :as cue-grid]
             [tolglow.surface.descriptor :as descriptor]
             [tolglow.surface.push :as push]
             [tolglow.surface.push-history :as history]
             [tolglow.surface.push-period :as period]
-            [tolglow.surface.period-picker :as period-picker]
+            [tolglow.surface.period-buttons :as period-buttons]
             [tolglow.surface.push-staging :as staging]
             [tolglow.surface.push-macro-draft :as macro-draft]
             [tolglow.surface.push-steps :as steps]
@@ -591,10 +590,9 @@
 ;; Period buttons (#470)
 
 (def note-value-beats
-  "Beats per cycle for the note values printed on Push's scene buttons, for
-  :period-buttons {button-id beats}: a quarter note is one beat, a triplet
-  two thirds of its straight value."
-  {"1/4" 1 "1/4t" 2/3 "1/8" 1/2 "1/8t" 1/3 "1/16" 1/4 "1/16t" 1/6 "1/32" 1/8 "1/32t" 1/12})
+  "Beats per cycle for the note values printed on Push's scene buttons (see
+  tolglow.surface.period-buttons/note-value-beats)."
+  period-buttons/note-value-beats)
 
 (def ^:private period-dim
   "Button CC value for an available, not current, period. Unverified on
@@ -613,8 +611,7 @@
       (when-not (and (map? period-buttons) (seq period-buttons) (not= :mpe expression-mode)
                      (every? (fn [[id beats]]
                                (and (keyword? id) (free-button? options id) (not (reserved id))
-                                    (or (integer? beats) (ratio? beats))
-                                    (<= modulation/min-period-beats beats modulation/max-period-beats)))
+                                    (period-buttons/beats? beats)))
                              period-buttons))
         (throw (ex-info (str "Push 3 :period-buttons needs free captured User Mode buttons, each mapped to a "
                              "positive exact number of beats (see note-value-beats)")
@@ -631,76 +628,29 @@
                       (concat (:touches state)
                               (keep (fn [[id mode]] (when (= :temporary mode) id)) (:encoder-touch-modes state))))]
     (when (and (= 1 (count touched)) (nil? (:pad-overlay-host-target state)))
-      (let [encoder (first touched)
-            gesture (encoder-gesture/active state encoder)
-            target (if gesture
-                     (when (#{:accepted :pass-through} (:status gesture))
-                       (select-keys gesture [:instance-id :param]))
-                     {:instance-id (:id (edited-instance state model))
-                      :param (get-in encoder-bindings [encoder :param])})
-            instance (get-in model [:instances (:instance-id target)])]
-        (when (and target (#{:number :integer} (get-in instance [:definition :params (:param target) :type])))
-          (when-let [source (period-picker/source model target)]
-            {:target target :source source}))))))
-
-(defn- current-period? [source beats]
-  (let [period (:period source)
-        current (if (number? period) period (modulation/period-beats period))]
-    (and (number? current) (== beats current))))
-
-(defn- period-button-input [{:keys [period-buttons] :as options} underlying state event model envelope]
-  (let [{:keys [type control-id pressed?]} event]
-    (if (and (= :button type) (contains? period-buttons control-id))
-      ;; The button is the period buttons' own, so it never reaches the profile.
-      (let [{:keys [target source]} (when pressed? (period-target options state model))
-            beats (get period-buttons control-id)]
-        {:state state
-         :commands (if (and target (not (current-period? source beats)))
-                     [{:op :modulation-bind :instance-id (:instance-id target) :param (:param target)
-                       :expected-source (:identity source) :binding {:period {:beats beats}}}]
-                     [])})
-      (underlying state event model envelope))))
-
-(defn- period-button-feedback [{:keys [period-buttons layout leds] :as options} underlying state model envelope]
-  (let [base (if underlying (or (underlying state model envelope) {:state state}) {:state state})
-        current (:state base state)
-        {:keys [source]} (period-target options current model)
-        sent (::period-sent current {})
-        desired (into {} (map (fn [[id beats]]
-                                (let [{:keys [channel controller]} (get-in layout [:buttons id])]
-                                  [id [(bit-or 0xb0 (or channel 0)) controller
-                                       (cond (nil? source) (:button-off leds)
-                                             (current-period? source beats) (:button-on leds)
-                                             :else period-dim)]])))
-                      period-buttons)
-        messages (into [] (comp (filter (fn [[id message]] (not= message (get sent id)))) (map val))
-                       (sort-by (comp str key) desired))]
-    (cond-> (assoc base :state (assoc current ::period-sent desired))
-      (seq messages) (update :midi (fnil into []) messages))))
-
-(defn- period-button-stop [{:keys [leds]} state result disconnected?]
-  (let [lit (keep (fn [[_ [status controller value]]] (when-not (= value (:button-off leds)) [status controller (:button-off leds)]))
-                  (sort-by (comp str key) (::period-sent state)))]
-    (cond-> (update result :state assoc ::period-sent {})
-      (not disconnected?) (update :midi (fnil into []) lit))))
+      (let [encoder (first touched)]
+        (period-buttons/target model (encoder-gesture/active state encoder)
+                               {:instance-id (:id (edited-instance state model))
+                                :param (get-in encoder-bindings [encoder :param])})))))
 
 (defn with-period-buttons
   "Wrap a Push 3 profile so that, while one parameter encoder bound to a
   running launch's attached LFO is touched, each button of :period-buttons
-  {id beats} sets that LFO's period in one press: the same exact
-  :modulation-bind as the held-encoder Period picker, checked against the
-  LFO identity it read. Its buttons light dim while a period can be set and
-  full on the current one, and are off otherwise. Commands leave through
-  push/with-period-outbox."
-  [profile options]
-  (let [{:keys [input feedback stop reset-model initial-state]} profile]
-    (assoc profile
-           :initial-state (assoc (or initial-state {}) ::period-sent {})
-           :input (partial period-button-input options input)
-           :feedback (partial period-button-feedback options feedback)
-           :stop (push/guarded-stop stop (partial period-button-stop options) #(assoc % ::period-sent {}))
-           :reset-model (fn [state]
-                          (assoc (if reset-model (reset-model state) state) ::period-sent (::period-sent state {}))))))
+  {id beats} sets that LFO's period in one press (tolglow.surface.period-buttons).
+  Its buttons light dim while a period can be set and full on the current
+  one, and are off otherwise. Commands leave through push/with-period-outbox."
+  [profile {:keys [period-buttons layout leds] :as options}]
+  (period-buttons/wrap profile
+                       {:own-key ::period-sent
+                        :button (fn [{:keys [type control-id pressed?]}]
+                                  (when (and (= :button type) (contains? period-buttons control-id))
+                                    [control-id pressed?]))
+                        :beats period-buttons
+                        :target (partial period-target options)
+                        :led (fn [id level]
+                               (let [{:keys [channel controller]} (get-in layout [:buttons id])]
+                                 [(bit-or 0xb0 (or channel 0)) controller
+                                  (case level :current (:button-on leds) :available period-dim (:button-off leds))]))}))
 
 ;; ---------------------------------------------------------------------------
 ;; Profile and session

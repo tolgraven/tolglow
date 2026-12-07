@@ -28,6 +28,7 @@
   (portable! (select-keys capture [:params :priorities :ramp-params :waveform-params :spatial-params]) [:overrides])
   (portable! frame-inputs [:frame-inputs])
   (portable! priority-state [:parameter-samples :priorities])
+  (portable! (:gate-state capture) [:parameter-samples :gates])
   (doseq [key [:modulation :waveforms :audio-lfos :responses]]
     (portable! (get model key) [key])))
 

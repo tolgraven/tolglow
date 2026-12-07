@@ -7,6 +7,11 @@
   [model sources]
   (vary-meta model assoc ::sources sources))
 
+(defn samples
+  "The sampled LFOs with-samples carried on model, or nil."
+  [model]
+  (::sources (meta model)))
+
 (defn source
   "Read the live touch target's sampled identity, period and available shape axes."
   [model {:keys [instance-id param]}]

@@ -141,6 +141,28 @@ button ID on Push 3. Set it to `false` to disable Period. An occupied
 default stays with its current control. An explicit conflicting assignment
 is refused before opening the port.
 
+### Jump straight to a note value
+
+Period buttons set the touched LFO's period in one press, through the same
+command as Apply. While you touch the track encoder of an LFO-driven
+parameter, the buttons light dim, and the one matching the current period
+lights full. Without a touched LFO they stay dark and do nothing.
+
+On Push 2, use the eight scene buttons with the note values printed on them:
+
+```clojure
+(require '[tolglow.surface.push-2 :as push-2])
+(show/connect-device! runtime :push-2 {:period-buttons push-2/scene-period-buttons})
+```
+
+`scene-period-buttons` maps CC 36 (1/4) to CC 43 (1/32t) to beats per cycle;
+a quarter note is one beat and a triplet is two thirds of its straight value.
+Any other map of free button CCs to exact beats also works. On Push 3, map
+captured button IDs to beats with `push-3/note-value-beats`, for example
+`{:quarter (push-3/note-value-beats "1/4")}`. A button another control
+already uses is refused before the port opens. Both profiles still need
+a hardware check of the LED colours.
+
 Use the connected device to read the latest Apply receipt from the REPL.
 `period-receipt` returns immediately, including when the show owner is
 still processing the edit.

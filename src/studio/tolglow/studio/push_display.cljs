@@ -86,6 +86,13 @@
                                                   (mapv #(select-keys % [:position :color]) draft)
                                                   (vec (take 3 draft)))
                                          :cells (mapv #(select-keys % [:position :color :order]) (take 64 cells))))
+                                ;; The step editor (#554): the sequence page and the picked step.
+                                (#{:step-editor "step-editor"} (:layout overlay))
+                                (cond-> (select-keys overlay [:layout :title :page :pages :count :copy?])
+                                  (map? (:selected overlay))
+                                  (assoc :selected (assoc (select-keys (:selected overlay) [:index :name :duration :muted? :playing?])
+                                                          :params (mapv #(select-keys % [:name :value])
+                                                                        (take 16 (:params (:selected overlay)))))))
                                 ;; A macro draft (#546): its slots and the touched slot's values.
                                 (#{:macro-draft "macro-draft"} (:layout overlay))
                                 (cond-> (assoc (select-keys overlay [:layout :title :count :more :preview?])
@@ -409,12 +416,20 @@
           [:div.push-parameter-name [:span.push-encoder (inc index)]
            [:span.push-parameter-label (or (:name parameter) (some-> (:id parameter) widgets/label) "—")]
            (when-let [state (:source-state parameter)]
-             (let [text (case (keyword state)
-                          :active (if-let [fixture (:sample-fixture parameter)]
-                                    (widgets/label (or (:name fixture) (:id fixture)))
-                                    (widgets/label (first (:source-types parameter))))
-                          :held "Held" :pending "Waiting" :error "Error" nil)]
-               [:span.push-source-state {:data-state (name state) :title (or (:source-error parameter) text)} text]))
+             (let [stand-in (:source-stand-in parameter)
+                   text (case (keyword state)
+                          :active (cond (:source-resting? parameter) "Resting"
+                                        stand-in "Stand-in"
+                                        :else (if-let [fixture (:sample-fixture parameter)]
+                                                (widgets/label (or (:name fixture) (:id fixture)))
+                                                (widgets/label (first (:source-types parameter)))))
+                          :held "Held" :pending "Waiting" :error "Error" nil)
+                   title (cond (:source-error parameter) (:source-error parameter)
+                               stand-in (str "Stand-in for " (:track-id stand-in)
+                                             (when (:source-resting? parameter) " · resting: live signal is low"))
+                               :else text)]
+               [:span.push-source-state {:data-state (name state) :data-stand-in (when stand-in "true")
+                                         :title title} text]))
            (when (and component (not (contains? #{:value "value"} component)))
              [:span.push-component {:title "Encoder component"} (widgets/label component)])])
         (cond
@@ -611,6 +626,26 @@
          [:strong (or name "—")]
          (when (and slot (pos? param-count)) [:span (str param-count (if (= 1 param-count) " value" " values"))])])])])
 
+(defn- step-editor-overlay
+  "The Push step editor (#554): which sequence and page the pads show, and
+  the step a plain tap picked."
+  [{:keys [title page pages count selected copy?]}]
+  [:section.push-targets.push-macro-draft.push-step-editor {:aria-label "Step editor"}
+   [:div.push-targets-heading
+    [:strong title]
+    [:span (str count (if (= 1 count) " step" " steps") (when (> pages 1) (str " · page " page "/" pages)))]
+    [:small (str "Tap a step to inspect · Mute + tap mutes" (when copy? " · Copy + tap copies"))]]
+   (if selected
+     [:div.push-macro-draft-inspect
+      [:strong (str (inc (:index selected)) " · " (:name selected)
+                    (when (:duration selected) (str " · " (:duration selected)))
+                    (when (:muted? selected) " · muted") (when (:playing? selected) " · playing"))]
+      (if (seq (:params selected))
+        [:dl (for [[i {:keys [name value]}] (map-indexed vector (:params selected))]
+               ^{:key i} [:<> [:dt name] [:dd (draft-value value)]])]
+        [:span "Cue defaults"])]
+     [:div.push-macro-draft-inspect [:span "No step picked"]])])
+
 (defn- live-display [view]
   (let [cue (:cue view) effect (:effect view) accent (widgets/color-css (or (:swatch view) (:color cue)))
         active? (:active? cue) audio? (contains? #{:audio "audio"} (:display-mode view))
@@ -647,6 +682,7 @@
        (= :knob (:kind (knob-model view))) [knob-display (knob-model view)]
        (#{:knob-presets "knob-presets"} (get-in view [:pad-overlay :layout])) [knob-preset-overlay (:pad-overlay view)]
        (#{:macro-draft "macro-draft"} (get-in view [:pad-overlay :layout])) [macro-draft-overlay (:pad-overlay view)]
+       (#{:step-editor "step-editor"} (get-in view [:pad-overlay :layout])) [step-editor-overlay (:pad-overlay view)]
        (and (:pad-overlay view) (not (#{:cue-grid "cue-grid"} (get-in view [:pad-overlay :layout]))))
        [variation-overlay (:pad-overlay view)]
        (get-in view [:target-picker :open?]) [target-choices (:target-picker view)]
