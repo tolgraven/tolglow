@@ -786,13 +786,12 @@
   replaying macro's register)."
   [{:keys [recording running] :as context}]
   (into []
-        ;; Actions needing arguments the display can't give (Run macro) stay off it.
-        (comp (remove #(false? (:palette? %)))
+        ;; Actions needing arguments the display can't give (Run macro, Set master) stay off it.
+        (comp (remove #(or (false? (:palette? %)) (seq (:required %))))
               (take studio-report-limit)
               (map (fn [{:keys [id title category available? command register]}]
                      {:id id :title title :category category :available? (boolean available?)
                       :running? (boolean (or (and running (= register running))
-                                             (and recording (#{:action-macro/record :action-macro/stop} id))
-                                             (and recording register (= register (:register recording)))))
+                                             (and recording (#{:action-macro/record :action-macro/stop} id))))
                       :command? (some? command)})))
         (search "" (assoc context :surface :push))))

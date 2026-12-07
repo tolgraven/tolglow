@@ -750,7 +750,7 @@ press in a Studio tab posts `POST /api/studio/claim {:tab-id}` (at most once a
 second; the tab ID is the page load's session). The claimant renews every
 10 s with `:renew? true`, which never takes the claim from another tab, so a
 session driven only from the Push keeps its tab. The owner publishes
-`[:status :studio-intent] {:tab-id :seq :action :args}`; the claimant runs
+`[:status :studio-intent] {:tab-id :runtime-id :seq :action :args}` (`:seq` restarts with the runtime); the claimant runs
 each new `:seq` through `:actions/invoke` from surface `:push`, so a macro
 being recorded records it, and answers `POST /api/studio/ack {:tab-id :seq
 :status "accepted"|"refused" :message}`. Actions not offered on `:push`, or not

@@ -30,12 +30,27 @@
     (is (nil? (studio-intent/new-intent (tab intent) 4)) "A :seq already run")
     (is (nil? (studio-intent/new-intent (tab intent) nil)) "Before this tab knew it was claimant")
     (is (nil? (studio-intent/new-intent (tab (assoc intent :tab-id "other")) 3)))
-    (is (nil? (studio-intent/new-intent (tab {:tab-id "tab"}) -1)) "A claim with no intent yet")))
+    (is (nil? (studio-intent/new-intent (tab {:tab-id "tab"}) -1)) "A claim with no intent yet"))
+  (testing "becoming claimant counts the previous claimant's last intent as run"
+    (is (= 3 (studio-intent/ran-on-claim (tab {:tab-id "other" :seq 3 :action :view/rig}))))
+    (is (= -1 (studio-intent/ran-on-claim (tab nil))))
+    (is (some? (studio-intent/new-intent (tab {:tab-id "tab" :seq 4 :action :view/rig})
+                                         (studio-intent/ran-on-claim (tab {:tab-id "other" :seq 3}))))
+        "An intent published with the claim still runs")))
 
 (deftest intents-run-from-the-push-surface-and-ack
   (testing "a Studio action runs through invoke from :push"
     (let [fx (transition (tab nil) [::studio-intent/run {:seq 7 :action "view/rig"}])]
-      (is (= [[:dispatch [:actions/invoke :view/rig :push nil [::studio-intent/ran 7]]]] (:fx fx)))))
+      (is (= [:dispatch [:actions/invoke :view/rig :push nil [::studio-intent/ran 7 :view/rig]]] (first (:fx fx))))
+      (is (= #{7} (get-in fx [:db :studio-intent :pending])))
+      (testing "and is refused if it hasn't finished by the deadline"
+        (let [[_ {:keys [dispatch]}] (second (:fx fx))]
+          (is (= "refused" (:status (second (first (posts (transition (:db fx) dispatch)))))))
+          (is (nil? (transition (assoc-in (:db fx) [:studio-intent :pending] #{}) dispatch)) "Not once it finished")))))
+  (testing "a command missing its arguments is refused"
+    (let [[[_ body]] (posts (transition (tab nil) [::studio-intent/run {:seq 10 :action :show/master-set}]))]
+      (is (= "refused" (:status body)))
+      (is (re-find #"Missing argument" (:message body)))))
   (testing "an action the Push can't run is refused at once"
     (let [[[path body]] (posts (transition (tab nil) [::studio-intent/run {:seq 8 :action :repl/eval}]))]
       (is (= "/api/studio/ack" path))
@@ -44,12 +59,14 @@
     (let [[[_ body]] (posts (transition (tab nil) [::studio-intent/run {:seq 9 :action :action-macro/stop}]))]
       (is (= "refused" (:status body)))))
   (testing "done: accepted, or refused when the owner refused its command"
-    (is (= [["/api/studio/ack" {:tab-id "tab" :seq 7 :status "accepted"}]]
-           (posts (transition (tab nil) [::studio-intent/ran 7]))))
-    (is (= "refused" (:status (second (first (posts (transition (tab nil) [::studio-intent/ran 7 {:status "rejected" :message "no"}]))))))))
+    (let [pending (assoc-in (tab nil) [:studio-intent :pending] #{7})]
+      (is (= [["/api/studio/ack" {:tab-id "tab" :seq 7 :status "accepted"}]]
+             (posts (transition pending [::studio-intent/ran 7 :view/rig]))))
+      (is (= "refused" (:status (second (first (posts (transition pending [::studio-intent/ran 7 :show/play {:status "rejected" :message "no"}])))))))
+      (is (nil? (transition (tab nil) [::studio-intent/ran 7 :view/rig])) "Acked once")))
   (testing "the intent's view switch is recorded like any step"
     (let [db (assoc-in (tab nil) [:actions :recording] {:register "a" :steps []})
-          fx (transition db [:actions/invoke :view/rig :push nil [::studio-intent/ran 7]])]
+          fx (transition db [:actions/invoke :view/rig :push nil [::studio-intent/ran 7 :view/rig]])]
       (is (= [:view/rig] (map :id (get-in fx [:db :actions :recording :steps])))))))
 
 (deftest the-report-lists-push-actions-current-view-first
@@ -59,7 +76,8 @@
     (is (<= (count actions) actions/studio-report-limit))
     (is (= :perform/toggle-edit (first ids)) "The current view's own action ranks first")
     (is (some #{:view/rig} ids))
-    (is (not-any? #{:repl/eval :action-macro/run} ids) "Macro-only and argument-taking actions stay off")
+    (is (not-any? #{:repl/eval :action-macro/run :show/master-set :show/blackout-set} ids)
+        "Macro-only and argument-taking actions stay off")
     (is (every? #(contains? % :command?) actions))
     (testing "recording marks Stop running and Record unavailable"
       (let [actions (:actions (studio-intent/report (assoc-in (tab nil) [:actions :recording] {:register "a" :steps []})))
