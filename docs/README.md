@@ -61,7 +61,7 @@ cleanup and connection resumption occur outside the frame-owner lock.
 | [Branch compatibility](branch-compatibility.md) | Original fork audit and current merged source baseline |
 | [Compatibility repairs](compatibility-progress.md) | Actual namespace and legacy API repairs |
 | [V1 implementation contract](implementation-contract-v1.md) | Shared model/command/runtime boundaries |
-| [Paired repository review, November 2026](reviews/2026-11-22.md) | Review history, security boundaries, source findings and compositor timings |
+| [Paired repository review, November 2026](https://github.com/tolgraven/tolglow/issues/1262) | Review history, security boundaries, source findings and compositor timings (record issue; all reviews are labelled [`record`](https://github.com/tolgraven/tolglow/issues?q=label%3Arecord)) |
 | [Testing](testing.md) | Commands, observed checkpoints and verification limits |
 | [Functional runtime](architecture/functional-runtime.md) | State, concurrency, lifecycle, reload and migration |
 | [Effect error recovery](effect-fault-isolation.md) | Per-effect isolation, last-good reloads, Retry, reactive events and asynchronous logs |
@@ -129,7 +129,7 @@ cleanup and connection resumption occur outside the frame-owner lock.
 | [Native show-control agent research](research/native-agent/README.md) | Proposed model strategy, observation and action interface with wire schemas, orchestration, learning loop and cross-rig translation for #821 and #861: architecture, phased plan with gates, issue map, operator decisions and engineering defaults (research only) |
 | [Roadmap](roadmap.md) | Completed v1 milestones and remaining dependency order |
 | [GitHub Issues](https://github.com/tolgraven/tolglow/issues) | Open work, completed changes, acceptance criteria and verification |
-| [Work log](work-log.md) | Dated evidence and decisions |
+| [Records](https://github.com/tolgraven/tolglow/issues?q=label%3Arecord) | Dated evidence, decisions and reviews, as closed `record` issues (the old work log is #1261) |
 
 Tests run actual production functions and dependencies, using capture sinks and
 injected transports at external boundaries. A passed narrow milestone does not

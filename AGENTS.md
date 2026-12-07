@@ -102,6 +102,11 @@ musical Live patchbay, dual-host Link/AbleSet, rich device widgets and sharing.
   included: `gh issue list -R tolgraven/tolglow -l benchmark -s all -S '<terms>'`. Post a new run as a comment on the matching issue, or
   open one, with commits, machine, command and raw reports attached or linked.
   Docs keep only how to reproduce a measurement and link the issue.
+- Dated records (work logs, review dispositions, handover notes, progress
+  diaries) also live in issues, labelled `record`, not in `docs/`. Docs describe
+  how things work now; put what happened on the matching issue, or open a
+  closed `record` issue for a standalone review. Search them with
+  `gh issue list -R tolgraven/tolglow -l record -s all -S '<terms>'`.
 
 ## Parallel work and completion
 
