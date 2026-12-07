@@ -264,7 +264,7 @@
    :personality :dependent :signal-tracks :dependent :event-subscriber :dependent :venue-surface :dependent :fog-calibration :dependent
    :photometry :dependent :calibration :dependent :patch-save :dependent :patch-enabled :dependent
    :definition :dependent :material-edit :dependent :agent-cue :dependent :rig :dependent :fixture-patch :dependent
-   :composition :dependent :composition-append :dependent :composition-cards :dependent :composition-run :dependent
+   :composition :dependent :composition-append :dependent :composition-cards :dependent :composition-step :dependent :composition-run :dependent
    :composition-stop :dependent :showcase-stop :dependent
    :response :dependent :response-release :dependent :response-delete :dependent
    :page-generate :dependent :modulation-start :dependent :waveform :dependent :modulation-stop :dependent
@@ -285,8 +285,8 @@
     :control-surface/link :control-surface/remove :control-surface/unlink})
 
 (def ^:private dependent-ops
-  #{:registry/publish :cue/put :cue/save-params :cue/clear-saved-params :cue/delete :instance/retry :instance/set-reload-policy
-    :page/put :page/delete :show/restart :schedule/post :schedule/cancel :schedule/move :schedule/decide :macro/run :macro/stop
+  #{:registry/publish :cue/put :cue/save-params :cue/clear-saved-params :cue/delete :instance/retry
+    :page/put :page/delete :show/restart :schedule/post :schedule/cancel :schedule/move :schedule/decide :instance/set-reload-policy :macro/run :macro/stop
     :cue-variation/append :cue-variation/apply :cue-variation/overwrite :cue-variation/ratio-mode
     :cue-variation/ratio-set :scene-draft/apply :scene-draft/discard :scene-draft/stage
     :knob-candidate/discard :knob-candidate/generate :knob-candidate/keep :knob-candidate/link

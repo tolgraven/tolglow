@@ -380,6 +380,14 @@
     (is (= 1 (get-in instance [:definition :version])))
     (is (= {:counter 12 :path [1/3 0.25] :flags #{:a :b}} (:state instance)))))
 
+(deftest a-run-whose-playing-step-was-deleted-live-restores
+  (let [model (:model (composition/edit-step (rich-model) :steps {:op :delete :step-id :a} 4000))
+        result (restored model)]
+    (is (true? (get-in model [:composition-runs :steps :state :vacated?])))
+    (is (= -1 (get-in model [:composition-runs :steps :state :step-index])))
+    (is (= [:b] (mapv :id (get-in result [:composition-runs :steps :definition :slots]))))
+    (is (true? (get-in result [:composition-runs :steps :state :vacated?])))))
+
 (deftest all-domain-ownership-rekeys-without-external-leases
   (let [model (rich-model) result (restored model)
         ids (set (keys (:instances result)))
