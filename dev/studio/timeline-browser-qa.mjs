@@ -39,7 +39,7 @@ import {checkZoomGestures} from './timeline-zoom-gestures.mjs';
 const [origin = 'http://127.0.0.1:4191', output = 'target/timeline-qa/out', control = 'target/timeline-qa/control'] = process.argv.slice(2);
 const only = process.env.TIMELINE_QA_ONLY;
 const executablePath = process.env.CHROMIUM_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-const ffmpeg = process.env.FFMPEG_PATH || '/opt/homebrew/bin/ffmpeg';
+const ffmpeg = process.env.FFMPEG_PATH || (existsSync('/opt/homebrew/bin/ffmpeg') ? '/opt/homebrew/bin/ffmpeg' : 'ffmpeg');
 mkdirSync(output, {recursive: true});
 mkdirSync(control, {recursive: true});
 const waveformStudy = existsSync(join(control, 'waveform-study'));
