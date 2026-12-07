@@ -109,14 +109,10 @@ final class RigScanner: NSObject, ObservableObject, ARSessionDelegate {
             worldToRig = nil; surface = nil
             if selectedKind == "origin" { alignmentOrigin = world } else { alignmentHeading = world }
             if let origin = alignmentOrigin, let heading = alignmentHeading {
-                var z = heading - origin
-                guard abs(z.y) < 0.15 else { status = "Tap two points on the same level floor"; return }
-                z.y = 0
-                guard simd_length(z) >= 0.5 else { status = "Choose a heading point at least half a metre from origin"; return }
-                z = simd_normalize(z)
-                let up = SIMD3<Float>(0, 1, 0), x = simd_cross(up, z)
-                worldToRig = [x.x, x.y, x.z, -simd_dot(x, origin),
-                              0, 1, 0, -origin.y, z.x, z.y, z.z, -simd_dot(z, origin), 0, 0, 0, 1]
+                switch FloorAlignment.worldToRig(origin: origin, heading: heading) {
+                case .failure(let failure): status = failure.message; return
+                case .success(let alignment): worldToRig = alignment
+                }
                 status = "Rig origin and +Z heading set; now select Lens or Beam and tap its surface."
             } else { status = "Now tap a floor point in the rig's positive Z direction" }
             return
