@@ -34,7 +34,8 @@
 .rig-editor:is([data-tool=navigate],[data-tool=move],[data-tool=rotate]) .rig-editor-layout { grid-template-columns:minmax(0,1fr); }
 .rig-editor:is([data-tool=navigate],[data-tool=move],[data-tool=rotate]) .rig-editor-scene { border-inline-end:0; }
 .rig-editor .rig-editor-toolbar { padding:.2858rem .6429rem; gap:.1429rem .6429rem; }
-.rig-editor .rig-editor-tools { gap:0; }
+/* A joined group must stay one row: wrapped rows would double the hairlines. */
+.rig-editor .rig-editor-tools { flex-wrap:nowrap; gap:0; max-width:100%; overflow-x:auto; scrollbar-width:thin; }
 .rig-editor-toolbar .button { padding:.3572rem .5715rem; }
 .rig-editor-scene { padding:.5715rem; }
 @media(max-width:37.5rem) {

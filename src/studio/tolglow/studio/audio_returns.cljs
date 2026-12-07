@@ -135,7 +135,7 @@
              #(edit path {% value})]])]
         [:button.text-button {:data-icon "trash-2" :on-click #(rf/dispatch [:audio-returns/lanes :remove i])} "Remove lane"]])
      [:div.patch-actions
-      [:button.text-button {:data-icon "plus" :disabled (>= (count lanes) (min 32 (:channels config))) :on-click #(rf/dispatch [:audio-returns/lanes :add])} "+ Add audio lane"]
+      [:button.text-button {:data-icon "plus" :disabled (>= (count lanes) (min 32 (:channels config))) :on-click #(rf/dispatch [:audio-returns/lanes :add])} "Add audio lane"]
       [:button.button {:data-icon "save" :disabled (or busy? (nil? (:draft local))) :on-click #(request! :configure)} "Save audio routing"]
       [:button.button {:data-icon (if running? "unplug" "plug") :disabled (or busy? (and (not running?) (or (:draft local) (empty? lanes) (not saved?))))
                        :on-click #(request! (if running? :stop :start))}

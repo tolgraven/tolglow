@@ -947,9 +947,9 @@
                  :on-change #(rf/dispatch-sync [:panel-layout/name (.. % -target -value)])}]]
        [:div.layout-add {:role "group" :aria-label "Add a panel"}
         [:button.text-button {:data-icon "plus" :id "layout-add-param" :type "button" :on-click #(rf/dispatch [:panel-layout/add :param])}
-         "+ Parameter tile"]
+         "Parameter tile"]
         [:button.text-button {:data-icon "plus" :id "layout-add-viz" :type "button" :disabled (boolean (some #(= :viz (:id %)) layout))
-                              :on-click #(rf/dispatch [:panel-layout/add :viz])} "+ Visualization"]]
+                              :on-click #(rf/dispatch [:panel-layout/add :viz])} "Visualization"]]
        [:button.button.primary {:data-icon "check" :id "layout-done" :type "button" :on-click #(rf/dispatch [:panel-layout/done])} "Done"]
        (when original
          [:button.button {:data-icon "save" :id "layout-save-as" :type "button" :on-click #(rf/dispatch [:panel-layout/save-as])} "Save as new"])

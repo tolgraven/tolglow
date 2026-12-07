@@ -87,7 +87,7 @@ try {
 
   // Rotate, set sampling height and switch the filter from the editor.
   const editor = panel.locator('.video-strip-editor');
-  await editor.getByRole('button', { name: '↻ 15°' }).click();
+  await editor.getByRole('button', { name: 'Rotate 15° right' }).click();
   const height = editor.getByRole('slider', { name: 'Sampling height', exact: true });
   await height.fill('0.2');
   for (let i = 0; i < 40; i++) {

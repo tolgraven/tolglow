@@ -275,7 +275,7 @@
        [:div.expressive-bindings
         (for [[i binding] (map-indexed vector values)] ^{:key i} [binding-editor s param schema i binding])
         (when (and (compound-size schema) (< (count values) (compound-size schema)))
-          [:button.text-button {:data-icon "plus" :type "button" :on-click #(dispatch! [:expressive/component param nil])} "+ Map another component"])])]))
+          [:button.text-button {:data-icon "plus" :type "button" :on-click #(dispatch! [:expressive/component param nil])} "Map another component"])])]))
 
 (defn- panel-content [show]
   (let [s @(rf/subscribe [:expressive/state]) db {:show show :expressive-mapping s}

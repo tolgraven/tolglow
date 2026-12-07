@@ -58,7 +58,7 @@ try {
       const engine = document.querySelector('#preview').tolglowPreview;
       return engine.workLight === .35 && engine.fogAmount === .65;
     });
-    await page.getByRole('button', {name: '+ Plume', exact: true}).click();
+    await page.getByRole('button', {name: 'Plume', exact: true}).click();
     await page.getByRole('button', {name: 'Expand', exact: true}).click();
     await page.waitForFunction(() => {
       const panel = document.querySelector('#preview-panel');

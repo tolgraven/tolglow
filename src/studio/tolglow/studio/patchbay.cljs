@@ -382,7 +382,7 @@
           (when (empty? sources) [:p.patch-empty "No input activity yet. Connect MIDI, the Live bridge or audio capture, then play a note or signal."])
           [:div.patch-routes (for [[index route] (map-indexed vector (:routes form))]
                               ^{:key (pr-str (or (:saved-route-id route) (:id route)))} [route-card show knobs sources index route])]
-          [:div.patch-actions [:button.text-button {:data-icon "plus" :disabled (or busy? (>= (count (:routes form)) 512)) :on-click #(rf/dispatch [:patchbay/add])} "+ Add connection"]
+          [:div.patch-actions [:button.text-button {:data-icon "plus" :disabled (or busy? (>= (count (:routes form)) 512)) :on-click #(rf/dispatch [:patchbay/add])} "Add connection"]
            [:button.button.primary {:data-icon "save" :disabled (or busy? (empty? (:routes form))) :on-click #(rf/dispatch [:patchbay/save])} (if (= :save (:pending form)) "Saving…" "Save routing")]
            (when (:dirty? form) [:span.small.muted "Unsaved changes"])]
           (when (:error form) [:p.error {:role "alert"} (:error form)])

@@ -266,7 +266,7 @@
            [:polyline {:points points}]])])
      [:div.agent-goal-actions
       (when long?
-        [:button.agent-goal-button {:data-icon (if expanded? "eye-off" "hard-drive-download") :type "button" :aria-expanded (boolean expanded?) :aria-controls (full-id goal)
+        [:button.agent-goal-button {:data-icon (if expanded? "eye-off" "eye") :type "button" :aria-expanded (boolean expanded?) :aria-controls (full-id goal)
                                     :aria-label (str (if expanded? "Hide full text of " "Read all of ") label)
                                     :on-click #(rf/dispatch [::toggle-full (wire (:id goal))])}
          (if expanded? "Hide" "Read")])

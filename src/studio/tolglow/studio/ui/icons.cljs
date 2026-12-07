@@ -42,11 +42,11 @@
    "unlink" "unlink" "up" "arrow-up" "use" "check" "write" "pencil-line" "×" "x"
    "‹" "chevron-left" "›" "chevron-right" "↑" "arrow-up" "↓" "arrow-down" "↺" "rotate-ccw"
    "↻" "refresh-cw" "−" "minus" "⌨" "keyboard" "⛶" "maximize-2" "✎" "pencil" "✕" "x"
-   "⧉" "square-arrow-out-up-right"
+   "⧉" "copy"
    "build" "hammer" "capture" "circle-dot" "defaults" "rotate-ccw" "disconnect" "unplug" "expand" "maximize-2"
    "hide" "eye-off" "history" "history" "pause" "pause" "pip" "picture-in-picture-2" "play" "play" "share" "share-2"
    "pair" "link" "sync" "refresh-cw" "reconnect" "refresh-cw" "saving…" "save" "saving" "save" "loading…" "folder-open" "connecting…" "plug" "stopping…" "square" "starting…" "play" "opening…" "external-link"
-   "creating" "plus" "read" "hard-drive-download" "toggle" "toggle-left" "test" "flask-conical" "select" "mouse-pointer-click" "retire" "archive" "rename" "pencil" "pin" "pin" "unpin" "pin-off" "solo" "headphones" "mute" "volume-x" "unmute" "volume-2"})
+   "creating" "plus" "read" "hard-drive-download" "toggle" "toggle-left" "test" "flask-conical" "select" "mouse-pointer-click" "retire" "archive" "rename" "pencil" "pin" "pin" "unpin" "pin-off" "solo" "headphones" "mute" "volume-x" "unmute" "volume-2" "plume" "cloud-fog"})
 
 (defn label-icon
   "The Lucide icon name for a button label, or nil when none fits."

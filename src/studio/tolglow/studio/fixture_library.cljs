@@ -394,7 +394,7 @@
                                             (when-let [file (aget (.. event -target -files) 0)]
                                               (rf/dispatch [:fixtures/upload file]))
                                             (set! (.. event -target -value) ""))}]]
-      [:button.text-button {:data-icon "plus" :type "button" :disabled busy? :on-click #(rf/dispatch [:fixtures/new])} "Create a fixture type →"]]]))
+      [:button.text-button {:data-icon "plus" :type "button" :disabled busy? :on-click #(rf/dispatch [:fixtures/new])} "Create a fixture type"]]]))
 
 (defn- type-field [s key title numeric?]
   [:label {:for (str "fixture-type-" (name key))} title

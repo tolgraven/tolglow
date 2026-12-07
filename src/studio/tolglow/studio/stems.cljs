@@ -254,7 +254,7 @@
      [:button.text-button {:data-icon "plus" :type "button" :disabled (or disabled? (>= (count rows) max-stems))
                            :on-click #(edit! [:audio-form :stems]
                                              (conj (vec rows) {:id "" :channel (str (min (max 1 width) (inc (count rows)))) :preset "full"}))}
-      "+ Add stem"]]))
+      "Add stem"]]))
 
 (defn panel [s]
   (let [{:keys [show knobs spec subscriber-definitions onset patch-route]} @(rf/subscribe [:stems/show])

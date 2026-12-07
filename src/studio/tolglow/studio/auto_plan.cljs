@@ -207,7 +207,7 @@
                :on-change #(rf/dispatch-sync [::edit (conj path i :weight) (.. % -target -value)])}]
       [:button.text-button {:data-icon "trash-2" :type "button" :aria-label (str "Remove " prefix " colour " (inc i))
                             :on-click #(rf/dispatch [::remove-colour path i])} "Remove"]])
-   [:button.text-button {:data-icon "plus" :type "button" :on-click #(rf/dispatch [::add-colour path])} "+ Colour"]])
+   [:button.text-button {:data-icon "plus" :type "button" :on-click #(rf/dispatch [::add-colour path])} "Colour"]])
 
 (defn- section-card [i row cue-options]
   (let [path [:sections i]
@@ -273,7 +273,7 @@
       [:div [:span.small.muted "Palette"] [palette-editor "Palette" [:palette] (:palette d)]]
       [:ol.auto-plan-sections {:aria-label "Sections"}
        (for [[i row] (map-indexed vector sections)] ^{:key i} [section-card i row cue-options])]
-      [:button#auto-plan-add-section.text-button {:data-icon "plus" :type "button" :on-click #(rf/dispatch [::add-section])} "+ Section"]
+      [:button#auto-plan-add-section.text-button {:data-icon "plus" :type "button" :on-click #(rf/dispatch [::add-section])} "Section"]
       (when running?
         [:label "Apply" [:select#auto-plan-applies {:value (or applies "now") :on-change #(rf/dispatch-sync [::set-applies (.. % -target -value)])}
                          (for [[value label] events/auto-lines]

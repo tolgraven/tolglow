@@ -743,7 +743,7 @@
                          :value (or (get-in db [:ui :fog]) (if (get-in db [:show :output :atmosphere]) 1 0.3))
                          :on-change #(when-let [value (number-value %)] (send! [:studio/preview-fog value]))}]
     (when-not (get-in db [:show :output :atmosphere])
-      [button "fog-burst" "+ Plume" [:studio/preview-burst] "text-button"])
+      [button "fog-burst" "Plume" [:studio/preview-burst] "text-button"])
     [:button#reset-camera.icon-button {:aria-label "Reset preview camera" :title "Reset preview camera"
                                        :on-click #(send! [:studio/preview-reset])} "⟳"]]])
 
@@ -1015,7 +1015,7 @@
                                      :title "A muted step keeps its time and launches no cue. While the sequence plays, this applies at once."
                                      :on-click #(send! [:studio/slot-muted index (not (:muted? step))])}
       (if (:muted? step) "🔇" "🔈")])
-   [:button.icon-button {:data-icon "square-arrow-out-up-right" :type "button" :aria-label (str "Duplicate step " (inc index))
+   [:button.icon-button {:data-icon "copy" :type "button" :aria-label (str "Duplicate step " (inc index))
                          :title "Insert a copy right after this step" :on-click #(send! [:studio/composition-duplicate index])}]
    (for [[caption title offset] [["↑" "Move earlier" -1] ["↓" "Move later" 1] ["×" "Remove slot" 0]]]
      ^{:key offset} [:button.icon-button {:aria-label (str title ": step " (inc index)) :title title

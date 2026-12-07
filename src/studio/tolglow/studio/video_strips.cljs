@@ -329,8 +329,8 @@
       [:span.small.muted (str " · " (if (:layout strip) (str "layout " (wire-id (:layout strip)))
                                          (str "fixture group of " (count (:targets strip)))))]]
      [:div.form-row
-      [:button.text-button {:data-icon "rotate-ccw" :type "button" :on-click #(put! [:rotate -15])} "↺ 15°"]
-      [:button.text-button {:data-icon "refresh-cw" :type "button" :on-click #(put! [:rotate 15])} "↻ 15°"]
+      [:button.text-button {:data-icon "rotate-ccw" :aria-label "Rotate 15° left" :type "button" :on-click #(put! [:rotate -15])} "15°"]
+      [:button.text-button {:data-icon "rotate-cw" :aria-label "Rotate 15° right" :type "button" :on-click #(put! [:rotate 15])} "15°"]
       [:button.text-button {:data-icon "minus" :type "button" :on-click #(put! [:length 0.9])} "Shorter"]
       [:button.text-button {:data-icon "plus" :type "button" :on-click #(put! [:length (/ 1 0.9)])} "Longer"]
       [:span.small.muted "Drag on the frame to draw this strip's sampling rectangle."]]

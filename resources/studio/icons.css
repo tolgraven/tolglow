@@ -72,6 +72,10 @@
   --icon: url("/studio/icons/lucide/circle-x.svg");
 }
 
+[data-icon="cloud-fog"] {
+  --icon: url("/studio/icons/lucide/cloud-fog.svg");
+}
+
 [data-icon="cloud-upload"] {
   --icon: url("/studio/icons/lucide/cloud-upload.svg");
 }
@@ -338,6 +342,10 @@
 
 [data-icon="rotate-ccw"] {
   --icon: url("/studio/icons/lucide/rotate-ccw.svg");
+}
+
+[data-icon="rotate-cw"] {
+  --icon: url("/studio/icons/lucide/rotate-cw.svg");
 }
 
 [data-icon="save"] {

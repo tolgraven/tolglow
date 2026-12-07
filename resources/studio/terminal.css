@@ -35,7 +35,13 @@
 .studio-terminal .xterm {
   background: var(--bruvbox-bg);
   height: 100%;
-  padding: var(--space-xxs) 0 var(--space-xxs) var(--space-xs);
+  padding: var(--space-xs) var(--space-s);
+}
+
+/* xterm's FitAddon subtracts only .xterm's own padding, so the screen's
+   padding moves onto .xterm when that engine is mounted. */
+.studio-terminal__screen:has(> .xterm) {
+  padding: 0;
 }
 
 /* xterm.css paints the viewport black, which shows around the cell grid. */

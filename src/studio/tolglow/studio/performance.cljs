@@ -375,7 +375,7 @@
   (let [open? (boolean (get-in s [:envelopes key :open?]))]
     [:div.performance-envelope
      [:button.text-button {:data-icon (if open? "minus" "plus") :type "button" :aria-expanded open? :on-click #(rf/dispatch [:performance/envelope-open key])}
-      (if open? "− Attack / release" "+ Attack / release")]
+      "Attack / release"]
      (when open?
        [:div.performance-envelope-body
         [:p.small.muted "Set the system envelope without changing authored parameters. Each apply changes only its named stage."]

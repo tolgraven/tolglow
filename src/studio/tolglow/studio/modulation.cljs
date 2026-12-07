@@ -404,7 +404,7 @@
       [:div.parameter-modulation {:data-modulation-param (wire parameter)}
        [:div.parameter-modulation-summary
         [:button.text-button {:data-icon (if (:expanded? form) "minus" "plus") :type "button" :aria-expanded (:expanded? form) :on-click #(change! :expanded? (not (:expanded? form)))}
-         (if (:expanded? form) "− Random motion" "+ Random motion")]
+         "Random motion"]
         (when (some? value) [:span.small.muted (str "Effective " (display value))])
         (when held? [:span.modulation-held "Manual"])]
        (when error [:p.modulation-error {:role "alert"} error])
