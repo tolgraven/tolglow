@@ -147,13 +147,14 @@
     el))
 
 (defn- defs!
-  "The one hidden `<svg>` holding every glass filter."
-  []
-  (or (.querySelector js/document "svg.glass-defs > defs")
+  "The one hidden `<svg>` holding every glass filter of `doc`. A pop-out
+  window has its own document, and `url(#id)` only resolves inside it."
+  [^js doc]
+  (or (.querySelector doc "svg.glass-defs > defs")
       (let [svg (svg-el "svg" {:class "glass-defs" :aria-hidden "true" :focusable "false"})
             defs (svg-el "defs" {})]
         (.appendChild svg defs)
-        (.appendChild (.-body js/document) svg)
+        (.appendChild (.-body doc) svg)
         defs)))
 
 (defn length->px
@@ -169,7 +170,7 @@
 
 (defn- params [el]
   (let [cs (js/getComputedStyle el)
-        root-px (js/parseFloat (.-fontSize (js/getComputedStyle (.-documentElement js/document))))
+        root-px (js/parseFloat (.-fontSize (js/getComputedStyle (.. el -ownerDocument -documentElement))))
         own-px (js/parseFloat (.-fontSize cs))
         prop #(.getPropertyValue cs %)
         len #(length->px (prop %) root-px own-px)]
@@ -234,7 +235,11 @@
   (.add (.-classList el) "glass")
   (if-not (refraction-supported?)
     (fn [])
-    (let [id (str "glass-filter-" (swap! next-id inc))
+    ;; Observer, frames and filter defs come from the element's own window,
+    ;; so a surface inside a pop-out is driven by the pop-out.
+    (let [doc (.-ownerDocument el)
+          ^js win (.-defaultView doc)
+          id (str "glass-filter-" (swap! next-id inc))
           filter (svg-el "filter" {:id id})
           drawn (atom nil)
           frame (atom nil)
@@ -249,13 +254,13 @@
                              (reset! drawn p)
                              (.setProperty (.-style el) "--glass-filter" (str "url(#" id ")"))
                              (set! (.. el -dataset -glassMapMs) (.toFixed (- (js/performance.now) t0) 1))))))))
-          observer (js/ResizeObserver.
-                    (fn [_] (when-not @frame (reset! frame (js/requestAnimationFrame redraw)))))]
-      (.appendChild (defs!) filter)
+          observer (new (.-ResizeObserver win)
+                        (fn [_] (when-not @frame (reset! frame (.requestAnimationFrame win redraw)))))]
+      (.appendChild (defs! doc) filter)
       (.observe observer el)
       (fn []
         (.disconnect observer)
-        (some-> @frame js/cancelAnimationFrame)
+        (some->> @frame (.cancelAnimationFrame win))
         (.remove filter)
         (.removeProperty (.-style el) "--glass-filter")))))
 
