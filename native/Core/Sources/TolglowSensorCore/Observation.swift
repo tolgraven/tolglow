@@ -11,8 +11,11 @@ public struct Gesture: Codable, Equatable, Sendable {
     public let id: String
     public let type: String
     public let phase: String
-    public init(id: String = UUID().uuidString, type: String = "primary-action") {
-        self.id = id; self.type = type; phase = "pulse"
+    /// Optional detector strength in [0, 1]; not a calibrated probability.
+    public let confidence: Double?
+    public static let types: Set<String> = Set(["primary-action", "dance-step"]).union(MotionGestureDetector.types)
+    public init(id: String = UUID().uuidString, type: String = "primary-action", confidence: Double? = nil) {
+        self.id = id; self.type = type; phase = "pulse"; self.confidence = confidence
     }
 }
 
@@ -56,7 +59,8 @@ public struct Observation: Codable, Equatable, Sendable {
               timeMS.isFinite, timeMS >= 0,
               values.count <= 32, values.allSatisfy({ $0.key.range(of: "^[a-z][a-z0-9-]{0,63}$", options: .regularExpression) != nil && $0.value.isFinite }),
               gestures.count <= 8,
-              gestures.allSatisfy({ bounded($0.id, 128) && ["primary-action", "dance-step"].contains($0.type) && $0.phase == "pulse" }),
+              gestures.allSatisfy({ bounded($0.id, 128) && Gesture.types.contains($0.type) && $0.phase == "pulse"
+                  && ($0.confidence.map { $0.isFinite && $0 >= 0 && $0 <= 1 } ?? true) }),
               Set(gestures.map(\.id)).count == gestures.count,
               referenceFrame.map({ bounded($0, 128) }) ?? true,
               calibrationID.map({ bounded($0, 128) }) ?? true,

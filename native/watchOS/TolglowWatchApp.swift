@@ -63,6 +63,9 @@ struct WatchRoot: View {
                     Button("Primary action") { motion.primaryAction() }
                         .handGestureShortcut(.primaryAction, isEnabled: motion.armed)
                         .disabled(!motion.armed)
+                    Toggle("Shake / twist", isOn: $motion.motionGestures)
+                        .disabled(motion.armed).font(.caption)
+                        .accessibilityIdentifier("motion-gestures")
                     Button(motion.armed ? "Disarm" : "Arm") {
                         if motion.armed { motion.disarm(); relay.cancelPending() }
                         else if relay.reachable { motion.arm() }

@@ -11,6 +11,8 @@ Ordinary constructors do not start motion, networking, or a show.
 - Route operator controls and paired audience samples through WatchConnectivity. Solo audience enrollment uses the shared Core Bluetooth central. Apple TN3135 restricts ordinary low-level UDP/TCP on Watch.
 - Only SwiftUI's supported primary-action gesture shortcut is used for Double
   Tap. Do not infer raw finger trajectories or promise every Watch supports it.
+  Shake/twist come from Core's pure `MotionGestureDetector` over CoreMotion user
+  acceleration and rotation rate, opt-in per arm; tune thresholds there.
 - Motion values have explicit SI units and CoreMotion reference/calibration
   metadata. Do not conflate browser alpha/beta/gamma with CoreMotion roll/pitch/yaw.
 - Host enrollment and explicit arming are required. Pairing tokens live only in

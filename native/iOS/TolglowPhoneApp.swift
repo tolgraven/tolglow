@@ -186,6 +186,9 @@ struct PhoneMotionView: View {
                         Button("Preview") { motion.preview() }
                         Button("Calibrate") { motion.calibrate() }.disabled(motion.armed)
                     }
+                    Toggle("Shake and twist gestures", isOn: $motion.motionGestures)
+                        .disabled(motion.armed)
+                        .accessibilityIdentifier("motion-gestures")
                     Button(motion.armed ? "Disarm iPhone" : "Arm iPhone") {
                         if motion.armed { model.disarmPhone() } else { model.armPhone() }
                     }.tint(motion.armed ? .red : .orange)
