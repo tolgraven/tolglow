@@ -263,7 +263,7 @@
    "/api/aim-path" :aim-path "/api/surface-aim" :surface-aim
    "/api/lighting-scene" :lighting-scene "/api/personality" :personality
    "/api/audio/returns/configure" :audio-return-configure
-   "/api/composition" :composition "/api/composition/append" :composition-append "/api/composition/cards" :composition-cards "/api/composition/step" :composition-step "/api/composition/run" :composition-run
+   "/api/composition" :composition "/api/composition/append" :composition-append "/api/composition/cards" :composition-cards "/api/composition/step" :composition-step "/api/composition/capture" :composition-capture "/api/composition/run" :composition-run
    "/api/composition/stop" :composition-stop "/api/import" :import "/api/auto" :auto "/api/auto/plan" :auto-plan
    "/api/response" :response "/api/response/release" :response-release
    "/api/response/delete" :response-delete "/api/page/generate" :page-generate "/api/settings" :settings

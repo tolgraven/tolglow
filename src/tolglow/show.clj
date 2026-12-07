@@ -2425,6 +2425,9 @@
     :composition-append (apply-composition-append model payload)
     :composition-cards {:model (composition/set-cards model (:id payload) (select-keys payload composition/card-changes))
                         :ack {:status :accepted :id (:id payload)}}
+    :composition-capture (let [result (composition/capture-macro model (select-keys payload [:id :name :instance-ids :replace?]))]
+                           {:model (:model result)
+                            :ack (merge {:status :accepted} (select-keys result [:id :slot-count :skipped]))})
     :composition-step (let [result (composition/edit-step model (:id payload) (select-keys payload [:op :step-id :after-id :new-id :muted? :duration]) time-ms)]
                         {:model (:model result)
                          :ack (merge {:status :accepted :id (:id payload)}

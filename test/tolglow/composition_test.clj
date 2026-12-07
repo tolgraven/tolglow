@@ -411,3 +411,30 @@
                        [:chase {:op :set-muted :step-id :a :muted? "yes"}]
                        [:chase {:op :add-empty :after-id :a :new-id :b}]]]
       (is (thrown? clojure.lang.ExceptionInfo (composition/edit-step model id edit 0)) (pr-str id edit)))))
+
+(deftest capturing-running-cues-saves-a-macro-in-render-order-without-touching-playback
+  (let [red (command (show) "red" :cue/launch 0 :cue-id :red :launch {:params {:level 0.2}})
+        blue (command (:model red) "blue" :cue/launch 0 :cue-id :blue)
+        model (:model blue)
+        red-id (get-in red [:ack :instance-id])
+        blue-id (get-in blue [:ack :instance-id])
+        result (composition/capture-macro model {:id :look :name "Look"})
+        saved (get-in result [:model :compositions :look])
+        only-blue (composition/capture-macro model {:id :blue-look :instance-ids [blue-id]})
+        relaunched (-> (:model result) (composition/start :look 10))]
+    (is (= {:id :look :slot-count 2 :skipped []} (dissoc result :model)))
+    (is (= [[:red {:level 0.2}] [:blue {:level 0.5}]] (mapv (juxt :cue-id :params) (:slots saved))))
+    (is (= :macro (:mode saved)))
+    (is (= "Look" (:name saved)))
+    (is (= (:instances model) (get-in result [:model :instances])) "Capture changes no running instance")
+    (is (= [:blue] (mapv :cue-id (get-in only-blue [:model :compositions :blue-look :slots]))))
+    (is (= 4 (count (filter #(= :running (:phase %)) (vals (:instances relaunched))))) "The macro relaunches the look")
+    (is (some? red-id))
+    (doseq [request [{:id :look} {} {:id :x :instance-ids ["0:99"]} {:id :x :name 3} {:id :x :instance-ids "0:1"}]]
+      (is (thrown? clojure.lang.ExceptionInfo (composition/capture-macro (:model result) request)) (pr-str request)))
+    (is (= 2 (:slot-count (composition/capture-macro (:model result) {:id :look :replace? true}))))
+    (is (thrown? clojure.lang.ExceptionInfo (composition/capture-macro (show) {:id :empty})) "Nothing running")
+    (is (= [{:level 0.2} {:level 0.5}]
+           (mapv :params (get-in (composition/capture-macro (assoc-in model [:instances red-id :params :dropped] 1) {:id :kept})
+                                 [:model :compositions :kept :slots])))
+        "A parameter the effect no longer declares is left out")))
