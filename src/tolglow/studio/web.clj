@@ -9,6 +9,7 @@
             [tolglow.agent-launch-budget :as launch-budget]
             [tolglow.cue-staging :as cue-staging]
             [tolglow.data :as data]
+            [tolglow.development.nvim-config :as nvim-config]
             [tolglow.effects.group-channels :as group-channels]
             [tolglow.integrations.agent :as agent]
             [tolglow.operator-history :as operator-history]
@@ -632,6 +633,11 @@
     "/api/repl" (read-action repl! :snapshot "REPL unavailable" #(query-fields % {:session-id "main"}))
     "/api/repl/complete" (read-action repl! :complete "REPL unavailable" #(query-fields % {:session-id "main" :prefix ""}))
     "/api/repl/doc" (read-action repl! :doc "REPL unavailable" #(query-fields % {:session-id "main" :symbol ""}))
+    ;; The operator's init.lua/init.vim for the Files editor's "My config" keys.
+    "/api/editor/nvim-config" (fn [_]
+                                (if-let [config (nvim-config/read-config)]
+                                  (ok config)
+                                  (data-response 404 {:message "No init.lua or init.vim in $XDG_CONFIG_HOME/nvim or ~/.config/nvim"})))
     "/api/terminal" (available terminal! "Studio terminal unavailable"
                                (fn [request]
                                  (let [args (query-fields request {:session-id nil :cursor nil})]

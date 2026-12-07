@@ -80,7 +80,7 @@
     tolglow.repl-test tolglow.repl.sessions-test tolglow.studio.repl-host-test
     tolglow.development.workspace-test tolglow.development-test tolglow.studio.restart-host-test tolglow.cue-timing-host-test
     tolglow.cue-staging-test tolglow.cue-staging-revision-test
-    tolglow.development.terminal-test tolglow.development.shell-test tolglow.sensors-test tolglow.sensors.osc-test tolglow.sensors.audience-test
+    tolglow.development.terminal-test tolglow.development.shell-test tolglow.development.nvim-config-test tolglow.sensors-test tolglow.sensors.osc-test tolglow.sensors.audience-test
     tolglow.studio.sensor-host-test tolglow.output.scheduler-test tolglow.perf.output-deadlines-test
     tolglow.waveforms-test tolglow.warmup-test tolglow.parameter-sample-test tolglow.development.agents-test tolglow.studio.application-agent-host-test
     tolglow.render.workers-test tolglow.request-archive-test
