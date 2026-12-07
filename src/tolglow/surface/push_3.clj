@@ -762,6 +762,15 @@
                         {:push-3/error :invalid-step-editor :step-editor step-editor})))
       step-editor)))
 
+(defn- param-encoder-columns
+  "The bound parameter encoders left to right (by captured address), at most
+  eight: the columns the step and macro overlays edit or inspect."
+  [options]
+  (->> (:encoders (:layout options))
+       (filter (fn [[id _]] (get-in options [:encoder-bindings id :param])))
+       (sort-by (comp (juxt :channel :controller) val))
+       (mapv key) (take 8) vec))
+
 (defn- step-editor-buttons [{:keys [button mute-button page-buttons copy-button delete-button]}]
   (remove nil? (into [button mute-button copy-button delete-button] page-buttons)))
 
@@ -878,6 +887,8 @@
       (steps/with-step-overlay (assoc step-editor :layout (:layout options) :leds (merge default-leds (:pad-leds options))
                                       :pad-message pad-message :button-message button-message
                                       :viewport-position viewport-position
+                                      ;; Encoder columns, as the macro draft uses them: bound parameter encoders.
+                                      :param-encoders (param-encoder-columns options)
                                       ;; The period picker's pad LEDs repaint after the overlay closes.
                                       :pad-caches [::overlay-sent]))
       ;; Outside the step overlay: while open the draft takes every pad, and on
@@ -886,10 +897,7 @@
       (macro-draft/with-macro-draft (assoc macro-editor :layout (:layout options) :leds (merge default-leds (:pad-leds options))
                                            :pad-message pad-message :button-message button-message
                                            ;; Columns are the parameter encoders, left to right.
-                                           :encoders (->> (:encoders (:layout options))
-                                                          (filter (fn [[id _]] (get-in options [:encoder-bindings id :param])))
-                                                          (sort-by (comp (juxt :channel :controller) val))
-                                                          (mapv key) (take macro-draft/shown-slots) vec)
+                                           :encoders (param-encoder-columns options)
                                            :pad-caches (cond-> [::overlay-sent] step-editor (conj [::steps/steps :sent]))))
       history-button
       (history/with-navigation (partial history-event options history-button)

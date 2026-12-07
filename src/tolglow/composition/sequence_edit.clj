@@ -92,6 +92,15 @@
   [definition step-id]
   (edit-step definition step-id #(if (:muted? %) (dissoc % :muted?) (assoc % :muted? true))))
 
+(defn set-param
+  "Set one parameter value on a cue step. The caller validates the value
+  against the cue's effect."
+  [definition step-id param value]
+  (edit-step definition step-id
+             #(if (or (= :empty (some-> (:kind %) keyword)) (nil? (:cue-id %)))
+                (fail! :not-a-cue-step {:step-id step-id} "Only a cue step has parameters")
+                (assoc-in % [:params param] value))))
+
 (defn set-duration
   "Set a positive duration in the sequence's clock domain. Preserve authored units."
   [definition step-id duration]

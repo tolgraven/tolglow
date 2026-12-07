@@ -409,7 +409,7 @@
 
 (def step-ops
   "The step edits a :composition-step command names by :op."
-  #{:set-muted :add-empty :delete :set-duration :copy})
+  #{:set-muted :add-empty :delete :set-duration :copy :set-param})
 
 (defn- fresh-step-id
   "The first \"step-N\" from the sequence's length that no given slot uses."
@@ -417,7 +417,7 @@
   (let [taken (set (map (comp sequence/step-key :id) slots))]
     (first (remove taken (map #(str "step-" %) (iterate inc (count (:slots definition))))))))
 
-(defn- edit-steps [definition {:keys [op step-id after-id new-id muted? duration]}]
+(defn- edit-steps [definition {:keys [op step-id after-id new-id muted? duration param value]}]
   (case op
     :set-muted (if (= (boolean muted?) (boolean (:muted? (sequence-edit/select-step definition step-id))))
                  definition
@@ -425,6 +425,7 @@
     :add-empty (sequence-edit/add-empty-step definition after-id new-id)
     :delete (sequence-edit/delete-step definition step-id)
     :set-duration (sequence-edit/set-duration definition step-id duration)
+    :set-param (sequence-edit/set-param definition step-id param value)
     ;; A copy of the step, with its content and mute, after :after-id (else itself).
     :copy (sequence-edit/paste-step definition (or after-id step-id) new-id (sequence-edit/copy-step definition step-id))))
 
@@ -434,7 +435,7 @@
   [definition edit]
   (try {:definition (edit-steps definition edit)}
        (catch clojure.lang.ExceptionInfo cause
-         (if (#{:unknown-step :duplicate-step-id :invalid-step-clipboard} (:code (ex-data cause)))
+         (if (#{:unknown-step :duplicate-step-id :invalid-step-clipboard :not-a-cue-step} (:code (ex-data cause)))
            {:refusal cause}
            (throw cause)))))
 
@@ -455,9 +456,11 @@
   `{:op :set-muted :step-id :muted? bool}`, `{:op :add-empty :after-id id}`
   (nil after-id appends; optional :new-id, else the first free \"step-N\"),
   `{:op :delete :step-id}`, `{:op :set-duration :step-id :duration {...}}`
-  in the sequence's clock domain, or `{:op :copy :step-id :after-id}` (a
+  in the sequence's clock domain, `{:op :copy :step-id :after-id}` (a
   copy of the step after after-id, else right after itself; optional
-  :new-id). Push, Studio and the REPL share it.
+  :new-id), or `{:op :set-param :step-id :param :value}` on a cue step,
+  validated against its cue's effect like a save (a playing step takes it
+  the next time it starts). Push, Studio and the REPL share it.
 
   The saved definition validates like a save. The run takes the same edit
   on the definition it captured, so saved but unrestarted edits stay out of
@@ -473,7 +476,9 @@
     (when-not (= :sequence (:mode definition))
       (fail! [:id] "Choose an existing saved sequence"))
     (when-not (step-ops op)
-      (fail! [:op] "Step edit is :set-muted, :add-empty, :delete, :set-duration or :copy"))
+      (fail! [:op] "Step edit is :set-muted, :add-empty, :delete, :set-duration, :copy or :set-param"))
+    (when (and (= :set-param op) (not (keyword? (:param edit))))
+      (fail! [:param] "Name the parameter by keyword"))
     (when (and (= :set-muted op) (not (boolean? (:muted? edit))))
       (fail! [:muted?] "Muted is true or false"))
     (let [run (get-in model [:composition-runs id])
@@ -489,6 +494,11 @@
           ;; An edit that changes nothing (muting a muted step) leaves the model as it was.
           saved (if (or (nil? edited) (= edited definition)) model (save model edited))
           captured (:definition run-edit)
+          ;; Save validates the saved copy; the run's step, whose cue may differ, is checked here.
+          _ (when (and (= :set-param op) captured)
+              (let [slots (:slots captured)
+                    index (first (keep-indexed #(when (= (sequence/step-key (:step-id edit)) (sequence/step-key (:id %2))) %1) slots))]
+                (validate-cue-slot! model index (nth slots index))))
           live-refusal (cond (not running?) nil
                              (:refusal run-edit) (.getMessage ^Exception (:refusal run-edit))
                              (empty? (:slots captured)) "A running sequence keeps at least one step")

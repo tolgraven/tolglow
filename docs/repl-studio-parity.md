@@ -755,11 +755,12 @@ To retry an uncertain reply, resubmit `append-request` unchanged. If it has expi
 
 ## Edit a running sequence's steps
 
-The REPL and `POST /api/composition/step` send the same `:composition-step` command. It mutes a step, adds an empty step, copies a step (after another or after itself), sets a duration or deletes a step, by step ID, on the saved sequence and on its running run without a restart ([#554](https://github.com/tolgraven/tolglow/issues/554)). In **Compose**, each sequence step has a mute button and **Add empty step** adds a silent step, and **⧉** duplicates a step in the draft. While the opened sequence plays, a mute on a saved step reaches playback at once; other draft edits wait for **Save & play**. On Push 3, `:step-editor` shows the steps on the pads; hold Mute and tap a step to mute it, or hold Copy to duplicate or paste steps, through the same command ([details](native-composition.md#mute-steps-from-push-3)). The examples and timing rules are in [native-composition.md](native-composition.md#edit-a-running-sequence).
+The REPL and `POST /api/composition/step` send the same `:composition-step` command. It mutes a step, adds an empty step, copies a step (after another or after itself), sets a duration or a cue step's parameter, or deletes a step, by step ID, on the saved sequence and on its running run without a restart ([#554](https://github.com/tolgraven/tolglow/issues/554)). In **Compose**, each sequence step has a mute button and **Add empty step** adds a silent step, and **⧉** duplicates a step in the draft. While the opened sequence plays, a mute on a saved step reaches playback at once; other draft edits wait for **Save & play**. On Push 3, `:step-editor` shows the steps on the pads; hold Mute and tap a step to mute it, or hold Copy to duplicate or paste steps, through the same command ([details](native-composition.md#mute-steps-from-push-3)). The examples and timing rules are in [native-composition.md](native-composition.md#edit-a-running-sequence).
 
 ```clojure
 @(show/submit! runtime :composition-step {:id :chase :op :set-muted :step-id :wash :muted? true})
 @(show/submit! runtime :composition-step {:id :chase :op :copy :step-id :wash :after-id :strobe})
+@(show/submit! runtime :composition-step {:id :chase :op :set-param :step-id :wash :param :level :value 0.25})
 ;; => {:status :accepted :id :chase :step-id "step-4" :saved? true :live? true}
 ```
 
