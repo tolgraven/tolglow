@@ -137,7 +137,7 @@
      [:div.patch-actions
       [:button.text-button {:data-icon "plus" :disabled (>= (count lanes) (min 32 (:channels config))) :on-click #(rf/dispatch [:audio-returns/lanes :add])} "+ Add audio lane"]
       [:button.button {:data-icon "save" :disabled (or busy? (nil? (:draft local))) :on-click #(request! :configure)} "Save audio routing"]
-      [:button.button {:disabled (or busy? (and (not running?) (or (:draft local) (empty? lanes) (not saved?))))
+      [:button.button {:data-icon (if running? "unplug" "plug") :disabled (or busy? (and (not running?) (or (:draft local) (empty? lanes) (not saved?))))
                        :on-click #(request! (if running? :stop :start))}
        (if running? "Disconnect audio" "Connect audio")]]
      (when-let [message (or (:error local) (:error status))] [:p.error {:role "alert"} message])

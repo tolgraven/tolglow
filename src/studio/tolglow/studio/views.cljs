@@ -233,7 +233,7 @@
                       :aria-label "Master intensity" :on-change #(when-let [value (number-value %)] (input! [:studio/master value]))}]
       [:output#master-value (str (js/Math.round (* 100 master)) "%")]]
      [:button#open-operator-history.button.operator-history-open
-      {:type "button" :aria-label "Open operator history" :aria-haspopup "dialog"
+      {:data-icon "history" :type "button" :aria-label "Open operator history" :aria-haspopup "dialog"
        :on-click #(send! [:operator-history/open])} "History"]
      [:button#open-repl.icon-button.repl-open {:aria-label "Open Clojure REPL" :title "Clojure REPL · Ctrl+`"
                                               :on-click #(send! [:repl/toggle])} ">_"]

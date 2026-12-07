@@ -414,7 +414,7 @@
        [:label "Bind address" [:input {:aria-label "Sensor OSC bind address" :value (:osc-host s) :on-change #(edit! [:osc-host] (.. % -target -value))}]]
        [:label "UDP port" [:input {:aria-label "Sensor OSC port" :type "number" :min 1 :max 65535 :value (:osc-port s) :on-change #(edit! [:osc-port] (.. % -target -value))}]]]
       [:div.button-row
-       [:button#sensor-osc-start.button {:data-icon "play"} (show-window/device-control {:disabled pending? :on-click #(rf/dispatch [:sensors/action :osc/start])}
+       [:button#sensor-osc-start.button (show-window/device-control {:data-icon "play" :disabled pending? :on-click #(rf/dispatch [:sensors/action :osc/start])}
                                                                     @(rf/subscribe [:show-window/preview-only])) "Start OSC receiver"]
        [:button.button {:data-icon "square" :disabled pending? :on-click #(rf/dispatch [:sensors/action :osc/stop])} "Stop OSC receiver"]]
       [:pre (pretty/edn (get-in s [:status :udp]))]]]))

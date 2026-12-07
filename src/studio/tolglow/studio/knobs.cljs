@@ -607,7 +607,7 @@
        (when stale?
          [:p.small.muted {:role "status"} "The show has new timings for this link."])
        [:div.knob-envelope-actions
-        [:button.button {:type "submit" :disabled (or disabled? (empty? (:draft editor)))}
+        [:button.button {:data-icon "save" :type "submit" :disabled (or disabled? (empty? (:draft editor)))}
          (if pending? "Saving envelope…" "Save envelope")]
         (when stale?
           [:button.text-button {:data-icon "check" :type "button" :on-click #(rf/dispatch [::use-current-envelope row])}

@@ -375,7 +375,7 @@
       (when category [:span.waveform-category {:style {"--waveform-category" (get category-colors category "#a8b99a")}}
                       (widgets/label category)])]
      [compact-preview-component key selection options (:settings e) token]
-     [:button.waveform-toggle.text-button {:type "button" :aria-expanded (:open? e)
+     [:button.waveform-toggle.text-button {:data-icon (if (:open? e) "eye-off" "eye") :type "button" :aria-expanded (:open? e)
                                            :on-click #(rf/dispatch [:waveform/toggle key])}
       (if (:open? e) "Hide waveform preview" "Preview waveform + derived channels")]
      (when (:open? e) [preview-view key selection options (:settings e) token])]))

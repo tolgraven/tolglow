@@ -235,7 +235,7 @@
      (when-let [error (get-in db [:chat :provider-error])]
        [:p.chat-error {:role "alert"} error])
      [:div.provider-save
-      [:button#save-provider.button.primary {:type "submit" :disabled (get-in db [:chat :saving?])}
+      [:button#save-provider.button.primary {:data-icon "save" :type "submit" :disabled (get-in db [:chat :saving?])}
        (if (get-in db [:chat :saving?]) "Saving…" "Save connection")]
       [:p.small.muted "Keys stay out of show exports. Your server stores them locally or for this session."]]]))
 

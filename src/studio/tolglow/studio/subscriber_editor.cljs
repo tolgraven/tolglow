@@ -336,7 +336,7 @@
            ^{:key i} [action-view i action registry (count (:actions form)) catalog])
          [:div.debug-form-actions
           [:button.button {:data-icon "plus" :type "button" :on-click #(dispatch [:subscribers/append])} "Add step"]
-          [:button.button.primary {:type "submit"} (if saving? "Saving…" "Save subscriber")]
+          [:button.button.primary {:data-icon "save" :type "submit"} (if saving? "Saving…" "Save subscriber")]
           [:button.button {:data-icon "x" :type "button" :on-click #(dispatch [:subscribers/cancel])} "Cancel"]
           (when original [:button.button {:data-icon "trash-2" :type "button" :on-click #(dispatch [:subscribers/submit :remove])} "Remove subscriber"])]]])
      [:details.debug-catalog [:summary "Registered event types"]

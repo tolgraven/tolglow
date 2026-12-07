@@ -415,7 +415,7 @@
                    [:input {:type "text" :value (get-in s [:create k]) :disabled busy?
                             :placeholder placeholder :on-change #(set-field! [:create k] %)}]])]
      [error-box s :create]
-     [:button.button.primary {:type "button" :disabled busy? :on-click #(rf/dispatch [:workspace/create])}
+     [:button.button.primary {:data-icon "plus" :type "button" :disabled busy? :on-click #(rf/dispatch [:workspace/create])}
       (if busy? "Creating paired branches…" "Create workspace")]]))
 
 (defn- tree-panel [s]

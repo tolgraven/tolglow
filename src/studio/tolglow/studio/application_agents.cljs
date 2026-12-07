@@ -223,7 +223,7 @@
                              [:option {:value "tolglow"} "Tolglow"] [:option {:value "afterglow"} "Afterglow"]]]
         [:label "After the agent finishes" [:select {:aria-label "After the agent finishes" :value (:policy form) :on-change #(rf/dispatch-sync [:application-agents/edit :policy (.. % -target -value)])}
                                             [:option {:value "manual"} "Review manually"] [:option {:value "after-turn"} "Run checks and prepare review"]]]]
-       [:button#application-agent-start.button.primary {:type "button" :disabled (or busy? (not configured?) (not (:runner-ready? s)) (str/blank? (:prompt form)))
+       [:button#application-agent-start.button.primary {:data-icon (if busy? "plus" "play") :type "button" :disabled (or busy? (not configured?) (not (:runner-ready? s)) (str/blank? (:prompt form)))
                                                         :on-click #(rf/dispatch [:application-agents/start])}
         (if busy? "Creating fresh workspace…" "Start a new task")]
        (when (false? (:preview-available? s)) [:p.small.muted "Preview activation and automatic live reload are not available yet."])

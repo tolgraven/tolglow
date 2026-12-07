@@ -62,8 +62,7 @@
       (when (empty? sources) [:option {:value ""} "Pair a sensor"])
       (for [id sources] ^{:key id} [:option {:value id} id])]]]
    (when-not receiver? [:p.small "Start an OSC receiver on loopback or all interfaces to host this stage."])
-   [:button#stage-start.button.primary {:data-icon "play"} (show-window/device-control
-                                        {:type "button" :disabled (or pending? (not receiver?) (nil? device-id)
+   [:button#stage-start.button.primary (show-window/device-control {:data-icon "play" :type "button" :disabled (or pending? (not receiver?) (nil? device-id)
                                                                       (str/blank? origin) (str/blank? stage-name))
                                          :on-click #(rf/dispatch [::operate :start])}
                                         @(rf/subscribe [:show-window/preview-only])) "Start stage"]])

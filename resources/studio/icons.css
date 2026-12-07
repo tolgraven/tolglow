@@ -4,6 +4,10 @@
   --icon: url("/studio/icons/lucide/activity.svg");
 }
 
+[data-icon="archive"] {
+  --icon: url("/studio/icons/lucide/archive.svg");
+}
+
 [data-icon="arrow-down"] {
   --icon: url("/studio/icons/lucide/arrow-down.svg");
 }
@@ -110,6 +114,10 @@
 
 [data-icon="file-plus"] {
   --icon: url("/studio/icons/lucide/file-plus.svg");
+}
+
+[data-icon="flask-conical"] {
+  --icon: url("/studio/icons/lucide/flask-conical.svg");
 }
 
 [data-icon="folder"] {
@@ -244,6 +252,10 @@
   --icon: url("/studio/icons/lucide/monitor-play.svg");
 }
 
+[data-icon="mouse-pointer-click"] {
+  --icon: url("/studio/icons/lucide/mouse-pointer-click.svg");
+}
+
 [data-icon="move"] {
   --icon: url("/studio/icons/lucide/move.svg");
 }
@@ -278,6 +290,14 @@
 
 [data-icon="picture-in-picture-2"] {
   --icon: url("/studio/icons/lucide/picture-in-picture-2.svg");
+}
+
+[data-icon="pin"] {
+  --icon: url("/studio/icons/lucide/pin.svg");
+}
+
+[data-icon="pin-off"] {
+  --icon: url("/studio/icons/lucide/pin-off.svg");
 }
 
 [data-icon="play"] {
@@ -396,6 +416,10 @@
   --icon: url("/studio/icons/lucide/terminal.svg");
 }
 
+[data-icon="toggle-left"] {
+  --icon: url("/studio/icons/lucide/toggle-left.svg");
+}
+
 [data-icon="trash-2"] {
   --icon: url("/studio/icons/lucide/trash-2.svg");
 }
@@ -414,6 +438,14 @@
 
 [data-icon="upload"] {
   --icon: url("/studio/icons/lucide/upload.svg");
+}
+
+[data-icon="volume-2"] {
+  --icon: url("/studio/icons/lucide/volume-2.svg");
+}
+
+[data-icon="volume-x"] {
+  --icon: url("/studio/icons/lucide/volume-x.svg");
 }
 
 [data-icon="wand-sparkles"] {

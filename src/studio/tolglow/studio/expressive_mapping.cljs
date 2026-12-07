@@ -342,7 +342,7 @@
       [:div.expressive-parameters
        (for [[param schema] (sort-by key (:schemas preview))] ^{:key param} [parameter-row db s param schema])]
       [:div.expressive-save
-       [:button#expressive-save.button.primary {:type "button" :disabled (or (not dirty?) (seq (:numeric s))) :on-click #(rf/dispatch [:expressive/save])} (if (:saving? s) "Saving…" "Save device mappings")]
+       [:button#expressive-save.button.primary {:data-icon "save" :type "button" :disabled (or (not dirty?) (seq (:numeric s))) :on-click #(rf/dispatch [:expressive/save])} (if (:saving? s) "Saving…" "Save device mappings")]
        [:button.button {:data-icon "circle-x" :type "button" :disabled (not dirty?) :on-click #(rf/dispatch [:expressive/discard])} "Discard draft"]
        (when (= :cue (:scope s)) [:button.text-button {:data-icon "rotate-ccw" :type "button" :on-click #(dispatch! [:expressive/edit [:cues (keyword (:cue-id s))] nil true])} "Reset cue to device defaults"])
        [:span.small.muted "Saved in show files · applies to this device’s next expressive event"]]]]))

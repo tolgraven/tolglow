@@ -364,10 +364,10 @@
          [:select {:value (or profile "compact") :disabled (boolean pending)
                    :on-change #(rf/dispatch-sync [::profile (.. % -target -value)])}
           (for [profile profiles] ^{:key profile} [:option {:value profile} profile])]]
-        [:button.button {:type "button" :disabled (not manual?)
+        [:button.button {:data-icon "hard-drive-download" :type "button" :disabled (not manual?)
                          :on-click #(rf/dispatch [::read :snapshot (random-uuid)])}
          "Read snapshot"]
-        [:button.button {:type "button" :disabled (not (and manual? snapshot))
+        [:button.button {:data-icon "hard-drive-download" :type "button" :disabled (not (and manual? snapshot))
                          :on-click #(rf/dispatch [::read :delta (random-uuid)])}
          "Read delta"]
         [:button.button {:type "button" :disabled (not (or follow? available?))

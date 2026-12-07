@@ -1193,8 +1193,7 @@
                                                [field s [:audio-form :block-frames] "Frames per block" {:input-mode "numeric" :disabled (or running? pending?)}]
                                                [field s [:audio-form :buffer-blocks] "Buffer blocks" {:input-mode "numeric" :disabled (or running? pending?)}]]]
       [:div.button-row
-       [:button#audio-start.button.primary {:data-icon "play"} (show-window/device-control
-                                            {:type "button" :disabled (or (nil? audio) running? pending? (str/blank? (get-in s [:audio-form :input])))
+       [:button#audio-start.button.primary (show-window/device-control {:data-icon "play" :type "button" :disabled (or (nil? audio) running? pending? (str/blank? (get-in s [:audio-form :input])))
                                              :on-click #(rf/dispatch [:connections/audio-start])}
                                             @(rf/subscribe [:show-window/preview-only])) "Start capture"]
        [:button#audio-stop.button {:data-icon "square" :type "button" :disabled (or (not running?) pending?)
@@ -1218,7 +1217,7 @@
      [:div.form-body
       [:p.small.muted "Keep the last bars as an editable phrase. Send the displayed take to the Live capture tracks, or capture fresh bars and send them in one step."]
       [:div.button-row
-       [:button#capture-phrase.button.primary {:type "button" :disabled (or (not enabled?) (contains? (:pending s) :capture))
+       [:button#capture-phrase.button.primary {:data-icon "circle-dot" :type "button" :disabled (or (not enabled?) (contains? (:pending s) :capture))
                                                :on-click #(rf/dispatch [:connections/capture])} "Capture last bars"]
        (when download-id
          [:a#capture-download.button {:href (str "/api/capture/last.mid?take=" (js/encodeURIComponent download-id))
@@ -1231,7 +1230,7 @@
                                                       #(rf/dispatch [:connections/capture-live :send
                                                                      {:capture? false :download-id download-id}]))}
         "Send take to Live"]
-       [:button#capture-send.button {:type "button" :disabled unavailable?
+       [:button#capture-send.button {:data-icon "circle-dot" :type "button" :disabled unavailable?
                                      :on-click #(rf/dispatch [:connections/capture-live :send {:capture? true}])}
         "Capture and send"]
        [:button#capture-setup.button {:data-icon "check" :type "button" :disabled unavailable?
@@ -1391,7 +1390,7 @@
       [:div.button-row
        [:button#live-runs-refresh.button {:data-icon "eye" :type "button" :disabled (contains? (:pending s) :live-runs)
                                           :on-click #(rf/dispatch [:connections/live-runs-refresh])} "Show what ran"]
-       [:button#live-runs-sync.button {:type "button" :disabled (or (contains? (:pending s) :live-runs-sync) (not (get-in s [:sync :active?])))
+       [:button#live-runs-sync.button {:data-icon "refresh-cw" :type "button" :disabled (or (contains? (:pending s) :live-runs-sync) (not (get-in s [:sync :active?])))
                                        :on-click #(rf/dispatch [:connections/live-runs-sync])} "Sync to Live"]]
       (when runs
         [:<>
@@ -1430,11 +1429,10 @@
       [show-window/device-note @(rf/subscribe [:show-window/preview-only])]
       [:div.button-row
        [:button#sync-save.button {:data-icon "save" :type "button" :disabled disabled? :on-click #(rf/dispatch [:connections/configure false])} "Save configuration"]
-       [:button#sync-start.button.primary {:data-icon "plug"} (show-window/device-control
-                                          {:type "button" :disabled (or disabled? (not-any? #(get-in s [:sync-form % :enabled?]) [:midi :beat-link :link :live]))
+       [:button#sync-start.button.primary (show-window/device-control {:data-icon "plug" :type "button" :disabled (or disabled? (not-any? #(get-in s [:sync-form % :enabled?]) [:midi :beat-link :link :live]))
                                            :on-click #(rf/dispatch [:connections/configure true])}
                                           @(rf/subscribe [:show-window/preview-only])) "Connect enabled adapters"]
-       [:button#sync-stop.button {:type "button" :disabled (or (not active?) pending?) :on-click #(rf/dispatch [:connections/action :stop])} "Disconnect"]]]
+       [:button#sync-stop.button {:data-icon "unplug" :type "button" :disabled (or (not active?) pending?) :on-click #(rf/dispatch [:connections/action :stop])} "Disconnect"]]]
      [:div.connections-layout [midi-panel s disabled?] [beat-link-panel s disabled?] [link-panel s disabled?]
       [live-panel s (get-in db [:show :cues]) disabled?] [launcher-panel s] [capture-panel s] [live-runs-panel s] [audio-panel s] [section-reference-panel s]
       [capacity/panel (contains? (:pending s) :lighting-capacity)] [fog-control/panel (contains? (:pending s) :fog-control)] [output-panel db s] [device-retirement/panel] [pause-panel (contains? (:pending s) :pause)]]

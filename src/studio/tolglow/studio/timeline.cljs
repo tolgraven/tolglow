@@ -540,7 +540,7 @@
          [:output.sr-only {:aria-label "Visible window"} (str window-label " on each side of the playhead")]
          [:button.icon-button {:data-icon "minus" :type "button" :aria-label "Zoom out: show more bars" :title "Show more bars"
                                :aria-disabled (not wider?) :on-click #(when wider? (zoom! store -1))}]]))
-    [:button.text-button {:type "button" :aria-expanded open? :on-click #(set-ui! :open? (not open?))}
+    [:button.text-button {:data-icon (if open? "eye-off" "eye") :type "button" :aria-expanded open? :on-click #(set-ui! :open? (not open?))}
      (if open? "Hide" "Show")]]])
 
 (defn- observe-width

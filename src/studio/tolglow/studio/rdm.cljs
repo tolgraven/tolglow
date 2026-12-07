@@ -211,7 +211,7 @@
          [:h3 "Discover & inspect"]
          [:div.rdm-fields [field s :universe "RDM universe" "number"]
           [:div.rdm-actions
-           [:button.button {:disabled discovery-disabled? :on-click #(action! :discover {:universe (parse-long (:universe s)) :full? false})} "Read device list"]
+           [:button.button {:data-icon "hard-drive-download" :disabled discovery-disabled? :on-click #(action! :discover {:universe (parse-long (:universe s)) :full? false})} "Read device list"]
            [:button.button {:data-icon "radar" :disabled discovery-disabled? :on-click #(action! :discover {:universe (parse-long (:universe s)) :full? true})} "Discover"]]]
          (when status-text [:p.small.muted {:role "status"} status-text])
          (when (seq uids)
@@ -221,7 +221,7 @@
              (for [uid uids] ^{:key uid} [:option {:value uid} uid])]])
          [:div.rdm-fields [field s :uid "Device UID" "text"] [field s :sub-device "Subdevice" "number"]]
          [:div.rdm-actions
-          [:button.button {:disabled (or disabled? (str/blank? (:uid s))) :on-click #(action! :read (device s))} "Read device"]
+          [:button.button {:data-icon "hard-drive-download" :disabled (or disabled? (str/blank? (:uid s))) :on-click #(action! :read (device s))} "Read device"]
           [:button.button {:data-icon "link" :disabled (or (:busy? s) (empty? (key-text (:fixture-id s))) (str/blank? (:uid s)))
                            :on-click #(action! :associate {:fixture-id (:fixture-id s) :device (device s)})} "Link selected fixture"]
           [:button.text-button {:data-icon "unlink" :disabled (or (:busy? s) (empty? (key-text (:fixture-id s))))
