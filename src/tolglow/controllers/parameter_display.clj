@@ -57,8 +57,9 @@
               diagnostic (or error (some :error sources))
               period (when (= :active state) (some #(when (driving? %) (:period-beats %)) sources))
               ;; A generator standing in for a missing signal (#886) says so on the device too.
-              stand-in (when (= :active state) (some #(when (driving? %) (:stand-in %)) sources))
-              resting? (when (= :active state) (some #(and (driving? %) (:gate %) (not (:open? (:gate %)))) sources))]
+              waveform (when (= :active state) (some #(when (and (driving? %) (= :lfo (:type %))) %) sources))
+              stand-in (:stand-in waveform)
+              resting? (some-> (:gate waveform) :open? not)]
           (cond-> {:source-state state
                    :source-types (mapv :type sources)
                    :effective-value (if block (:result sample) effective-value)}

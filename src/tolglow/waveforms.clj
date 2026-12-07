@@ -494,8 +494,10 @@
           value (get displayed id)
           active? (contains? overrides id)
           period (get-in samples [id :period-beats])
-          stand-in (get-in samples [id :stand-in])
-          gate (get-in samples [id :gate])]
+          ;; Only a driving waveform labels the row; a held one leaves it.
+          waveform (when-not (get-in samples [id :held?]) (get samples id))
+          stand-in (:stand-in waveform)
+          gate (:gate waveform)]
       (cond-> (-> (select-keys parameter [:id :param :name :schema :component :component-label :vector-component?])
                   (update :schema select-keys
                           [:name :type :semantic/type :bounds :unit :units :dmx-bits :size
