@@ -23,8 +23,9 @@
 
 (def keymaps
   "Neovim key profiles (neovim-engine.js). Easy starts in insert mode with the
-  Ctrl/Cmd keys other editors use; default is stock Neovim."
-  [["easy" "Easy"] ["default" "Neovim defaults"]])
+  Ctrl/Cmd keys other editors use; default is stock Neovim; custom runs the
+  operator's init.lua/init.vim up to its first error (plugins can't load)."
+  [["easy" "Easy"] ["default" "Neovim defaults"] ["custom" "My config"]])
 
 (defn- stored [k] (try (.getItem js/localStorage k) (catch :default _ nil)))
 
@@ -355,9 +356,12 @@
                          (-> (js-invoke engine "start" (:source file ""))
                              (.then #(when (aget this "alive")
                                        (rf/dispatch [:workspace/editor-status t key
-                                                     (if (= "easy" profile)
+                                                     (cond
+                                                       (aget engine "configError") (str "Neovim is ready. " (aget engine "configError"))
+                                                       (= "custom" profile) "Neovim is ready with your init file. Save file reads the actual buffer."
+                                                       (= "easy" profile)
                                                        "Neovim is ready. Type to edit; Ctrl/Cmd-S saves, Z undoes, C, X and V copy, cut and paste, A selects all. Esc reaches normal mode."
-                                                       "Neovim is ready. Save file reads the actual buffer; :w writes only the browser filesystem.")
+                                                       :else "Neovim is ready. Save file reads the actual buffer; :w writes only the browser filesystem.")
                                                      true (:buffer-version file)])))
                              (.catch #(when (aget this "alive") (rf/dispatch [:workspace/editor-error t key (events/error-message %) (:buffer-version file)]))))))))
             (.catch #(when (aget this "alive") (rf/dispatch [:workspace/editor-error t key (events/error-message %) (:buffer-version file)]))))))

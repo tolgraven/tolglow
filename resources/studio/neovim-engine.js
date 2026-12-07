@@ -85,7 +85,28 @@ map('v', '<C-c>', '"ty<Cmd>lua TolglowCopy()<CR>gv'); map('s', '<C-c>', '<C-g>"t
 map('i', '<C-c>', '<Nop>'); map('i', '<C-x>', '<Nop>')
 map('v', '<C-x>', '"td<Cmd>lua TolglowCopy()<CR><Cmd>startinsert<CR>'); map('s', '<C-x>', '<C-g>"td<Cmd>lua TolglowCopy()<CR><Cmd>startinsert<CR>')
 `;
-export const keymaps = ['easy', 'default'];
+// "My config": the operator's init.lua/init.vim from the host, one file, no
+// plugin manager. The first error stops the file; Bruvbox is reapplied after.
+const applyUserConfig = String.raw`
+local kind, source = ...
+local ok, err
+if kind == 'lua' then
+  local chunk, parse_error = (loadstring or load)(source, '=init.lua')
+  if chunk then ok, err = pcall(chunk) else ok, err = false, parse_error end
+else
+  ok, err = pcall(vim.api.nvim_exec2, source, {})
+end
+pcall(vim.cmd, 'colorscheme bruvbox')
+if ok then return '' end
+return tostring(err)
+`;
+async function fetchUserConfig() {
+  const response = await fetch('/api/editor/nvim-config', { headers: { Accept: 'application/json' } });
+  if (response.status === 404) throw new Error('No ~/.config/nvim/init.lua or init.vim on the Studio host');
+  if (!response.ok) throw new Error(`Could not read your Neovim config (${response.status})`);
+  return response.json();
+}
+export const keymaps = ['easy', 'default', 'custom'];
 let codecPromise;
 function loadCodec() {
   if (!codecPromise) codecPromise = new Promise((resolve, reject) => {
@@ -129,6 +150,17 @@ export class NeovimEngine {
     }
     await this.nvim.request('nvim_ui_attach', [this.cols, this.rows, { rgb: true, ext_linegrid: true }]);
     // After attach: Neovim's default insert-mode <C-s> (LSP signature help) would otherwise win.
+    if (this.keymap === 'custom') {
+      try {
+        const config = await fetchUserConfig();
+        const error = await this.nvim.request('nvim_exec_lua', [applyUserConfig, [config.kind, config.source]]);
+        if (error) throw Object.assign(new Error(`${config.path}: ${error.split('\n')[0].replace(/[:.\s]+$/, '')}`), { partial: true });
+      } catch (error) {
+        // Someone who picked their own config wants Vim keys, so a failed or
+        // missing file leaves stock Neovim plus whatever ran, not Easy.
+        this.configError = `${error.message}${error.partial ? '. The rest of the file was skipped' : ''}; Neovim keys are stock.`;
+      }
+    }
     if (this.keymap === 'easy') { await this.nvim.request('nvim_exec_lua', [easyKeymap, []]); await this.nvim.request('nvim_command', ['startinsert']); }
     const nvim = this.nvim;
     nvim.listen('tolglow_changed', ([changedBuffer]) => {
