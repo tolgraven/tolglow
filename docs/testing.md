@@ -1,7 +1,8 @@
 # Testing and compatibility gates
 
-Both project manifests now pin Clojure **1.12.7**. CI is configured for Java
-17/21/25 and Leiningen **2.13.1**; local observed evidence below names the
+Both project manifests now pin Clojure **1.12.7**. Java 25 is the one
+supported JVM, the same major version the macOS app bundles; CI uses it with
+Leiningen **2.13.1**; local observed evidence below names the
 JVM actually used. New Tolglow code uses the companion Afterglow
 control/runtime/render modules in both lanes. The pinned Afterglow is the
 `checkouts/afterglow` submodule; `AFTERGLOW_ROOT` overrides the paired
@@ -121,13 +122,13 @@ workspace changes still need their selected runs; pending results must not be in
 
 ## CI lanes
 
-`tests.yml` runs the full suite (what plain `lein test` runs) on Java 21 for
-pull requests and on Java 17, 21 and 25 for pushes to master, split into three shards with
+`tests.yml` runs the full suite (what plain `lein test` runs) on Java 25, the
+one supported JVM, split into three shards with
 `lein run -m tolglow.test-runner N/3` (or `bin/test N/3`). Shards are balanced
 by `dev/tolglow/test_timings.edn`; a namespace missing from it counts as two
 seconds, so a stale file only costs balance. Pure and parity are subsets of the
 full suite, so CI does not run them separately. Every runner mode prints the
-slowest namespaces and tests; Java 21 shards upload `test-timings-java21-*`
+slowest namespaces and tests; each shard uploads a `test-timings-*`
 artifacts. To refresh the balance, merge those EDN maps into the timings file.
 Each shard should finish in about five minutes; on 2026-12-07 the whole
 workflow took 13 minutes against 18–23 before sharding (#1249).
