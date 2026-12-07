@@ -321,7 +321,7 @@
         held (into #{} (remove #(contains? admitted %)) (keys configs))]
     (cond-> video (seq held) (assoc :held-sources held))))
 
-(declare device-reconnect-view)
+(declare device-reconnect-view push-mode-view)
 
 (defn project-snapshot [runtime {:keys [model output status modulation-view parameter-samples] :as snapshot}]
   (let [sources (parameter-sources/source-index model (assoc parameter-samples :diagnostics (:diagnostics modulation-view)))
@@ -471,6 +471,7 @@
                                    :output-scheduler (output-scheduler/status (:publisher runtime))
                                    :device-retirement (some-> (:device-retirement-state runtime) deref)
                                    :device-reconnect (device-reconnect-view runtime)
+                                   :push-modes (push-mode-view runtime)
                                    :output (or (get-in runtime [:sink :description]) {:type :preview})})})))
 
 (defn snapshot [runtime] (project-snapshot runtime @(:state runtime)))
@@ -6837,6 +6838,16 @@
                                               :else :reconnectable)}))}
         last-result (assoc :last-result last-result)))))
 
+(defn- push-mode-view
+  "{session-id mode} for each connected Push session: the mode of
+  tolglow.studio.actions/modes its overlays put it in (#1326)."
+  [runtime]
+  (not-empty (into (sorted-map)
+                   (keep (fn [[id device]]
+                           (when-let [mode-of (::push-mode device)]
+                             [id (mode-of (:local @(:state device)))])))
+                   @(:devices runtime))))
+
 (defn- midi-lease
   "[transport handle] of a device session's open MIDI lease, or nil."
   [device]
@@ -7032,9 +7043,8 @@
             _ (when (and (some? (:period-buttons options)) (not (#{:push-2 :push-3} kind)))
                 (throw (ex-info "Period buttons are available on Push 2 and Push 3 only" {:kind kind :code :invalid-period-buttons})))
             ;; Buttons bound to registry actions (#1326).
-            ;; Push 2 launches read velocity from schema flags, not the expressive policy.
-            _ (when (and (some? (:velocity-button options)) (not= :push-3 kind))
-                (throw (ex-info "The velocity button is available on Push 3 only" {:kind kind :code :invalid-velocity-button})))
+            _ (when (and (some? (:velocity-button options)) (not (#{:push-2 :push-3} kind)))
+                (throw (ex-info "The velocity button is available on Push 2 and Push 3 only" {:kind kind :code :invalid-velocity-button})))
             _ (when (and (some? (:action-bindings options)) (not (#{:push-2 :push-3} kind)))
                 (throw (ex-info "Action bindings are available on Push 2 and Push 3 only" {:kind kind :code :invalid-action-bindings})))
             _ (when (and (some? (:step-editor options)) (not= :push-3 kind))
@@ -7197,6 +7207,9 @@
                                                            :else receipt)))}))
             registered (atom nil)
             device (cond-> device
+                     ;; Its Push mode, for bindings and Studio (#1326).
+                     (= :push-2 kind) (assoc ::push-mode push-2-surface/mode)
+                     (= :push-3 kind) (assoc ::push-mode push-3-surface/mode)
                      (or x-touch? surface-grid?) (assoc ::surface-id id)
                      push-3-variation-pads? (assoc ::pad-overlay-operator operator-id)
                      restore-lease (assoc ::restore-lease restore-lease))

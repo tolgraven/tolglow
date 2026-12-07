@@ -42,8 +42,11 @@
       (let [device (#'capture/connect-2! h "modes" {:active-cue-grid? true :action-bindings {87 {:mode :push/cue-grid :target [:show/blackout-set {:value true}]}}})]
       (input! "modes" [0xb0 87 127]) (input! "modes" [0xb0 87 0]) (tick!)
       (is (false? (blackout? runtime)) "Outside the cue grid the button is unbound")
+      (is (= {"modes" :push/live} (get-in (show/snapshot runtime) [:status :push-modes])))
       (input! "modes" [0xb0 48 127]) (input! "modes" [0xb0 48 0]) (tick!)
       (is (= :push/cue-grid (push-2/mode (:local (session/snapshot device)))))
+      (is (= {"modes" :push/cue-grid} (get-in (show/snapshot runtime) [:status :push-modes]))
+          "Studio sees the session's mode")
       (input! "modes" [0xb0 87 127]) (tick!)
       (is (true? (blackout? runtime)) "In the cue grid it runs its action"))
       (finally (show/stop! runtime)))))
