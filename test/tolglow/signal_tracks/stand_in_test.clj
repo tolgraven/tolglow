@@ -1,6 +1,7 @@
 (ns tolglow.signal-tracks.stand-in-test
   "A seeded stand-in fitted to a recorded kick (#886, strategy D)."
-  (:require [clojure.test :refer [deftest is]]
+  (:require [clojure.edn]
+            [clojure.test :refer [deftest is]]
             [tolglow.effects.parameter-sources :as sources]
             [tolglow.modulation-test :as fixture]
             [tolglow.recorded-signal-grid-test :as grid-test]
@@ -29,11 +30,11 @@
 (deftest one-seed-gives-one-table-with-its-pulses-on-the-beat
   (let [fit (stand-in/fit @bundle {:track-id source :seed 7})
         table (stand-in/table fit)
-        peaks (keep-indexed (fn [i v] (when (> v (max (nth table (mod (dec i) 60)) (nth table (mod (inc i) 60)))) i))
+        peaks (keep-indexed (fn [i v] (when (> v (max (nth table (mod (dec i) 48)) (nth table (mod (inc i) 48)))) i))
                             table)]
     (is (= table (stand-in/table (stand-in/fit @bundle {:track-id source :seed 7}))) "the same seed, the same output")
     (is (not= table (stand-in/table (assoc fit :seed 8))) "another seed varies the peaks")
-    (is (= [0 15 30 45] peaks) "a peak on each of the bar's four beats")
+    (is (= [0 12 24 36] peaks) "a peak on each of the bar's four beats")
     (is (every? #(<= 0.0 % 1.0) table))))
 
 (deftest the-published-waveform-is-labelled-a-stand-in
@@ -42,6 +43,10 @@
         waveform (get-in registry [:waveforms (stand-in/waveform-id fit)])]
     (is (stand-in/stand-in? waveform))
     (is (= "Stand-in · audio/kick-rms" (:name waveform)))
+    (is (= :stand-in/track-audio-kick-rms (:id waveform)))
+    (is (= (:id waveform) (clojure.edn/read-string (pr-str (:id waveform)))) "the ID reads back as EDN")
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Another waveform"
+                          (stand-in/publish registry (assoc fit :track-id "audio:kick-rms"))))
     (is (= {:type :stand-in :track-id source :seed 0 :cycle-beats 4.0}
            (select-keys (:source waveform) [:type :track-id :seed :cycle-beats])))
     (is (identical? registry (stand-in/publish registry fit)) "republishing the same fit is idempotent")
@@ -62,6 +67,17 @@
         sampled (sources/sample bound {:time-ms 0 :beat 0.0} {})]
     (is (= {:track-id source :signal :kick-rms} (get-in sampled [:sources "0:1" :level :stand-in]))
         "the projected source names the signal it stands in for")
-    (is (every? #(> (level %) (level (+ % 0.5))) [0.0 1.0 2.0 3.0 4.0]) "a pulse on each beat, decaying after it")
+    (is (every? #(and (> (level %) (level (- % (/ 1.0 12)))) (> (level %) (level (+ % (/ 1.0 12))))) [1.0 2.0 3.0 4.0])
+        "each beat is a local peak: the pulse lands on it, not a point late")
     (is (= (level 1.0) (level 5.0)) "one bar per cycle")
-    (is (= (mapv level [0.0 1.0 2.0 3.0]) (mapv level [0.0 1.0 2.0 3.0])) "deterministic")))
+    (is (= (:fit (get-in model [:waveforms :waveforms (stand-in/waveform-id fit) :source]))
+           (:fit (get-in (stand-in/publish (signals/new-registry) (stand-in/fit @bundle {:track-id source :seed 7}))
+                         [:waveforms (stand-in/waveform-id fit) :source])))
+        "a second fit of the same recording publishes the same generator")))
+
+(deftest a-slow-attack-is-one-onset
+  (let [slow (vec (for [beat (range 4) [offset level] [[0.0 0.5] [0.0625 1.0] [0.25 0.4] [0.5 0.0]]]
+                    [(+ beat offset) level]))
+        fit (stand-in/fit (#'grid-test/record-kick slow) {:track-id source})]
+    (is (= 4 (:onsets fit)))
+    (is (= 1.0 (:period-beats fit)))))

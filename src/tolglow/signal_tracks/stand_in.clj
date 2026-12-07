@@ -4,13 +4,14 @@
   recorded track's statistics and published as a registered waveform.
 
   `fit` reads the recorded onsets and levels: the pulse period in beats
-  (snapped to a musical division), its phase against the bar, peak and floor
+  (snapped to a musical division), its phase within the period (on the bar when the period divides it), peak and floor
   levels, the decay to half in beats, and the peaks' variation. `waveform`
   turns the fit into one table cycle on the beat clock, so it is on the beat
   by construction and a transport stop holds it. The same fit and seed give
   the same table. The waveform's :source says it is a stand-in and names the
   track it replaces, so every surface that shows a waveform can label it."
   (:require [afterglow.time :as time]
+            [clojure.string :as str]
             [tolglow.audio-lfo :as audio-lfo]
             [tolglow.signal-tracks :as tracks]
             [tolglow.signals :as signals])
@@ -21,8 +22,10 @@
   [1/4 1/3 1/2 2/3 1 3/2 2 3 4])
 
 (def ^:private table-points
-  "Points per cycle: the IR's 64-argument sum holds 63."
-  60)
+  "Points per cycle. 48 makes every allowed period a whole number of points
+  in its cycle (4 or 12 beats), so each pulse starts on a point; the IR's
+  sum holds 63."
+  48)
 
 (defn- fail! [message details]
   (throw (ex-info message (assoc details :stand-in/error :invalid))))
@@ -40,14 +43,19 @@
   rises of at least onset-rise of its range."
   [{:keys [source] :as track} rows onset-rise]
   (case source
-    :event (mapv (fn [{:keys [event-beat beat value]}] {:beat (double (or event-beat beat)) :peak (double (or value 1.0))})
+    :event (into [] (keep (fn [{:keys [event-beat beat value confidence]}]
+                            (when (>= (double (or confidence 1.0)) 0.5)
+                              {:beat (double (or event-beat beat))
+                               :peak (min 1.0 (max 0.0 (double (if (number? value) value 1.0))))})))
                  rows)
     :port (let [[low high] (:range track)
                 rise (* onset-rise (- high low))
                 ;; The first row rises from the range's low end.
                 starts (keep (fn [[index a b]] (when (>= (- (:value b) (:value a)) rise) index))
                              (map vector (range (count rows)) (cons {:value low} rows) rows))
-                starts (vec starts)]
+                ;; A slow attack over consecutive rows is one onset.
+                starts (vec (keep (fn [[previous start]] (when-not (= previous (dec start)) start))
+                                  (map vector (cons -2 starts) starts)))]
             (mapv (fn [start end]
                     (let [window (subvec rows start end)
                           peak (apply max-key :value window)
@@ -74,10 +82,11 @@
              {:track-id track-id}))
     (let [rows (mapv #(tracks/row-map track %) rows)
           found (pulses track rows onset-rise)
-          beats (mapv :beat found)]
-      (when (< (count found) 3)
-        (fail! "A stand-in needs at least three recorded onsets" {:track-id track-id :onsets (count found)}))
-      (let [period (snap (median (map - (rest beats) beats)))
+          beats (vec (sort (map :beat found)))
+          gaps (filter #(> % 1e-6) (map - (rest beats) beats))]
+      (when (< (count gaps) 2)
+        (fail! "A stand-in needs at least three recorded onsets at distinct beats" {:track-id track-id :onsets (count found)}))
+      (let [period (snap (median gaps))
             ;; The circular mean of each onset's place in its period.
             angles (map #(* 2 Math/PI (/ (mod % period) period)) beats)
             phase (mod (* period (/ (Math/atan2 (reduce + (map #(Math/sin %) angles))
@@ -92,7 +101,7 @@
         {:track-id track-id :signal (or (:signal address) (:type (:template track))) :seed seed
          :period-beats (double period) :phase-beats phase :peak peak :floor (double floor)
          :half-beats (double (max 1/64 (min half period)))
-         :variation (if (pos? peak) (min 0.5 (/ spread peak)) 0.0)
+         :variation (if (> peak floor) (min 0.5 (/ spread (- peak floor))) 0.0)
          :onsets (count found)}))))
 
 (defn cycle-beats
@@ -103,11 +112,15 @@
 
 (defn table
   "One cycle of the fitted generator: each pulse jumps to its seeded peak on
-  its beat and decays toward the floor with the fitted half-life."
-  [{:keys [period-beats phase-beats peak floor half-beats variation seed] :as fit}]
+  its beat and decays toward the floor with the fitted half-life. The phase
+  rounds to a table point and the half-life is at least one point."
+  [{:keys [period-beats peak floor variation seed] :as fit}]
   (let [cycle (cycle-beats fit)
+        step (/ cycle table-points)
+        phase-beats (* step (Math/round (/ (:phase-beats fit) step)))
+        half-beats (max step (:half-beats fit))
         n (long (Math/round (/ cycle period-beats)))
-        random (SplittableRandom. (long seed))
+        random (SplittableRandom. (unchecked-long seed))
         gains (vec (repeatedly n #(max 0.0 (+ 1.0 (* variation (- (* 2.0 (.nextDouble random)) 1.0))))))]
     (mapv (fn [point]
             (let [beat (* cycle (/ point (double table-points)))
@@ -118,8 +131,10 @@
               (min 1.0 (max 0.0 (+ floor (* height (Math/pow 2.0 (- (/ elapsed half-beats)))))))))
           (range table-points))))
 
-(defn waveform-id [{:keys [track-id]}]
-  (keyword "stand-in" (str (hash track-id))))
+(defn waveform-id
+  "A readable keyword ID derived from the track ID."
+  [{:keys [track-id]}]
+  (keyword "stand-in" (str "track-" (str/replace (str track-id) #"[^A-Za-z0-9*+!_?-]+" "-"))))
 
 (defn waveform
   "The registered waveform for a fit. Bind it with a period of cycle-beats
@@ -131,18 +146,20 @@
             :fit (dissoc fit :track-id :signal :seed) :cycle-beats (cycle-beats fit)}
    :expression (audio-lfo/table-expression (table fit))})
 
+(defn stand-in?
+  "Whether a registered waveform is a stand-in for a missing signal."
+  [waveform]
+  (= :stand-in (get-in waveform [:source :type])))
+
 (defn publish
   "Publish or republish the stand-in for fit in a waveform registry."
   [registry fit]
   (let [registry (or registry (signals/new-registry))
         current (get-in registry [:waveforms (waveform-id fit)])
         candidate (waveform fit (:version current 1))]
+    (when (and current (not (and (stand-in? current) (= (:track-id fit) (get-in current [:source :track-id])))))
+      (fail! "Another waveform already uses this stand-in ID" {:track-id (:track-id fit) :id (waveform-id fit)}))
     (cond
       (nil? current) (signals/publish registry candidate)
       (= (dissoc current :version) (dissoc candidate :version)) registry
       :else (signals/publish registry (assoc candidate :version (inc (:version current)))))))
-
-(defn stand-in?
-  "Whether a registered waveform is a stand-in for a missing signal."
-  [waveform]
-  (= :stand-in (get-in waveform [:source :type])))

@@ -254,7 +254,7 @@ are the same lane outside a rehearsal.
 event track (onsets) or normalized level track, following strategy D of the
 [cross-rig ladder](research/native-agent/cross-rig.md) (#886). The fit
 keeps the pulse period (snapped to 1/4, 1/3, 1/2, 2/3, 1, 3/2, 2, 3 or 4
-beats), its phase against the bar, peak and floor levels, the decay to half
+beats), its phase within the period, peak and floor levels, the decay to half
 in beats and the peaks' variation. It needs three onsets.
 
 ```clojure
@@ -267,8 +267,8 @@ in beats and the peaks' variation. It needs three onsets.
                                :from 0.0 :to 1.0}})
 ```
 
-The waveform is one table cycle of a bar (twelve beats when the period does
-not divide a bar), so its pulses sit on the beat clock and a transport stop
+The waveform is one 48-point table cycle of a bar (twelve beats when the
+period does not divide a bar), so each pulse starts on a point on the beat clock and a transport stop
 holds it. One seed gives one table. Its `:source` is `{:type :stand-in
 :track-id … :signal … :fit …}`. A bound stand-in's projected source carries
 `:stand-in {:track-id … :signal …}`, and Studio's source trigger reads

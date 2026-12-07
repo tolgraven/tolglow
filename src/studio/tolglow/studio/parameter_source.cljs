@@ -360,7 +360,8 @@
         state (cond (:error source) :error (some driving-source? inputs) :driving
                     (some :error inputs) :error (some :pending? inputs) :pending (seq inputs) :base)
         action (str (if state "Edit" "Attach") " source for " title)
-        stand-in (some :stand-in inputs)
+        ;; Only a stand-in that is driving the input renames the trigger.
+        stand-in (some #(when (driving-source? %) (:stand-in %)) inputs)
         status (cond-> (case state :driving "Source is driving this input" :pending "Awaiting a source sample"
                                    :base "Using the manual base value" :error "Source error" nil)
                  stand-in (str " · Stand-in for " (:track-id stand-in)))]
@@ -372,7 +373,7 @@
                                   :on-click #(rf/dispatch [::toggle id params param (owner-document %)])}
      [:span {:aria-hidden true :class (when (= state :base) "transport-symbol pause")}
       (case state :driving "∿" :base nil :pending "…" :error "!" "+")]
-     (cond stand-in "Stand-in" components "Sources" :else "Source")]))
+     (cond components "Sources" stand-in "Stand-in" :else "Source")]))
 
 (defn- options [schema]
   (or (when (seq (:choices schema)) (mapv :value (:choices schema))) (:values schema) (:options schema)))
