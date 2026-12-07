@@ -557,8 +557,29 @@ it, and a button another part already owns is refused before the port opens.
 Default Period, Undo and pad-overlay buttons stay where they are unless you
 disable them; on Push 2 so do Mute and Solo (`:effect-selection? false`
 frees them), and encoder CCs cannot be bound. `device-control-label` names a binding for hints ("Push 3:
-Note"). Storing bindings per show, generic MIDI devices, Push overlays as
-actions and Push modes follow in later slices.
+Note").
+
+A binding can also apply in only some Push modes. Give rows instead of a
+target: `{:mode m :target t}` or a vector of them. A row without `:mode` is
+the fallback for every other mode. In a mode the button has no row for, it
+reaches the Push as if it were unbound, and a release always goes where its
+press went. The modes are in `actions/modes`, with `:source :push`:
+
+| Mode | When |
+|---|---|
+| `:push/live` | No overlay is open |
+| `:push/cue-grid` | The Select or Reorder cue grid is open |
+| `:push/step-editor` | The Push 3 step editor is open |
+| `:push/macro-draft` | The Push 3 macro draft is open |
+
+```clojure
+:action-bindings {:new [{:mode :push/step-editor :target [:show/blackout-set {:value false}]}
+                        {:target :show/play}]}
+```
+
+Palette hints name the mode: "Push 3: New (Push: step editor)". Publishing
+each session's mode to Studio, storing bindings per show, generic MIDI
+devices and Push overlays as actions follow in later slices.
 
 ## Windows and tabs
 

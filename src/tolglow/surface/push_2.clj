@@ -109,7 +109,13 @@
   LEDs ::grid-sent, the knob page LED ::knob-sent, Capture ::push/capture,
   the vector takeover ::push/vector, its button LEDs ::vector-sent and the
   display view it last decorated ::vector-shown."
-  [::push/grid ::grid-sent ::knob-sent ::push/capture ::push/vector ::vector-sent ::vector-shown ::period-sent])
+  [::push/grid ::grid-sent ::knob-sent ::push/capture ::push/vector ::vector-sent ::vector-shown ::period-sent
+   action-bindings/held-key])
+
+(defn mode
+  "The Push mode of tolglow.studio.actions/modes this session is in."
+  [state]
+  (if (cue-grid/open? (::push/grid state)) :push/cue-grid :push/live))
 
 (def default-vector-buttons
   "The upper row of display buttons, one under each track encoder (Push 2
@@ -828,6 +834,7 @@
       ;; Outermost: a bound button runs its registry action and nothing else.
       (:action-bindings options)
       (action-bindings/wrap {:bindings (:action-bindings options)
+                             :mode mode
                              :button (fn [{:keys [type channel controller value]}]
                                        (when (and (= :control-change type) (= 0 channel))
                                          [controller (pos? (or value 0))]))}))))
