@@ -1802,6 +1802,29 @@ Studio's scheduled list labels each entry `by agent http-agent/<session>`,
 and both surfaces list the HTTP agents using the credential and revoke it
 live; see [Who issued a command](#who-issued-a-command) (#930).
 
+## Ask a proposer backend what it would schedule
+
+Every agent backend answers the same request (#826,
+`tolglow.integrations.proposer`). From the REPL, build one request from the
+committed show, send it to a backend and read the admitted proposals or the
+refusal code. Nothing is posted; post a chosen proposal with
+`tolglow.integrations.agent-wire/post-proposal!` and the returned `:revision`.
+
+```clojure
+(require '[tolglow.integrations.proposer :as proposer])
+(def model #(:model @(:state runtime)))
+(def obs (show/agent-observation runtime {:profile :compact :session "local"}))
+(def exchange (proposer/request (model) {:request-id "w-1/local" :source {:adapter :agent :session-id "local"}
+                                         :obs (get obs "token") :context obs
+                                         :deadline-beat (+ 8 (get-in (model) [:transport :beat]))}))
+(proposer/propose! (proposer/http :local "http://127.0.0.1:8765/propose") exchange model)
+;; => {:ok? true :proposals [...] :revision 412 :ms 640} or {:ok? false :code :late ...}
+```
+
+Studio has no proposer view yet. Reviewing proposals, refusals and their
+sources in Studio belongs to the operator controls in
+[issue #835](https://github.com/tolgraven/tolglow/issues/835).
+
 ## Rehearse a passage with the agent
 
 A rehearsal uses no command of its own: the recorded agent sends
