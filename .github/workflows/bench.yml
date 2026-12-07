@@ -30,6 +30,10 @@ on:
         description: Arguments passed to the main
         type: string
         default: ''
+      baseline_args:
+        description: Optional arguments for the baseline instead of args (A/B of an option; baseline_ref may equal tolglow_ref)
+        type: string
+        default: ''
       repeats:
         description: Runs per revision (1-5)
         type: choice
@@ -61,6 +65,7 @@ jobs:
     env:
       MAIN: ${{ inputs.main || 'tolglow.bench-reload-takeover' }}
       ARGS: ${{ github.event_name == 'pull_request' && '3 mixed inline background bursts' || inputs.args }}
+      BASELINE_ARGS: ${{ inputs.baseline_args || (github.event_name == 'pull_request' && '3 mixed inline background bursts' || inputs.args) }}
       REPEATS: ${{ inputs.repeats || '1' }}
       HAS_BASELINE: ${{ inputs.baseline_ref != '' }}
       PROFILE: ${{ github.event_name == 'pull_request' && 'jfr' || inputs.profile }}
@@ -72,6 +77,7 @@ jobs:
           set -eu
           [[ "$MAIN" =~ ^tolglow\.[a-z0-9.-]+$ ]] || { echo "::error::bad main"; exit 1; }
           [[ "$ARGS" =~ ^[A-Za-z0-9\ ._:,=/-]*$ ]] || { echo "::error::bad args"; exit 1; }
+          [[ "$BASELINE_ARGS" =~ ^[A-Za-z0-9\ ._:,=/-]*$ ]] || { echo "::error::bad baseline_args"; exit 1; }
           [[ "$AFTERGLOW_REF" =~ ^([A-Za-z0-9._][A-Za-z0-9._/-]*)?$ ]] || { echo "::error::bad afterglow_ref"; exit 1; }
       - uses: actions/checkout@v7.0.1
         with:
@@ -145,7 +151,8 @@ jobs:
             fi
           done
           echo "lein_profiles=$LEIN_PROFILES" >> "$out/environment.txt"
-          read -ra argv <<< "$ARGS"
+          read -ra candidate_argv <<< "$ARGS"
+          read -ra baseline_argv <<< "$BASELINE_ARGS"
           order=(candidate)
           [[ "$HAS_BASELINE" == true ]] && order=(baseline candidate)
           printf 'run\ttree\tstarted\tended\tload1_before\tload1_after\texit\n' > "$out/runs.tsv"
@@ -156,6 +163,7 @@ jobs:
               jvm_opts=""
               [[ "$PROFILE" == jfr ]] && \
                 jvm_opts="-XX:FlightRecorderOptions=stackdepth=1024 -XX:StartFlightRecording=filename=$out/$tree-$i.jfr,settings=profile,dumponexit=true"
+              if [[ "$tree" == baseline ]]; then argv=("${baseline_argv[@]}"); else argv=("${candidate_argv[@]}"); fi
               set +e
               # Lein adds JVM_OPTS to the project JVM only.
               (cd "$tree" && JVM_OPTS="$jvm_opts" lein with-profile "$LEIN_PROFILES" run -m "$MAIN" "${argv[@]}") \
