@@ -20,13 +20,16 @@
     (xrig/counterfactual r source :movers-pars-pixels other-rules)
 
   The record is JSON-shaped data (string keys) so it validates and exports as
-  it is. Look distances and the signal plan stay empty until the look measure
-  (#890) and the missing-signal strategies (#886) exist; model decisions
+  it is. \"signals\" is the signal plan (tolglow.rig.signal-plan, #886): one
+  decision per live signal the show depends on, against the target's signal
+  inventory (opts :signals, saved under target.inventory when asserted). Look
+  distances stay empty until the look measure (#890) exists; model decisions
   (#888) name their tolglow-agent-log/1 record under \"log\".
 
   Everything here is pure."
   (:require [afterglow.runtime.replay :as replay]
             [clojure.string :as str]
+            [tolglow.rig.signal-plan :as signal-plan]
             [tolglow.rig.translate :as translate]))
 
 (def schema-id "tolglow-xrig/1")
@@ -93,10 +96,19 @@
                       {:record (get-in record ["translator" "rules"]) :rules (:id rules)})))
     rules))
 
+(defn- asserted-signals
+  "The operator's signal inventory saved in record, as opts :signals, or nil
+  when the record derived it from the target."
+  [record]
+  (when (get-in record ["target" "inventory" "asserted"])
+    (get-in record ["target" "inventory" "signals"])))
+
 (defn- build
-  [source-model target {:keys [policy rules] :as opts} result]
+  [source-model target {:keys [policy rules signals choices] :as opts} result]
   (let [{:keys [model] rec :record} result
-        decisions (mapv decision (:decisions rec))
+        inventory (signal-plan/inventory target signals)
+        signals (signal-plan/plan source-model inventory (:id rules) choices)
+        decisions (into (mapv decision (:decisions rec)) (:decisions signals))
         role-ds (filter #(= "role" (get % "kind")) decisions)
         source-digest (replay/digest (document source-model))
         target-digest (:rig (:target rec))
@@ -106,7 +118,9 @@
      "source" {"artifact" "show" "show_id" (label (:show-id source-model)) "digest" source-digest
                "rig" {"digest" (get-in rec [:source :rig]) "class" nil}}
      "target" {"rig" {"digest" target-digest "class" (label (get-in rec [:target :reference]))}
-               "signals" nil}
+               "signals" (signal-plan/inventory-digest inventory)
+               "inventory" {"asserted" (:asserted? inventory)
+                            "signals" (into (sorted-map) (map (fn [[id kind]] [id (label kind)])) (:signals inventory))}}
      "translator" {"rules" (:id rules) "look" nil}
      "policy" (jsonish policy)
      "roles" (into (sorted-map)
@@ -114,19 +128,20 @@
                      [(second (get d "subject"))
                       (get-in d ["detail" "target-role"])]))
      "decisions" decisions
-     "signals" []
+     "signals" (:signals signals)
      "report" {"lost" (jsonish (:lost rec))
-               "stretched" [] "skipped" [] "stand_ins" []
+               "stretched" [] "skipped" [] "stand_ins" (:stand-ins signals)
                "unfollowed_source_heads" (:unfollowed-source-heads rec)
                "unused_target_heads" (:unused-target-heads rec)}
      "result" {"digest" (result-digest model)}}))
 
 (defn derive-record
-  "Translate source-model onto target under opts (:choices, :rules, :policy)
-  and return {:model :record}, the record in tolglow-xrig/1."
+  "Translate source-model onto target under opts (:choices, :rules, :policy,
+  :signals the operator's signal inventory, see tolglow.rig.signal-plan) and
+  return {:model :record}, the record in tolglow-xrig/1."
   [source-model target {:keys [rules] :as opts}]
   (let [rules (or rules translate/rules)
-        result (translate/translate source-model target (assoc opts :rules rules))]
+        result (translate/translate source-model target (assoc (dissoc opts :signals) :rules rules))]
     {:model (:model result) :record (build source-model target (assoc opts :rules rules) result)}))
 
 (defn record
@@ -209,7 +224,7 @@
   ([record source-model target] (stale record source-model target {}))
   ([record source-model target {:keys [rules]}]
    (let [rules (rule-table record rules)
-         {fresh :record} (derive-record source-model target {:rules rules :choices (choices record)})
+         {fresh :record} (derive-record source-model target {:rules rules :choices (choices record) :signals (asserted-signals record)})
          old (by-id record) new (by-id fresh)]
      (vec (sort (for [id (into (set (keys old)) (keys new))
                       :when (or (get-in old [id "stale"])
@@ -223,7 +238,7 @@
   ([record source-model target] (refresh record source-model target {}))
   ([record source-model target {:keys [rules] :as opts}]
    (let [rules (rule-table record rules)
-         {fresh :record} (derive-record source-model target {:rules rules :choices (choices record)})
+         {fresh :record} (derive-record source-model target {:rules rules :choices (choices record) :signals (asserted-signals record)})
          old (by-id record)
          again (set (stale record source-model target opts))]
      (assoc fresh
@@ -244,7 +259,7 @@
   whose outcome (anything but the inputs digest) changes, plus those that
   appear or go away. The record's own choices are kept."
   [record source-model target other-rules]
-  (let [{other :record} (derive-record source-model target {:rules other-rules :choices (choices record)})
+  (let [{other :record} (derive-record source-model target {:rules other-rules :choices (choices record) :signals (asserted-signals record)})
         a (by-id record) b (by-id other)]
     (vec (sort (for [id (into (set (keys a)) (keys b))
                      :when (not= (some-> (get a id) outcome) (some-> (get b id) outcome))]

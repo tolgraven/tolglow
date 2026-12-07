@@ -26,7 +26,17 @@
       "additionalProperties": false,
       "properties": {
         "rig": {"$ref": "#/$defs/rig"},
-        "signals": {"description": "Digest of the target's signal inventory; null until #886.", "type": ["string", "null"]}
+        "signals": {"description": "Digest of the target's signal inventory (#886); null in records made before it.", "type": ["string", "null"]},
+        "inventory": {
+          "description": "The target's signal inventory: asserted by the operator (XO3) or derived from a target show's patch sources and observed ports. Signal ID to kind.",
+          "type": "object",
+          "required": ["asserted", "signals"],
+          "additionalProperties": false,
+          "properties": {
+            "asserted": {"type": "boolean"},
+            "signals": {"type": "object", "additionalProperties": {"type": ["string", "null"]}}
+          }
+        }
       }
     },
     "translator": {
@@ -55,7 +65,23 @@
       "additionalProperties": {"type": ["string", "null"]}
     },
     "decisions": {"type": "array", "items": {"$ref": "#/$defs/decision"}},
-    "signals": {"description": "The signal plan; empty until #886.", "type": "array", "items": {"type": "object"}},
+    "signals": {
+      "description": "The signal plan (#886, tolglow.rig.signal-plan): one entry per live signal the show depends on, with the step its decision took.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["signal", "decision", "step", "binding", "uses"],
+        "additionalProperties": false,
+        "properties": {
+          "signal": {"type": "string"},
+          "kind": {"type": "string"},
+          "decision": {"type": "string", "pattern": "^d-signal-"},
+          "step": {"enum": ["rebind", "substitute", "stand-in", "hold", "base"]},
+          "binding": {"type": "string"},
+          "uses": {"type": "array", "items": {"type": "object"}}
+        }
+      }
+    },
     "report": {
       "type": "object",
       "required": ["lost", "stretched", "skipped", "stand_ins"],
