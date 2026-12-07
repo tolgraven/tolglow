@@ -5,12 +5,13 @@
   (:require [clojure.data.json :as json]
             [clojure.java.io :as io]
             [clojure.test :refer [deftest is testing]]
+            [tolglow.preference :as preference]
             [tolglow.rehearsal.pairs :as pairs]))
 
 (def pair (delay (pairs/make-pair 670 [1 2])))
 
 (defn- temp-ledger []
-  (let [file (java.io.File/createTempFile "tolglow-preferences" ".edn")]
+  (let [file (java.io.File/createTempFile "tolglow-preferences" ".jsonl")]
     (.delete file)
     (.deleteOnExit file)
     (.getPath file)))
@@ -69,7 +70,9 @@
         {:keys [trial-id order]} (first (:trials session))
         event (pairs/choose! session path trial-id :left)
         [stored] (pairs/read-ledger path)]
-    (is (= event stored))
+    (is (= (dissoc event :takes :passage) (dissoc stored :takes :passage)) "the choice reads back as it was made")
+    (is (= preference/schema-id (:schema stored)))
+    (is (= :blind-ab (get-in stored [:signal :type])))
     (is (= (first order) (:winner stored)))
     (is (= (get-in @pair [:takes (first order) :sequence]) (:preferred stored)))
     (is (= (get-in @pair [:takes (second order) :sequence]) (:over stored)))
@@ -84,14 +87,16 @@
         session (pairs/new-session three-pairs {:seed 5 :rater "r1" :repeats 0})
         [t0 t1] (map :trial-id (:trials session))]
     (pairs/choose! session path t0 :left)
-    (spit path "{:type :preference/pair :event-id \"cut" :append true)
+    (spit path "{\"type\":\"preference/pair\",\"event-id\":\"cut" :append true)
     (is (= [t0] (map :trial-id (pairs/read-ledger path))))
     (pairs/choose! session path t1 :right)
-    (is (= [t0 t1] (map :trial-id (pairs/read-ledger path))))
-    (testing "an unreadable line before the last one is an error"
-      (spit path "{:also \"cut\n" :append true)
-      (spit path (str (pr-str {:type :note}) "\n") :append true)
-      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Unreadable" (pairs/read-ledger path))))
+    (is (= [t0 t1] (map :trial-id (pairs/read-ledger path))) "the next choice starts on a fresh line")
+    (testing "a damaged line is listed, not silently lost"
+      (is (= [2] (:torn (meta (pairs/read-ledger path))))))
+    (testing "the show's own events in the same ledger are kept and left alone"
+      (spit path (str (json/write-str {:schema preference/schema-id :signal {:type "like"}}) "\n") :append true)
+      (is (= [t0 t1 nil] (map :trial-id (pairs/read-ledger path))))
+      (is (= {:repeats 0 :consistent 0} (select-keys (pairs/reliability (pairs/read-ledger path) "r1") [:repeats :consistent]))))
     (io/delete-file path true)))
 
 (defn- answer-all!
@@ -157,4 +162,17 @@
     (let [read (json/read-str (slurp path))]
       (is (= {"flashing" nil "strobe" nil} (get-in read ["frames" 0 "meters"])))
       (is (= {"x" 1.0 "y" 2.0} (get-in read ["frames" 0 "snapshot" "rig"]))))
+    (io/delete-file path true)))
+
+(deftest a-ledger-from-before-the-shared-format-still-reads
+  (let [path (temp-ledger)
+        session (pairs/new-session three-pairs {:seed 5 :rater "r1" :repeats 0})
+        [t0 t1] (map :trial-id (:trials session))
+        legacy (-> (pairs/choice-event session t0 :left "2026-12-07T10:00:00Z")
+                   (dissoc :schema :signal :decision :actor :attention :weight :propensity :scope))]
+    (spit path (str (pr-str legacy) "\n"))
+    (is (= [t0] (map :trial-id (pairs/read-ledger path))))
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"already answered" (pairs/choose! session path t0 :right)))
+    (pairs/choose! session path t1 :right)
+    (is (= [t0 t1] (map :trial-id (pairs/read-ledger path))))
     (io/delete-file path true)))
