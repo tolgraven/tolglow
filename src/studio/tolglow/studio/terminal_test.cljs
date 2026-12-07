@@ -98,3 +98,14 @@
     (is (nil? (:dispatch stale)) "A release from an earlier press does nothing")
     (is (= prefix (sent-text (transition (:db shell) (:dispatch shell)))) "A login shell gets Ctrl-P at once")
     (is (= [:terminal/send key] (:dispatch (transition tmux [:terminal/input key "\u0003"]))) "Ctrl-C goes to the pane")))
+
+(deftest engine-defaults-to-ghostty-and-a-startup-fallback-is-not-persisted
+  (is (= "ghostty" (terminal/engine {})) "Without a stored choice Ghostty renders")
+  (is (= ["ghostty" "xterm"] (keys terminal/engines)))
+  (let [chosen (transition {} [:terminal/set-engine "xterm"])
+        fallback (transition {} [:terminal/set-engine "xterm" false])]
+    (is (= "xterm" (terminal/engine (:db chosen))))
+    (is (= "xterm" (:terminal/store-engine chosen)) "An operator choice is remembered")
+    (is (= "xterm" (terminal/engine (:db fallback))))
+    (is (not (contains? fallback :terminal/store-engine)) "A failed Ghostty start falls back for this page only")
+    (is (nil? (transition {} [:terminal/set-engine "kitty"])))))

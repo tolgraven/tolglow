@@ -1,11 +1,13 @@
 (ns tolglow.studio.terminal
-  "An actual xterm.js view over the operator's login shell, optionally attached
-  to a tmux session/window/pane. All UI state is in re-frame; terminal instances
-  and ResizeObservers have explicit component lifetimes."
+  "A terminal view over the operator's login shell, optionally attached to a
+  tmux session/window/pane. Ghostty's emulator core (ghostty-web, WASM) renders
+  by default; xterm.js remains a selectable fallback (#1334). All UI state is in
+  re-frame; terminal instances and ResizeObservers have explicit component lifetimes."
   (:require [re-frame.core :as rf]
             [reagent.core :as r]
-            ["@xterm/xterm" :refer [Terminal]]
-            ["@xterm/addon-fit" :refer [FitAddon]]
+            ["@xterm/xterm" :as xterm]
+            ["@xterm/addon-fit" :as xterm-fit]
+            ["ghostty-web" :as ghostty]
             [tolglow.studio.events :as events]
             [tolglow.studio.field :as field]
             [tolglow.studio.output-reader :as output]))
@@ -14,6 +16,46 @@
                :input "" :sending? false :mounted? false})
 
 (defonce resources (atom {}))
+
+(def engines
+  "Both expose the xterm.js Terminal/FitAddon API that the viewport uses."
+  {"ghostty" {:label "Ghostty" :terminal ghostty/Terminal :fit ghostty/FitAddon}
+   "xterm" {:label "xterm.js" :terminal xterm/Terminal :fit xterm-fit/FitAddon}})
+
+(def ^:private engine-storage-key "tolglow.terminal.engine")
+
+(defn- stored-engine []
+  (let [value (try (.getItem js/localStorage engine-storage-key) (catch :default _ nil))]
+    (if (contains? engines value) value "ghostty")))
+
+(defn engine [db] (or (get-in db [:terminal-settings :engine]) (stored-engine)))
+
+(defonce ^:private ghostty-ready (atom nil))
+
+(defn- ghostty-init!
+  "Compile Ghostty's WASM once per page. Fonts load first because its canvas
+  renderer measures cells when the terminal opens."
+  []
+  (or @ghostty-ready
+      (reset! ghostty-ready
+              ;; The bundled symbols face has a unicode-range, so it loads only
+              ;; for a sample inside that range (a Powerline separator).
+              (-> (if-let [fonts (.-fonts js/document)]
+                    (-> (.load fonts "13px 'Tolglow Symbols Nerd Font Mono'" "\ue0b0")
+                        (.catch (constantly nil))
+                        (.then #(.-ready fonts)))
+                    (js/Promise.resolve nil))
+                  (.then #(ghostty/init))
+                  (.catch (fn [error] (reset! ghostty-ready nil) (throw error)))))))
+
+(rf/reg-sub :terminal/engine (fn [db _] (engine db)))
+(rf/reg-fx :terminal/store-engine
+  (fn [value] (try (.setItem js/localStorage engine-storage-key value) (catch :default _ nil))))
+(rf/reg-event-fx :terminal/set-engine
+  (fn [{:keys [db]} [_ value persist?]]
+    (when (contains? engines value)
+      (cond-> {:db (assoc-in db [:terminal-settings :engine] value)}
+        (not= false persist?) (assoc :terminal/store-engine value)))))
 
 (defn state [db key] (merge defaults (get-in db [:terminals key])))
 
@@ -217,39 +259,54 @@
        "'Hack Nerd Font Mono', 'FiraCode Nerd Font Mono', 'Symbols Nerd Font Mono', "
        "'Tolglow Symbols Nerd Font Mono', 'SFMono-Regular', Menlo, Consolas, monospace"))
 
-(defn viewport [key]
-  (let [node (atom nil)]
+(defn viewport
+  "Remounted (by key) when the engine changes; a remount replays the retained
+  byte history into the new emulator, like returning to the pane."
+  [key engine-id]
+  (let [node (atom nil) disposed? (atom false)
+        {Terminal :terminal FitAddon :fit} (get engines engine-id)
+        create!
+        (fn []
+          (let [terminal (Terminal. #js {:cursorBlink true :fontSize 13 :scrollback 3000
+                                         :fontFamily font-family
+                                         ;; Exact Bruvbox dark terminal_color_0..15 mapping;
+                                         ;; native source/provenance lives in vendor/neovim/bruvbox.
+                                         :theme #js {:background "#262525" :foreground "#f0e3ba" :cursor "#f0e3ba"
+                                                     :selectionBackground "#46494c" :black "#3a393d" :red "#d18479"
+                                                     :green "#b4b88d" :yellow "#dabd7a" :blue "#7692ab"
+                                                     :magenta "#bd979d" :cyan "#91b8a4" :white "#c6bc9b"
+                                                     :brightBlack "#46494c" :brightRed "#cca687" :brightGreen "#8b8c63"
+                                                     :brightYellow "#d0af80" :brightBlue "#80a0b3" :brightMagenta "#af8589"
+                                                     :brightCyan "#9ab499" :brightWhite "#f0e3ba"}})
+                fit (FitAddon.)
+                ;; Built from the window that owns the terminal, which may be a
+                ;; detached view's: another window's observer can miss its resizes.
+                observer (let [^js host (or (some-> @node .-ownerDocument .-defaultView) js/window)]
+                           (js/Reflect.construct (aget host "ResizeObserver") #js [#(rf/dispatch [:terminal/fit key])]))]
+            (.loadAddon terminal fit) (.open terminal @node)
+            (swap! resources assoc key {:terminal terminal :fit fit :observer observer
+                                        :input (.onData terminal #(rf/dispatch [:terminal/input key %]))})
+            (.observe observer @node)
+            (rf/dispatch [:terminal/mount key])))]
     (r/create-class
      {:display-name "Studio terminal"
       :component-did-mount
       (fn [_]
-        (let [terminal (Terminal. #js {:cursorBlink true :fontSize 13 :scrollback 3000
-                                       :fontFamily font-family
-                                       ;; Exact Bruvbox dark terminal_color_0..15 mapping;
-                                       ;; native source/provenance lives in vendor/neovim/bruvbox.
-                                       :theme #js {:background "#262525" :foreground "#f0e3ba" :cursor "#f0e3ba"
-                                                   :selectionBackground "#46494c" :black "#3a393d" :red "#d18479"
-                                                   :green "#b4b88d" :yellow "#dabd7a" :blue "#7692ab"
-                                                   :magenta "#bd979d" :cyan "#91b8a4" :white "#c6bc9b"
-                                                   :brightBlack "#46494c" :brightRed "#cca687" :brightGreen "#8b8c63"
-                                                   :brightYellow "#d0af80" :brightBlue "#80a0b3" :brightMagenta "#af8589"
-                                                   :brightCyan "#9ab499" :brightWhite "#f0e3ba"}})
-              fit (FitAddon.)
-              ;; Built from the window that owns the terminal, which may be a
-              ;; detached view's: another window's observer can miss its resizes.
-              observer (let [^js host (or (some-> @node .-ownerDocument .-defaultView) js/window)]
-                         (js/Reflect.construct (aget host "ResizeObserver") #js [#(rf/dispatch [:terminal/fit key])]))]
-          (.loadAddon terminal fit) (.open terminal @node)
-          (swap! resources assoc key {:terminal terminal :fit fit :observer observer
-                                      :input (.onData terminal #(rf/dispatch [:terminal/input key %]))})
-          (.observe observer @node)
-          (rf/dispatch [:terminal/mount key])))
+        (if (= "ghostty" engine-id)
+          (-> (ghostty-init!)
+              (.then #(when-not @disposed? (create!)))
+              (.catch (fn [error]
+                        (js/console.error "Ghostty terminal failed to start; using xterm.js" error)
+                        (rf/dispatch [:terminal/set-engine "xterm" false]))))
+          (create!)))
       :component-will-unmount
       (fn [_]
+        (reset! disposed? true)
         (when-let [{:keys [terminal input observer]} (get @resources key)]
           (.disconnect observer) (.dispose input) (.dispose terminal) (swap! resources dissoc key))
         (rf/dispatch [:terminal/unmount key]))
-      :reagent-render (fn [_] [:div.studio-terminal-screen {:ref #(reset! node %) :aria-label "Shell terminal"}])})))
+      :reagent-render (fn [_ _] [:div.studio-terminal-screen {:ref #(reset! node %) :aria-label "Shell terminal"
+                                                             :data-engine engine-id}])})))
 
 (rf/reg-event-fx :terminal/fit (fn [_ [_ key]] {:terminal/fit key}))
 
@@ -291,6 +348,14 @@
         (text-field (str key "-window") "Window" :window "current")
         (text-field (str key "-pane") "Pane" :pane "current")])]))
 
+(defn- engine-control
+  "Switching engines keeps the session: the view remounts and replays history."
+  [key]
+  (let [id (str key "-engine") current @(rf/subscribe [:terminal/engine])]
+    [field/field {:title "Emulator" :for id}
+     [:select {:id id :value current :on-change #(rf/dispatch [:terminal/set-engine (.. % -target -value)])}
+      (for [[value {:keys [label]}] engines] ^{:key value} [:option {:value value} label])]]))
+
 (defn- description [s launch repo]
   ;; In tmux mode the login shell only runs the attach wrapper; panes use
   ;; tmux's own default-shell, so naming the login shell there would mislead.
@@ -319,6 +384,7 @@
       [:summary.button {:aria-label "Terminal launch options" :title "Launch options"} "Options"]
       [:div.studio-terminal-popover
        [launch-controls key launch (boolean active?)]
+       [engine-control key]
        [:p.small.muted (description s launch repo)]
        [:button.button {:type "button" :disabled (not= "running" (:status s))
                         :title "Send an interrupt (^C) to the program in the terminal"
@@ -348,4 +414,5 @@
                                     "Detached. The tmux session keeps running."
                                     "Shell ended.")])
        (some? (:exit-code s)) [:p.studio-terminal-note "Process exited with code " (:exit-code s)])
-     ^{:key key} [viewport key]]))
+     (let [engine-id @(rf/subscribe [:terminal/engine])]
+       ^{:key (str key "/" engine-id)} [viewport key engine-id])]))
