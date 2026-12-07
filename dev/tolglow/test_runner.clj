@@ -158,18 +158,33 @@
   slowest. TOLGLOW_TEST_TIMINGS names an EDN file to write all timings to."
   [namespaces]
   (let [timings (atom {})
-        counts (doall
-                (for [namespace namespaces]
-                  (let [started (System/nanoTime)
-                        result (test/test-ns namespace)]
-                    (swap! timings assoc namespace
-                           (/ (Math/round (/ (- (System/nanoTime) started) 1e8)) 10.0))
-                    result)))
+        var-timings (atom {})
+        started-vars (atom {})
+        report test/report
+        counts (binding [test/report
+                         (fn [{:keys [type var] :as event}]
+                           (case type
+                             :begin-test-var (swap! started-vars assoc var (System/nanoTime))
+                             :end-test-var (when-let [started (get @started-vars var)]
+                                             (swap! var-timings assoc (symbol var)
+                                                    (/ (- (System/nanoTime) started) 1e9)))
+                             nil)
+                           (report event))]
+                 (doall
+                  (for [namespace namespaces]
+                    (let [started (System/nanoTime)
+                          result (test/test-ns namespace)]
+                      (swap! timings assoc namespace
+                             (/ (Math/round (/ (- (System/nanoTime) started) 1e8)) 10.0))
+                      result))))
         summary (assoc (apply merge-with + test/*initial-report-counters* counts) :type :summary)]
     (test/do-report summary)
     (println "\nSlowest namespaces (s):")
     (doseq [[namespace seconds] (take 15 (sort-by (comp - val) @timings))]
       (println (format "%7.1f  %s" seconds namespace)))
+    (println "\nSlowest tests (s):")
+    (doseq [[test-var seconds] (take 25 (sort-by (comp - val) @var-timings))]
+      (println (format "%7.1f  %s" seconds test-var)))
     (when-let [path (System/getenv "TOLGLOW_TEST_TIMINGS")]
       (spit path (with-out-str (prn (into (sorted-map) @timings)))))
     summary))
