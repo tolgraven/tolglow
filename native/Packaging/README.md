@@ -68,7 +68,7 @@ The workflow builds release assets on Linux and opens them on an Apple Silicon r
 npm ci
 npm run studio:build
 lein uberjar
-native/Packaging/archive-sources build/sources "$PWD" "$PWD/../afterglow"
+native/Packaging/archive-sources build/sources "$PWD" "$PWD/checkouts/afterglow"
 native/Packaging/bundle-macos target/uberjar/*-standalone.jar "$PWD/build/apps" build/sources
 python3 native/Tests/check_packaged_studio.py --window "build/apps/Tolglow Studio.app"
 ```

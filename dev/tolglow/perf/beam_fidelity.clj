@@ -222,7 +222,7 @@
     (when-not (and limit (Double/isFinite limit) (pos? limit))
       (throw (ex-info "Provide a positive finite fraction of the reference footprint radius" {})))
     (try
-      (let [fork (io/file (or (System/getenv "AFTERGLOW_ROOT") "../afterglow"))
+      (let [fork (io/file ((requiring-resolve 'tolglow.build-manifest/fork-path)))
             result (cond-> (measure limit)
                      (.exists (io/file fork ".git")) (assoc :afterglow-revision (bench/revision fork)))]
         (io/make-parents output)

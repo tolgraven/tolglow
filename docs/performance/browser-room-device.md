@@ -2,11 +2,11 @@
 
 This measures the production WebGL room in a real foreground Chrome window. The launcher creates a fresh eight-head demo on an ephemeral loopback port with preview-only output. It opens and closes one tab in an existing local Chrome debugging session. It does not use the currently running lighting show.
 
-Use a separate checkout or worktree for each pinned source. From this Tolglow checkout, use the Afterglow revision from its architecture workflow. Install Node 26, JDK 21 and Leiningen, then build the release before sampling.
+Use a separate checkout or worktree for each pinned source. From this Tolglow checkout, use the Afterglow revision pinned by its `checkouts/afterglow` submodule. Install Node 26, JDK 21 and Leiningen, then build the release before sampling.
 
 ```sh
 export AFTERGLOW_ROOT=/absolute/path/to/the/paired/afterglow
-pin=$(sed -nE 's/^ +ref: ([a-f0-9]{40})$/\1/p' .github/workflows/tests.yml | sort -u)
+pin=$(git rev-parse HEAD:checkouts/afterglow)
 test "$pin" = "$(git -C "$AFTERGLOW_ROOT" rev-parse HEAD)"
 npm ci
 npm run studio:build

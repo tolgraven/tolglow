@@ -75,6 +75,8 @@ on:
       - 'src/shared/tolglow/**'
       - 'project.clj'
       - '.github/workflows/tests.yml'
+      - '.gitmodules'
+      - 'checkouts/afterglow'
       - '.github/scripts/profile-comparison.py'
       - '.github/workflows/performance.yml'
 permissions:
@@ -171,11 +173,17 @@ jobs:
           # Measure master for those calls, never the caller's older source tree.
           ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.event_name == 'push' && github.ref == 'refs/heads/master' && github.sha || inputs.tolglow_ref || 'master' }}
           path: tolglow
+      - name: Read the paired Afterglow pin from the checkouts/afterglow submodule
+        id: pin
+        run: |
+          pin="$(git -C tolglow rev-parse HEAD:checkouts/afterglow)"
+          [[ "$pin" =~ ^[a-f0-9]{40}$ ]]
+          echo "sha=$pin" >> "$GITHUB_OUTPUT"
       - name: Resolve paired Afterglow revision once
         uses: actions/checkout@v7.0.1
         with:
           repository: tolgraven/afterglow
-          ref: ${{ inputs.afterglow_ref || matrix.companion == 'upstream' && 'master' || '055ca454ae7e034cc062985022042d9c076dfbac' }}
+          ref: ${{ inputs.afterglow_ref || matrix.companion == 'upstream' && 'master' || steps.pin.outputs.sha }}
           path: afterglow
       - name: Resolve optional Afterglow baseline once
         if: inputs.compare_afterglow_ref != ''
@@ -210,7 +218,7 @@ jobs:
       - uses: actions/setup-java@v6.3.0
         with:
           distribution: temurin
-          java-version: '21'
+          java-version: '25'
       - name: Install the verified Leiningen release
         working-directory: tolglow
         run: .github/scripts/install-lein

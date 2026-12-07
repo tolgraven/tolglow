@@ -243,7 +243,7 @@
                          [#{:position} #{:position :beam}])]
     {:pixels pixels :moving-heads 64 :samples samples :warmup warmup :scope scope
      :source-revisions {:tolglow (bench/revision ".")
-                        :afterglow (bench/revision (or (System/getenv "AFTERGLOW_ROOT") "../afterglow"))}
+                        :afterglow (bench/revision ((requiring-resolve 'tolglow.build-manifest/fork-path)))}
      :environment {:java (System/getProperty "java.version") :clojure (clojure-version)
                    :processors (.availableProcessors (Runtime/getRuntime)) :cpu (bench/cpu-model)
                    :heap-bytes (.maxMemory (Runtime/getRuntime))}

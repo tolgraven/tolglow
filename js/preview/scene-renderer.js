@@ -651,6 +651,7 @@ export class SceneRenderer {
   resetCamera() { this.setCamera('audience'); }
   setNavigationMode(mode) {this.navigation?.setMode(mode);}
   setNavigationSpeed(speed) {this.navigation?.setSpeed(speed);}
+  setTrackedPose(pose) {this.navigation?.setTrackedPose(pose);}
   setInteractionActive(active) {this.navigation?.setInteractionActive(active);}
   moveCamera(direction, pressed) {this.navigation?.move(direction, pressed);}
   getNavigationState() {return this.navigation?.state() || null;}
@@ -711,7 +712,7 @@ export class SceneRenderer {
   draw(dt = 0) {
     if (this.disposed || this.lost || !this.visible || !this.renderer) return false;
     if (this.resizePending) this.resize();
-    const started = performance.now(); if (this.platform.worker) this.controls.update();
+    const started = performance.now(); if (this.platform.worker && !this.trackedCamera) this.controls.update();
     let relit = false;
     if (this.lighting.latest) {
       const values = this.lighting.values(this.lightingFixtures || this.fixtureSamples, started);

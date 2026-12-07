@@ -165,7 +165,7 @@
         movers (compare-leads :eight-movers (demo-scene) warmup frames 6 true)
         sculpture (compare-leads :pixel-sculpture (:model (admission/workload 1024 128)) warmup frames 0 false)
         revisions {:tolglow (bench/revision ".")
-                   :afterglow (bench/revision (or (System/getenv "AFTERGLOW_ROOT") "../afterglow"))}
+                   :afterglow (bench/revision ((requiring-resolve 'tolglow.build-manifest/fork-path)))}
         results (mapv #(assoc % :source-revisions revisions) (concat movers sculpture))]
     (spit path (pr-str results))
     (prn (mapv #(select-keys % [:scenario :policy :summary :cold]) results))))

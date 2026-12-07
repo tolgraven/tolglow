@@ -48,7 +48,7 @@ For the venue acceptance test, record the Pi/controller and BlueZ versions and t
 
 ```sh
 lein test
-AFTERGLOW_ROOT=/path/to/afterglow lein with-profile +paired test
+lein with-profile +paired test   # uses ../../checkouts/afterglow unless AFTERGLOW_ROOT is set
 ```
 
 The tests start a temporary `dbus-daemon`, export the management interfaces on a mock `org.bluez` process connection, and use a separate bus connection for the real gateway. The manager enumerates the advertised properties and GATT hierarchy, reads the identity in offsets, writes an encrypted hello/sample exchange and unregisters. A different D-Bus sender cannot supply another central’s path. Independent Python cryptography vectors cover both encrypted sample versions. The paired lane uses real UDP, the normal Tolglow sensor manager and an armed gesture mapping.

@@ -1,0 +1,4 @@
+[submodule "checkouts/afterglow"]
+	path = checkouts/afterglow
+	url = https://github.com/tolgraven/afterglow.git
+	branch = master

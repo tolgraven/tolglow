@@ -38,7 +38,7 @@ async function main() {
     result.chromium = browser.version();
     result.cpu = require('node:os').cpus()[0]?.model;
     result.driverMessages = [...driverMessages].filter(message => !message.includes('loseContext: context lost'));
-    result.afterglow = execFileSync('git', ['-C', process.env.AFTERGLOW_ROOT || path.join(root, '../afterglow'), 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+    result.afterglow = execFileSync('git', ['-C', process.env.AFTERGLOW_ROOT || [path.join(root, 'checkouts/afterglow'), path.join(root, '../afterglow')].find((dir) => fs.existsSync(path.join(dir, 'project.clj'))), 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
     console.log(JSON.stringify(result, null, 2));
     if (!result.passed || (process.env.MOVER_REQUIRE_EXACT === '1' && result.byteMismatches)) process.exitCode = 1;
   } finally { await browser.close(); }

@@ -11,7 +11,7 @@ Tolglow chooses looks and setpoints. Afterglow owns native composition, spatial 
 
 ## Check a change
 
-Run these commands from Tolglow with the matching Afterglow checkout available through `AFTERGLOW_ROOT` or `../afterglow`.
+Run these commands from Tolglow with the matching Afterglow checkout available through `AFTERGLOW_ROOT` or the `checkouts/afterglow` submodule.
 
 ```sh
 lein test tolglow.autopilot.statistics-test tolglow.autopilot.signal-test tolglow.autopilot.target-response-test

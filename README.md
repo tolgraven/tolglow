@@ -27,7 +27,7 @@ dependencies and commands live in [package.json](package.json). Run `npm run pre
 the graphics engine. It produces the two files the Studio loads at
 `/studio/preview.js` and `/studio/preview-worker.js`.
 
-Keep Tolglow and Afterglow as sibling checkouts. See the
+The paired Afterglow fork is pinned as the `checkouts/afterglow` submodule. See the
 [architecture and feature documentation](docs/README.md),
 [test commands and verification limits](docs/testing.md), and
 [open development issues](https://github.com/tolgraven/tolglow/issues). Physical lighting and device output
@@ -39,16 +39,17 @@ With Leiningen 2.13.1 and the Java/Node versions listed in
 [dependency upgrades](docs/dependency-upgrades.md):
 
 ```sh
-git clone https://github.com/tolgraven/afterglow.git
-git clone https://github.com/tolgraven/tolglow.git
+git clone --recurse-submodules https://github.com/tolgraven/tolglow.git
 cd tolglow
 npm ci
 npm run studio:build
 ./bin/studio --port 8500
 ```
 
-Open `http://127.0.0.1:8500`. The local `../afterglow` dependency uses the fork's
-source directly; `AFTERGLOW_ROOT` selects another paired checkout. The Leiningen
+Open `http://127.0.0.1:8500`. The `checkouts/afterglow` submodule supplies the
+fork's source directly; `AFTERGLOW_ROOT` selects another paired checkout (for
+example an Afterglow worktree). In an existing clone run
+`git submodule update --init`. The Leiningen
 project merges explicit application versions with the fork's project data.
 
 ```sh

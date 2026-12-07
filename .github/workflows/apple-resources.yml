@@ -11,23 +11,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
-        with: {path: tolglow}
+        # The paired Afterglow pin is the checkouts/afterglow submodule.
+        with: {path: tolglow, submodules: true}
       - name: Verify the deployment tools
         working-directory: tolglow
         run: python3 native/Tests/test_apple_distribution.py
-      - name: Read the paired revision exercised by the architecture suite
-        id: fork
-        run: |
-          pin="$(sed -nE 's/^ +ref: ([a-f0-9]{40})$/\1/p' tolglow/.github/workflows/tests.yml | sort -u)"
-          [[ "$pin" =~ ^[a-f0-9]{40}$ ]]
-          echo "sha=$pin" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v7.0.1
-        with:
-          repository: tolgraven/afterglow
-          ref: ${{ steps.fork.outputs.sha }}
-          path: afterglow
       - uses: actions/setup-java@v6.3.0
-        with: {distribution: temurin, java-version: '21'}
+        with: {distribution: temurin, java-version: '25'}
       - uses: actions/setup-node@v7.1.0
         with:
           node-version: '26'
@@ -39,7 +29,7 @@ jobs:
       - uses: actions/cache@v6.1.0
         with:
           path: ~/.m2/repository
-          key: maven-${{ runner.os }}-${{ hashFiles('tolglow/project.clj', 'afterglow/project.clj') }}
+          key: maven-${{ runner.os }}-${{ hashFiles('tolglow/project.clj', 'tolglow/checkouts/afterglow/project.clj') }}
           restore-keys: maven-${{ runner.os }}-
       - name: Build the production re-frame application and Ring host
         working-directory: tolglow
@@ -61,6 +51,6 @@ jobs:
           if [[ "$EMBEDDED_STUDIO" == true ]]; then
             unzip -t ../studio-assets/studio.jar tolglow/native/show_source.clj sci/core.cljc
           fi
-          native/Packaging/archive-sources ../studio-assets "$PWD" "$PWD/../afterglow"
+          native/Packaging/archive-sources ../studio-assets "$PWD" "$PWD/checkouts/afterglow"
       - uses: actions/upload-artifact@v7.0.2
         with: {name: studio-runtime, path: studio-assets, retention-days: 2}

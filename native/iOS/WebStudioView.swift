@@ -11,6 +11,7 @@ struct WebStudioView: View {
     @State private var loadedURL: URL?
     @State private var loadID = UUID()
     @State private var status = ""
+    @State private var walkthrough: WalkthroughTarget?
 
     var body: some View {
         NavigationStack {
@@ -30,6 +31,13 @@ struct WebStudioView: View {
                                 .onSubmit { openRemote() }
                             Button(action: openRemote) { Label("Open Studio", systemImage: "globe") }
                             if !status.isEmpty { Text(status).foregroundStyle(.secondary) }
+                        }
+                        Section {
+                            Button { walkthrough = validatedOrigin().map(WalkthroughTarget.init) } label: {
+                                Label("Glasses walkthrough", systemImage: "eyeglasses")
+                            }
+                        } footer: {
+                            Text("Shows this Studio's Room on XR glasses connected over USB-C, following your head with ARKit.")
                         }
                         #if TOLGLOW_EMBEDDED_HOST
                         Section("Local show") {
@@ -54,15 +62,21 @@ struct WebStudioView: View {
         #if TOLGLOW_EMBEDDED_HOST
         .fullScreenCover(isPresented: $localStudio) { OnDeviceStudio() }
         #endif
+        .fullScreenCover(item: $walkthrough) { target in WalkthroughView(origin: target.origin) }
     }
 
-    private func openRemote() {
+    private func validatedOrigin() -> URL? {
         guard let url = URL(string: origin), ["http", "https"].contains(url.scheme ?? ""),
               url.host != nil, url.user == nil, url.password == nil,
               url.query == nil, url.fragment == nil, url.path.isEmpty || url.path == "/" else {
             status = "Enter an HTTP or HTTPS Studio origin"
-            return
+            return nil
         }
+        return url
+    }
+
+    private func openRemote() {
+        guard let url = validatedOrigin() else { return }
         loadID = UUID()
         status = "Loading Studio…"
         loadedURL = url

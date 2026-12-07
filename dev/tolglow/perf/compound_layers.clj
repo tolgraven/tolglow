@@ -93,7 +93,7 @@
     (when-not (and (#{0 2} (count args)) (pos-int? warmup) (pos-int? samples))
       (throw (ex-info "Use optional positive warmup and sample counts" {:args args})))
     (try
-      (prn {:tolglow (bench/revision ".") :afterglow (bench/revision (or (System/getenv "AFTERGLOW_ROOT") "../afterglow"))
+      (prn {:tolglow (bench/revision ".") :afterglow (bench/revision ((requiring-resolve 'tolglow.build-manifest/fork-path)))
             :java (System/getProperty "java.version") :cpu (bench/cpu-model) :max-heap (.maxMemory (Runtime/getRuntime))
             :heads 64 :effects 24 :workers 2 :warmup warmup :samples samples :results (profile warmup samples)})
       (finally (shutdown-agents)))))

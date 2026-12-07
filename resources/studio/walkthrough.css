@@ -1,0 +1,6 @@
+/* Glasses walkthrough (walkthrough.cljs, #1256): only the Room, edge to edge.
+   Black is transparent on optical see-through glasses, so no chrome or overlay text. */
+body.walkthrough-body{margin:0;height:100vh;overflow:hidden;background:#000;cursor:none}
+body.walkthrough-body #app,body.walkthrough-body .walkthrough-page{height:100%;max-width:none;margin:0;padding:0}
+body.walkthrough-body .walkthrough-page>.preview-stage{height:100%;background:#000}
+body.walkthrough-body .preview-overlay{display:none}
