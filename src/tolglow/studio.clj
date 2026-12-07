@@ -329,6 +329,11 @@
                                         :reconnect (show/reconnect-device! runtime payload)
                                         ;; Learn a Push button for a binding (#1326).
                                         :learn (show/controller-learn! runtime payload)))
+            ;; The Push Studio mode's link to the tab the operator uses (#1415).
+            :studio-link! (fn [op payload] (case op
+                                             :claim (show/studio-claim! runtime payload)
+                                             :report (show/studio-report! runtime payload)
+                                             :ack (show/studio-ack! runtime payload)))
             :waveform! #(show/waveform-action! runtime %1 %2)
             ;; Arm, start, stop and review a Room rehearsal (#670), as tolglow.rehearsal.session does at the REPL.
             :rehearsal! #(rehearsal-session/action! runtime %1 %2)

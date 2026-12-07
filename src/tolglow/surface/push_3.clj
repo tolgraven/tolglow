@@ -834,23 +834,32 @@
                         {:push-3/error :invalid-macro-editor :macro-editor macro-editor})))
       macro-editor)))
 
+(defn- studio-buttons [{:keys [button view-buttons]}]
+  (remove nil? (into [button] view-buttons)))
+
 (defn validate-studio-mode!
   "Check :studio-mode (#1415) before any port opens: a captured, unbound
-  User Mode :button no other Push 3 part owns (the cue grid and overlay
+  User Mode :button and up to 8 :view-buttons, distinct, that no other Push 3 part owns (the cue grid and overlay
   host buttons included), and captured pads in an aftertouch mode (MPE
   hands the profile raw messages)."
   [{:keys [studio-mode layout capture-button vector-encoders period-buttons step-editor macro-editor
            cue-grid pad-overlay expression-mode] :as options}]
   (when (some? studio-mode)
     (let [button (when (map? studio-mode) (:button studio-mode))
+          view-buttons (when (map? studio-mode) (:view-buttons studio-mode))
+          ids (remove nil? (into [button] (when (sequential? view-buttons) view-buttons)))
           taken (set (remove nil? (concat [capture-button (history-button! options)]
                                           (vals (staging-options! options)) (:buttons vector-encoders)
                                           (keys period-buttons) (step-editor-buttons step-editor) (vals macro-editor)
                                           (keys (:buttons cue-grid)) [(:host-button pad-overlay)])))]
       (when-not (and (map? studio-mode) (every? studio/option-keys (keys studio-mode))
-                     (keyword? button) (free-button? options button) (not (taken button))
+                     (keyword? button) (or (nil? view-buttons) (and (vector? view-buttons) (<= (count view-buttons) 8)))
+                     (every? keyword? ids) (apply distinct? ids)
+                     (every? (partial free-button? options) ids) (not-any? taken ids)
+                     (or (nil? (:report studio-mode)) (fn? (:report studio-mode)))
                      (seq (:pads layout)) (#{:poly-aftertouch :mono-aftertouch} expression-mode))
-        (throw (ex-info "A Push 3 Studio mode needs a captured, unbound :button no other part owns, and captured pads in an aftertouch mode"
+        (throw (ex-info (str "A Push 3 Studio mode needs a captured, unbound :button (and up to 8 :view-buttons) "
+                             "no other part owns, and captured pads in an aftertouch mode")
                         {:push-3/error :invalid-studio-mode :studio-mode studio-mode})))
       studio-mode)))
 
@@ -865,7 +874,7 @@
                         (concat (vals (staging-options! options)) (keys (:buttons cue-grid)) (:buttons vector-encoders)
                                 (keys (:period-buttons options))
                                 (step-editor-buttons (:step-editor options))
-                                (vals (:macro-editor options)) (vals (:studio-mode options))))
+                                (vals (:macro-editor options)) (studio-buttons (:studio-mode options))))
           usable? (and (keyword? button) (free-button? options button) (not (reserved button))
                        (or (false? effect-selection?) (not (#{:solo :mute} button)))
                        (#{:poly-aftertouch :mono-aftertouch} expression-mode)
@@ -902,7 +911,7 @@
         reserved (into (hash-set (:capture-button options) history-button
                                  (:cancel-button staging-config) (:undo-button staging-config) period-button)
                        (concat (keys buttons) (:buttons vector-encoders) (keys period-buttons)
-                               (step-editor-buttons step-editor) (vals macro-editor) (vals studio-mode)))
+                               (step-editor-buttons step-editor) (vals macro-editor) (studio-buttons studio-mode)))
         velocity-button (let [b (:velocity-button options)]
                           (when (some? b)
                             ;; Velocity follows the expressive policy only through cue gestures.
