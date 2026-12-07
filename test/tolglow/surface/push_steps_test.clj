@@ -113,14 +113,14 @@
                   (step (button :steps true))      ; close
                   (step (pad [1 7] false)))]       ; its release stays with the overlay
     (is (= [{:type :pad :pressed? true} {:type :pad :pressed? false}] @seen))
-    (is (= #{} (get-in state [::steps/steps :own]) (get-in state [::steps/steps :foreign]) (get-in state [::steps/steps :down])))
+    (is (= {:down #{} :own #{} :foreign #{}} (get-in state [::steps/steps :takeover])))
     (reset! seen [])
     (let [reopened (-> (:initial-state profile)
                        (step (button :steps true)) (step (pad [0 7] true))   ; pressed in the overlay
                        (step (button :steps true)) (step (button :steps true)) ; closed and reopened while held
                        (step (pad [0 7] false)))]
       (is (= [] @seen) "Its release stays with the overlay")
-      (is (= #{} (get-in reopened [::steps/steps :own]) (get-in reopened [::steps/steps :down]))))
+      (is (= {:down #{} :own #{} :foreign #{}} (get-in reopened [::steps/steps :takeover]))))
     (is (nil? (steps/target (assoc-in model [:compositions :chase :mode] :macro) :chase)) "Only a saved sequence is offered")
     (testing "open, the overlay drops pad LEDs from below; closing resets the caches it names"
       (let [opened (step (assoc (:initial-state profile) ::below {:x 1}) (button :steps true))

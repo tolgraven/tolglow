@@ -173,6 +173,39 @@ to come. Code-authored steps need declared typed
 bindings with source provenance validated through the cue publication path before
 the overlay exposes those values to performance controls.
 
+### Draft a macro on Push 3
+
+With `:macro-editor`, a Push 3 composes a macro on its pads without playing it
+([#546](https://github.com/tolgraven/tolglow/issues/546)):
+
+```clojure
+(show/connect-device! runtime :push-3
+  {:session-id "push" :layout my-capture :expression-mode :poly-aftertouch
+   :macro-editor {:button :session :save-button :record :cancel-button :delete :capture-button :duplicate}})
+```
+
+- `:button` opens the draft overlay, and pressing it again closes the overlay
+  but keeps the draft.
+- A pad adds the cue under it to the draft. Tapping a pad of that cue again
+  removes it, and re-adding it puts it last, which is how slots are reordered.
+  The page buttons still browse pages. Each pad of a drafted cue lights white,
+  and other cue pads light dim.
+- `:capture-button` replaces the draft with the running cues and their current
+  values, like `:composition-capture`.
+- `:save-button` sends `:composition-draft`, which saves the draft as the next
+  free `:push-macro-N` ("Push macro N") and launches nothing. A cue deleted
+  since it was drafted is left out. A refused save keeps the overlay open.
+- `:cancel-button` discards the draft and closes the overlay.
+- While the overlay is open and the draft has slots, the Room auditions it as
+  the scene draft `push-macro-draft`: the slots launched on a private copy of
+  the show, restaged on every change and discarded when the overlay closes or
+  the session ends. The Room holds one draft, so a draft Studio staged first
+  keeps the Room and the Push preview waits.
+- Pads never launch a cue on the live show while the overlay is open. It has the
+  same pad limits as the step editor, and it sits above it when both are configured.
+
+The draft is not yet shown on the display, and the encoders don't inspect it yet. The LEDs need the same hardware check as the step editor.
+
 ## Planned blackout and master-scale steps
 
 The available leases cover held web cues, automatic fog pump deadlines, and

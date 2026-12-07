@@ -759,7 +759,14 @@ The REPL and `POST /api/composition/step` send the same `:composition-step` comm
 ;; => {:status :accepted :id :opening-look :slot-count 3 :skipped []}
 ```
 
-In **Compose**, **Capture running** asks for a name and sends the same command to `POST /api/composition/capture`. The Push draft overlay comes next.
+In **Compose**, **Capture running** asks for a name and sends the same command to `POST /api/composition/capture`.
+
+A Push 3 `:macro-editor` drafts a macro on the pads and saves it through `:composition-draft`, which takes `{:slots [{:cue-id :params}]}` and stores it under the next free `:push-macro-N`. Cues deleted since drafting are dropped and listed in `:skipped`. The REPL can submit the same command. See [Draft a macro on Push 3](native-composition.md#draft-a-macro-on-push-3).
+
+```clojure
+@(show/submit! runtime :composition-draft {:slots [{:cue-id :wash} {:cue-id :strobe :params {:rate 4}}]})
+;; => {:status :accepted :id :push-macro-1 :slot-count 2 :skipped []}
+```
 
 ## Size a macro's cards
 
@@ -2185,9 +2192,15 @@ is the ordinary show restore.
 candidate. Refusals come back with a `:code` (`:unknown-decision`,
 `:not-a-candidate`, `:review-not-ready`, …).
 
-**Tracked gap.** Studio's Room draws the live rig, so it does not show a
-translation audition yet (the draft is omitted from `:draft-output`); the
-target-rig view and the side-by-side look are next (#889). Pin, lost and confirm edits are
+While an audition runs, `{:op :translation/look :review-id id}` (REPL:
+`(show/translation-look runtime)`) returns the live frame and the audition's
+newest frame, each as a Room snapshot on its own rig. Studio's panel draws
+both with the fixed-camera look renderer (`room-look/1`), from the source
+rig's three cameras.
+
+**Tracked gap.** Studio's main Room draws the live rig, so a translation
+audition shows only in the review panel's look, not in the Room (the draft is
+omitted from `:draft-output`) (#889). Pin, lost and confirm edits are
 logged but do not change the translated show yet. A sharing export of the record
 waits for portable packages (#270). Volumes, literal aim points and aim
 paths (including `:sync-arrival?`

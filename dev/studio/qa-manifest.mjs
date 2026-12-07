@@ -119,6 +119,7 @@ export const entries = [
   onHost('panel-layout', 'panel-layout-qa.mjs', demoHost, {timeout: 600}),
   onHost('room-pop-out', 'room-pop-out-qa.mjs', demoHost),
   onHost('active-inspector', 'active-inspector-qa.mjs', demoHost),
+  onHost('command-palette', 'command-palette-qa.mjs', demoHost),
   onHost('block-builder', 'block-builder-browser-qa.mjs', demoHost),
   onHost('definition-controls', 'definition-controls-qa.mjs', demoHost),
   onHost('group-lighting', 'group-lighting-browser-qa.mjs', demoHost),

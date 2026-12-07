@@ -372,6 +372,9 @@
     :translation/projection (or (projection runtime review-id)
                                 (rejected :unknown-review "No translation review with this ID"))
     :translation/reviews {:reviews (mapv #(projection-summary runtime %) (reviews-of runtime))}
+    ;; The audition's newest frame on the target rig, for the side-by-side look.
+    :translation/look (let [look (show/translation-look runtime)]
+                        {:status :ok :look (when (= review-id (:review-id look)) look)})
     (if (and (= :translation/plan op) (not (keyword? target)))
       (rejected :invalid-target "Studio plans onto a named reference rig")
       ;; A Studio apply keeps the document for download; only the REPL writes files.

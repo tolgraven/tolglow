@@ -214,6 +214,13 @@
           (is (some pos? (seq (get-in fields [:intensity :values]))) "with the launched cue lighting them")
           (is (= live-before (peek @packets)) "live output keeps the committed frame")
           (is (nil? (:draft-output (show/snapshot runtime))) "the live rig's Room does not draw another rig's heads")
+          (let [{{:keys [source target]} :look} (review/request runtime {:op :translation/look :review-id id})]
+            (is (= target-heads (set (map :id (get-in target [:rig :fixtures])))) "the target look is on the target rig")
+            (is (seq (get-in target [:output :values])))
+            (is (every? target-heads (keys (get-in target [:output :values]))))
+            (is (= (get-in @(:state runtime) [:model :rig]) (:rig source)) "the source look is the live show")
+            (is (seq (get-in source [:output :values])))
+            (is (nil? (:look (review/request runtime {:op :translation/look :review-id "other"})))))
           (is (= :translation (get-in (show/snapshot runtime) [:scene-draft :draft :preview :kind])))
           (is (= [:wave] (get-in (review/projection runtime id) [:audition :cue-ids]))))
         (testing "another Room draft cannot replace it without a discard"
@@ -232,6 +239,7 @@
         (let [[ended] (ticking runtime 1100.0 #(review/operate! runtime {:op :translation/audition :review-id id :discard? true}))]
           (is (= [:accepted true] ((juxt :status :discarded?) ended)))
           (is (nil? (show/scene-draft runtime)))
+          (is (nil? (:look (review/request runtime {:op :translation/look :review-id id}))) "no look once the audition ends")
           (is (nil? (:audition (review/projection runtime id)))))
         (testing "apply writes a new show document with the record and leaves the running show"
           (let [file (File/createTempFile "translated" ".transit")

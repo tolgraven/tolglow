@@ -19,7 +19,7 @@
 (def ^:private wave
   {:id :wave :version 1
    :params {:level {:type :number :default 0.8 :bounds [0.0 1.0]}}
-   :outputs {:dimmer {:op :param :key :level}}})
+   :outputs {:dimmer {:op :param :key :level} :color [1.0 0.5 0.2]}})
 
 (defn model
   "The pars-and-strip reference show with a role cue, a cue on two named pars
