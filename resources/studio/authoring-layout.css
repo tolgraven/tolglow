@@ -24,7 +24,7 @@
 #view-compose .slot-actions { grid-column:auto; }
 #view-compose .slot-actions button,#view-compose .slot-editors summary { min-width:3.1429rem; min-height:3.1429rem; }
 #view-compose .composition-slot>label { display:block; font-size:.7143rem; }
-#view-compose .duration-control input,#view-compose .duration-control select { min-height:3.1429rem; }
+#view-compose .duration-control select { min-height:3.1429rem; }
 .slot-editors { display:flex; flex-wrap:wrap; align-items:flex-start; gap:0 .8572rem; grid-column:2/-1; }
 .slot-editors .slot-parameter-editor { margin:0; padding:0; border:0; }
 .slot-editors .slot-parameter-editor>summary { align-content:center; padding:.2858rem 0; font-size:.7858rem; }
@@ -46,7 +46,6 @@
   .compose-settings .layer-opacity input { width:auto; min-width:0; flex:1; }
   #view-compose .composition-slot { grid-template-columns:1.2858rem minmax(0,1fr) auto; }
   #view-compose .composition-slot>label { grid-column:2/-1; grid-row:2; }
-  #view-compose .composition-slot .duration-control input { flex:0 1 5rem; }
   #view-compose .slot-actions { grid-column:3; grid-row:1; }
   #view-compose .slot-editors { grid-column:2/-1; }
   .rig-editor .rig-editor-tools { display:flex; flex-wrap:nowrap; max-width:100%; overflow:auto; scrollbar-width:thin; }
