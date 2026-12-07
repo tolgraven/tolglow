@@ -145,13 +145,17 @@
         feedback (fn [state] ((:feedback profile) state model {}))
         opened (:state (feedback (step (:initial-state profile) {:type :button :control-id :steps :pressed? true})))
         overlay #(get-in (feedback %) [:display :pad-overlay])]
-    (is (= {:layout :step-editor :title "Chase" :page 1 :pages 1 :count 2} (overlay opened)))
+    (is (= {:layout :step-editor :title "Chase" :page 1 :pages 1 :count 2 :copy? false} (overlay opened)))
     (let [picked (step opened {:type :pad :control-id [0 7] :pressed? true})]
       (is (= {:index 0 :name "Wash" :duration "2 beats" :muted? false :playing? false :params [{:name "Level" :value 0.5}]}
              (:selected (overlay picked))))
       (is (= {:index 1 :name "Empty step" :duration "1000 ms" :muted? true :playing? false :params []}
              (:selected (overlay (step picked {:type :pad :control-id [1 7] :pressed? true})))))
-      (is (nil? (:selected (overlay (step picked {:type :pad :control-id [0 7] :pressed? true})))) "A second tap clears it"))))
+      (is (nil? (:selected (overlay (step picked {:type :pad :control-id [0 7] :pressed? true})))) "A second tap clears it")
+      (is (nil? (:selected (overlay (assoc-in picked [::steps/steps :selected-sequence] :other))))
+          "A pick from another sequence is not shown")
+      (is (nil? (get-in (-> picked (step {:type :button :control-id :steps :pressed? true})) [::steps/steps :selected]))
+          "Closing forgets the pick"))))
 
 (deftest the-step-editor-refuses-buttons-it-cannot-own
   (doseq [options [{:step-editor (assoc editor :mute-button :steps)}

@@ -476,6 +476,7 @@
     (is (not (contains? (:pad-overlay picked) :ignored)))
     (is (str/includes? html "20 steps · page 2/3"))
     (is (str/includes? html "No step picked"))
+    (is (not (str/includes? html "Copy + tap")) "No Copy hint without a copy button")
     (is (str/includes? picked-html "5 · Wash · 2 beats · muted"))
     (is (str/includes? picked-html "Level"))))
 

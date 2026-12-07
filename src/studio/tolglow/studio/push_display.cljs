@@ -88,7 +88,7 @@
                                          :cells (mapv #(select-keys % [:position :color :order]) (take 64 cells))))
                                 ;; The step editor (#554): the sequence page and the picked step.
                                 (#{:step-editor "step-editor"} (:layout overlay))
-                                (cond-> (select-keys overlay [:layout :title :page :pages :count])
+                                (cond-> (select-keys overlay [:layout :title :page :pages :count :copy?])
                                   (map? (:selected overlay))
                                   (assoc :selected (assoc (select-keys (:selected overlay) [:index :name :duration :muted? :playing?])
                                                           :params (mapv #(select-keys % [:name :value])
@@ -621,12 +621,12 @@
 (defn- step-editor-overlay
   "The Push step editor (#554): which sequence and page the pads show, and
   the step a plain tap picked."
-  [{:keys [title page pages count selected]}]
+  [{:keys [title page pages count selected copy?]}]
   [:section.push-targets.push-macro-draft.push-step-editor {:aria-label "Step editor"}
    [:div.push-targets-heading
     [:strong title]
     [:span (str count (if (= 1 count) " step" " steps") (when (> pages 1) (str " · page " page "/" pages)))]
-    [:small "Tap a step to inspect · Mute + tap mutes · Copy + tap copies"]]
+    [:small (str "Tap a step to inspect · Mute + tap mutes" (when copy? " · Copy + tap copies"))]]
    (if selected
      [:div.push-macro-draft-inspect
       [:strong (str (inc (:index selected)) " · " (:name selected)

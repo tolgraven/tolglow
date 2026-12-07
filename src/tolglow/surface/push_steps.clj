@@ -107,7 +107,9 @@
                        after-id (assoc :after-id after-id))]))
 
 (defn- duration-text [{:keys [duration duration-ms duration-beats]}]
-  (let [[unit value] (cond (map? duration) (first duration) duration-ms [:ms duration-ms] duration-beats [:beats duration-beats])
+  ;; A step without a duration plays one beat, as sequence normalization gives it.
+  (let [[unit value] (cond (map? duration) (first duration) duration-ms [:ms duration-ms] duration-beats [:beats duration-beats]
+                           :else [:beats 1])
         number (if (and (number? value) (== value (Math/rint (double value)))) (long value) value)]
     (when unit
       (str number " " (case unit :ms "ms" :beats (if (= 1 number) "beat" "beats")
@@ -117,20 +119,20 @@
   "The display's :pad-overlay while the overlay is open: the sequence, its
   page, and the step a plain tap picked (cue, duration, mute, whether it is
   playing and its parameter values by name)."
-  [model {:keys [id slots run]} {:keys [selected page pages]}]
+  [model {:keys [id slots run]} {:keys [selected page pages copy?]}]
   (let [cue (fn [cue-id] (get-in model [:registry :cues cue-id]))
         index (when selected (first (keep-indexed #(when (= (sequence/step-key selected) (sequence/step-key (:id %2))) %1) slots)))
         step (when index (nth slots index))
         schemas (when (:cue-id step) (:params (registry/cue-effect (:registry model) (cue (:cue-id step)))))
         label #(if (keyword? %) (name %) (str %))]
     (cond-> {:layout :step-editor :title (or (get-in model [:compositions id :name]) (label id))
-             :page (inc (or page 0)) :pages (or pages 1) :count (count slots)}
+             :page (inc (or page 0)) :pages (or pages 1) :count (count slots) :copy? (boolean copy?)}
       step (assoc :selected
                   {:index index
                    :name (if (= "empty" (some-> (:kind step) name)) "Empty step"
                              (or (:name (cue (:cue-id step))) (some-> (:cue-id step) label) "Step"))
                    :duration (duration-text step) :muted? (boolean (:muted? step))
-                   :playing? (= (playing-id run) (sequence/step-key (:id step)))
+                   :playing? (boolean (when-let [playing (playing-id run)] (= playing (sequence/step-key (:id step)))))
                    :params (vec (for [[param value] (sort-by (comp str key) (:params step))]
                                   {:name (or (get-in schemas [param :name]) (label param)) :value value}))}))))
 
@@ -149,7 +151,7 @@
       {:state (cond-> state
                 ;; Pads already down when the overlay opens stay with the layers below.
                 (and pressed? (not (:open? steps))) (update ::steps #(-> % (assoc :open? true) (update :takeover takeover/opened)))
-                (and pressed? (:open? steps)) (update ::steps assoc :open? false))}
+                (and pressed? (:open? steps)) (update ::steps assoc :open? false :selected nil :selected-sequence nil))}
 
       (and own-button? (= mute-button control-id))
       {:state (assoc-in state [::steps :mute-held?] (boolean pressed?))}
@@ -203,10 +205,11 @@
              :commands []})
 
           ;; A plain tap picks the step the display inspects; a second tap clears it.
-          :else {:state (update state ::steps assoc :takeover takeover
-                                :selected (when-not (= (sequence/step-key step-id) (some-> (:selected steps) sequence/step-key))
-                                            step-id))
-                 :commands []}))
+          :else (let [same? (and (= sequence (:selected-sequence steps))
+                                 (= (sequence/step-key step-id) (some-> (:selected steps) sequence/step-key)))]
+                  {:state (update state ::steps assoc :takeover takeover
+                                  :selected (when-not same? step-id) :selected-sequence (when-not same? sequence))
+                   :commands []})))
 
       :else (below steps))))
 
@@ -254,7 +257,10 @@
         view (or (:display base) (get-in current [:controls :last-display]) (:last-display current))
         shown (:shown steps)
         decorated (when (and open? found view)
-                    (assoc view :pad-overlay (display-overlay model found {:selected (:selected steps) :page page :pages pages})))
+                    (assoc view :pad-overlay (display-overlay model found {:selected (when (= (:id found) (:selected-sequence steps))
+                                                                                                  (:selected steps))
+                                                                                       :page page :pages pages
+                                                                                       :copy? (some? copy-button)})))
         display (cond decorated (when (or (:display base) (not= decorated shown)) decorated)
                       shown view)]
     (cond-> (-> base
@@ -269,7 +275,7 @@
       display (assoc :display display))))
 
 (def initial-state {:open? false :page 0 :pages 1 :mute-held? false :copy-held? false :copy-source nil :copy-sequence nil
-                    :pasted? false :selected nil :shown nil
+                    :pasted? false :selected nil :selected-sequence nil :shown nil
                     :pads {} :sent {} :takeover takeover/initial})
 
 (defn- reset-steps
