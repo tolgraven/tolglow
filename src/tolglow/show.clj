@@ -6592,9 +6592,11 @@
   is kept; any other session is listed as reconnectable at the REPL only."
   [runtime id kind requested]
   (when-let [recipes (:device-recipes runtime)]
-    (swap! recipes assoc id (if (and (studio-reconnect-kinds kind) (plain-data? requested))
-                              {:kind kind :options requested}
-                              {:kind kind :repl-only? true}))))
+    ;; Options name cues and parameters of this show only.
+    (swap! recipes assoc id (assoc (if (and (studio-reconnect-kinds kind) (plain-data? requested))
+                                     {:kind kind :options requested}
+                                     {:kind kind :repl-only? true})
+                                   :show-id (get-in @(:state runtime) [:model :show-id])))))
 
 (defn- device-reconnect-view
   "Retired sessions Studio can see (#928): each ID's kind and whether it can
@@ -6749,7 +6751,7 @@
     (locking (:devices runtime)
       (locking (:lock runtime)
         (when-not @(:running runtime) (throw (ex-info "Show is stopped" {})))
-        (when (get @(:devices runtime) id) (throw (ex-info "Device session already connected" {:session-id id})))
+        (when (get @(:devices runtime) id) (throw (ex-info "Device session already connected" {:session-id id :code :device/connected})))
         ;; A retired session with this ID may still own its port or display (#226).
         (when (contains? (some-> (:device-retirement-state runtime) deref :closing) id)
           (let [message "Previous device session is still closing"
@@ -6992,6 +6994,8 @@
   [runtime id]
   (retire-device-session! runtime id nil false)
   (some-> (:device-recipes runtime) (swap! dissoc id))
+  (some-> (:device-reconnect-state runtime)
+          (swap! #(cond-> % (= id (get-in % [:last-result :session-id])) (dissoc :last-result))))
   nil)
 
 (defn reconnect-device!
@@ -7004,10 +7008,13 @@
   connect-device!. A session that is connected, still closing, reopening
   after a restore or already connecting is refused with :code
   :device/connected, :device/closing, :device/restoring or
-  :device/connecting. The open itself runs on its own thread, so a
+  :device/connecting, and one connected to another show (show-id) with
+  :stale-show-session. The open itself runs on its own thread, so a
   hanging USB or display open never holds the caller: the reply is
   {:status :accepted :state :connecting}, and :status :device-reconnect
-  shows the session connecting and then the :last-result.
+  shows the session connecting and then the :last-result. Like any
+  connect-device!, that open holds the device monitor until it returns,
+  so other connects, disconnects and stop! wait for it.
 
     (show/reconnect-device! runtime {:session-id \"xt-ext\" :runtime-id (:id runtime)
                                      :expected-epoch (get-in (show/snapshot runtime) [:model :epoch])})"
@@ -7026,12 +7033,14 @@
       :else
       (let [[verdict message kind options]
             (locking (:lock runtime)
-              (let [{:keys [kind options repl-only?]} (get @(:device-recipes runtime) session-id)]
+              (let [{:keys [kind options repl-only? show-id]} (get @(:device-recipes runtime) session-id)
+                    model (:model @(:state runtime))]
                 (cond
-                  (not (and @(:running runtime) (= runtime-id (:id runtime))
-                            (= expected-epoch (get-in @(:state runtime) [:model :epoch]))))
+                  (not (and @(:running runtime) (= runtime-id (:id runtime)) (= expected-epoch (:epoch model))))
                   [:stale-show-session "Reconnect belongs to a previous show session"]
                   (nil? kind) [:device/unknown "No retired device session has this ID"]
+                  (not= show-id (:show-id model))
+                  [:stale-show-session "This device session was connected to another show; connect it at the REPL"]
                   (contains? @(:devices runtime) session-id) [:device/connected "This device session is already connected"]
                   (contains? @(:device-reconnects runtime) session-id)
                   [:device/restoring "This device session is reopening after a restore"]
@@ -7050,8 +7059,12 @@
                                             (assoc :last-result (merge {:session-id session-id} result)))))]
             (try
               (.start (doto (Thread. (fn []
-                                       (finish! (try (connect-device! runtime kind options)
-                                                     {:status :accepted}
+                                       (finish! (try (let [device (connect-device! runtime kind options)]
+                                                       ;; A lease already lost retires the new session at once.
+                                                       (if (identical? device (get @(:devices runtime) session-id))
+                                                         {:status :accepted}
+                                                         {:status :rejected :code :device/lease-lost
+                                                          :message "The device went away again while reconnecting"}))
                                                      (catch Throwable error
                                                        {:status :rejected
                                                         :code (or (:code (ex-data error)) :device/open-failed)

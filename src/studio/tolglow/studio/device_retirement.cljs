@@ -3,7 +3,7 @@
   :status :device-retirement, the same map the REPL reads from show/snapshot:
   counters, the IDs still closing, the last close or reopen error and the
   last connect refused with :device/closing, from whichever surface asked,
-  in the REPL's message and code. Read-only: Studio does not open devices.
+  in the REPL's message and code.
   The status changes only when a session retires, closes, is refused or
   connects, never per frame, and this panel subscribes to that slice alone.
   Retired MIDI controller sessions can be reconnected from here (#928),

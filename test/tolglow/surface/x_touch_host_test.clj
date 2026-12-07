@@ -1270,11 +1270,19 @@
           (tick!)
           (is (= 2 (count @leases)) "The reconnect opened a fresh lease")
           (is (= [] (reconnect-sessions runtime)))))
-      (testing "an explicit disconnect forgets the session"
+      (testing "an explicit disconnect forgets the session and its last result"
         (show/disconnect-device! runtime "xt-ext")
         (tick!)
         (is (= [] (reconnect-sessions runtime)))
+        (is (nil? (get-in (show/snapshot runtime) [:status :device-reconnect :last-result])))
         (is (= :device/unknown (code (request)))))
+      (testing "a session from another show is not replayed into this one"
+        (show/connect-device! runtime :x-touch {:session-id "xt-ext" :schedule! nil :extender? true})
+        (tick!)
+        (owner! (fn [] (reset! (peek @leases) :midi/endpoint-removed) (await-lease-losses! runtime 2)))
+        (tick!)
+        (swap! (:device-recipes runtime) assoc-in ["xt-ext" :show-id] "another-show")
+        (is (= :stale-show-session (code (request)))))
       (finally (show/stop! runtime)))))
 
 (deftest sessions-built-from-objects-or-non-midi-kinds-reconnect-at-the-repl
