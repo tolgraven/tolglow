@@ -42,7 +42,8 @@ musical Live patchbay, dual-host Link/AbleSet, rich device widgets and sharing.
   `git -C checkouts/afterglow pull --ff-only origin master` (or
   `git submodule update --remote checkouts/afterglow`), then commit the new
   gitlink in a Tolglow PR to move the pin. CI checks out the committed gitlink
-  (`submodules: true`); nothing else in CI names an Afterglow SHA.
+  (`submodules: true`); nothing else in CI names an Afterglow SHA, except
+  `bench.yml`'s optional `afterglow_ref`, which swaps the pin for one run.
 - The studio frontend is **ClojureScript with re-frame and Reagent**. The backend
   is **Ring**, with a separate Jetty server adapter. Keep domain transitions in
   the common model; re-frame app-db owns client projections/interaction state.

@@ -208,10 +208,12 @@ gh api -X POST repos/tolgraven/tolglow/actions/workflows/bench.yml/dispatches \
   -f 'inputs[args]=20 mixed background bursts' -f 'inputs[repeats]=3'
 ```
 
-To measure an unmerged Afterglow branch, set `afterglow_ref` to it and
+To measure an unmerged Afterglow branch pushed to tolgraven/afterglow, set
+`afterglow_ref` to it (a branch, tag or full sha) and
 `baseline_ref` to the same Tolglow revision: the candidate's
 `checkouts/afterglow` pin is swapped for that branch, and the baseline keeps
-the pin.
+the pin. `*-afterglow-commit.txt` records the pinned gitlink, then the
+commit that ran.
 
 The artifact holds each run's report, `runs.tsv` with the load before and after
 each run, and `load.tsv`. Post results on the matching `benchmark` issue. A

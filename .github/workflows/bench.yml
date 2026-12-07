@@ -15,7 +15,7 @@ on:
         type: string
         default: master
       afterglow_ref:
-        description: Optional Afterglow revision (branch, tag or sha) replacing the candidate's checkouts/afterglow pin
+        description: Optional tolgraven/afterglow branch, tag or full 40-character sha replacing the candidate's checkouts/afterglow pin
         type: string
         default: ''
       baseline_ref:
@@ -66,7 +66,7 @@ jobs:
           set -eu
           [[ "$MAIN" =~ ^tolglow\.[a-z0-9.-]+$ ]] || { echo "::error::bad main"; exit 1; }
           [[ "$ARGS" =~ ^[A-Za-z0-9\ ._:,=/-]*$ ]] || { echo "::error::bad args"; exit 1; }
-          [[ "$AFTERGLOW_REF" =~ ^[A-Za-z0-9._/-]*$ ]] || { echo "::error::bad afterglow_ref"; exit 1; }
+          [[ "$AFTERGLOW_REF" =~ ^([A-Za-z0-9._][A-Za-z0-9._/-]*)?$ ]] || { echo "::error::bad afterglow_ref"; exit 1; }
       - uses: actions/checkout@v7.0.1
         with:
           ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || inputs.tolglow_ref }}
@@ -121,7 +121,8 @@ jobs:
           } > "$out/environment.txt"
           for tree in candidate baseline; do
             [[ -d "$tree" ]] && git -C "$tree" rev-parse HEAD > "$out/$tree-commit.txt" \
-              && git -C "$tree/checkouts/afterglow" rev-parse HEAD > "$out/$tree-afterglow-commit.txt"
+              && { git -C "$tree" rev-parse HEAD:checkouts/afterglow; git -C "$tree/checkouts/afterglow" rev-parse HEAD; } \
+                 > "$out/$tree-afterglow-commit.txt"
           done
           printf 'utc\tload1\tload5\tload15\n' > "$out/load.tsv"
           ( while :; do
