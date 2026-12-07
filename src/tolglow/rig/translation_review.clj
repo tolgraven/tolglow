@@ -174,11 +174,11 @@
 
 (defn- valid-signals?
   "An operator's signal inventory (XO3): nil, or at most 128 signal IDs as a
-  collection or a map of ID to kind keyword."
+  collection or a map of ID to kind (keyword or text, as JSON sends it)."
   [signals]
   (or (nil? signals)
       (and (map? signals) (<= (count signals) 128) (every? signal-id? (keys signals))
-           (every? #(or (nil? %) (keyword? %)) (vals signals)))
+           (every? #(or (nil? %) (keyword? %) (and (string? %) (<= 1 (count %) 32))) (vals signals)))
       (and (coll? signals) (not (map? signals)) (<= (count signals) 128) (every? signal-id? signals))))
 
 (defn- plan! [runtime {:keys [target signals]} now-ms]

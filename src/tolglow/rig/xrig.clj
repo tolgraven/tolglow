@@ -215,7 +215,8 @@
                                                       (stale (get x "id")) (assoc x "stale" true)
                                                       :else x))
                                               ds)))
-           (assoc-in ["result" "stale"] true))))))
+           (assoc-in ["result" "stale"] true)
+           (cond-> (= "signal" (get d "kind")) (signal-plan/rebind id choice)))))))
 
 (defn stale
   "IDs of the decisions in record that no longer stand for target: those

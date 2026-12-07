@@ -68,9 +68,14 @@
 
 ;; Inventory ------------------------------------------------------------------
 
-(defn- kind-of [id]
+(defn- kind-of
+  "A signal's kind from its ID's family, or nil when the ID does not say."
+  [id]
   (let [id (text id)]
     (cond (or (str/starts-with? id "audio/") (str/starts-with? id "stem/")) :audio
+          (str/starts-with? id "midi/") :midi
+          (str/starts-with? id "control/") :control
+          (str/starts-with? id "automation/") :automation
           :else nil)))
 
 (defn inventory
@@ -92,19 +97,38 @@
 
 (defn inventory-digest [{:keys [signals]}] (replay/digest (vec signals)))
 
-(defn- present? [signals id] (contains? signals id))
+(defn- present?
+  "The target has signal id, of kind when both sides know their kind."
+  ([signals id] (contains? signals id))
+  ([signals id kind]
+   (and (contains? signals id)
+        (let [k (get signals id)] (or (nil? k) (nil? kind) (= k kind))))))
+
+(defn- family? [signals prefix] (boolean (some #(str/starts-with? % prefix) (keys signals))))
 
 (defn- mix? [signals] (boolean (some #(str/starts-with? % "audio/") (keys signals))))
 
 (defn- event-present?
-  "A mix event needs any mix feature; a sensor or sync event any signal of
-  that family."
+  "Whether the target emits event signal id: a stem's onsets need that stem,
+  a mix event (or any audio event) any mix feature, a sensor's gestures that
+  sensor, a sync clock any sync source."
   [signals id]
   (or (present? signals id)
-      (cond (contains? mix-events (keyword id)) (mix? signals)
-            (str/starts-with? id "sensor/") (boolean (some #(str/starts-with? % "sensor/") (keys signals)))
-            (str/starts-with? id "sync/") (boolean (some #(str/starts-with? % "sync/") (keys signals)))
+      (cond (re-matches #"stem/[a-z][a-z0-9-]*" id) (present? signals (str id "/onset"))
+            (or (contains? mix-events (keyword id)) (= "audio/*" id)) (mix? signals)
+            (str/starts-with? id "sensor/") (family? signals (str/join "/" (take 2 (str/split id #"/"))))
+            (str/starts-with? id "sync/") (family? signals "sync/")
             :else false)))
+
+(defn- reads
+  "What an event signal's presence depends on beyond its own ID, for the
+  decision's inputs digest."
+  [signals id]
+  (cond (re-matches #"stem/[a-z][a-z0-9-]*" id) {:stem-onset (present? signals (str id "/onset"))}
+        (or (contains? mix-events (keyword id)) (= "audio/*" id)) {:mix (mix? signals)}
+        (str/starts-with? id "sensor/") {:sensor (event-present? signals id)}
+        (str/starts-with? id "sync/") {:sync (family? signals "sync/")}
+        :else nil))
 
 ;; What the show depends on ---------------------------------------------------
 
@@ -129,13 +153,24 @@
                                  (contains? target :cue-id) (assoc "cue" (text (:cue-id target)) "param" (text (:param target))))))))
             {} (sort-by (comp text :id) (:routes spec)))))
 
-(defn- subscriber-signal [{:keys [type emitter-id]}]
+(def ^:private signal-events
+  "Sensor and sync events that carry a signal. Status events (armed,
+  dropout, errors) are facts about a device, not signals to stand in for."
+  #{:sensor/gesture :sensor/threshold :sync/clock :sync/observation})
+
+(defn- subscriber-signal
+  "The event signal a subscriber's match listens to, or nil when it needs no
+  live input. A stem's onsets are the stem's emitter (stem/<id>), apart from
+  its stem/<id>/onset port, so a route and a subscriber get their own
+  decisions and bindings of their own kind."
+  [{:keys [type category emitter-id]}]
   (let [type (some-> type keyword) emitter (text emitter-id)]
-    (cond (and (= :audio/onset type) emitter (re-matches #"stem/[a-z][a-z0-9-]*" emitter))
-          (str emitter "/onset")
+    (cond (and (= :audio/onset type) emitter (re-matches #"stem/[a-z][a-z0-9-]*" emitter)) emitter
           (contains? mix-events type) (text type)
-          (= "sensor" (namespace type)) (str "sensor/" (or emitter (name type)))
-          (= "sync" (namespace type)) (text type)
+          (and (nil? type) (= "audio" (text category))) "audio/*"
+          (and (contains? signal-events type) (= "sensor" (namespace type)))
+          (str "sensor/" (or emitter "any") "/" (name type))
+          (contains? signal-events type) (text type)
           :else nil)))
 
 (defn- subscriber-uses [model]
@@ -172,20 +207,26 @@
              (when stem
                (filter #(present? signals %)
                        (if port? (get stem-port-substitutes [stem feature]) [])))
-             (when (and stem (= "onset" feature) (some #(contains? % "subscriber") (:uses use)))
-               (filter #(event-present? signals %) (get stem-event-substitutes stem)))
+             (when-let [[_ emitted] (and (not port?) (re-matches #"stem/([a-z][a-z0-9-]*)" id))]
+               (filter #(event-present? signals %) (get stem-event-substitutes emitted)))
              ;; Another continuous control of the same kind that the source
              ;; show does not already use.
              (when (#{:midi :control} kind)
                (sort (for [[other k] signals :when (and (= kind k) (not (used other)))] other))))))))
 
-(defn- id-part [id] (str/replace id #"[^A-Za-z0-9._-]" "."))
-
-(defn decision-id [signal] (str "d-signal-" (id-part signal)))
+(defn decision-id
+  "d-signal-<id> with / as dots. An ID that already has dots, or any other
+  character outside [A-Za-z0-9_-], gets a digest suffix so two signals never
+  share a decision."
+  [signal]
+  (let [part (str/replace signal #"[^A-Za-z0-9._-]" ".")]
+    (if (and (re-matches #"[A-Za-z0-9_/-]+" signal) (not (str/includes? signal ".")))
+      (str "d-signal-" part)
+      (str "d-signal-" part "-" (subs (replay/digest signal) 0 8)))))
 
 (defn- decide
   [signals used id use]
-  (let [direct? (if (:port? use) (present? signals id) (event-present? signals id))
+  (let [direct? (if (:port? use) (present? signals id (:kind use)) (event-present? signals id))
         subs (when-not direct? (substitutes signals id use used))
         stand-ins (if (present? signals gate-signal) [(str "stand-in:gated:" gate-signal) "stand-in"] ["stand-in"])
         alternatives (into (mapv #(str "substitute:" %) subs) stand-ins)]
@@ -201,11 +242,32 @@
 
 (def ^:private classes {:resolved "deterministic" :open "judgement" :blocked "operator"})
 
-(defn- step-of [choice]
+(defn step-of
+  "The ladder step a binding takes: rebind, substitute, stand-in, hold or
+  base."
+  [choice]
   (cond (str/starts-with? choice "rebind:") "rebind"
         (str/starts-with? choice "substitute:") "substitute"
         (str/starts-with? choice "stand-in") "stand-in"
         :else choice))
+
+(defn stand-in
+  "The report's stand_ins entry for a signal bound to choice, or nil."
+  [signal decision-id choice]
+  (when (str/starts-with? choice "stand-in")
+    (cond-> {"signal" signal "decision" decision-id}
+      (str/starts-with? choice "stand-in:gated:") (assoc "gate" (subs choice (count "stand-in:gated:"))))))
+
+(defn rebind
+  "record's signal plan and stand-ins with the signal of decision-id bound
+  to choice, as `plan` would have bound it."
+  [record decision-id choice]
+  (let [entries (mapv #(cond-> % (= decision-id (get % "decision")) (assoc "binding" choice "step" (step-of choice)))
+                      (get record "signals"))]
+    (-> record
+        (assoc "signals" entries)
+        (assoc-in ["report" "stand_ins"]
+                  (vec (keep #(stand-in (get % "signal") (get % "decision") (get % "binding")) entries))))))
 
 (defn plan
   "The signal plan of translating source-model onto a target with inventory
@@ -232,11 +294,12 @@
                               "class" (classes resolution)
                               "resolution" (text resolution)
                               "reason" reason
+                              ;; What the ladder read: the signal's own entry and
+                              ;; event family, and the outcome it reached (its
+                              ;; candidates name every other entry it used).
                               "inputs" (replay/digest [rules-id version id use (:asserted? inv)
-                                                       (vec (filter (fn [[k _]] (or (= k id) (= k gate-signal)
-                                                                                    (some #(str/ends-with? % (str ":" k)) candidates)))
-                                                                    have))
-                                                       (mix? have)])
+                                                       (find have id) (when-not (:port? use) (reads have id))
+                                                       step resolution candidates default])
                               "depends" []
                               "by" by
                               "default" default
@@ -248,9 +311,7 @@
            :signal (cond-> {"signal" id "decision" did "step" (step-of chosen) "binding" chosen
                             "uses" (:uses use)}
                      kind (assoc "kind" kind))
-           :stand-in (when (str/starts-with? chosen "stand-in")
-                       (cond-> {"signal" id "decision" did}
-                         (str/starts-with? chosen "stand-in:gated:") (assoc "gate" (subs chosen (count "stand-in:gated:")))))})]
+           :stand-in (stand-in id did chosen)})]
     {:decisions (mapv :decision entries)
      :signals (mapv :signal entries)
      :stand-ins (vec (keep :stand-in entries))}))
