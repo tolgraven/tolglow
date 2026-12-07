@@ -177,6 +177,9 @@ jobs:
       - name: Test the browser display bridge
         working-directory: tolglow
         run: node --test test/js/push-display/*.test.cjs
+      - name: Test the Studio px-to-rem converter
+        working-directory: tolglow
+        run: node --test test/js/studio/*.test.mjs
       - name: Check every Studio browser script has a QA manifest entry
         working-directory: tolglow
         run: node dev/studio/qa-runner.mjs --check
