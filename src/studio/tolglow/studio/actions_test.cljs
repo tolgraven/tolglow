@@ -101,3 +101,24 @@
   (is (actions/allowed? (actions/by-id :show/blackout-toggle) :palette))
   (is (not (actions/allowed? (actions/by-id :palette/open) :macro)))
   (is (not (actions/allowed? nil :palette))))
+
+(deftest command-actions
+  (testing "args merge over fields; the caller never supplies the op"
+    (is (= {:op :blackout/set :value true} (actions/command-for (actions/by-id :show/blackout-set) {:value true})))
+    (is (= {:op :transport/set :transport {:playing? false}} (actions/command-for (actions/by-id :show/pause) nil)))
+    (is (= "Unknown argument op" (:error (actions/command-for (actions/by-id :show/pause) {:op :master/set})))))
+  (testing "arguments are checked against :params"
+    (is (= "Missing argument value" (:error (actions/command-for (actions/by-id :show/blackout-set) {}))))
+    (is (= "Invalid value" (:error (actions/command-for (actions/by-id :show/master-set) {:value 2}))))
+    (is (= "Invalid value" (:error (actions/command-for (actions/by-id :show/blackout-set) {:value "yes"}))))
+    (is (= "Not an owner-command action" (:error (actions/command-for (actions/by-id :show/blackout-toggle) {})))))
+  (testing "the palette offers only command actions that need no arguments"
+    (doseq [action actions/actions :when (and (:command action) (actions/allowed? action :palette))]
+      (is (empty? (:required action)) (str (:id action)))
+      (is (nil? (:error (actions/command-for action nil))) (str (:id action)))))
+  (testing "Studio-only actions are not offered to the API"
+    (is (not (actions/allowed? (actions/by-id :palette/open) :api)))
+    (is (actions/allowed? (actions/by-id :show/master-set) :api)))
+  (testing "catalog descriptions carry params for command actions only"
+    (is (= {:value {:type "boolean"}} (:params (actions/describe (actions/by-id :show/blackout-set)))))
+    (is (not (contains? (actions/describe (actions/by-id :repl/toggle)) :params)))))

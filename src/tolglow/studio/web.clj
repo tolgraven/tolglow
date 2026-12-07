@@ -2,6 +2,7 @@
   "Portable Ring application. Services are explicit callbacks; the HTTP adapter
   does not own the show clock, registry, provider credentials, or effect state."
   (:require [tolglow.studio.access :as access]
+            [tolglow.studio.actions :as actions]
             [tolglow.studio.agent-credential :as credential]
             [tolglow.studio.origin :as origin]
             [clojure.data.json :as json]
@@ -431,6 +432,24 @@
              (cue-staging/stage-actions (get-in request [:json-params :op]))) (stage-action request)
         :else (submit request)))))
 
+(defn- action-invoke-handler
+  "POST /api/actions/invoke {:id :args ...envelope} (#1326): run a registry
+  owner-command action through the same command path as /api/command, so
+  the listener source, operator authority and owner validation are unchanged.
+  Studio-only (re-frame event) actions and actions not offered to the API are
+  refused."
+  [command]
+  (fn [{:keys [json-params] :as request}]
+    (let [{:keys [id args]} json-params
+          action (actions/by-id id)
+          payload (when (actions/allowed? action :api) (actions/command-for action args))]
+      (cond
+        (nil? action) (data-response 404 {:status :rejected :code :unknown-action :message (str "Unknown action " id)})
+        (not (actions/allowed? action :api))
+        (data-response 403 {:status :rejected :code :surface-refused :message (str (:title action) " is not offered to the API")})
+        (:error payload) (data-response 422 {:status :rejected :code :invalid-arguments :message (:error payload)})
+        :else (command (assoc request :json-params (merge (dissoc json-params :id :args) payload)))))))
+
 (defn- query-fields [request defaults]
   (reduce-kv (fn [result k v] (assoc result k (get (:query-params request) (name k) v)))
              {} defaults))
@@ -470,6 +489,7 @@
                (fn [{:keys [query-params]}]
                  {:status 200 :headers {"Content-Type" "application/json; charset=utf-8" "Cache-Control" "no-store"}
                   :body (agent-observation! :page query-params)}))
+    "/api/actions" (fn [_] (ok {:actions (mapv actions/describe (filter #(actions/allowed? % :api) actions/actions))}))
     "/api/state" (fn [{:keys [query-params]}]
                    (heartbeat! (get query-params "session"))
                    (ok (snapshot! query-params)))
@@ -621,7 +641,8 @@
    (into {} (for [[path op] operations]
               [path (if (= :command op) (command-handler submit! heartbeat! submit-history! submit-staged-action!)
                                       (submit-handler submit! heartbeat! op))]))
-   {"/api/agent/launch-budget"
+   {"/api/actions/invoke" (action-invoke-handler (command-handler submit! heartbeat! submit-history! submit-staged-action!))
+    "/api/agent/launch-budget"
     (available submit-agent-launch-budget! "Agent launch budget unavailable"
                (agent-launch-budget-handler submit-agent-launch-budget!))}
    (post-actions "/api/application-agents/" app-agent! ok

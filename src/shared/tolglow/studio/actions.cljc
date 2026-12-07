@@ -5,9 +5,11 @@
   is declared once and shown with the shortcuts the current device has.
 
   An action is data. Its :run names what already performs it: a re-frame
-  event vector for client actions. Owner commands keep their own validation
-  and authority rules; :surfaces can only narrow where an action is offered,
-  never grant something the owner refuses.
+  event vector for client actions, or :command {:op :fields} for an owner
+  command that any surface (Studio, the HTTP API) can send. Owner commands
+  keep their own validation and authority rules; :surfaces can only narrow
+  where an action is offered, never grant something the owner refuses.
+  :params declares the arguments a command action takes from its caller.
 
   Bindings are a separate table from actions. A binding is a sequence of key
   steps separated by spaces: \"b\", \"mod+k\", \"shift shift\", \"@ @\". A
@@ -31,8 +33,8 @@
           :run [:studio/set-view route]
           :repeatable? false})))
 
-(def actions
-  "Client actions in palette order within each category."
+(def ^:private client-actions
+  "Client (re-frame event) actions in palette order within each category."
   (into
    [{:id :palette/open :title "Open command palette" :category :studio
      :keywords ["command" "search" "actions" "find"] :run [:palette/open]
@@ -67,7 +69,66 @@
      :keywords ["tab" "undo close" "restore"] :run [:view-tabs/reopen]}]
    view-actions))
 
+(def ^:private client-surfaces
+  "Where a re-frame event action can run: inside Studio only."
+  #{:palette :keyboard :midi :push :macro})
+
+(def command-actions
+  "Owner-command actions. They run from Studio through the shared command
+  path and from the HTTP API through /api/actions/invoke. :params are merged
+  over :fields, so a caller supplies a value but never the op."
+  [{:id :show/blackout-set :title "Set blackout" :category :show
+    :keywords ["dark" "kill" "black"]
+    :command {:op :blackout/set} :params {:value {:type "boolean"}} :required [:value]
+    :surfaces #{:api :mcp :scheduler :macro :midi :push}}
+   {:id :show/master-set :title "Set master level" :category :show
+    :keywords ["grand master" "dimmer" "level"]
+    :command {:op :master/set} :params {:value {:type "number" :minimum 0 :maximum 1}} :required [:value]
+    :surfaces #{:api :mcp :scheduler :macro :midi :push}}
+   {:id :show/play :title "Play transport" :category :show
+    :keywords ["start" "clock" "transport"]
+    :command {:op :transport/set :fields {:transport {:playing? true}}} :requires #{:connected}}
+   {:id :show/pause :title "Pause transport" :category :show
+    :keywords ["stop" "clock" "transport"]
+    :command {:op :transport/set :fields {:transport {:playing? false}}} :requires #{:connected}}
+   {:id :show/clear-holds :title "Clear performer holds" :category :show
+    :keywords ["release" "agents" "holds" "override"]
+    :command {:op :holds/clear} :requires #{:connected}}])
+
+(def actions
+  "Every action: client actions, then owner-command actions."
+  (into (mapv #(update % :surfaces (fnil identity client-surfaces)) client-actions)
+        command-actions))
+
 (def by-id (into {} (map (juxt :id identity)) actions))
+
+(defn command-for
+  "The owner command {:op ... fields} that runs command action with args, or
+  {:error message} when an argument is missing, unknown or of the wrong type."
+  [action args]
+  (let [{:keys [params required command]} action
+        args (or args {})
+        unknown (remove #(contains? params %) (keys args))
+        missing (remove #(contains? args %) required)
+        type-ok? (fn [{:keys [type minimum maximum]} v]
+                   (case type
+                     "boolean" (boolean? v)
+                     "number" (and (number? v) (or (nil? minimum) (>= v minimum)) (or (nil? maximum) (<= v maximum)))
+                     "string" (string? v)
+                     true))
+        wrong (remove (fn [[k v]] (type-ok? (params k) v)) (select-keys args (keys params)))]
+    (cond
+      (nil? command) {:error "Not an owner-command action"}
+      (seq unknown) {:error (str "Unknown argument " (name (first unknown)))}
+      (seq missing) {:error (str "Missing argument " (name (first missing)))}
+      (seq wrong) {:error (str "Invalid " (name (ffirst wrong)))}
+      :else (merge (:fields command) args {:op (:op command)}))))
+
+(defn describe
+  "The public description of an action for a surface's catalog."
+  [action]
+  (cond-> (select-keys action [:id :title :category :keywords :view])
+    (:command action) (assoc :params (or (:params action) {}) :required (vec (:required action)))))
 
 (def category-labels
   {:studio "Studio" :show "Show" :view "View" :perform "Perform" :develop "Develop"})

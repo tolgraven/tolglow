@@ -489,10 +489,17 @@ are a separate table in the same namespace; the global keydown listener
   session (an iPad with a keyboard attached). A soft keyboard types into fields,
   so it never turns hints on.
 
+Some actions are owner commands (`command-actions`: set blackout, set master,
+play, pause, clear holds). Studio runs them through `:studio/command`; the HTTP
+API lists the actions offered to it at `GET /api/actions` (id, title, params)
+and runs one with `POST /api/actions/invoke {"id": "show/master-set",
+"args": {"value": 0.5}, "epoch": …}`. Invoke goes through the `/api/command`
+handler, so the listener source, operator authority and owner validation are
+the same; a Studio-only action answers 403, bad arguments 422.
+
 Owner commands keep their own validation and authority rules; an action's
-surfaces only narrow where it is offered. MIDI/Push bindings, server actions,
-the API, agent tools, the scheduler and vim-style action macros follow in the
-later phases of #1326.
+surfaces only narrow where it is offered. MIDI/Push bindings, agent tools, the
+scheduler and vim-style action macros follow in the later phases of #1326.
 
 ## Windows and tabs
 

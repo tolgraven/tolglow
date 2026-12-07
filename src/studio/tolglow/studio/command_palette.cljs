@@ -24,8 +24,11 @@
   belongs to another one, then dispatch its event, and remember it for
   `@ @` and the palette's recent list."
   [db action surface]
-  (let [{:keys [id run view]} action
-        here (get-in db [:ui :view])]
+  (let [{:keys [id view]} action
+        here (get-in db [:ui :view])
+        run (or (:run action)
+                (let [{:keys [op] :as command} (actions/command-for action nil)]
+                  [:studio/command (subs (str op) 1) (dissoc command :op)]))]
     {:db (cond-> db
            ;; Palette, shortcut list and repeat are how you reach actions, not actions to suggest.
            (not (false? (:recordable? action)))
