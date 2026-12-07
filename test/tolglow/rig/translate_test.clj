@@ -7,7 +7,7 @@
             [clojure.edn :as edn]
             [clojure.test :refer [deftest is testing]]
             [tolglow.persistence :as persistence]
-            [tolglow.prediction :as prediction]
+            [tolglow.automation.prediction :as prediction]
             [tolglow.registry :as registry]
             [tolglow.rig.reference :as reference]
             [tolglow.rig.roles :as roles]
@@ -28,6 +28,7 @@
             :centre {:type :vector :size 3 :default [0.0 3.6 1.5] :bounds [-10.0 10.0]
                      :semantic/type :position :unit :m}
             :level {:type :number :default 0.8 :bounds [0.0 1.0]}}
+   ;; The centre is a world point the effect carries for XR1; the wave reads x.
    :outputs {:dimmer {:op :multiply
                       :args [{:op :param :key :level}
                              {:op :add :args [0.5 {:op :multiply
@@ -35,7 +36,7 @@
                                                                :args [{:op :multiply
                                                                        :args [6.283185307179586
                                                                               {:op :divide
-                                                                               :args [{:op :subtract :args [{:op :x} {:op :index :args [{:op :param :key :centre} 0]}]}
+                                                                               :args [{:op :position :axis :x}
                                                                                       {:op :param :key :wavelength}]}]}]}]}]}]}}})
 
 (defn- show-on
@@ -94,7 +95,15 @@
                             (mapv (fn [id] (let [x (first (:position (some #(when (= id (:id %)) %) (get-in m [:rig :fixtures]))))]
                                              (/ (Math/round (* 1e6 (/ (- x cx) wl))) 1e6)))
                                   (roles/members (:rig m) :front.wash))))]
-        (is (= (phase @source) (phase model)))))
+        (is (= (phase @source) (phase model))))
+      (testing "and the captured front-par bytes are the same on both rigs"
+        (let [render (fn [m] (let [cue (get-in m [:registry :cues :wave])
+                                   frame (prediction/frame m (render/compile-patch (get-in m [:rig :fixtures]))
+                                                           [(assoc (select-keys cue [:id :effect-id]) :prediction-launch {:params {}})]
+                                                           0.0)]
+                               (update-vals (:universes frame) vec)))]
+          (is (some #(not (zero? %)) (mapcat val (render @source))) "the wave lights something")
+          (is (= (render @source) (render model))))))
     (testing "the translated show validates"
       (is (= {} (translate/definition-errors model)))
       (is (some? (persistence/validate-model model))))))
@@ -106,8 +115,8 @@
     (testing "same front role, same count: an identity-like assignment"
       (is (= [:front-par-1 :front-par-3] (:targets odd)))
       (is (= {:fixture-ids [:front-par-2 :front-par-3]} (:selector pair))))
-    (testing "back.wash 4 -> 2: unfollowed source heads are counted"
-      (is (= 2 (:unfollowed-source-heads record))))
+    (testing "back.wash 4 -> 2 and the 48-pixel strip with no role on :pars: unfollowed heads are counted"
+      (is (= (+ 48 2) (:unfollowed-source-heads record))))
     (testing "every translated target exists on the target rig"
       (let [ids (set (map :id (get-in model [:rig :fixtures])))]
         (is (every? ids (:targets odd)))

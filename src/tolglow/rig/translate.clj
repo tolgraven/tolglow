@@ -461,7 +461,7 @@
          registry (merge (:registry target-model)
                          (select-keys (:registry source-model) [:revision])
                          (select-keys translated [:effects :cues])
-                         {:versions (merge (into {} (remove (fn [[[k]] _] (#{:effects :cues} k)))
+                         {:versions (merge (into {} (remove (fn [[[k]]] (#{:effects :cues} k)))
                                                  (:versions (:registry target-model)))
                                            (:versions translated))})
          show-id (or show-id (new-show-id source-model target-model))
@@ -482,7 +482,8 @@
          digest (replay/digest record-body)
          model (-> (merge source-model
                           {:show-id show-id :epoch 0 :revision 0 :rig target-rig :registry registry
-                           :instances {} :assignments []})
+                           :instances {}})
+                   (cond-> (contains? source-model :assignments) (assoc :assignments []))
                    (update :pages carried-pages (:cues translated))
                    (assoc-in [:extensions ::provenance]
                              {:rules (:id rules) :record digest :source-show-id (:show-id source-model)}))]
