@@ -68,7 +68,22 @@
           (is (false? (blackout? runtime)) "Learning runs nothing")))
       (finally (show/stop! runtime)))))
 
+(deftest a-double-tap-toggles-twice-before-the-owner-catches-up
+  (let [{:keys [input! runtime tick!] :as h} (#'capture/harness)]
+    (try
+      (#'capture/connect-3! h "p3" {:layout layout :vector-encoders nil :encoder-bindings {}})
+      (apply input! "p3" (concat (press 83) (press 83))) (tick!)
+      (is (false? (blackout? runtime)) "On, then off again")
+      (testing "a stored binding takes the button from its role"
+        (let [reply (show/submit! runtime :settings {:scope :controllers :values {:action-bindings {:push-3 {:lock :show/pause}}}})]
+          (tick!)
+          (is (= :accepted (:status (deref reply 1000 ::missing)))))
+        (apply input! "p3" (press 83)) (tick!)
+        (is (false? (blackout? runtime))))
+      (finally (show/stop! runtime)))))
+
 (deftest roles-can-be-turned-off-or-moved
+  (is (thrown? clojure.lang.ExceptionInfo (roles/validate-button-roles! {:stop-clip :black-out})))
   (let [{:keys [input! runtime tick!] :as h} (#'capture/harness)]
     (try
       (#'capture/connect-3! h "p3" {:layout layout :vector-encoders nil :encoder-bindings {}

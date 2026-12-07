@@ -733,10 +733,15 @@ Some buttons have a fixed role out of the box:
 | Lock (CC 83) | Blackout on and off | red, blinking while blacked out |
 | Play (CC 85) | Play and pause the transport | green while playing, grey when stopped |
 
-Other buttons that no part uses get a dim backlight. A binding (stored or
+Undo (CC 119) steps edit history, as it already did when captured, and Shift
+plus Undo redoes. Mute and Solo keep the effect selection. The Period button
+default still follows the capture alone. Other buttons that no part uses get a
+dim backlight; with the stock palette that is dark grey until the custom
+backlight slot (#1439) lands. A binding (stored or
 `:action-bindings`) replaces a role on its button. `:button-roles {id role}`
 moves a role to another button, or turns one off with `false`, and
-`:factory-buttons? false` turns the whole layer off. More roles follow the
+`:factory-buttons? false` turns the whole layer off. A session still needs a
+capture with at least one pad or encoder. More roles follow the
 plan in #1447.
 
 #### Push Studio mode

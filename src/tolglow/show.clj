@@ -7311,10 +7311,6 @@
             ;; Linked knobs (#666): validated before any port opens.
             knob-page (when (and (= :push-2 kind) (contains? options :knob-page))
                         (push-knobs/push-2-encoder-overlay (:knob-page options) options))
-            ;; Every Push 3 button works without a capture (#1447): roles, learn and bindings see it.
-            options (cond-> options
-                      (and (= :push-3 kind) (not (false? (:factory-buttons? options))))
-                      (update :layout push-3-roles/factory-layout))
             options (cond-> options (= :push-3 kind) push-knobs/push-3-options)
             period-button (case kind
                             :push-2 (push-2-surface/period-button! options)
@@ -7322,6 +7318,13 @@
                             nil)
             options (cond-> options
                       (#{:push-2 :push-3} kind) (assoc :period-button (or period-button false)))
+            ;; Every Push 3 button works without a capture (#1447): roles, learn and bindings
+            ;; see it. Added after the Period default, which follows the capture alone; a
+            ;; session still needs a capture with at least one control.
+            options (cond-> options
+                      (and (= :push-3 kind) (not (false? (:factory-buttons? options)))
+                           (map? (:layout options)) (some #(and (map? %) (seq %)) (vals (:layout options))))
+                      (update :layout push-3-roles/factory-layout))
             ;; The Push 3 Select/Reorder pad grid (#545), validated before any port opens.
             push-3-grid? (and (= :push-3 kind) (some? (:cue-grid options)))
             _ (when push-3-grid? (push-3-surface/validate-options! options))

@@ -18,7 +18,8 @@
   Role buttons light in their role colour, the palette entry nearest it
   (:pad-leds :palette); other factory buttons no part uses get a dim
   backlight so the operator sees the surface."
-  (:require [tolglow.surface.push :as push]))
+  (:require [tolglow.surface.action-bindings :as action-bindings]
+            [tolglow.surface.push :as push]))
 
 (def factory-buttons
   "Push 3 User Mode button CCs on channel 0 by name: Ableton's Push 2 MIDI
@@ -56,16 +57,16 @@
 
 (def roles
   "Each role: :command (model -> owner command or nil) on press, :on?
-  (model -> on), :blink? (model -> blinking), :color while on and
+  (model -> on) read at :path, :blink? (model -> blinking), :color while on and
   :off-color otherwise. The default palette has few entries, so a dim role
   colour falls on grey: Lock stays red and blinks while blacked out; Play
   is grey until it plays, as in Live."
   {:blackout {:color (:danger colors) :off-color (:danger colors)
               :command (fn [model] {:op :blackout/set :value (not (:blackout? model))})
-              :on? :blackout? :blink? :blackout?}
+              :on? :blackout? :blink? :blackout? :path [:blackout?]}
    :transport {:color (:transport colors) :off-color (mapv #(* 0.35 %) (:transport colors))
                :command (fn [model] {:op :transport/set :transport {:playing? (not (get-in model [:transport :playing?]))}})
-               :on? #(boolean (get-in % [:transport :playing?]))}})
+               :on? #(boolean (get-in % [:transport :playing?])) :path [:transport :playing?]}})
 
 (def default-roles
   "Factory button -> role."
@@ -75,19 +76,42 @@
   "Half a blink period."
   250)
 
+(defn validate-button-roles!
+  "button-roles, or throws: a map of button IDs to a role of roles or false."
+  [button-roles]
+  (when-not (or (nil? button-roles)
+                (and (map? button-roles)
+                     (every? (fn [[id role]] (and (keyword? id) (or (false? role) (contains? roles role)))) button-roles)))
+    (throw (ex-info (str "Push 3 :button-roles maps button IDs to " (vec (sort (keys roles))) " or false")
+                    {:push-3/error :invalid-button-roles :button-roles button-roles})))
+  button-roles)
+
 (defn session-roles
   "{button role} for a session: default-roles with :button-roles merged
-  over (false turns a default off), on captured buttons free? allows."
-  [{:keys [button-roles layout]} free?]
-  (into {} (filter (fn [[id role]] (and role (contains? roles role) (contains? (:buttons layout) id) (free? id))))
-        (merge default-roles button-roles)))
+  over (false turns a default off), on captured buttons free? allows. None
+  with :factory-buttons? false."
+  [{:keys [button-roles layout factory-buttons?]} free?]
+  (if (false? factory-buttons?)
+    {}
+    (into {} (filter (fn [[id role]] (and role (contains? roles role) (contains? (:buttons layout) id) (free? id))))
+          (merge default-roles (validate-button-roles! button-roles)))))
+
+(defn- stored-bindings
+  "The buttons the show's stored Push 3 bindings take, which replace roles."
+  [model]
+  (get-in model (conj action-bindings/settings-path :push-3)))
 
 (defn- role-input [{:keys [roles-by-button]} underlying state {:keys [type control-id pressed?] :as event} model envelope]
   (if-let [role (when (= :button type) (some->> (get roles-by-button control-id) (get roles)))]
-    {:state state
-     :commands (if pressed?
-                 (if-let [command ((:command role) model)] (push/fence model [command]) [])
-                 [])}
+    (if-not pressed?
+      {:state state :commands []}
+      ;; A second press before the owner applied the first toggles from what the first asked for.
+      (let [[asked asked-for] (get-in state [::asked control-id])
+            on? (boolean ((:on? role) model))
+            current (if (and (some? asked) (not= on? asked) (= asked-for on?)) asked on?)
+            command ((:command role) (assoc-in model (:path role) current))]
+        {:state (assoc-in state [::asked control-id] [(not current) current])
+         :commands (if command (push/fence model [command]) [])}))
     (underlying state event model envelope)))
 
 (defn- role-value
@@ -108,9 +132,15 @@
         message (fn [id value] (let [{:keys [channel controller]} (get-in layout [:buttons id])]
                                  [(bit-or 0xb0 (or channel 0)) controller value]))
         idle-value (push/nearest-palette-index palette (:idle colors))
-        desired (merge (into {} (map (fn [id] [id (message id idle-value)])) idle)
-                       (into {} (map (fn [[id role]] [id (message id (role-value palette (get roles role) model (:time-ms envelope)))]))
-                             roles-by-button))
+        stored (stored-bindings model)
+        ;; A stored binding replaces a role; its button shows the backlight.
+        bound (filter #(contains? stored %) (keys roles-by-button))
+        desired (into {} (filter (comp peek val))
+                      (merge (into {} (map (fn [id] [id (message id idle-value)])) (concat idle bound))
+                             (into {} (keep (fn [[id role]]
+                                              (when-not (contains? stored id)
+                                                [id (message id (role-value palette (get roles role) model (:time-ms envelope)))])))
+                                   roles-by-button)))
         ready? (and (:ready? current true) (nil? (:fault current)))
         messages (when ready? (mapv val (filter (fn [[id m]] (not= m (get sent id))) (sort-by key desired))))]
     (-> base
@@ -120,12 +150,12 @@
 (defn- role-stop [_ state result disconnected?]
   (let [dark (keep (fn [[_ [status controller value]]] (when-not (zero? value) [status controller 0]))
                    (sort-by key (::sent state)))]
-    (cond-> (update result :state dissoc ::sent)
+    (cond-> (update result :state dissoc ::sent ::asked)
       (not disconnected?) (update :midi (fnil into []) dark))))
 
 (def own-keys
-  "The state key of the role LEDs sent."
-  [::sent])
+  "The state keys of the role LEDs sent and the toggles asked for."
+  [::sent ::asked])
 
 (defn with-roles
   "Wrap a Push 3 profile with factory roles. options: :roles-by-button
@@ -135,4 +165,4 @@
     (assoc profile
            :input (partial role-input options input)
            :feedback (partial role-feedback options feedback)
-           :stop (push/guarded-stop stop (partial role-stop options) #(dissoc % ::sent)))))
+           :stop (push/guarded-stop stop (partial role-stop options) #(dissoc % ::sent ::asked)))))
