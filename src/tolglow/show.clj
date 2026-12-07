@@ -691,9 +691,9 @@
   "The rig's compiler and program cache. `submit` runs compiles off the frame
   owner (see tolglow.show.programs), GPU expression groups included (#830):
   preparing a group only captures immutable descriptors (native
-  `session/group`, or a distributed packet), and the GPU program itself
-  builds on the compute session's own executor at first draw, under the
-  frame deadline with a CPU fallback."
+  `session/group`) or a distributed packet. The GPU program builds on the
+  native session's executor at first draw, or the distributed pool evaluates
+  the packet, under the frame deadline with a CPU fallback."
   [fixtures batch? compute-owner submit]
   (let [gpu? (compute/expressions-enabled? compute-owner)
         options (cond-> {:enabled? batch? :bind-pure reuse/evaluator}
@@ -4484,8 +4484,8 @@
   10000)
 
 (defn- rig-submit
-  "The worker a rig edit compiles on, or nil when this show compiles on the
-  owner: no worker, or an audition."
+  "The worker a rig edit compiles on, or nil when this show has no compile
+  worker (auditions are built without one) and compiles on the owner."
   [runtime]
   (when runtime
     (some-> (:compile-worker runtime) compile-submit)))

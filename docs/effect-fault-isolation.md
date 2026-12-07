@@ -137,10 +137,13 @@ revisions, or one revision launched on 64 heads, made that frame miss the
   - An unscheduled runtime (the default for manual `tick!`, tests and
     auditions) compiles on the owner before the engine runs, which keeps
     manual ticks deterministic.
-  - A show with GPU expression groups compiles on the worker like any other
-    (#830). Preparing a group only captures immutable descriptors, and the
-    GPU program builds on the compute session's own executor at its first
-    draw, under the frame deadline with a CPU fallback.
+  - A show with GPU expression groups compiles its effects on the worker like
+    any other (#830). Preparing a group only captures immutable descriptors
+    (native) or a packet (distributed). The GPU program builds on the native
+    session's executor at its first draw, or the distributed pool evaluates
+    the packet, either way under the frame deadline with a CPU fallback.
+    Fused chain plans (`chain/fuse`) still prepare their groups in the frame
+    on a chain-cache miss.
   - A function passed as `:background-compile` receives each compile task, so
     tests and replays can step the worker.
 - **The extra engine pass.** Once adopted, the takeover runs with no
