@@ -333,6 +333,7 @@
             :block-assignment-query! (partial show/block-assignment-query runtime)
             ;; Plan, review and edit a translation (#889), as tolglow.rig.translation-review does at the REPL.
             :translation-review! (partial translation-review/request runtime)
+            :translation-document! (partial translation-review/document runtime)
             :patch! #(:patch (show/snapshot runtime))
             :repl! #(show/repl-action! runtime %1 %2)
             :repl-eval! #(show/repl-eval! runtime %1 %2 %3)

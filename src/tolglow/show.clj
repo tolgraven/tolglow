@@ -438,7 +438,10 @@
                                                  :member-slots (mapv :id (get-in run [:definition :slots]))))))
                                 (sort-by (comp str :id) (vals (:compositions model))))
             :scene-draft (not-empty (dissoc audition :output))
-            :draft-output (when-let [frame (:output audition)]
+            ;; A translation audition renders another rig's heads; the live
+            ;; rig's Room cannot show it (#889).
+            :draft-output (when-let [frame (when-not (= :translation (get-in audition [:draft :preview :kind]))
+                                             (:output audition))]
                             {:values (reflections/with-footprints optics (preview/values frame fixtures gains))
                              :draft (select-keys (:draft audition) [:id :revision])
                              :frame-revision (:frame-revision audition)
@@ -1762,6 +1765,68 @@
                                :retune {:seq 0 :candidate candidate :value (double value)} :retuned 0)))
         ack))))
 
+(def translation-draft-id
+  "Room draft ID of a cross-rig translation audition (#889)."
+  "translation")
+
+(def ^:private translated-keys
+  "What a translation replaces in the private copy: the target rig and the
+  translated definitions, pages and settings. Running instances are not
+  carried; the audition launches the cues it was asked for."
+  [:rig :registry :pages :variables :waveforms :settings :extensions])
+
+(defn- translation-audition
+  "Owner admission for a :translation-audition message (#889), which only
+  tolglow.rig.translation-review submits, with a show it translated off the
+  owner. :stage auditions that show as an audition-only Room draft on its own
+  rig, with :cue-ids launched in it; :discard drops it. Neither changes the
+  show model, and live output keeps the committed frame. The draft can never
+  be applied: a translation is applied as a new show document."
+  [runtime model {:keys [op cue-ids preview source review-id] translated :model} time-ms]
+  (let [state (draft-state runtime)
+        {:keys [draft pending-apply]} @state
+        reply (fn [status details]
+                {:model model :ack (merge (select-keys model [:show-id :epoch :revision]) {:status status} details)})
+        reject (fn [code message] (reply :rejected {:code code :message message}))]
+    (cond
+      (and draft (not= translation-draft-id (:id draft)))
+      (reject :draft-active "Discard the current Room draft first")
+
+      pending-apply (reject :apply-pending "A Room draft is scheduled to apply")
+
+      ;; A review ends only its own audition.
+      (= :discard op)
+      (let [own? (and draft (= review-id (get-in draft [:preview :review-id])))]
+        (when own? (reset! state nil))
+        (reply :accepted {:draft-id translation-draft-id :discarded? (boolean own?)}))
+
+      (not (and (= :stage op) (map? translated) (map? (:rig translated))))
+      (reject :invalid-audition "A translation audition needs the translated show")
+
+      :else
+      (let [launch (fn [m cue-id]
+                     (let [{m' :model ack :ack}
+                           (command m {:op :cue/launch :cue-id cue-id :launch {:mode :persistent}
+                                       :command-id (str "translation-audition:" (name cue-id))
+                                       :source (or source {:adapter :studio})}
+                                    time-ms nil)]
+                       (if (= :rejected (:status ack))
+                         (throw (ex-info (str "Cue " (name cue-id) " cannot launch on the target rig")
+                                         {:code :audition-launch-refused :cue-id cue-id :refusal ack}))
+                         m')))
+            {:keys [ack] staged :draft}
+            (scene-draft/stage-preview model draft {:draft-id translation-draft-id :preview preview} time-ms
+                                       #(reduce launch (-> % (merge (select-keys translated translated-keys))
+                                                           ;; Runs and modulation name source instances.
+                                                           (assoc :instances {} :composition-runs {} :composition-tokens {}
+                                                                  :modulation (modulation/new-state)))
+                                                cue-ids))]
+        (when staged
+          ;; The live frame's state belongs to another rig: the private
+          ;; timeline starts from an empty frame of the target rig.
+          (reset! state (assoc (begin-audition runtime staged) :frame {:model (:model staged)})))
+        {:model model :ack ack}))))
+
 (defn- knob-candidate-audition
   "Owner admission for :knob-candidate/audition. Like a Room stage it leaves the
   show model untouched; the candidate's preview replaces the Room's frame."
@@ -2296,6 +2361,7 @@
                          (video-source/resolve-file (get-in payload [:source :file]) (:roots (:video runtime))))
                        {:model (video-history/apply-edit model payload)
                         :ack {:status :accepted}}))
+    :translation-audition (translation-audition runtime model payload time-ms)
     :personality (personalities/apply-operation model payload)
     :signal-tracks {:model model :ack {::deferred-signal-write true}}
     :event-subscriber (let [inline-registration (::inline-registration payload)]
