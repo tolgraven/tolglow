@@ -325,7 +325,7 @@
         held (into #{} (remove #(contains? admitted %)) (keys configs))]
     (cond-> video (seq held) (assoc :held-sources held))))
 
-(declare device-reconnect-view push-mode-view controller-learn-view controller-learning? controller-learned!)
+(declare device-reconnect-view push-mode-view controller-session-view controller-learn-view controller-learning? controller-learned!)
 
 (defn project-snapshot [runtime {:keys [model output status modulation-view parameter-samples] :as snapshot}]
   (let [sources (parameter-sources/source-index model (assoc parameter-samples :diagnostics (:diagnostics modulation-view)))
@@ -476,6 +476,7 @@
                                    :device-retirement (some-> (:device-retirement-state runtime) deref)
                                    :device-reconnect (device-reconnect-view runtime)
                                    :push-modes (push-mode-view runtime)
+                                   :controller-sessions (controller-session-view runtime)
                                    :controller-learn (controller-learn-view runtime (now-ms runtime))
                                    :output (or (get-in runtime [:sink :description]) {:type :preview})})})))
 
@@ -6912,6 +6913,14 @@
     (cond-> (select-keys learn [:learned])
       (and (:until learn) (< now (:until learn))) (assoc :learning? true :until (:until learn)))))
 
+(defn- controller-session-view
+  "{session-id kind} for each connected session that learns and runs stored
+  action bindings: Push 2, Push 3 and generic MIDI (#1326)."
+  [runtime]
+  (not-empty (into (sorted-map)
+                   (keep (fn [[id device]] (when-let [kind (::controller-kind device)] [id kind])))
+                   @(:devices runtime))))
+
 (defn- push-mode-view
   "{session-id mode} for each connected Push session: the mode of
   tolglow.studio.actions/modes its overlays put it in (#1326)."
@@ -7293,6 +7302,8 @@
                      ;; Its Push mode, for bindings and Studio (#1326).
                      (= :push-2 kind) (assoc ::push-mode push-2-surface/mode)
                      (= :push-3 kind) (assoc ::push-mode push-3-surface/mode)
+                     ;; Sessions whose free controls learn and run stored bindings (#1326).
+                     (#{:push-2 :push-3 :midi} kind) (assoc ::controller-kind kind)
                      (or x-touch? surface-grid?) (assoc ::surface-id id)
                      push-3-variation-pads? (assoc ::pad-overlay-operator operator-id)
                      restore-lease (assoc ::restore-lease restore-lease))

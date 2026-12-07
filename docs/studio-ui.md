@@ -580,13 +580,15 @@ this browser's local storage beside the macros (`tolglow.key-bindings`). A
 Cmd/Ctrl chord for the palette or the REPL console keeps working while you type,
 whichever chord it is.
 
-With a Push connected, capture also waits for a Push button: Studio turns on
-learn (`POST /api/devices/learn`), and the next free button pressed binds that
-row's action for this show (`/api/settings` scope `controllers`,
-`:action-bindings`). Only
-owner-command actions offered on Push (blackout, master, play/pause...) can
-take a button; Studio-only actions say so. Rows show their Push button beside
-the keys while a Push is connected, Backspace and ↺ clear Push bindings too,
+With a Push or a generic MIDI session connected (`[:status
+:controller-sessions]`, `{session-id kind}`), capture also waits for a
+controller press: Studio turns on learn (`POST /api/devices/learn`), and the
+next free button or control pressed binds that row's action for this show
+(`/api/settings` scope `controllers`, `:action-bindings`; generic MIDI under
+`:midi`). Only owner-command actions offered on that surface (blackout,
+master, play/pause...) can take a control; Studio-only actions say so. Rows
+show their controller binding beside the keys while one is connected,
+Backspace and ↺ clear controller bindings too,
 and a chip in the corner names the mode of any Push not in live mode
 (`[:status :push-modes]`, titles from `actions/modes`). Per Joen's
 decision, a macro whose steps name a show ID would be saved with the show;

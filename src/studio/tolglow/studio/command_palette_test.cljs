@@ -273,6 +273,13 @@
           (is (= {:push-3 {:note :show/play :mute :show/pause}} (get-in body [:values :action-bindings])))))
       (testing "a repeated press for a row no longer capturing does nothing"
         (is (nil? (transition (:db fx) [:actions/device-rebind :show/play {:device-kind :push-3 :control :note}]))))))
+  (testing "a generic MIDI session alone enables learn, and its press saves under :midi"
+    (let [midi (assoc-in connected [:server-projection :view :status :controller-sessions] {"m1" :midi})
+          fx (transition midi [:palette/capture :show/play])]
+      (is (some #(= {:on? true} (:body %)) (keep (fn [[k v]] (when (= :studio/http k) v)) (:fx fx))))
+      (let [fx (transition (:db fx) [:actions/device-rebind :show/play {:device-kind :midi :control :ch2-cc-20}])
+            body (some (fn [[k v]] (when (= :studio/http k) (:body v))) (:fx fx))]
+        (is (= {:midi {:ch2-cc-20 :show/play}} (get-in body [:values :action-bindings]))))))
   (testing "a Studio-only action can't take a Push button"
     (let [fx (transition (assoc-in connected [:ui :palette :capturing] :palette/open)
                          [:actions/device-rebind :palette/open {:device-kind :push-3 :control :note}])]
