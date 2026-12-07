@@ -464,7 +464,10 @@
         source (cond-> {:type :lfo :binding binding :held? held? :identity (source-identity entry definition waveform)}
                  (and (nil? (:error plan)) (seq (:shape-axes plan))) (assoc :shape-axes (:shape-axes plan))
                  period-beats (assoc :period-beats period-beats)
-                 (and held? (:reason hold)) (assoc :hold-reason (:reason hold)))
+                 (and held? (:reason hold)) (assoc :hold-reason (:reason hold))
+                 ;; A generator standing in for a missing signal (#886) says so wherever the source is shown.
+                 (= :stand-in (get-in waveform [:source :type]))
+                 (assoc :stand-in (select-keys (:source waveform) [:track-id :signal])))
         diagnostic (fn [result message]
                      (assoc-in result [:sources id param] (assoc source :error message)))]
     (if-let [error (:error plan)]
