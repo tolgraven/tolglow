@@ -2428,6 +2428,8 @@
     :composition-capture (let [result (composition/capture-macro model (select-keys payload [:id :name :instance-ids :replace?]))]
                            {:model (:model result)
                             :ack (merge {:status :accepted} (select-keys result [:id :slot-count :skipped]))})
+    :composition-draft (let [result (composition/save-draft model (select-keys payload [:slots]))]
+                         {:model (:model result) :ack (merge {:status :accepted} (dissoc result :model))})
     :composition-step (let [result (composition/edit-step model (:id payload) (select-keys payload [:op :step-id :after-id :new-id :muted? :duration]) time-ms)]
                         {:model (:model result)
                          :ack (merge {:status :accepted :id (:id payload)}
@@ -6836,7 +6838,11 @@
   On Push 3, :step-editor {:button id :mute-button id :page-buttons [prev
   next] :sequence-id id} shows a running sequence's steps on the pads while
   :button is on; hold :mute-button and tap a step to mute or unmute it live
-  (tolglow.surface.push-steps). Not with :cue-grid or :cue-variation-pads?."
+  (tolglow.surface.push-steps). Not with :cue-grid or :cue-variation-pads?.
+  On Push 3, :macro-editor {:button id :save-button id :cancel-button id
+  :capture-button id} drafts a composition macro on the pads without playing
+  it: tap cues in and out, Capture takes the running cues, Save stores it as
+  :push-macro-N (tolglow.surface.push-macro-draft). Same pad limits."
   [runtime kind {:keys [session-id ::restore-lease ::reconnect-lease] :as options}]
   (require-devices! runtime [:connect-device kind])
   (let [id session-id epoch (get-in @(:state runtime) [:model :epoch])
@@ -6895,6 +6901,9 @@
             _ (when (and (some? (:step-editor options)) (not= :push-3 kind))
                 (throw (ex-info "The step editor is available on Push 3 only" {:kind kind :code :invalid-step-editor})))
             _ (when (= :push-3 kind) (push-3-surface/validate-step-editor! options))
+            _ (when (and (some? (:macro-editor options)) (not= :push-3 kind))
+                (throw (ex-info "The macro editor is available on Push 3 only" {:kind kind :code :invalid-macro-editor})))
+            _ (when (= :push-3 kind) (push-3-surface/validate-macro-editor! options))
             _ (when push-2-surface? (push-2-surface/validate-options! options))
             _ (when (and (= :push-3 kind) (some? (:capture-button options)))
                 (push-3-surface/validate-capture! options))
@@ -6902,6 +6911,7 @@
                                  (or push-3-grid? push-period? (some? (:capture-button options)) (true? (:cue-variation-pads? options))
                                      (some? (:vector-encoders options)) (some? (:staged-cue-launch options))
                                      (some? (:period-buttons options)) (some? (:step-editor options))
+                                     (some? (:macro-editor options))
                                      (push-3-surface/timeline-encoder! options)))
             push-3-history? (and (= :push-3 kind) (push-3-surface/history-button! options))
             surface-grid? (or push-2-grid? push-3-grid?)
@@ -6985,7 +6995,12 @@
                                                              staged-action? (and push-source (= push-source (:source command))
                                                                                  (push-staging/stage-operations (:op command)))
                                                              step-edit? (= :composition/step (:op command))
+                                                             draft-save? (= :composition/save-draft (:op command))
                                                              reply (cond
+                                                                     draft-save?
+                                                                     ;; The macro draft overlay (#546) saves through the owner.
+                                                                     (submit! runtime :composition-draft (select-keys payload [:slots :expected-epoch]))
+
                                                                      step-edit?
                                                                      ;; The step overlay (#554) edits through the shared owner command.
                                                                      (submit! runtime :composition-step

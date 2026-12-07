@@ -1,0 +1,194 @@
+(ns tolglow.surface.push-macro-draft
+  "Push 3 macro draft overlay (#546): compose a composition macro from the
+  pads without playing anything. Open it with :button; while open, a pad
+  adds the cue under it to the draft, a second tap removes it, and tapping
+  it again re-adds it at the end, which is how slots are reordered.
+  Capture replaces the draft with the running cues and their current
+  parameter values, one slot per cue. Save stores the draft as a new macro (:push-macro-N)
+  through the owner's :composition-draft command, and Cancel discards it;
+  both close the overlay. Closing with :button keeps the draft for later.
+
+  The pads never launch or audition a cue while the overlay is open. Every
+  other control passes through, so the page buttons still browse pages. A
+  pad with a cue lights dim, and one whose cue is in the draft lights white
+  (every pad of that cue, when a page shows it more than once).
+
+  Called a macro draft, never an action: \"action macro\" is the separate
+  recorded-actions feature (#1326)."
+  (:require [taoensso.timbre :as timbre]
+            [afterglow.control.pages :as pages]
+            [tolglow.composition :as composition]
+            [tolglow.surface.pad-takeover :as takeover]
+            [tolglow.surface.push :as push]))
+
+(def option-keys
+  "The keys of :macro-editor: :button opens and closes the overlay,
+  :save-button and :cancel-button end the draft, and the optional
+  :capture-button fills it from the running cues."
+  #{:button :save-button :cancel-button :capture-button})
+
+(def draft-colors {:cue [0.2 0.2 0.2] :member [1 1 1]})
+
+(def initial-state {:open? false :slots [] :saving nil :sent {} :takeover takeover/initial})
+
+(defn captured
+  "The draft Capture makes: the running cues in render order, one slot per
+  cue (its first instance), since a draft holds each cue once."
+  [model]
+  (:slots (reduce (fn [{:keys [seen] :as acc} {:keys [cue-id] :as slot}]
+                    (if (seen cue-id) acc (-> acc (update :seen conj cue-id) (update :slots conj slot))))
+                  {:seen #{} :slots []}
+                  (:slots (composition/running-slots model)))))
+
+(defn pad-cue
+  "The cue under a pad ([x y], bottom origin) on the page the device shows."
+  [state model [x y]]
+  (let [controls (:controls state state)
+        [left bottom] (:origin controls [0 0])]
+    (pages/cue-id-at model (:page-id controls) [(+ left x) (+ bottom y)])))
+
+(defn toggle
+  "Add the cue at the end of the draft, or remove every slot for it."
+  [slots cue-id]
+  (if (some #(= cue-id (:cue-id %)) slots)
+    (filterv #(not= cue-id (:cue-id %)) slots)
+    (conj (vec slots) {:cue-id cue-id :params {}})))
+
+(defn- close [state] (update state ::draft assoc :open? false))
+
+(defn- draft-input [{:keys [button save-button cancel-button capture-button]} underlying state event model envelope]
+  (let [{:keys [type control-id pressed?]} event
+        draft (::draft state)
+        open? (:open? draft)
+        own (set (remove nil? [button save-button cancel-button capture-button]))
+        own-button? (and (= :button type) (contains? own control-id))
+        [route takeover] (takeover/route (:takeover draft) open? event)
+        below (fn [draft]
+                (let [result (or (underlying state event model envelope) {:state state})]
+                  ;; Only this overlay writes ::draft; keep it whatever the layers below return.
+                  (cond-> result (contains? result :state) (assoc-in [:state ::draft] draft))))]
+    (cond
+      (and own-button? (not pressed?)) {:state state :commands []}
+
+      (and own-button? (= button control-id))
+      {:state (if open?
+                (close state)
+                ;; Pads already down when the overlay opens stay with the layers below.
+                (update state ::draft #(-> % (assoc :open? true) (update :takeover takeover/opened))))
+       :commands []}
+
+      ;; Save, Cancel and Capture act only while the draft is open.
+      (and own-button? (not open?)) {:state state :commands []}
+
+      (and own-button? (= cancel-button control-id))
+      {:state (-> state close (assoc-in [::draft :slots] [])) :commands []}
+
+      (and own-button? (= capture-button control-id))
+      {:state (assoc-in state [::draft :slots] (captured model)) :commands []}
+
+      (and own-button? (= save-button control-id))
+      ;; One save at a time: a second press before the receipt would save it twice.
+      (if (and (seq (:slots draft)) (nil? (:saving draft)))
+        {:state (assoc-in state [::draft :saving] (:slots draft))
+         :commands (push/fence model [{:op :composition/save-draft :slots (:slots draft)}])}
+        {:state state :commands []})
+
+      (= :below route) (below (assoc draft :takeover takeover))
+
+      (= :swallow route) {:state (assoc-in state [::draft :takeover] takeover) :commands []}
+
+      (= :mine route)
+      (let [cue-id (when (and (= :pad type) pressed?) (pad-cue state model control-id))]
+        {:state (cond-> (assoc-in state [::draft :takeover] takeover)
+                  (some? cue-id) (update-in [::draft :slots] toggle cue-id))
+         :commands []})
+
+      :else (below draft))))
+
+(defn- draft-feedback [{:keys [layout leds button save-button cancel-button capture-button pad-message button-message
+                               pad-caches]}
+                       underlying state model envelope]
+  (let [base (if underlying (or (underlying state model envelope) {:state state}) {:state state})
+        current (:state base state)
+        draft (::draft state)
+        open? (:open? draft)
+        members (set (map :cue-id (:slots draft)))
+        sent (:sent draft {})
+        intent (fn [xy]
+                 (when-let [cue-id (and open? (pad-cue current model xy))]
+                   {:color (if (members cue-id) (:member draft-colors) (:cue draft-colors)) :animation :static}))
+        desired (into {}
+                      (concat
+                       (keep (fn [[xy {:keys [note]}]]
+                               ;; A closed overlay turns off only what it lit.
+                               (when (or open? (contains? sent [:pad xy]))
+                                 [[:pad xy] (pad-message leds note (intent xy))]))
+                             (:pads layout))
+                       (for [[id on?] [[button open?] [save-button (and open? (seq members))]
+                                       [cancel-button open?] [capture-button open?]]
+                             :when id]
+                         [[:button id] (button-message leds (get-in layout [:buttons id]) (boolean on?))])))
+        messages (mapv val (filter (fn [[k message]] (not= message (get sent k))) (sort-by (comp pr-str key) desired)))
+        pad-notes (set (map :note (vals (:pads layout))))
+        pad-led? (fn [[status note]] (and (#{0x80 0x90} (bit-and status 0xf0)) (contains? pad-notes note)))
+        closing? (and (not open?) (some #(= :pad (first %)) (keys sent)))
+        current (cond-> current
+                  ;; The layers below repaint what this overlay covered.
+                  closing? (#(reduce (fn [state k] (if (vector? k) (assoc-in state k {}) (assoc state k {}))) % pad-caches)))
+        kept (if closing? (into {} (remove (comp #{:pad} first key)) (merge sent desired)) (merge sent desired))]
+    (-> base
+        ;; While open the overlay owns every pad LED.
+        (cond-> open? (update :midi #(into [] (remove pad-led?) %)))
+        (assoc :state (assoc current ::draft (assoc draft :sent kept)))
+        (update :midi (fnil into []) messages))))
+
+(defn- draft-stop [{:keys [leds]} state result disconnected?]
+  (let [lit (keep (fn [[k message]]
+                    (when-not (or (= 0x80 (first message)) (= (:button-off leds) (peek message)))
+                      (case (first k)
+                        :pad [0x80 (second message) 0]
+                        :button [(first message) (second message) (:button-off leds)])))
+                  (sort-by (comp pr-str key) (get-in state [::draft :sent])))]
+    (cond-> (update result :state assoc ::draft initial-state)
+      (not disconnected?) (update :midi (fnil into []) lit))))
+
+(defn with-macro-draft
+  "Wrap a Push profile with the macro draft overlay. options: the
+  :macro-editor keys (option-keys) and :layout, :leds, :pad-message,
+  :button-message from the device namespace, and :pad-caches, the state
+  keys (or key paths) of the LED caches below to clear on closing so those
+  layers repaint the pads."
+  [profile options]
+  (let [{:keys [input feedback stop reset-model stale-input ack initial-state]} profile]
+    (assoc profile
+           :initial-state (assoc (or initial-state {}) ::draft tolglow.surface.push-macro-draft/initial-state)
+           :input (partial draft-input options input)
+           :feedback (partial draft-feedback options feedback)
+           :stop (push/guarded-stop stop (partial draft-stop options)
+                                    #(assoc % ::draft tolglow.surface.push-macro-draft/initial-state))
+           ;; A new show keeps the draft closed and empty: its cues may not exist
+           ;; there. Held pads keep their owner.
+           :reset-model (fn [state]
+                          (assoc (if reset-model (reset-model state) state)
+                                 ::draft (merge tolglow.surface.push-macro-draft/initial-state
+                                                (select-keys (::draft state) [:sent :takeover]))))
+           :stale-input (fn [state event envelope]
+                          (let [state (if (= :pad (:type event)) (update-in state [::draft :takeover] takeover/stale event) state)]
+                            (if stale-input (stale-input state event envelope) state)))
+           :ack (fn [state command receipt]
+                  (if (= :composition/save-draft (:op command))
+                    (let [sent (get-in state [::draft :saving])
+                          state (assoc-in state [::draft :saving] nil)]
+                      (if (#{:accepted :pending} (:status receipt))
+                        ;; A pending receipt timed out waiting; the owner still saves it, so
+                        ;; it closes like an accepted one rather than invite a second save.
+                        (do (when (or (= :pending (:status receipt)) (seq (:skipped receipt)))
+                              (timbre/info "Push macro draft save" (select-keys receipt [:status :id :skipped])))
+                            {:state (cond-> (close state)
+                                      ;; Slots tapped after Save stay for another draft.
+                                      (= sent (get-in state [::draft :slots])) (assoc-in [::draft :slots] []))
+                             :commands []})
+                        ;; A refused save keeps the draft open to fix or cancel.
+                        (do (timbre/warn "Push macro draft was not saved" (select-keys receipt [:status :code :message]))
+                            {:state state :commands []})))
+                    (if ack (ack state command receipt) {:state state :commands []}))))))

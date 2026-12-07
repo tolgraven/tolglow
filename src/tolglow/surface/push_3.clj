@@ -57,6 +57,7 @@
             [tolglow.surface.push-period :as period]
             [tolglow.surface.period-picker :as period-picker]
             [tolglow.surface.push-staging :as staging]
+            [tolglow.surface.push-macro-draft :as macro-draft]
             [tolglow.surface.push-steps :as steps]
             [tolglow.surface.vector-encoders :as vectors]))
 
@@ -85,9 +86,10 @@
   ::sent, the overlay LEDs ::overlay-sent, Capture ::push/capture, and the
   vector takeover ::push/vector, its button LEDs ::vector-sent and the
   display view it last decorated ::vector-shown, and the period buttons'
-  LEDs ::period-sent, and the step overlay its ::steps/steps."
+  LEDs ::period-sent, the step overlay its ::steps/steps and the macro draft
+  its ::macro-draft/draft."
   [::push/grid ::sent ::overlay-sent ::push/capture ::push/vector ::vector-sent ::vector-shown ::period-sent
-   ::steps/steps])
+   ::steps/steps ::macro-draft/draft])
 
 ;; ---------------------------------------------------------------------------
 ;; Addresses
@@ -797,6 +799,37 @@
                         {:push-3/error :invalid-step-editor :step-editor step-editor})))
       step-editor)))
 
+(defn- step-editor-buttons [{:keys [button mute-button page-buttons]}]
+  (remove nil? (into [button mute-button] page-buttons)))
+
+(defn validate-macro-editor!
+  "Check :macro-editor (#546) before any port opens: :button, :save-button,
+  :cancel-button and the optional :capture-button are distinct captured,
+  unbound User Mode buttons no other Push 3 part owns; captured pads in an
+  aftertouch mode; and no cue grid or cue variation pads, which also own the
+  pads."
+  [{:keys [macro-editor layout expression-mode cue-grid cue-variation-pads? capture-button vector-encoders
+           period-buttons step-editor] :as options}]
+  (when (some? macro-editor)
+    (let [{:keys [button save-button cancel-button capture-button]} (when (map? macro-editor) macro-editor)
+          ids (remove nil? [button save-button cancel-button capture-button])
+          taken (set (remove nil? (concat [(:capture-button options) (history-button! options)]
+                                          (vals (staging-options! options)) (:buttons vector-encoders)
+                                          (keys period-buttons) (step-editor-buttons step-editor))))]
+      (when-not (and (map? macro-editor) (every? macro-draft/option-keys (keys macro-editor))
+                     (every? some? [button save-button cancel-button])
+                     (every? keyword? ids) (apply distinct? ids)
+                     (every? (partial free-button? options) ids)
+                     (not-any? taken ids)
+                     (seq (:pads layout))
+                     (#{:poly-aftertouch :mono-aftertouch} expression-mode)
+                     (nil? cue-grid) (not (true? cue-variation-pads?)))
+        (throw (ex-info (str "A Push 3 macro editor needs distinct captured, unbound :button, :save-button and "
+                             ":cancel-button (and optional :capture-button), captured pads in an aftertouch mode, "
+                             "and no :cue-grid or :cue-variation-pads?")
+                        {:push-3/error :invalid-macro-editor :macro-editor macro-editor})))
+      macro-editor)))
+
 (defn period-button!
   "Use a free captured :right in an aftertouch layout with a receipted display.
   A session can name another free captured button or disable Period with false."
@@ -807,8 +840,8 @@
           reserved (into (hash-set capture-button (history-button! options))
                         (concat (vals (staging-options! options)) (keys (:buttons cue-grid)) (:buttons vector-encoders)
                                 (keys (:period-buttons options))
-                                (let [{:keys [button mute-button page-buttons]} (:step-editor options)]
-                                  (remove nil? (into [button mute-button] page-buttons)))))
+                                (step-editor-buttons (:step-editor options))
+                                (vals (:macro-editor options))))
           usable? (and (keyword? button) (free-button? options button) (not (reserved button))
                        (or (false? effect-selection?) (not (#{:solo :mute} button)))
                        (#{:poly-aftertouch :mono-aftertouch} expression-mode)
@@ -837,15 +870,16 @@
         timeline-encoder (timeline-encoder! options)
         period-buttons (validate-period-buttons! options)
         step-editor (validate-step-editor! options)
+        macro-editor (validate-macro-editor! options)
         period-button (period-button! options)
         host (cond-> (:pad-overlay options)
                period-button (period/overlay period-button (true? (:cue-variation-pads? options))))
         reserved (into (hash-set (:capture-button options) history-button
                                  (:cancel-button staging-config) (:undo-button staging-config) period-button)
                        (concat (keys buttons) (:buttons vector-encoders) (keys period-buttons)
-                               (remove nil? (into [(:button step-editor) (:mute-button step-editor)] (:page-buttons step-editor)))))
+                               (step-editor-buttons step-editor) (vals macro-editor)))
         afterglow-options (cond-> (-> (dissoc options :vector-encoders :staged-cue-launch :history-button :timeline-zoom-encoder
-                                             :period-button :period-buttons :step-editor)
+                                             :period-button :period-buttons :step-editor :macro-editor)
                                       (assoc :effect-selection-reserved-buttons reserved))
                             host (assoc :pad-overlay host)
                             timeline-encoder (bind-timeline-encoder timeline-encoder))]
@@ -883,6 +917,12 @@
                                       :viewport-position viewport-position
                                       ;; The period picker's pad LEDs repaint after the overlay closes.
                                       :pad-caches [::overlay-sent]))
+      ;; Outside the step overlay: while open the draft takes every pad, and on
+      ;; closing the step overlay below repaints too.
+      macro-editor
+      (macro-draft/with-macro-draft (assoc macro-editor :layout (:layout options) :leds (merge default-leds (:pad-leds options))
+                                           :pad-message pad-message :button-message button-message
+                                           :pad-caches (cond-> [::overlay-sent] step-editor (conj [::steps/steps :sent]))))
       history-button
       (history/with-navigation (partial history-event options history-button)
                                (partial button-message default-leds (get-in options [:layout :buttons history-button]))

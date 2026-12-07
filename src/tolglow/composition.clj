@@ -499,6 +499,30 @@
                :saved? (some? edited) :live? (some? live)}
         live-refusal (assoc :live-refusal live-refusal)))))
 
+(defn- declared-params
+  "Only parameters the cue's effect still declares: an effect reload may have dropped one."
+  [model cue-id params]
+  (select-keys params (keys (:params (registry/cue-effect (:registry model) (get-in model [:registry :cues cue-id]))))))
+
+(defn running-slots
+  "Macro slots for the running cue instances, in render order: one
+  {:cue-id :params} per instance with a registered cue, holding the
+  instance's current values of the parameters its effect declares.
+  :instance-ids narrows it to those instances. Returns {:slots :skipped
+  :missing}: running instances without a registered cue, and wanted IDs
+  that are not running."
+  ([model] (running-slots model nil))
+  ([model instance-ids]
+   (let [wanted (when instance-ids (set instance-ids))
+         running (->> (vals (:instances model))
+                      (filter #(and (= :running (:phase %)) (or (nil? wanted) (wanted (:id %)))))
+                      (sort instance-order/render-instance-comparator))
+         captured (filter #(get-in model [:registry :cues (:cue-id %)]) running)]
+     {:slots (mapv (fn [instance] {:cue-id (:cue-id instance) :params (declared-params model (:cue-id instance) (:params instance))})
+                   captured)
+      :skipped (mapv :id (remove (set captured) running))
+      :missing (vec (remove (set (map :id running)) instance-ids))})))
+
 (defn capture-macro
   "Save the running cues as a macro (#546): one slot per running cue
   instance, in render order, with the instance's current values of the
@@ -517,19 +541,31 @@
     (fail! [:instance-ids] "Instance IDs are a list of running instance IDs"))
   (when (and (contains? (:compositions model) id) (not (true? replace?)))
     (fail! [:id] "A composition already uses this ID; choose another or replace it"))
-  (let [wanted (when instance-ids (set instance-ids))
-        running (->> (vals (:instances model))
-                     (filter #(and (= :running (:phase %)) (or (nil? wanted) (wanted (:id %)))))
-                     (sort instance-order/render-instance-comparator))
-        captured (filter #(get-in model [:registry :cues (:cue-id %)]) running)
-        _ (when-let [missing (seq (remove (set (map :id running)) instance-ids))]
-            (fail! [:instance-ids] (str "Not running: " (str/join ", " missing))))
-        _ (when (empty? captured)
-            (fail! [] "No running cue to capture"))
-        ;; Only parameters the cue's effect still declares: an effect reload may have dropped one.
-        declared (fn [instance] (select-keys (:params instance)
-                                             (keys (:params (registry/cue-effect (:registry model)
-                                                                                 (get-in model [:registry :cues (:cue-id instance)]))))))
-        slots (mapv (fn [instance] {:cue-id (:cue-id instance) :params (declared instance)}) captured)
-        saved (save model (cond-> {:id id :mode :macro :slots slots} name (assoc :name name)))]
-    {:model saved :id id :slot-count (count slots) :skipped (mapv :id (remove (set captured) running))}))
+  (let [{:keys [slots skipped missing]} (running-slots model instance-ids)]
+    (when (seq missing)
+      (fail! [:instance-ids] (str "Not running: " (str/join ", " missing))))
+    (when (empty? slots)
+      (fail! [] "No running cue to capture"))
+    {:model (save model (cond-> {:id id :mode :macro :slots slots} name (assoc :name name)))
+     :id id :slot-count (count slots) :skipped skipped}))
+
+(defn save-draft
+  "Save a macro drafted on a surface (#546) under the first free
+  :push-macro-N ID, named \"Push macro N\". Each slot is {:cue-id :params};
+  a cue deleted since it was drafted is dropped and reported in :skipped, and
+  parameters its effect no longer declares are dropped. Nothing launches.
+  Returns {:model :id :slot-count :skipped}."
+  [model {:keys [slots]}]
+  (when-not (and (sequential? slots) (every? #(and (map? %) (identifier? (:cue-id %))
+                                                    (or (nil? (:params %)) (map? (:params %))))
+                                             slots))
+    (fail! [:slots] "A draft is a list of {:cue-id :params} slots"))
+  (let [registered? #(get-in model [:registry :cues (:cue-id %)])
+        kept (mapv (fn [{:keys [cue-id params]}] {:cue-id cue-id :params (declared-params model cue-id (or params {}))})
+                   (filter registered? slots))
+        _ (when (empty? kept)
+            (fail! [:slots] "No drafted cue is still registered"))
+        n (first (remove #(contains? (:compositions model) (keyword (str "push-macro-" %))) (iterate inc 1)))
+        id (keyword (str "push-macro-" n))]
+    {:model (save model {:id id :name (str "Push macro " n) :mode :macro :slots kept})
+     :id id :slot-count (count kept) :skipped (mapv :cue-id (remove registered? slots))}))
