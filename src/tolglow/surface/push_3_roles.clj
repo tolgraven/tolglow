@@ -56,21 +56,29 @@
   {:danger [1 0 0] :transport [0 1 0] :idle [0.12 0.15 0.18]})
 
 (def roles
-  "Each role: :command (model -> owner command or nil) on press, :on?
+  "Each role: :command (model -> owner command or nil) or :commands (model
+  -> owner commands) on press, :on?
   (model -> on) read at :path, :blink? (model -> blinking), :color while on and
   :off-color otherwise. The default palette has few entries, so a dim role
   colour falls on grey: Lock stays red and blinks while blacked out; Play
-  is grey until it plays, as in Live."
+  is grey until it plays, as in Live; Stop Clip is orange while anything
+  runs and ends every running launch (each releases as it was authored)."
   {:blackout {:color (:danger colors) :off-color (:danger colors)
               :command (fn [model] {:op :blackout/set :value (not (:blackout? model))})
               :on? :blackout? :blink? :blackout? :path [:blackout?]}
+   :release-all {:color [1 0.3 0] :off-color (mapv #(* 0.35 %) [1 0.3 0])
+                 :commands (fn [model]
+                             (into [] (keep (fn [[id instance]]
+                                              (when-not (= :releasing (:phase instance)) {:op :instance/end :instance-id id})))
+                                   (sort-by key (:instances model))))
+                 :on? #(boolean (some (fn [i] (not= :releasing (:phase i))) (vals (:instances %))))}
    :transport {:color (:transport colors) :off-color (mapv #(* 0.35 %) (:transport colors))
                :command (fn [model] {:op :transport/set :transport {:playing? (not (get-in model [:transport :playing?]))}})
                :on? #(boolean (get-in % [:transport :playing?])) :path [:transport :playing?]}})
 
 (def default-roles
   "Factory button -> role."
-  {:lock :blackout :play :transport})
+  {:lock :blackout :play :transport :stop-clip :release-all})
 
 (def blink-ms
   "Half a blink period."
@@ -103,8 +111,10 @@
 
 (defn- role-input [{:keys [roles-by-button]} underlying state {:keys [type control-id pressed?] :as event} model envelope]
   (if-let [role (when (= :button type) (some->> (get roles-by-button control-id) (get roles)))]
-    (if-not pressed?
-      {:state state :commands []}
+    (cond
+      (not pressed?) {:state state :commands []}
+      (:commands role) {:state state :commands (push/fence model ((:commands role) model))}
+      :else
       ;; A second press before the owner applied the first toggles from what the first asked for.
       (let [[asked asked-for] (get-in state [::asked control-id])
             on? (boolean ((:on? role) model))
@@ -166,3 +176,39 @@
            :input (partial role-input options input)
            :feedback (partial role-feedback options feedback)
            :stop (push/guarded-stop stop (partial role-stop options) #(dissoc % ::sent ::asked)))))
+
+(defn button-at
+  "The layout's name for the button at channel-0 CC cc, or nil."
+  [layout cc]
+  (some (fn [[id address]] (when (= {:channel 0 :controller cc} address) id)) (sort-by key (:buttons layout))))
+
+(defn with-default-modes
+  "options with the factory mode buttons (#1447) where the session leaves
+  them out and they validate: Session opens the cue grid in Select and
+  Duplicate in Reorder (as Afterglow's Push 2 grid), Page Left/Right page
+  it; Browse opens the Studio mode, the upper display row switching its
+  views when no other part holds those buttons. validate maps :cue-grid and
+  :studio-mode to fns that throw ex-info on options they refuse."
+  [options validate]
+  (if (or (false? (:factory-buttons? options)) (not (map? (:layout options))))
+    options
+    (let [at (partial button-at (:layout options))
+          attempt (fn [opts k v]
+                    (try ((get validate k) (assoc opts k v)) (assoc opts k v)
+                         (catch clojure.lang.ExceptionInfo _ nil)))
+          grid (when-let [select (at 51)]
+                 {:buttons (into {select :cue-grid/select}
+                                 (keep (fn [[cc action]] (when-let [id (at cc)] [id action])))
+                                 [[88 :cue-grid/reorder] [62 :cue-grid/page-up] [63 :cue-grid/page-down]])})
+          ;; Only beside no other pad user: those own the pads (or, staging, their launches) themselves.
+          others? (some #(some? (get options %)) [:macro-editor :step-editor :staged-cue-launch])
+          options (if (or (contains? options :cue-grid) (nil? grid) others? (true? (:cue-variation-pads? options)))
+                    options
+                    (or (attempt options :cue-grid grid) options))
+          browse (at 111)
+          views (into [] (keep at) (range 102 110))]
+      (if (or (contains? options :studio-mode) (nil? browse))
+        options
+        (or (when (= 8 (count views)) (attempt options :studio-mode {:button browse :view-buttons views}))
+            (attempt options :studio-mode {:button browse})
+            options)))))
