@@ -407,7 +407,8 @@
          "b" :show/blackout-toggle
          "space" :show/transport-toggle
          "mod+`" :repl/toggle}
-        (map (fn [{:keys [shortcut route]}] [shortcut (keyword "view" (name route))]))
+        ;; Cmd/Ctrl+digit: a bare digit is a Vim count (3@a) (Joen, Dec 7).
+        (map (fn [{:keys [shortcut route]}] [(str "mod+" shortcut) (keyword "view" (name route))]))
         pages/navigation))
 
 (def global-actions
@@ -472,6 +473,8 @@
 (def registers
   "Vim-style macro registers: a to z."
   (mapv str "abcdefghijklmnopqrstuvwxyz"))
+
+(defn- parse-long* [digit] #?(:clj (Long/parseLong digit) :cljs (js/parseInt digit 10)))
 
 (defn- target-id [target] (if (vector? target) (first target) target))
 
@@ -553,6 +556,22 @@
                     (or (= id (target-id target)) (= id (target-id (get defaults binding)))))
                   overrides))))
 
+(defn count-digit
+  "Vim count state after key step, or nil when step is not part of a count:
+  1-9 start one, 0 only continues it, and a digit bound in the current
+  table (compiled) stays a binding. state is {:n :at} or nil."
+  [compiled state step now]
+  (let [live (when (and state (<= (- now (:at state)) register-timeout-ms)) state)]
+    (when (and (re-matches #"[0-9]" (str step)) (not (contains? compiled [step]))
+               (or live (not= "0" step)))
+      {:n (min 100 (+ (* 10 (:n live 0)) (parse-long* step))) :at now})))
+
+(defn count-applies?
+  "Whether a count prefix applies to action id: running a macro (3@a) or
+  repeating the last action (3@@)."
+  [id]
+  (or (= :action/repeat-last id) (= "action-macro" (namespace id))))
+
 (defn mode-bindings
   "Keyboard bindings in mode, binding -> action id or [id args], over base
   (default-bindings with the user's overrides).
@@ -574,6 +593,15 @@
   [bindings]
   (into {} (map (fn [[binding id]] [(str/split binding #" ") id])) bindings))
 
+(defn held-prefix
+  "The steps of sequence state still held at now (Shift for
+  `sequence-timeout-ms`, others for `register-timeout-ms`), or nil once
+  it has expired."
+  [state now]
+  (let [pending (:pending state)
+        timeout (if (= ["shift"] pending) sequence-timeout-ms register-timeout-ms)]
+    (when (and (seq pending) (<= (- now (:at state 0)) timeout)) pending)))
+
 (defn resolve-key
   "Feed one key step to the sequence resolver. state is {:pending [steps]
   :at ms} or nil; compiled is (compile-bindings bindings). Returns
@@ -582,9 +610,7 @@
   `sequence-timeout-ms`, others for `register-timeout-ms`); anything else
   drops the held prefix and is tried on its own."
   [compiled state step now]
-  (let [pending (:pending state)
-        timeout (if (= ["shift"] pending) sequence-timeout-ms register-timeout-ms)
-        held (when (and (seq pending) (<= (- now (:at state 0)) timeout)) pending)
+  (let [held (held-prefix state now)
         attempt (fn [steps]
                   (if-let [id (get compiled steps)]
                     {:state nil :action id :binding (str/join " " steps)}
@@ -633,8 +659,11 @@
     (cond-> (vec (keep (fn [[id text]] (when-let [b (first-binding id)] [(binding-label b mac?) text]))
                        [[:palette/open "actions"] [:show/blackout-toggle "blackout"]
                         [:show/transport-toggle "transport"]]))
-      (and (seq views) (= views (map str (range 1 (inc (count views))))))
-      (conj [(if (= 1 (count views)) (first views) (str (first views) "–" (last views))) "views"]))))
+      (and (seq views) (= views (map #(str "mod+" %) (range 1 (inc (count views))))))
+      (conj [(if (= 1 (count views))
+               (binding-label (first views) mac?)
+               (str (binding-label (first views) mac?) "–" (count views)))
+             "views"]))))
 
 ;; Search
 
