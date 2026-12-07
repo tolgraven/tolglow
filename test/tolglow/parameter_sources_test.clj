@@ -1356,3 +1356,26 @@
     ;; 1/3500 bar: 4/875 beats in the source's 4/4, under 1/1024 beat in the destination's 3/4.
     (is (= :period-out-of-range (reason (bind-to model :level (assoc saw :period {:bars 1/3500})) {})))
     (is (nil? (reason model {})))))
+
+(deftest clipped-waveform-endpoints-may-pass-the-bounds-and-the-sample-is-clamped
+  (let [model (fixture/model)
+        swing (assoc saw :from -1.0 :to 1.0)
+        bound (bind-to model :level (assoc swing :clip? true))
+        level #(get-in (sources/sample bound (fixture/frame %) {}) [:overrides "0:1" :level])]
+    (testing "a -1 to 1 saw on [0 1] rests at 0 for half its cycle, then rises twice as fast"
+      (is (= [0.0 0.0 0.0 0.5] (mapv level [0 1/4 1/2 3/4]))))
+    (testing "without :clip? the bounds still refuse the endpoints"
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"satisfy the destination"
+                            (bind-to model :level swing))))
+    (testing "clip still needs finite values of the destination type"
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"finite values"
+                            (bind-to model :level (assoc swing :clip? true :to ##Inf))))
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"true or false"
+                            (bind-to model :level (assoc swing :clip? :yes)))))
+    (testing "only bounded number and integer destinations accept it"
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"bounded number"
+                            (sources/bind model {:instance-id "0:1" :param sources/priority-param
+                                                 :binding (assoc saw :from -1 :to 1 :clip? true)})))
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"bounded number"
+                            (bind-to (assoc-in model [:instances "0:1" :definition :params :level :bounds] nil)
+                                     :level (assoc swing :clip? true)))))))

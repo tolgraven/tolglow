@@ -95,8 +95,12 @@
   "Validate a binding for one destination. Only the layer priority destination
   itself (priority? true) accepts :hysteresis, whatever a schema's category."
   [schema waveform binding priority?]
-  (require! (and (map? binding) (every? #{:type :waveform :period :phase :phase-reference :from :to :inputs :hysteresis} (keys binding))
+  (require! (and (map? binding) (every? #{:type :waveform :period :phase :phase-reference :from :to :inputs :hysteresis :clip?}
+                                        (keys binding))
                  (= :lfo (:type binding))) "Expected a waveform parameter binding")
+  (require! (or (not (contains? binding :clip?)) (boolean? (:clip? binding))) "Waveform :clip? must be true or false")
+  (require! (or (not (:clip? binding)) (and (not priority?) (#{:number :integer} (:type schema)) (:bounds schema)))
+            "Only a bounded number or integer parameter accepts :clip?")
   (require! (or (not (contains? binding :hysteresis)) priority?)
             "Only a layer priority destination accepts hysteresis")
   (when (contains? binding :hysteresis) (checked-hysteresis (:hysteresis binding)))
@@ -110,8 +114,14 @@
     (require! (time/finite-number? phase) "Waveform phase must be finite")
     (require! (and (map? inputs) (empty? (params/validate-values (:params waveform) inputs)))
               "Waveform inputs must match the registered scalar parameters")
-    (require! (and (params/valid-value? schema from) (params/valid-value? schema to))
-              "Both waveform endpoints must satisfy the destination parameter schema")
+    ;; With :clip? the endpoints may lie beyond the bounds; the interpolated
+    ;; value is clamped to them, so a -1 to 1 swing on [0 1] sits at 0 for
+    ;; half its cycle and fades out twice as fast (#474).
+    (require! (let [endpoint-schema (if (:clip? binding) (dissoc schema :bounds) schema)]
+                (and (params/valid-value? endpoint-schema from) (params/valid-value? endpoint-schema to)))
+              (if (:clip? binding)
+                "Both waveform endpoints must be finite values of the destination type"
+                "Both waveform endpoints must satisfy the destination parameter schema"))
     binding))
 
 (defn- source-identity [entry definition waveform]
@@ -251,6 +261,7 @@
                                "Moving a waveform requires both destination endpoints" :invalid-endpoints)
                      (cond-> (merge (:binding source) binding)
                        (not= priority-param param) (dissoc :hysteresis)
+                       (= priority-param param) (dissoc :clip?)
                        across? (carried-phase waveform source-instance instance frame)))
 
                    (or patch? (contains? payload :expected-source))
