@@ -687,8 +687,13 @@
   (fixed-width slot tracks). Cards are drawn in reading order, so DOM and
   tab order follow the screen; they are keyed, so moving one never remounts
   it."
-  [{:keys [attrs measure spans render keys exact? fluid in-order? grow-down? control-count]}]
+  [{:keys [attrs measure measure-key spans render keys exact? fluid in-order? grow-down? control-count]}]
   (r/with-let [limit (r/atom nil)
+               ;; The latest `measure` and the key it was last measured for: a
+               ;; measure that depends on the controls (inline strips) is
+               ;; rerun when they change, not only on resize.
+               measure-ref (atom measure)
+               measured-key (atom measure-key)
                ;; Bumped when an exact layout computed while idle arrives.
                upgraded (r/atom 0)
                ;; The idle job in flight, [key handle window], cancelled when a
@@ -701,7 +706,7 @@
                node (atom nil)
                observer (atom nil)
                resized (atom nil)
-               remeasure! #(when-let [n @node] (reset! limit (measure n)))
+               remeasure! #(when-let [n @node] (reset! limit (@measure-ref n)))
                detach! (fn []
                          (some-> @observer .disconnect)
                          (reset! observer nil)
@@ -711,7 +716,7 @@
                          (detach!)
                          (reset! node element)
                          (when element
-                           (reset! limit (measure element))
+                           (reset! limit (@measure-ref element))
                            (let [win (element-window element)]
                              ;; The window's own resize event backs up the
                              ;; observer, e.g. for a popped-out panel.
@@ -721,6 +726,10 @@
                                (let [o (Observer. remeasure!)]
                                  (.observe o element)
                                  (reset! observer o))))))]
+    (reset! measure-ref measure)
+    (when (not= measure-key @measured-key)
+      (reset! measured-key measure-key)
+      (remeasure!))
     (let [reading @limit
           measured (if (map? reading) (:columns reading) reading)
           span-list (spans (or measured 4))
@@ -788,6 +797,7 @@
       :measure (cond fluid? (fluid-measure surface)
                      compact? (inline-slot-measure (count controls) (every? #{[1 1]} spans))
                      :else live-slot-measure)
+      :measure-key (when (and compact? (not fluid?)) spans)
       :fluid (when fluid? surface)
       :control-count (count controls)
       :spans (constantly spans)

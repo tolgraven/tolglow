@@ -60,7 +60,8 @@ function measure(surface) {
     const outer = box(bank);
     const pad = {l:parseFloat(style.paddingLeft), t:parseFloat(style.paddingTop), r:parseFloat(style.paddingRight)};
     const effect = bank.closest('[data-live-instance]');
-    const unit = parseFloat(style.getPropertyValue('--slot-col')), gap = parseFloat(style.getPropertyValue('--slot-gap'));
+    // The resolved first track, not --slot-col: an inline strip sets it in rem.
+    const unit = px(style.gridTemplateColumns)[0], gap = parseFloat(style.columnGap);
     const cards = [...bank.children].filter(el => el.matches('.param-row')).map(card => {
       const overlay = el => Boolean(el.closest('.rings-components'));
       const controls = [...card.querySelectorAll(interactive)].filter(el => {
@@ -89,7 +90,7 @@ function measure(surface) {
     });
     return {
       effect: effect?.querySelector('h3')?.textContent, effectBox: effect && box(effect),
-      fluid: bank.dataset.slotScale === 'fluid',
+      fluid: bank.dataset.slotScale === 'fluid', inline: bank.dataset.slotLayout === 'inline',
       columns: px(style.gridTemplateColumns), rows: px(style.gridTemplateRows),
       declaredColumns: Number(bank.dataset.columns), declaredRows: Number(bank.dataset.rows),
       maxColumns: Math.max(1, Math.floor((bank.clientWidth + gap) / (unit + gap))),
@@ -150,8 +151,11 @@ export function checkBanks(banks, where) {
       }
       area += card.span[0] * card.span[1];
       // A macro card's bank stretches its tracks to the card: one size per
-      // widget type within that bank; every other bank shares one size.
-      (sizes[bank.fluid ? `${card.control} in ${name}` : card.control] ||= []).push([card.box.w, card.box.h, id]);
+      // widget type within that bank; inline strips (title, widget, source
+      // in one row, live-density.css) share their own size; every other bank
+      // shares one size.
+      const sizeKey = bank.fluid ? `${card.control} in ${name}` : bank.inline ? `${card.control} inline` : card.control;
+      (sizes[sizeKey] ||= []).push([card.box.w, card.box.h, id]);
       for (const control of card.controls) {
         const b = control.box, c = card.box;
         assert.ok(b.x >= c.x - 1 && b.y >= c.y - 1 && b.x + b.w <= c.x + c.w + 1 && b.y + b.h <= c.y + c.h + 1,
@@ -188,7 +192,7 @@ export function checkBanks(banks, where) {
   for (const [type, list] of Object.entries(sizes))
     for (const [w, h, id] of list)
       assert.ok(near(w, list[0][0]) && near(h, list[0][1]), `${where}: every ${type} card has one slot size (${id} ${w}x${h} vs ${list[0][2]} ${list[0][0]}x${list[0][1]})`);
-  return Object.fromEntries(Object.entries(sizes).filter(([type]) => !type.includes(' in ')).map(([type, list]) => [type, list[0].slice(0, 2).map(Math.round)]));
+  return Object.fromEntries(Object.entries(sizes).filter(([type]) => !/ in | inline$/.test(type)).map(([type, list]) => [type, list[0].slice(0, 2).map(Math.round)]));
 }
 
 async function banks(page, surface) {
