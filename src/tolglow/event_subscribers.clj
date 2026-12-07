@@ -1849,14 +1849,15 @@
                    (or (#{:master/set :blackout/set} (:op action))
                        (= :master (destination-target action)))))
          "Human master and blackout stay authoritative: agents cannot schedule master or blackout changes"
-         {:op (:op action)}))
+         {:op (:op action) :control/error :human-authority}))
 
 (defn- check-protected [model source action]
   ;; Scene-owner and show-control instances stay with the human operator.
   (when (and (not (human-source? source)) (instance-target? action))
     (doseq [id (get-in action [:select :ids])]
       (check (not (protected-instance? model id))
-             "Scene and show-control instances stay with the operator" {:instance-id id}))))
+             "Scene and show-control instances stay with the operator"
+             {:instance-id id :control/error :operator-protected}))))
 
 (defn- scheduled-ids
   "IDs that cannot be reused: pending events, running ramps and recent outcomes."
@@ -1892,7 +1893,10 @@
         {:id id :label label :action action :due due :anchor anchor :late late}))
     (catch clojure.lang.ExceptionInfo error
       (throw (ex-info (str "Event " index ": " (.getMessage error))
-                      (cond-> {:index index :errors [{:path [:events index] :message (.getMessage error)}]}
+                      (cond-> {:index index :errors [(cond-> {:path [:events index] :message (.getMessage error)}
+                                                       (:control/error (ex-data error)) (assoc :code (:control/error (ex-data error))))]}
+                        ;; A named refusal (#853) keeps its code on the whole command.
+                        (:control/error (ex-data error)) (assoc :control/error (:control/error (ex-data error)))
                         (= :human-held (:reason (ex-data error))) (merge (ex-data error))))))))
 
 (defn- pending-launch-counts [model runs beats evicted-through]
