@@ -13,7 +13,8 @@
 (def show-identity {:runtime-id "run-1" :show-id :show :epoch 3})
 
 (def ^:private in-force {:events-per-bar 16 :events-per-bar-per-source 8 :looks-per-bar 4 :pending-events 128
-                         :cancels-per-phrase 8 :dwell-bars 1})
+                         :cancels-per-phrase 8 :dwell-bars 1 :moods-per-bar 1 :moods-per-phrase 2
+                         :palettes-per-phrase 1})
 
 (defn- projection-view [revision configured]
   (merge show-identity
@@ -44,7 +45,7 @@
   (let [markup (html (install (db) (projection-view 11 {:events-per-bar 12})))]
     (is (str/includes? markup "Agent schedule limits · this bar 5 of 16 events"))
     (is (str/includes? markup "<li><span>chat</span> <strong>5</strong></li>"))
-    (is (= 6 (count (re-seq #"<form" markup))))
+    (is (= 9 (count (re-seq #"<form" markup))))
     (is (re-find #"id=\"agent-event-limit-events-per-bar\"[^>]*value=\"12\"" markup) "the field edits the configured limit")
     (is (str/includes? markup "This bar still uses 16."))))
 

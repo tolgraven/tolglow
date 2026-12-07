@@ -166,3 +166,26 @@
           (is (= :accepted (:status (end 60 "on-time" {:at {:bar 2}} (agent-src "b")))))
           (is (= :accepted (:status (end 70 "human" {:at {:beat 1}} repl))) "a human ends it whenever")))
       (finally (show/stop! rt)))))
+
+(deftest mood-and-palette-changes-are-limited-per-bar-and-phrase
+  (let [rt (runtime)
+        mood (fn [id bar & [palette?]]
+               {:op "auto/configure" :id id :at {:bar bar}
+                :request (cond-> {:enabled? false} palette? (assoc :randomize {:params :none :palette [{:color [1 0 0]}]}))})
+        post (fn [time-ms session events] (submit-at! rt time-ms :command {:op :schedule/post :source (agent-src session) :events events}))]
+    (try
+      (is (= [:rejected :rate-limited :moods-per-bar] (refusal (post 10 "a" [(mood "m1" 8) (mood "m2" 8)])))
+          "one mood change per bar line")
+      (is (= :accepted (:status (post 20 "a" [(mood "m1" 8) (mood "m2" 9)]))))
+      (is (= [:rejected :rate-limited :moods-per-phrase] (refusal (post 30 "b" [(mood "m3" 10)])))
+          "two per phrase, across agents")
+      (testing "a change that has not happened can be revised"
+        (is (= :accepted (:status (submit-at! rt 32 :command {:op :schedule/cancel :source (agent-src "a") :event-ids ["m2"]}))))
+        (is (= :accepted (:status (post 34 "a" [(mood "m4" 9)])))))
+      (is (= :accepted (:status (post 40 "b" [(mood "p1" 12 true)]))) "the next phrase")
+      (is (= [:rejected :rate-limited :palettes-per-phrase] (refusal (post 50 "b" [(mood "p2" 13 true)])))
+          "one palette change per phrase")
+      (is (= :accepted (:status (submit-at! rt 60 :command {:op :schedule/post :source repl
+                                                            :events [(mood "h1" 8) (mood "h2" 8)]})))
+          "a human is never limited")
+      (finally (show/stop! rt)))))

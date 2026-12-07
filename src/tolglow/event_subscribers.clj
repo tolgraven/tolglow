@@ -1555,7 +1555,10 @@
              ;; This absolute assignment stays fixed when the timeline rebases its history.
              (= :absolute (:anchor run)) (assoc :scheduled-due-beat (double (:due-beat run)))
              (:late-beats scheduled) (assoc :late? true :late-beats (:late-beats scheduled))
-             (:subscriber run) (assoc :subscriber-id (:subscriber run)))
+             (:subscriber run) (assoc :subscriber-id (:subscriber run))
+             ;; Palette changes are rate-limited per phrase (#831), fired ones included.
+             (and (= :auto/configure (:op action)) (some? (get-in action [:request :randomize :palette])))
+             (assoc :palette? true))
            extra)))
 
 (defn- record-fired
@@ -1922,8 +1925,23 @@
           ;; Agent allowances (#831) admit or refuse the batch as a whole;
           ;; only events the launch budget then keeps are charged.
           look? (fn [{:keys [action]}] (and (launch-ops (:op action)) (not= :one-shot (:mode (launch-options action)))))
+          mood? (fn [{:keys [action]}] (= :auto/configure (:op action)))
+          palette? (fn [{:keys [action] :as e}] (and (mood? e) (some? (get-in action [:request :randomize :palette]))))
+          ;; Mood and palette changes count when pending or applied, not when
+          ;; withdrawn: an agent may revise a change that has not happened.
+          agent-auto (concat (for [r (:runs s)
+                                   :let [action (get (:steps r) (:index r 0))]
+                                   :when (and (:scheduled r) (agent-source? (get-in r [:scheduled :source]))
+                                              (= :auto/configure (:op action)))]
+                               [(:due-beat r) (some? (get-in action [:request :randomize :palette]))])
+                             (for [e (:recent s)
+                                   :when (and (= :auto/configure (:op e)) (= :fired (:status e)) (agent-source? (:source e)))]
+                               [(:at-beat e) (boolean (:palette? e))]))
+          kinds (fn [events] {:moods (concat (map :due (filter mood? events)) (map first agent-auto))
+                              :palettes (concat (map :due (filter palette? events)) (map first (filter second agent-auto)))
+:new-changes (map :due (filter mood? events))})
           {rate-limit :refusal} (event-limits/admit-events model source (:runs s) (map :due prepared)
-                                                           (map :due (filter look? prepared)))
+                                                           (map :due (filter look? prepared)) (kinds prepared))
           rate-limit (or rate-limit
                          (some (fn [{:keys [action due]}]
                                  (when (#{:instance/end :instance/kill} (:op action))
@@ -1951,8 +1969,10 @@
                          {:model (ensure-state model) :counts counts :event-ids [] :due-beats [] :refusals []}
                          prepared)
           kept (set (:event-ids posted))
+          kept-events (filter #(kept (:id %)) prepared)
           posted (update posted :model #(or (:model (event-limits/admit-events % source (:runs s) (:due-beats posted)
-                                                                               (map :due (filter (fn [e] (and (kept (:id e)) (look? e))) prepared))))
+                                                                               (map :due (filter look? kept-events))
+                                                                               (kinds kept-events)))
                                             %))]
       (check (<= (+ (count (filter :scheduled (:runs s))) (count (:event-ids posted))) scheduled-limit)
              "The schedule is full" {:limit scheduled-limit})
