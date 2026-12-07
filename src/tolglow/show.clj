@@ -120,6 +120,8 @@
             [tolglow.show.push-scene :as push-scene]
             [tolglow.show.scene-draft :as scene-draft]
             [tolglow.show.recovery :as recovery]
+            [tolglow.preference :as preference]
+            [tolglow.agent-log.writer :as agent-log-writer]
             [tolglow.show.lighting :as lighting]
             [tolglow.lighting-budget.agent-policy :as budget-policy]
             [tolglow.show.position-hold :as position-hold]
@@ -1036,6 +1038,8 @@
       ;; `start!` fills this in. It is part of the map here so that the REPL
       ;; sessions' `runtime`, captured from this map, reaches the checkpoints.
       :recovery (atom nil)
+      ;; The preference ledger's writer (#838); start! opens the per-user one.
+      :preference-ledger (when-let [path (:preference-ledger options)] (agent-log-writer/open! (str path)))
       :executor worker-pool :serial-effects? (true? (:serial-effects? options))
       :spatial-sampling field-sampler
       :leases (atom {})
@@ -1128,6 +1132,9 @@
   launch renders from then (`start!` turns it on). The default compiles them
   on the owner before the engine runs, which keeps manual ticks
   deterministic; a function receives each compile task instead.
+  :preference-ledger names the tolglow-preference/1 ledger file that
+  operator preference presses are appended to (#838); `start!` uses
+  preference/default-path unless it is false.
   :typed-layers? false composes every native layer on Afterglow's general
   path instead of its typed colour path, for oracle checks and profiling.
   :flash-guard? true opts this runtime into limiting large luminance rises
@@ -1448,6 +1455,9 @@
                    ;; Staged cue launches (#477).
                    (cue-staging/domain-operations operation)
                    (control/apply-domain-command model envelope cue-staging/apply-operation)
+                   ;; Operator reactions to agent decisions (#838).
+                   (preference/operations operation)
+                   (control/apply-domain-command model envelope preference/apply-operation)
                    :else (spatial/apply-command model envelope authority)))
          ;; A gesture takes over a ramped parameter from the ramp's current frame
          ;; value. Its begin writes nothing, so without this the parameter would
@@ -5771,7 +5781,7 @@
                             (vswap! video-admissions assoc id (get-in (:model result) [:settings :video :sources id]))))
                         (when-let [[key handler] (:inline-registration result)]
                           (when (fn? handler) (vswap! inline-registrations assoc key handler)))
-                        [(cond-> (:model result)
+                        [(cond-> (preference/observe model (:model result) {:attention? true})
                            (or (not (identical? (:transport model) (get-in result [:model :transport])))
                                (not= (:epoch model) (get-in result [:model :epoch]))
                                (:restore? result))
@@ -5879,6 +5889,11 @@
                                    :transport-generation @(:presentation-clock runtime)
                                    :audio-clock-confidence (when-not (or restored? @restarted-generation) audio-clock-confidence))
                  next-state (cond-> next-state frame-reference (assoc :timeline-reference frame-reference))
+                 ;; Agent changes from this cycle's scheduled steps, for preference credit (#838);
+                 ;; operator input counts only from the messages above, never the owner's own writes.
+                 next-state (update next-state :model #(preference/observe model % {:attention? false}))
+                 [preference-model preference-events] (preference/take-pending (:model next-state))
+                 next-state (cond-> next-state preference-events (assoc :model preference-model))
                  next-state (if (:capture-auto-turns? runtime)
                               (-> next-state
                                   (assoc :auto-turns (get-in next-state [:model ::auto-turns] []))
@@ -5928,6 +5943,11 @@
                       (into (vec (:fault-events next-state)) (keep (fn [event]
                               (when (= :event/handler-failed (:type event))
                                 (assoc (:data event) :type :event/handler-failed)))) (:events committed)))
+             ;; Committed preference presses go to the ledger's own thread; log! never waits (#838).
+             (when-let [ledger (and preference-events (:preference-ledger runtime))]
+               (doseq [event preference-events]
+                 (try (agent-log-writer/log! ledger {:record (preference/json-record event)})
+                      (catch Exception error (agent-log-writer/refuse! ledger {:errors [(.getMessage error)]})))))
              (doseq [[message [reply ack]] message-receipts]
                (if (::deferred-signal-write ack)
                  (enqueue-signal-write! runtime message)
@@ -6368,6 +6388,7 @@
                              (map :close! (vals (first (swap-vals! (:observers runtime) (constantly {})))))
                              (map #(fn [] (connections/abort-prepared! %)) @candidates)
                              [#(some-> (:recovery runtime) deref recovery/close!)
+                              #(some-> (:preference-ledger runtime) agent-log-writer/close!)
                               #(waveforms/forget-frames! (:state runtime))
                               #(when (realized? (:parameter-frames runtime)) (parameter-frames/stop! @(:parameter-frames runtime)))
                               ;; The last committed folds finish here, as inline folding
@@ -7509,7 +7530,7 @@
     (expressive/preview model request profile)))
 
 (defn- save-model [model output atmosphere integration-state]
-  (let [model (merge (surface/detach-all (fog-scan/disarm model)) integration-state)]
+  (let [model (merge (surface/detach-all (fog-scan/disarm (preference/without-live-state model))) integration-state)]
     (cond-> (fog-deadline/save-ids model output)
       atmosphere (assoc-in venue-fog/saved-path atmosphere))))
 
@@ -7708,6 +7729,29 @@
     (when (and @(:running runtime)
                (= (show-identity captured) (show-identity (:model @(:state runtime)))))
       (replace!))))
+
+(defn preference!
+  "Record an operator reaction to the last agent change (#838): signal is
+  :like, :dislike, :keep, :reroll, :veto or :never; options take a :reason
+  (preference/reasons) and a :decision-id to name the decision instead of
+  binding by position. The receipt names the event, its weight and the
+  decision it bound to. Studio, Push and the HTTP API send the same command
+  through the action registry (:agent/like, :agent/dislike, :agent/keep).
+
+      (show/preference! runtime :dislike {:reason :too-busy})"
+  ([runtime signal] (preference! runtime signal {}))
+  ([runtime signal options]
+   (deref (submit! runtime :command (merge {:op :preference/signal :signal signal
+                                            :source {:adapter :repl :session-id "repl"}}
+                                           (select-keys options [:reason :decision-id :command-id :source])))
+          5000 {:status :rejected :message "The show did not answer"})))
+
+(defn preference-ledger
+  "Where preference events are written and the writer's counts, or nil when
+  this runtime keeps no ledger."
+  [runtime]
+  (when-let [ledger (:preference-ledger runtime)]
+    (assoc (agent-log-writer/stats ledger) :path (:path ledger))))
 
 (defn recovery-status
   "Report available checkpoints for the current show, including after restart."
@@ -9107,7 +9151,7 @@
    (let [recovery-options (recovery/options (:recovery options))
          sink (open-sink! options)
          runtime (try (create-runtime (merge {:adaptive-keyframes {:enabled? true} :background-compile true :background-observers true
-                                              :prepare-launches true} options
+                                              :prepare-launches true :preference-ledger (preference/default-path)} options
                                              {:sink sink :independent-output? true}))
                       (catch Throwable error
                         (when sink
