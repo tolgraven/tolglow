@@ -7,7 +7,8 @@
             [tolglow.studio.events :as events]
             [tolglow.studio.lighting-policy :as policy]
             [tolglow.studio.lighting-scenes :as scenes]
-            [tolglow.studio.modulation :as modulation]))
+            [tolglow.studio.modulation :as modulation]
+            [tolglow.transit :as transit]))
 
 (def hdr-defaults {:gain 1 :white-mix 1 :spill 0 :spill-white-mix 1 :radius 1 :max-excess 1 :falloff :linear})
 
@@ -64,13 +65,29 @@
     falloff
     (mapv (fn [u] [u (/ (js/Math.round (* 1000 (preset-weight falloff u))) 1000)]) [0 0.25 0.5 0.75 1])))
 
+(defn- point-value
+  "A point coordinate as it is sent: an exact fraction from the REPL stays one,
+  typed integer ratios such as 1/3 become exact fractions, other text a number."
+  [v label]
+  (cond
+    (or (transit/fraction? v) (number? v)) v
+    :else (if-let [[_ n d] (re-matches #"\s*(0|[1-9][0-9]*)\s*/\s*([1-9][0-9]*)\s*" (str v))]
+            (transit/->BeatFraction n d)
+            (modulation/number-value v label))))
+
+(defn point-text
+  "How a point coordinate reads in its field: exact fractions as n/d."
+  [v]
+  (if (transit/fraction? v) (str (:numerator v) "/" (:denominator v)) (str v)))
+
 (defn parse-falloff
   "An authored spill falloff from edited [distance weight] points, held to the
   renderer's rules (afterglow.render.hdr/falloff-curve?) so Studio refuses
-  what the REPL path would, with a message that says which rule."
+  what the REPL path would, with a message that says which rule. Exact
+  fractions survive; the checks use their values."
   [points]
-  (let [pts (mapv (fn [[d w]] [(modulation/number-value d "Falloff distance") (modulation/number-value w "Falloff weight")])
-                  points)
+  (let [sent (mapv (fn [[d w]] [(point-value d "Falloff distance") (point-value w "Falloff weight")]) points)
+        pts (mapv #(mapv transit/fraction-value %) sent)
         ds (map first pts)]
     (cond
       (not (<= 2 (count pts) max-falloff-points))
@@ -81,7 +98,7 @@
       (throw (js/Error. "A spill falloff curve runs from distance 0 at the source to 1 at the spill radius."))
       (not (apply < ds))
       (throw (js/Error. "Falloff distances must increase from each point to the next."))
-      :else pts)))
+      :else sent)))
 
 (defn falloff-problem
   "Why points cannot be applied yet, or nil."
@@ -92,8 +109,7 @@
   "points with a point halfway across the widest distance gap, on the line
   between its neighbours. Unparsed edits leave the curve as it is."
   [points]
-  (if-let [pts (try (mapv (fn [[d w]] [(modulation/number-value d "") (modulation/number-value w "")]) points)
-                    (catch js/Error _ nil))]
+  (if-let [pts (try (mapv #(mapv transit/fraction-value %) (parse-falloff points)) (catch js/Error _ nil))]
     (let [i (apply max-key #(- (first (pts (inc %))) (first (pts %))) (range (dec (count pts))))
           [[d0 w0] [d1 w1]] [(pts i) (pts (inc i))]
           round #(/ (js/Math.round (* 1000 %)) 1000)]
@@ -105,7 +121,7 @@
   (reduce-kv
     (fn [m path v]
       (assoc-in m path
-        (case (if (= :falloff (peek path)) :falloff (first path))
+        (case (if (#{[:falloff] [:hdr :falloff]} path) :falloff (first path))
           :falloff (if (vector? v) (parse-falloff v) v)
           :target-response (target-stage v)
           (:window :interval :duration) (signal/parse-duration v (name (first path)))
@@ -228,7 +244,7 @@
     (conj [saved (str "Restore authored curve · " (count saved) " points")])))
 
 (defn- falloff-plot [points]
-  (when-let [pts (try (parse-falloff points) (catch js/Error _ nil))]
+  (when-let [pts (try (mapv #(mapv transit/fraction-value %) (parse-falloff points)) (catch js/Error _ nil))]
     [:svg.falloff-plot {:view-box "0 0 100 40" :preserve-aspect-ratio "none" :aria-hidden true}
      ;; The plot stretches to the panel, so points are drawn as vertical ticks
      ;; (non-scaling strokes) rather than circles that would squash.
@@ -250,11 +266,11 @@
        ^{:key i}
        [:div.falloff-point
         [:label "Distance"
-         [:input {:type "text" :input-mode "decimal" :value (str d) :disabled end?
+         [:input {:type "text" :input-mode "decimal" :value (point-text d) :disabled end?
                   :aria-label (str "Point " (inc i) " distance")
                   :on-change #(write! (assoc-in points [i 0] (.. % -target -value)))}]]
         [:label "Weight"
-         [:input {:type "text" :input-mode "decimal" :value (str w)
+         [:input {:type "text" :input-mode "decimal" :value (point-text w)
                   :aria-label (str "Point " (inc i) " weight")
                   :on-change #(write! (assoc-in points [i 1] (.. % -target -value)))}]]
         [:button.text-button {:type "button" :disabled end? :aria-label (str "Remove point " (inc i))

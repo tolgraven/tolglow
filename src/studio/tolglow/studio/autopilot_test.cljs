@@ -3,7 +3,8 @@
             [tolglow.studio.autopilot :as autopilot]
             [tolglow.studio.autopilot-signal :as signal]
             [tolglow.studio.events-test :refer [transition]]
-            [tolglow.studio.lighting-policy :as policy]))
+            [tolglow.studio.lighting-policy :as policy]
+            [tolglow.transit :as transit]))
 
 (def db {:connection {:connected? true}
          :server-projection {:view {:epoch 2 :runtime-id "server" :show-id :club :revision 4
@@ -128,8 +129,8 @@
         db (assoc-in db [:server-projection :view :settings :hdr] {:enabled? true :falloff curve})
         save #(get-in (autopilot/write-settings % :hdr nil) [:studio/http :body :values :falloff])
         error #(get-in (autopilot/write-settings % :hdr nil) [:db :lighting-policy-ui :error])]
-    (testing "moving a point, typed as text, saves numbers"
-      (is (= [[0 1] [0.25 0.9] [0.6 0.8] [1 0]]
+    (testing "moving a point, typed as text, saves numbers; a typed integer ratio stays exact"
+      (is (= [[0 1] [(transit/->BeatFraction "1" "4") 0.9] [0.6 0.8] [1 0]]
              (save (autopilot/edit-db db :hdr [:falloff] [[0 1] ["1/4" "0.9"] [0.6 0.8] [1 0]])))))
     (testing "adding splits the widest gap; removing drops an interior point"
       (is (= [[0 1] [0.3 1] [0.6 0.8] [0.8 0.4] [1 0]] (autopilot/add-falloff-point curve)))
@@ -162,3 +163,20 @@
     (is (nil? (policy/error-for ui)) "nor does the lighting policies panel")
     (is (= "budget refused" (policy/error-for {:error "budget refused" :error-section :budget})))
     (is (= "old refusal" (policy/error-for {:error "old refusal"})) "an unsectioned refusal shows in lighting policies")))
+
+(deftest a-repl-curve-with-exact-fractions-edits-and-restores-exactly
+  (let [third (transit/->BeatFraction "1" "3") half (transit/->BeatFraction "1" "2")
+        curve [[0 1] [third half] [1 0]]
+        db (assoc-in db [:server-projection :view :settings :hdr] {:enabled? true :falloff curve})
+        save #(get-in (autopilot/write-settings % :hdr nil) [:studio/http :body :values :falloff])]
+    (is (nil? (autopilot/falloff-problem curve)) "the saved curve is valid as it arrives")
+    (is (= ["1/3" "1/2"] (map autopilot/point-text (curve 1))) "fields show the exact ratio")
+    (is (= curve (save (autopilot/edit-db db :hdr [:falloff] curve))) "applied unedited, the fractions are sent back")
+    (let [picked (autopilot/edit-db db :hdr [:falloff] :quadratic)
+          restore (first (last (autopilot/falloff-choices :quadratic curve)))]
+      (is (= curve (save (autopilot/edit-db picked :hdr [:falloff] restore))) "Restore keeps the exact points"))
+    (is (= [[0 1] [third "0.4"] [1 0]] (assoc-in curve [1 1] "0.4")))
+    (is (= [[0 1] [third 0.4] [1 0]] (save (autopilot/edit-db db :hdr [:falloff] (assoc-in curve [1 1] "0.4"))))
+        "editing one coordinate leaves the other exact")
+    (is (= 4 (count (autopilot/add-falloff-point curve))))))
+
