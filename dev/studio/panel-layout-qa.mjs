@@ -570,10 +570,16 @@ for (const viewport of viewports) {
     {
       await tap(page.locator('#edit-layout'));
       await page.waitForSelector('#view-perform .editing-layout');
-      await page.evaluate(() => window.scrollTo(0, 0));
-      await page.waitForTimeout(200);
       const order = (await census('before-autoscroll')).order;
       const handle = page.locator(`#view-perform [data-panel="${order[0]}"] .layout-handle`);
+      // On a phone the panels above the layout (timeline, recording) push the
+      // first handle down under the bottom nav bar: start with it mid-screen,
+      // clear of the nav and of the sticky layout toolbar.
+      const origin0 = await handle.evaluate(e => {
+        window.scrollTo(0, Math.max(0, e.getBoundingClientRect().top + window.scrollY - innerHeight / 2));
+        return window.scrollY;
+      });
+      await page.waitForTimeout(200);
       const start = await center(handle);
       const bottom = {x: viewport.width / 2, y: viewport.height - 6};
       const limit = await page.evaluate(() => document.documentElement.scrollHeight - innerHeight);
@@ -603,7 +609,7 @@ for (const viewport of viewports) {
             const r = e.getBoundingClientRect();
             const x = r.left + r.width / 2, y = r.top + r.height / 2;
             const hit = document.elementFromPoint(x, y);
-            if (y > 20 && y < innerHeight - 30 && x > 10 && x < innerWidth - 10 && hit && e.contains(hit)) return {x, y};
+            if (y > 20 && y < innerHeight - 14 && x > 10 && x < innerWidth - 10 && hit && e.contains(hit)) return {x, y};
           }
           return null;
         });
@@ -629,7 +635,7 @@ for (const viewport of viewports) {
       await page.waitForTimeout(1500);
       const scrolled = await page.evaluate(() => window.scrollY);
       const target = await page.evaluate(() => document.querySelector('#view-perform [data-drop-target]')?.dataset.panel ?? null);
-      assert.ok(scrolled > 100, `holding at the edge scrolled the page (${scrolled} px)`);
+      assert.ok(scrolled - origin0 > 100, `holding at the edge scrolled the page (${origin0} → ${scrolled} px)`);
       assert.ok(hidden.includes(target), `a panel from below the fold is the drop target (${target})`);
       // Holding on stops at the end of the page: the dragged panel's own
       // translation must not lengthen the page and keep it scrolling.

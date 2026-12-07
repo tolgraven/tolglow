@@ -30,8 +30,12 @@ try {
   await page.goto(origin + '/perform', {waitUntil: 'domcontentloaded'});
   const panel = page.locator('#timeline-panel');
   await panel.scrollIntoViewIfNeeded();
+  const before = await panel.locator('.timeline-zoom').innerText();
   await panel.getByRole('button', {name: /Zoom in/}).click();
   await page.waitForFunction(() => document.querySelector('.timeline-event'));
+  // The zoom window belongs to the show (shared with the REPL and Push), so the
+  // label changes only once the owner's reply arrives.
+  await page.waitForFunction(text => document.querySelector('#timeline-panel .timeline-zoom').textContent !== text, before);
   const zoom = await panel.locator('.timeline-zoom').innerText();
   await panel.evaluate(el => {
     const layer = el.querySelector('.timeline-layer.interactive');

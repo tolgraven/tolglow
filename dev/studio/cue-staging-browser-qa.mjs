@@ -283,9 +283,16 @@ async function rapidLaunchPhase(page, grid) {
   assert.deepEqual(result.aim, editedAim, 'launch keeps both edited XY axes');
   assert.deepEqual(result.tint, editedTint, 'launch keeps the unflushed colour');
   const launchIndex = trace.findIndex(entry => entry.op === 'launch' && entry.event === 'request');
-  const edits = trace.slice(0, launchIndex).filter(entry => entry.op === 'edit' && entry.event === 'response');
-  assert.deepEqual(edits.map(edit => edit.param).sort(), ['aim', 'tint'], 'launch waits for both owner edit receipts');
-  assert.ok(edits.every(edit => edit.status === 200 && edit.accepted));
+  // Studio settles an edit from the owner's HTTP reply or from the receipt the
+  // show pushes on the stream, whichever arrives first (83897060), so the
+  // delayed HTTP replies above may land after the launch request. Both edits
+  // must still be sent first, and the launched values above prove the owner
+  // applied them before the launch.
+  const edits = trace.slice(0, launchIndex).filter(entry => entry.op === 'edit' && entry.event === 'request');
+  assert.deepEqual(edits.map(edit => edit.param).sort(), ['aim', 'tint'], 'launch follows both staged edits');
+  const receipts = trace.filter(entry => entry.op === 'edit' && entry.event === 'response');
+  assert.deepEqual(receipts.map(edit => edit.param).sort(), ['aim', 'tint'], 'the owner answered both edits');
+  assert.ok(receipts.every(edit => edit.status === 200 && edit.accepted), 'the owner accepted both edits');
   if (grid) {
     assert.deepEqual([scheduled.params.aim, scheduled.params.tint], [editedAim, editedTint]);
     assert.ok(result.startedAtBeat >= scheduled.dueBeat - 1e-6, 'the cue starts at the chosen boundary');

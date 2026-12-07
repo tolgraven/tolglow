@@ -177,6 +177,9 @@ jobs:
       - name: Test the browser display bridge
         working-directory: tolglow
         run: node --test test/js/push-display/*.test.cjs
+      - name: Check every Studio browser script has a QA manifest entry
+        working-directory: tolglow
+        run: node dev/studio/qa-runner.mjs --check
 
   studio:
     runs-on: ubuntu-latest

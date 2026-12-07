@@ -57,7 +57,11 @@ async function studioPhase(page) {
   await until(page, show => slotStates(show)[1] === 'selected', 'look 2 saved');
 
   await strip.getByRole('button', {name: 'Recall Look 1', exact: true}).click();
-  const show = await until(page, show => knobValues(show).look === 0.2 && knobValues(show).glow === 0.3, 'look 1 recalled');
+  // The period link is stepped, so it follows the knob through the default
+  // one-beat stepped envelope: wait for the launch to settle, not just the knob.
+  const period = show => show.instances.find(item => item['cue-id'] === 'breathe')?.params.period;
+  const show = await until(page, show => knobValues(show).look === 0.2 && knobValues(show).glow === 0.3 && period(show) === 1.5,
+                           'look 1 recalled');
   assert.deepEqual(slotStates(show).slice(0, 3), ['selected', 'stored', 'empty']);
   const instance = cue => show.instances.find(item => item['cue-id'] === cue);
   assert.ok(Math.abs(instance('sweep').params.width - 0.13) < 1e-9, 'width resolves 0.2 through 0.05–0.45');

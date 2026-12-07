@@ -19,7 +19,8 @@
             [tolglow.studio.parameter-widgets :as widgets]
             [tolglow.studio.parameter-source :as sources]
             [tolglow.studio.param-visualization :as visualization]
-            [tolglow.visualization.control-geometry :as control-geometry]))
+            [tolglow.visualization.control-geometry :as control-geometry]
+            [tolglow.visualization.parameter-views :as views]))
 
 (def defaults {:generation 0 :serial 0 :requests {} :errors {} :opacity {} :envelopes {}
                :group {:scope "categories" :categories [] :match "any" :envelope-open? false}})
@@ -778,7 +779,10 @@
         ;; The view and beat window live in app-db, so a plot that unmounts
         ;; while its source briefly stops driving (after Resume LFO, say)
         ;; returns as the operator left it.
-        (let [options {:view-key [(wire (:id instance)) (control-id control)]}]
+        ;; A plot row exists only to plot: a driven number starts on its
+        ;; history, as the strip's monitor does, instead of an empty figure.
+        (let [options {:view-key [(wire (:id instance)) (control-id control)]
+                       :default-choice (views/monitor-view (if components (xyz-schema control) schema))}]
           (if components
             [sources/axes-visual visualization/studio instance components (xyz-schema control) options]
             [sources/result-visual visualization/studio instance parameter schema options]))])]))

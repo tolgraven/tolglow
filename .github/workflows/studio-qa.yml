@@ -1,0 +1,76 @@
+name: Studio browser QA
+# Runs every unattended Studio browser script (dev/studio/qa-manifest.mjs)
+# through bin/studio-qa once a night, off the PR path (#1290). The manifest
+# coverage check runs on PRs in tests.yml's preview job.
+on:
+  schedule:
+    - cron: '17 2 * * *'
+  workflow_dispatch:
+    inputs:
+      entries:
+        description: 'Manifest entries to run, space separated (empty runs every nightly entry)'
+        required: false
+        default: ''
+concurrency:
+  group: studio-qa-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          submodules: true
+      - uses: actions/setup-java@v6.3.0
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '26'
+          cache: npm
+      - name: Install the verified Leiningen release
+        run: .github/scripts/install-lein
+      - name: Restore verified Maven dependencies
+        # Read-only: the studio job in tests.yml owns and saves this cache.
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: |
+            ~/.m2/repository
+            !~/.m2/repository/**/*.lastUpdated
+          key: maven-studio-${{ runner.os }}-${{ hashFiles('project.clj', 'checkouts/afterglow/project.clj') }}
+          restore-keys: |
+            maven-studio-${{ runner.os }}-
+            maven-${{ runner.os }}-
+      - name: Install pinned browser dependencies and Chromium
+        run: |
+          npm ci
+          npx --no-install playwright-core install --with-deps chromium
+          sudo apt-get install -y --no-install-recommends ffmpeg
+      - name: Build the optimized Studio bundle
+        run: npm run studio:build
+      - name: Run the Studio browser scripts
+        id: qa
+        env:
+          ENTRIES: ${{ github.event.inputs.entries }}
+        # ENTRIES is split on spaces on purpose.
+        run: xvfb-run -a bin/studio-qa $ENTRIES
+      - name: Summarize
+        if: ${{ !cancelled() && steps.qa.outcome != 'skipped' }}
+        run: |
+          node --input-type=module -e '
+            import {readFileSync, appendFileSync} from "node:fs";
+            const r = JSON.parse(readFileSync("target/studio-qa/report.json", "utf8"));
+            const rows = r.results.map(x => `| ${x.name} | ${x.result} | ${x.seconds} | ${(x.error || "").replace(/\|/g, "/").slice(0, 160)} |`);
+            appendFileSync(process.env.GITHUB_STEP_SUMMARY, ["| entry | result | s | error |", "|---|---|---|---|", ...rows].join("\n") + "\n");'
+      - name: Save logs, screenshots and the report
+        if: ${{ !cancelled() && steps.qa.outcome != 'skipped' }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: studio-qa
+          path: |
+            target/studio-qa/**
+            !target/studio-qa/classpath-*.txt
+          if-no-files-found: warn
+          retention-days: 14
