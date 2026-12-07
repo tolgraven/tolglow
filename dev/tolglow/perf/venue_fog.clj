@@ -143,7 +143,7 @@
                    (.isThreadAllocatedMemorySupported metrics) (.isThreadAllocatedMemoryEnabled metrics))
       (throw (ex-info "The fog profiler needs enabled HotSpot CPU and allocation counters" {})))
     (try
-      (prn {:tolglow (bench/revision ".") :afterglow (bench/revision (or (System/getenv "AFTERGLOW_ROOT") "../afterglow"))
+      (prn {:tolglow (bench/revision ".") :afterglow (bench/revision ((requiring-resolve 'tolglow.build-manifest/fork-path)))
             :java (System/getProperty "java.version") :cpu (bench/cpu-model)
             :max-heap (.maxMemory (Runtime/getRuntime)) :pixels pixels :sources sources
             :warmup warmup :samples samples :results (profile pixels warmup samples)})

@@ -63,6 +63,6 @@
     (try
       (prn (assoc (profile pixels warmup samples)
                   :tolglow (bench/revision ".")
-                  :afterglow (bench/revision (or (System/getenv "AFTERGLOW_ROOT") "../afterglow"))
+                  :afterglow (bench/revision ((requiring-resolve 'tolglow.build-manifest/fork-path)))
                   :java (System/getProperty "java.version") :cpu (bench/cpu-model)))
       (finally (shutdown-agents)))))

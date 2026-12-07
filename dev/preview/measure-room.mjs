@@ -1,7 +1,7 @@
 // Run from the built Tolglow checkout. This command owns its show and tab.
 import {spawn, execFileSync} from 'node:child_process';
 import {createHash, randomUUID} from 'node:crypto';
-import {createWriteStream, rmSync} from 'node:fs';
+import {createWriteStream, existsSync, rmSync} from 'node:fs';
 import {mkdir, mkdtemp, readFile, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
@@ -44,7 +44,7 @@ process.once('SIGTERM', async () => {await ownedShutdown?.(); process.exit(143);
 temp = await mkdtemp(join(tmpdir(), 'tolglow-room-device-'));
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const gitHead = dir => execFileSync('git', ['-C', dir, 'rev-parse', 'HEAD'], {encoding: 'utf8'}).trim();
-const fork = resolve(process.env.AFTERGLOW_ROOT || '../afterglow');
+const fork = resolve(process.env.AFTERGLOW_ROOT || (existsSync('checkouts/afterglow/project.clj') ? 'checkouts/afterglow' : '../afterglow'));
 const ui = await readFile(join(source, 'resources/studio/js/main.js'));
 const shader = await readFile(join(source, 'resources/studio/preview-worker.js'));
 // The Node-side harness decides validity, so name exactly what ran, and

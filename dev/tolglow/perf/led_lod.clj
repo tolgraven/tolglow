@@ -1150,7 +1150,7 @@
 
 (defn -main [& args]
   (let [opts (options args)
-        afterglow (or (System/getenv "AFTERGLOW_ROOT") "../afterglow")
+        afterglow ((requiring-resolve 'tolglow.build-manifest/fork-path))
         report {:benchmark :led-spatial-lod :scope (:scope opts) :measured-at (str (java.time.Instant/now))
                 :source-revisions {:tolglow (bench/revision ".") :afterglow (bench/revision afterglow)}
                 :source-working-trees {:tolglow (bench/source-status ".") :afterglow (bench/source-status afterglow)}

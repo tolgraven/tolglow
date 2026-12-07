@@ -705,7 +705,7 @@
         build {:showcase showcase-rig :mixed mixed-rig}]
     (pprint/pprint {:benchmark :reload-takeover :measured-at (str (java.time.Instant/now))
                     :source-revisions {:tolglow (bench/revision ".")
-                                       :afterglow (bench/revision (or (System/getenv "AFTERGLOW_ROOT") "../afterglow"))}
+                                       :afterglow (bench/revision ((requiring-resolve 'tolglow.build-manifest/fork-path)))}
                     :environment {:java (System/getProperty "java.version") :cpu-model (bench/cpu-model)
                                   :processors (.availableProcessors (Runtime/getRuntime))
                                   :heap-bytes (.maxMemory (Runtime/getRuntime))

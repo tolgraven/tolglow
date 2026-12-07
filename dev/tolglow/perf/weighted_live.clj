@@ -213,7 +213,7 @@
                                    :processors (.availableProcessors (Runtime/getRuntime))
                                    :max-heap-bytes (.maxMemory (Runtime/getRuntime))}
                      :source-revisions {:tolglow (bench/revision ".")
-                                        :afterglow (bench/revision (or (System/getenv "AFTERGLOW_ROOT") "../afterglow"))})
+                                        :afterglow (bench/revision ((requiring-resolve 'tolglow.build-manifest/fork-path)))})
         (:gpu-budget-ms options) (assoc :native-material-session (compute/status (:compute runtime))))
       (finally (show/stop! runtime)))))
 

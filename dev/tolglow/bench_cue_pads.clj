@@ -148,7 +148,7 @@
         rounds (get opts :rounds 1)
         report {:benchmark :cue-pad-sampling :measured-at (str (java.time.Instant/now))
                 :source-revisions {:tolglow (bench/revision ".")
-                                   :afterglow (bench/revision (or (System/getenv "AFTERGLOW_ROOT") "../afterglow"))}
+                                   :afterglow (bench/revision ((requiring-resolve 'tolglow.build-manifest/fork-path)))}
                 :source-working-trees {:tolglow (bench/source-status ".")}
                 :environment {:java (System/getProperty "java.version") :clojure (clojure-version)
                               :processors (.availableProcessors (Runtime/getRuntime))

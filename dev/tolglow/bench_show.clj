@@ -303,8 +303,8 @@
   (try
     (let [opts (options args)
           report {:benchmark :master-mixed-show :version 1 :measured-at (str (java.time.Instant/now))
-                  :source-revisions {:tolglow (revision ".") :afterglow (revision (or (System/getenv "AFTERGLOW_ROOT") "../afterglow"))}
-                  :source-working-trees {:tolglow (source-status ".") :afterglow (source-status (or (System/getenv "AFTERGLOW_ROOT") "../afterglow"))}
+                  :source-revisions {:tolglow (revision ".") :afterglow (revision ((requiring-resolve 'tolglow.build-manifest/fork-path)))}
+                  :source-working-trees {:tolglow (source-status ".") :afterglow (source-status ((requiring-resolve 'tolglow.build-manifest/fork-path)))}
                   :environment {:java (System/getProperty "java.version") :clojure (clojure-version)
                                 :os (System/getProperty "os.name") :architecture (System/getProperty "os.arch")
                                 :processors (.availableProcessors (Runtime/getRuntime)) :heap-bytes (.maxMemory (Runtime/getRuntime))
