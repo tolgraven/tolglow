@@ -1,0 +1,212 @@
+(ns tolglow.automation.arbitration-test
+  "Arbitration between proposal sources (#827): the same inputs give the same
+  batch and reasons, a seed changes only ties, holds, lanes and human
+  schedules are never overridden, agent incumbents need the margin and stay
+  inside the lock horizon, and the merged batch posts through the real owner."
+  (:require [afterglow.control.model :as control]
+            [clojure.test :refer [deftest is testing]]
+            [tolglow.automation.arbitration :as arbitration]
+            [tolglow.human-holds :as holds]
+            [tolglow.show :as show]))
+
+(def ^:private effect
+  {:id :wash :version 1 :category :light
+   :params {:level {:type :number :default 0.0 :bounds [0.0 1.0]}}
+   :outputs {:dimmer {:op :param :key :level}}})
+
+(defn- runtime []
+  (show/create-runtime
+   {:model (control/new-show
+            {:show-id :arbitration-test :transport {:playing? true :beat 0.0 :bpm 120.0}
+             :registry {:effects {:wash effect}
+                        :cues {:wash {:id :wash :effect-id :wash :version 1 :categories [:colour]}
+                               :wash-b {:id :wash-b :effect-id :wash :version 1 :categories [:movement]}
+                               :wash-c {:id :wash-c :effect-id :wash :version 1}}}
+             :rig {:fixtures [{:id :left :universe 1 :address 1 :channels {:dimmer 1}}]}})
+    :sink {:send! (fn [_ _])} :workspace-options nil}))
+
+(defn- model [rt] (:model @(:state rt)))
+
+(defn- tick! [rt] (show/tick! rt (inc (get-in @(:state rt) [:model :time-ms]))))
+
+(defn- settle! [rt reply]
+  (loop [n 0]
+    (when (and (not (realized? reply)) (< n 200)) (tick! rt) (Thread/sleep 2) (recur (inc n))))
+  (deref reply 1000 ::timeout))
+
+(defn- src [session] {:adapter :agent :session-id session})
+
+(defn- ramp [id cue at-bar over-bars to]
+  {:op "param/ramp" :id id :at {:bar at-bar} :select {:ids [cue] :pick "all"} :target "param" :param "level"
+   :to to :over {:bars over-bars} :curve "linear"})
+
+(defn- setp [id cue at-bar to]
+  {:op "param/set" :id id :at {:bar at-bar} :select {:ids [cue] :pick "all"} :target "param" :param "level" :value to})
+
+(defn- launch [id cue at-bar]
+  {:op "cue/launch" :id id :at {:bar at-bar} :select {:ids [cue] :pick "first"}})
+
+(defn- proposal [session id confidence events & [groups]]
+  {:source (src session) :id id :confidence confidence :events events :groups (or groups [])})
+
+(defn- codes [result] (into {} (map (juxt (juxt (comp :session-id :source) :proposal) :code)) (:decisions result)))
+
+(def ^:private window {:to-beat 32.0})
+
+(deftest three-sources-with-overlapping-claims-resolve-the-same-way-every-time
+  (let [rt (runtime)
+        m (model rt)
+        proposals [(proposal "a" "a1" 0.8 [(ramp "a-swell" "wash" 1 2 0.9)])
+                   (proposal "b" "b1" 0.6 [(setp "b-set" "wash" 2 0.3)])
+                   (proposal "b" "b2" 0.4 [(launch "b-launch" "wash-c" 2)])
+                   (proposal "c" "c1" 0.5 [(launch "c-launch" "wash-b" 1)])]
+        input {:proposals proposals :model m :window window :seed 7}
+        result (arbitration/arbitrate input)]
+    (try
+      (is (= {["a" "a1"] :accepted ["b" "b1"] :outranked ["b" "b2"] :accepted ["c" "c1"] :accepted} (codes result))
+          "b's set loses the destination to a's ramp, so b's other alternative gets in")
+      (is (= ["a-swell" "b-launch" "c-launch"] (sort (map :id (:events result)))))
+      (is (= ["a1"] (:conflicts (some #(when (= "b1" (:proposal %)) %) (:decisions result)))))
+      (is (= result (arbitration/arbitrate input)) "the same inputs give the same result")
+      (is (= result (arbitration/arbitrate (assoc input :seed 99))) "with no ties a seed changes nothing")
+      (is (= {"a-swell" 0.8 "b-launch" 0.4 "c-launch" 0.5} (:ledger result)) "accepted events enter the ledger with their score")
+      (testing "the merged batch posts through the real owner and every event is accepted"
+        (let [ack (settle! rt (show/submit! rt :command {:op :schedule/post :events (:events result)
+                                                         :source {:adapter :agent :session-id "orchestrator"}}))]
+          (is (= :accepted (:status ack)) (pr-str ack))
+          (is (= (set (map :id (:events result))) (set (:event-ids ack))))))
+      (finally (show/stop! rt)))))
+
+(deftest ties-break-on-the-seed
+  (let [m (model (runtime))
+        input {:proposals [(proposal "a" "a1" 0.5 [(setp "a-set" "wash" 1 0.2)])
+                           (proposal "b" "b1" 0.5 [(setp "b-set" "wash" 1 0.8)])]
+               :model m :window window}
+        winner (fn [seed] (->> (arbitration/arbitrate (assoc input :seed seed)) :events first :id))
+        winners (set (map winner (range 32)))]
+    (is (= #{"a-set" "b-set"} winners) "different seeds pick different winners of an exact tie")
+    (is (every? #(= (winner %) (winner %)) (range 8)) "one seed always picks the same one")))
+
+(deftest holds-lanes-and-human-schedules-are-never-overridden
+  (let [rt (runtime)]
+    (try
+      (let [launched (settle! rt (show/submit! rt :command {:op :cue/launch :cue-id :wash :launch {:mode :persistent}
+                                                            :source {:adapter :repl :session-id "human"}}))
+            instance-id (:instance-id launched)
+            m (model rt)]
+        (testing "a destination under a performer's hold"
+          (let [held (holds/touch m [{:target :param :instance-id instance-id :param :level}]
+                                  {:adapter :push-3 :session-id "push"} "gesture-1")
+                r (arbitration/arbitrate {:proposals [(proposal "a" "a1" 0.9 [(ramp "a-swell" "wash" 1 2 0.9)])]
+                                          :model held :window window :seed 1})]
+            (is (= {["a" "a1"] :human-held} (codes r)))
+            (is (empty? (:events r)))))
+        (testing "an optional event on a held destination is trimmed, not the whole proposal"
+          (let [held (holds/touch m [{:target :param :instance-id instance-id :param :level}]
+                                  {:adapter :push-3 :session-id "push"} "gesture-1")
+                r (arbitration/arbitrate {:proposals [(proposal "a" "a1" 0.9 [(assoc (ramp "a-swell" "wash" 1 2 0.9) :label "opt")
+                                                                             (launch "a-launch" "wash-b" 1)]
+                                                                [{:group "opt" :optional true}])]
+                                          :model held :window window :seed 1})]
+            (is (= {["a" "a1"] :accepted} (codes r)))
+            (is (= ["a-launch"] (map :id (:events r))))
+            (is (= ["a-swell"] (:trimmed (first (:decisions r)))))))
+        (testing "lanes: the most restrictive lane touching a cue wins"
+          (doseq [[lanes code] [[[{:category :colour :owner :me}] :human-held]
+                                [[{:category :colour :owner :agent} {:cue-id :wash :owner :nobody}] :human-held]
+                                [[{:category :colour :owner :agent}] :accepted]
+                                [[{:category :movement :owner :me}] :accepted]]]
+            (is (= {["a" "a1"] code}
+                   (codes (arbitration/arbitrate {:proposals [(proposal "a" "a1" 0.9 [(ramp "a-swell" "wash" 1 2 0.9)])]
+                                                  :model m :lanes lanes :window window :seed 1})))
+                (pr-str lanes))))
+        (testing "a human's scheduled event is never displaced"
+          (settle! rt (show/submit! rt :command {:op :schedule/post :source {:adapter :repl :session-id "human"}
+                                                 :events [(setp "human-set" "wash" 2 0.1)]}))
+          (let [r (arbitration/arbitrate {:proposals [(proposal "a" "a1" 1.0 [(ramp "a-swell" "wash" 1 4 0.9)])]
+                                          :model (model rt) :window window :seed 1})]
+            (is (= {["a" "a1"] :human-scheduled} (codes r)))
+            (is (= ["human-set"] (:conflicts (first (:decisions r)))))
+            (is (empty? (:cancel r))))))
+      (finally (show/stop! rt)))))
+
+(deftest random-proposals-never-claim-a-held-or-kept-destination
+  ;; A seeded generator of proposals, holds and lanes: no accepted event ever
+  ;; touches what a performer holds or a lane closes.
+  (let [rt (runtime)]
+    (try
+      (let [instance-id (:instance-id (settle! rt (show/submit! rt :command {:op :cue/launch :cue-id :wash :launch {:mode :persistent}
+                                                                             :source {:adapter :repl :session-id "human"}})))
+            base (model rt)
+            cues ["wash" "wash-b" "wash-c"]
+            rng (java.util.Random. 827)
+            pick #(nth % (.nextInt rng (count %)))]
+        (dotimes [_ 200]
+          (let [hold? (.nextBoolean rng)
+                m (if hold? (holds/touch base [{:target :param :instance-id instance-id :param :level}]
+                                         {:adapter :repl :session-id "h"} "g")
+                      base)
+                lanes (vec (repeatedly (.nextInt rng 3) #(hash-map :owner (pick [:me :agent :nobody])
+                                                                    (pick [:category :cue-id]) (pick [:colour :movement :wash-c]))))
+                proposals (vec (for [s ["a" "b" "c"] k (range (inc (.nextInt rng 2)))]
+                                 (proposal s (str s k) (.nextDouble rng)
+                                           (vec (for [j (range (inc (.nextInt rng 3)))]
+                                                  (let [cue (pick cues) bar (inc (.nextInt rng 4)) id (str s k "-" j)]
+                                                    (case (.nextInt rng 3)
+                                                      0 (ramp id cue bar (inc (.nextInt rng 3)) 0.5)
+                                                      1 (setp id cue bar 0.5)
+                                                      2 (launch id cue bar))))))))
+                r (arbitration/arbitrate {:proposals proposals :model m :lanes lanes :window window :seed (.nextInt rng 1000)})
+                closed (fn [cue] (let [cats ({"wash" #{:colour} "wash-b" #{:movement} "wash-c" #{}} cue)
+                                       owners (set (for [{:keys [owner category cue-id]} lanes
+                                                         :when (or (cats category) (= (keyword cue) cue-id))]
+                                                     owner))]
+                                   (or (owners :me) (owners :nobody))))]
+            (doseq [e (:events r) :let [cue (first (get-in e [:select :ids]))]]
+              (is (not (closed cue)) (str "lane " (pr-str lanes) " closes " cue))
+              (when (and hold? (= cue "wash") (#{"param/set" "param/ramp"} (:op e)))
+                (is false (str "held wash level was claimed by " (:id e)))))
+            (is (= (count (distinct (map (juxt (comp :session-id :source) :proposal)
+                                         (filter #(= :accepted (:code %)) (:decisions r)))))
+                   (count (distinct (map (comp :session-id :source) (filter #(= :accepted (:code %)) (:decisions r))))))
+                "at most one alternative per source"))))
+      (finally (show/stop! rt)))))
+
+(deftest an-agent-incumbent-needs-the-margin-and-is-safe-inside-the-lock-horizon
+  (let [rt (runtime)]
+    (try
+      (let [ack (settle! rt (show/submit! rt :command {:op :schedule/post :source (src "old")
+                                                       :events [(ramp "old-swell" "wash" 4 2 0.5)
+                                                                (assoc (setp "old-soon" "wash-b" 0 0.4) :at {:bar 0 :beat 3})]}))
+            _ (is (= :accepted (:status ack)) (pr-str ack))
+            m (model rt)
+            ledger {"old-swell" 0.5 "old-soon" 0.5}
+            run (fn [confidence events]
+                  (arbitration/arbitrate {:proposals [(proposal "new" "n1" confidence events)]
+                                          :model m :window window :ledger ledger :seed 3}))]
+        (testing "a newcomer within the margin leaves the incumbent"
+          (let [r (run 0.6 [(ramp "new-swell" "wash" 4 2 0.9)])]
+            (is (= {["new" "n1"] :incumbent} (codes r)))
+            (is (= :margin (:why (first (:decisions r)))))
+            (is (empty? (:cancel r)))))
+        (testing "one that beats it by the margin replaces it"
+          (let [r (run 0.8 [(ramp "new-swell" "wash" 4 2 0.9)])]
+            (is (= {["new" "n1"] :accepted} (codes r)))
+            (is (= ["old-swell"] (:cancel r)))
+            (is (not (contains? (:ledger r) "old-swell")))
+            (is (= 0.8 (get (:ledger r) "new-swell")))))
+        (testing "nothing inside the lock horizon is replaced, whatever the score"
+          (let [r (run 1.0 [(assoc (setp "new-soon" "wash-b" 0 0.9) :at {:bar 0 :beat 3})])]
+            (is (= {["new" "n1"] :incumbent} (codes r)))
+            (is (= :lock-horizon (:why (first (:decisions r)))))))
+        (testing "below the floor"
+          (is (= {["new" "n1"] :below-floor} (codes (run 0.1 [(launch "x" "wash-c" 6)]))))))
+      (finally (show/stop! rt)))))
+
+(deftest authoritative-ops-and-muted-sources-are-not-allowed
+  (let [m (model (runtime))
+        r (arbitration/arbitrate {:proposals [(proposal "a" "a1" 0.9 [{:op "master/set" :id "m" :at {:bar 1} :value 0.1}])
+                                              (proposal "b" "b1" 0.9 [(launch "b" "wash" 1)])]
+                                  :model m :window window :muted #{(src "b")} :seed 1})]
+    (is (= {["a" "a1"] :not-allowed ["b" "b1"] :not-allowed} (codes r)))
+    (is (empty? (:events r)))))
