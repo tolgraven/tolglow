@@ -171,12 +171,29 @@
            :always (conj step)
            (and then (:run action) (not (:continues? action))) (conj [:dispatch then]))}))
 
+(declare inline-steps)
+
+(defn- plays-show?
+  "Whether running id in db would play the show: a control action, or a
+  macro or @@ whose steps include one."
+  [db id]
+  (let [ids (cond
+              (= :action/repeat-last id) [(get-in db [:actions :last :id])]
+              (= "action-macro" (namespace id))
+              (map :id (inline-steps db (get-in (macros db) [(keyword (name id)) :steps]) #{(keyword (name id))}))
+              :else [id])]
+    (boolean (some #(and % (actions/control-action? %)) ids))))
+
 (rf/reg-event-fx :actions/invoke
   (fn [{:keys [db]} [_ id surface args then]]
     (let [action (lookup db id)
           surface (or surface :palette)
           problem (when (:command action) (:error (actions/command-for action args)))]
       (cond
+        ;; Keys typed in vim Normal mode never touch the lights, through a
+        ;; macro or @@ either (#1424).
+        (and (= :keyboard surface) (= :vim/normal (get-in db [:actions :vim-mode])) (plays-show? db id))
+        {:dispatch [:studio/toast (str (:title action) " plays the show: press i for Control mode.")]}
         (and (nil? action) (= "action-macro" (namespace id)))
         {:dispatch [:studio/toast (str "@" (name id) " is empty.")]}
         (not (actions/allowed? action surface))
@@ -358,6 +375,9 @@
 
         (actions/binding-problem step)
         {:dispatch [:studio/toast (actions/binding-problem step)]}
+
+        (and (get-in db [:actions :vim?]) (contains? actions/vim-mode-keys step))
+        {:dispatch [:studio/toast (str step " switches vim modes while vim-style keys are on.")]}
 
         :else
         (update (bindings-fx db (actions/rebind overrides id step))
@@ -603,7 +623,9 @@
                          (or (not typing?) (actions/global-binding? binding action)))
                        ;; Space on a focused button presses the button.
                        (not (and (= "space" binding) (.closest target "button,[role=button]"))))
-              (.preventDefault event)
+              ;; Escape into Normal still reaches other Escape handlers (cancel a
+              ;; panel drag), as Escape in Vim both cancels and leaves Insert.
+              (when-not (= :vim/normal action) (.preventDefault event))
               (let [{:keys [run] :as definition} (actions/by-id action)]
                 (if (sync-action? definition)
                   ;; Synchronously, and rendered at once, so the palette's input
@@ -747,6 +769,9 @@
   (when-let [mode @(rf/subscribe [::vim-mode])]
     (let [normal? (= :vim/normal mode)]
       [:button#vim-mode.vim-mode {:type "button" :aria-live "polite"
+                                  ;; Keeps focus where it was: Space on a focused
+                                  ;; button would press it, not play the show.
+                                  :on-mouse-down #(.preventDefault %)
                                   :title (if normal? "Normal mode: keys edit. Press i (or here) for Control." "Control mode: keys play the show. Press Escape (or here) for Normal.")
                                   :on-click #(rf/dispatch [:vim/set-mode (if normal? :vim/control :vim/normal)])}
        (str/upper-case (get-in actions/modes [mode :title]))])))

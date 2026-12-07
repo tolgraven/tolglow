@@ -338,6 +338,20 @@
         (is (nil? (get (palette/key-bindings db) "b")))))
     (testing "modes need vim-style keys on"
       (is (nil? (transition connected [:vim/set-mode :vim/normal]))))
+    (testing "in Normal, keys can't play the show through @@ or a macro"
+      (let [normal (-> db (assoc-in [:actions :vim-mode] :vim/normal)
+                       (assoc-in [:actions :last] {:id :show/blackout-toggle :surface :keyboard})
+                       (assoc-in [:actions :macros :a] {:steps [{:id :tabs/next} {:id :show/blackout-toggle}]})
+                       (assoc-in [:actions :macros :b] {:steps [{:id :tabs/next}]}))]
+        (doseq [id [:action/repeat-last :action-macro/a]]
+          (is (= :studio/toast (first (:dispatch (transition normal [:actions/invoke id :keyboard])))) (str id)))
+        (is (= [:action-macro/run {:register "b"}] (first (dispatched (transition normal [:actions/invoke :action-macro/b :keyboard]))))
+            "A macro that doesn't play the show runs")
+        (is (not= :studio/toast (first (:dispatch (transition normal [:actions/invoke :show/blackout-toggle :palette]))))
+            "The palette still plays the show")))
+    (testing "i and Escape can't be rebound while vim-style keys are on"
+      (is (= :studio/toast (first (:dispatch (transition db [:actions/rebind :tabs/next "i"])))))
+      (is (nil? (get-in (transition db [:actions/rebind :tabs/next "i"]) [:db :actions :key-overrides "i"]))))
     (testing "toggling again turns it off"
       (let [fx (transition db [:vim/set-style])]
         (is (nil? (get-in fx [:db :actions :vim-mode])))

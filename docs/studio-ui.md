@@ -608,11 +608,13 @@ later phases of #1326.
 `tolglow.vim-style`) turns on two modes (#1424). **Control** plays the show and
 keeps every key; Escape goes to **Normal**, where keys edit and never touch
 the lights: the bindings of `actions/control-actions` (blackout, transport,
-end all, cue grid editing) and every owner-command action are dropped, and `i`
-goes back to Control, as Insert in Vim. Views, the palette, counts and `q`/`@`
+end all) and every owner-command action are dropped, a macro or `@ @` that
+would run one is refused, and `i` goes back to Control, as Insert in Vim.
+Escape and `i` can't be rebound while vim-style keys are on. Escape into
+Normal still reaches other Escape handlers, so it also cancels a panel drag. Views, the palette, counts and `q`/`@`
 macros work in both. Turning it on starts in Control, so nothing changes until
 you press Escape. Each mode has its own colour (Normal `--status-info`,
-Control `--status-active`), set as `--accent` from the root's
+Control `--status-success`), set as `--accent` from the root's
 `data-vim-mode`, so focus rings, accent borders, the header underline and the
 mode line in the bottom-right corner all follow the mode; pressing the mode
 line switches modes. `actions/vim-bindings` derives each mode's table from

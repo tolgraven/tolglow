@@ -434,7 +434,12 @@
   "Client actions that play the show. With vim-style keys they fire only in
   Control mode (#1424), so keys typed in Normal mode never change the
   lights; owner-command actions count too."
-  #{:show/blackout-toggle :show/transport-toggle :show/end-all :perform/toggle-edit})
+  #{:show/blackout-toggle :show/transport-toggle :show/end-all})
+
+(def vim-mode-keys
+  "Keys that switch vim modes while vim-style keys are on, so they can't be
+  rebound then."
+  #{"i" "escape"})
 
 (defn control-action?
   "Whether action id plays the show (see `control-actions`)."
