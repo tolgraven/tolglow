@@ -49,7 +49,7 @@ published in the replacement show.
 
 | Format | Converted into canonical fixture data | Retained without equivalent runtime semantics | Rejected or requires further implementation |
 | --- | --- | --- | --- |
-| OFL JSON | Ordinary explicit channel lists, null unused slots, one coarse plus one fine byte, known single-capability intensity/color/movement/focus/zoom/iris/fog attributes, selected mode footprint | Original JSON; physical metadata; capability labels/ranges/source; unsupported controls with warnings | Matrix/insert expansion; missing referenced channels; resolution beyond 16 bits; repeated attributes needing separate heads/pixels |
+| OFL JSON | Ordinary explicit channel lists, null unused slots, one coarse plus one fine byte, known single-capability intensity/color/movement/focus/zoom/iris/fog attributes, selected mode footprint; matrix fixtures (`pixelCount` or `pixelKeys`, template channels with fine aliases and available-channel overrides, `matrixChannels` inserts for explicit pixel lists, `eachPixelABC` and every `eachPixelXYZ` order, `perPixel`/`perChannel`) as one positioned `:pixel?` head per pixel | Original JSON; physical metadata; capability labels/ranges/source; unsupported controls with warnings; each head's OFL `:pixel-key` | Pixel groups (`eachPixelGroup` or group keys); missing referenced channels; resolution beyond 16 bits; a pixel with no renderer attribute |
 | QLC+ QXF XML | Explicit mode entries; zero-based QXF offsets converted to one-based offsets; ordinary coarse/fine groups; RGBW/amber/UV, intensity, pan/tilt, focus, zoom and iris | Original XML; capability labels/ranges and presets; unsupported groups with warnings | Undefined channels; duplicate/negative mode offsets; capability ranges outside 0..255; more than one fine byte; repeated attributes needing heads/pixels |
 | GDTF 1.1/1.2 ZIP or description XML | Ordinary single-break Offset-based 8/16-bit channels; ordered sparse coarse/fine pairs; known dimmer/RGBW/amber/UV/pan/tilt/focus/zoom/iris/fog attributes; function/set range data | Original description XML; channel defaults; physical endpoints; channel/function XML trees; asset filename/size inventory; wheels, models and physical descriptions | Virtual channels; multiple or overwritten breaks; more than 16-bit resolution; offsets outside 1..512 within the break; overlapping offsets; multiple logical attributes; conditional mode functions; channel relations; repeated attributes needing head geometry; geometry-reference expansion; other GDTF versions |
 
@@ -79,6 +79,16 @@ in this compact descriptor and produce an error.
 OFL capability data is retained; the importer is not a full OFL JSON-schema
 validator. Physical intensity curves, color calibration, wheels, shutter/reset
 semantics and matrix geometry require dedicated conversion and renderer work.
+
+OFL matrix heads are positioned in metres around the fixture origin. The pitch
+is `physical.matrixPixels` dimensions plus spacing, else the fixture's
+`physical.dimensions` divided by the pixel count on each axis, else zero with a
+`:pixel-spacing-unknown` warning. OFL's Y runs top to bottom and Z front to
+back, so both flip to Tolglow's up and front. Patch a headed type through a
+patch group, for example a rig `:fixtures` map
+`{:bars {:universe 1 :list [[:pixel-bar 0 2 0]]}}`: each pixel becomes a target
+at its own address. Studio's single-fixture placement refuses headed types with
+`:headed-fixture` for now.
 
 ### QXF details
 

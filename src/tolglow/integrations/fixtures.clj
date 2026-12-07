@@ -1,6 +1,6 @@
 (ns tolglow.integrations.fixtures
-  "Data-only fixture import. Supports ordinary OFL modes and QLC+ QXF modes.
-  Matrix expansion, GDTF/MVR, calibration inference and remote search are separate.
+  "Data-only fixture import. Supports ordinary and matrix (pixel) OFL modes and
+  QLC+ QXF modes. GDTF/MVR, calibration inference and remote search are separate.
   Unsupported fields and the original source remain available to the editor."
   (:require [clojure.data.json :as json]
             [clojure.string :as str]
@@ -45,19 +45,43 @@
     :else (throw (ex-info "Select an explicit fixture mode"
                          {:available (mapv get-name modes)}))))
 
-(defn- finish [metadata channels diagnostics source-text source-data opts]
-  (let [groups (group-by :attribute (filter :attribute channels))
-        duplicates (for [[attribute xs] groups
-                         :when (or (not= 1 (count (remove :fine? xs)))
-                                   (> (count (filter :fine? xs)) 1))]
-                     (diagnostic :error :ambiguous-channel [:channels attribute]
-                                 "Attribute needs exactly one coarse and at most one fine channel; pixel/matrix modes need explicit heads"))
-        normalized (into {} (for [[attribute xs] groups
-                                 :let [coarse (first (remove :fine? xs))
-                                       fine (first (filter :fine? xs))]
-                                 :when coarse]
-                             [attribute (if fine [(:offset coarse) (:offset fine)] (:offset coarse))]))
-        diagnostics (into (vec diagnostics) duplicates)
+(defn- channel-map
+  "attribute -> offset or [coarse fine] for one head's channel records, plus
+  diagnostics for attributes that are not exactly one coarse and at most one fine."
+  [channels path]
+  (let [groups (group-by :attribute (filter :attribute channels))]
+    {:channels (into {} (for [[attribute xs] groups
+                              :let [coarse (first (remove :fine? xs))
+                                    fine (first (filter :fine? xs))]
+                              :when coarse]
+                          [attribute (if fine [(:offset coarse) (:offset fine)] (:offset coarse))]))
+     :diagnostics (for [[attribute xs] groups
+                        :when (or (not= 1 (count (remove :fine? xs)))
+                                  (> (count (filter :fine? xs)) 1))]
+                    (diagnostic :error :ambiguous-channel (conj path attribute)
+                                "Attribute needs exactly one coarse and at most one fine channel; pixel/matrix modes need explicit heads"))}))
+
+(defn- finish
+  "Channels with a :pixel-key become one head per pixel, in the order the mode
+  first addresses them; pixel-positions maps a pixel key to its local [x y z]."
+  ([metadata channels diagnostics source-text source-data opts]
+   (finish metadata channels diagnostics source-text source-data opts {}))
+  ([metadata channels diagnostics source-text source-data opts pixel-positions]
+  (let [{base false pixels true} (group-by (comp some? :pixel-key) channels)
+        {normalized :channels base-problems :diagnostics} (channel-map base [:channels])
+        pixel-order (distinct (keep :pixel-key channels))
+        by-pixel (group-by :pixel-key pixels)
+        heads (mapv (fn [pixel-key]
+                      (let [{head-channels :channels problems :diagnostics}
+                            (channel-map (get by-pixel pixel-key) [:heads pixel-key])
+                            [x y z] (get pixel-positions pixel-key [0.0 0.0 0.0])]
+                        {:pixel-key pixel-key :x x :y y :z z :pixel? true
+                         :channels head-channels :diagnostics problems}))
+                    pixel-order)
+        empty-heads (for [{:keys [pixel-key channels]} heads :when (empty? channels)]
+                      (diagnostic :error :empty-head [:heads pixel-key]
+                                  (str "Pixel " pixel-key " has no channel with a renderer attribute")))
+        diagnostics (-> (vec diagnostics) (into base-problems) (into (mapcat :diagnostics heads)) (into empty-heads))
         provenance {:format (:format metadata) :source (:source opts)
                     :sha256 (sha256 source-text) :license (:license opts)
                     :checksum-kind (get opts :checksum-kind (if (string? source-data) :source-text :canonical-json))}
@@ -69,13 +93,14 @@
                               :provenance provenance
                               :source-data source-data
                               :geometry-status :unverified
-                              :calibration-status :unverified))
+                              :calibration-status :unverified)
+                       (cond-> (seq heads) (assoc :heads (mapv #(dissoc % :diagnostics) heads))))
         diagnostics (into diagnostics
                           (map #(diagnostic :error :invalid-definition (:path %) (:message %)))
                           (registry/validate-definition :fixtures definition))]
     {:valid? (not-any? #(= :error (:severity %)) diagnostics)
      :definition (when-not (some #(= :error (:severity %)) diagnostics) definition)
-     :candidate definition :diagnostics diagnostics :provenance provenance}))
+     :candidate definition :diagnostics diagnostics :provenance provenance})))
 
 (defn- ofl-attribute [definition]
   (let [cap (field definition :capability)
@@ -110,10 +135,118 @@
                {:beam-angle (first angles)}
                {:zoom-range-deg angles})))))
 
+(defn- compare-natural
+  "OFL's pixel key order: case-insensitive, digit runs compared as numbers."
+  [a b]
+  (let [parts (fn [text] (map (fn [part] (if (re-matches #"\d+" part) (bigint part) (str/lower-case part)))
+                              (re-seq #"\d+|\D+" (str text))))]
+    (loop [[x & xs :as left] (parts a) [y & ys :as right] (parts b)]
+      (cond (and (empty? left) (empty? right)) (compare (str a) (str b))
+            (empty? left) -1
+            (empty? right) 1
+            (and (number? x) (string? y)) -1
+            (and (string? x) (number? y)) 1
+            (not= x y) (compare x y)
+            :else (recur xs ys)))))
+
+(defn- default-pixel-key [[cx cy cz] [x y z]]
+  ;; Positions are one-based, as in OFL's Matrix model.
+  (let [axes (keep identity [(when (> cx 1) :x) (when (> cy 1) :y) (when (> cz 1) :z)])]
+    (case (count axes)
+      0 "1"
+      1 (str (max x y z))
+      2 (str "(" (if (some #{:x} axes) x y) ", " (if (some #{:y} axes) y z) ")")
+      3 (str "(" x ", " y ", " z ")"))))
+
+(defn- ofl-matrix
+  "{:counts [x y z] :positions {pixel-key [x y z]}} with zero-based positions,
+  or nil when the fixture has no matrix."
+  [matrix]
+  (when (map? matrix)
+    (let [counts (field matrix :pixelCount) structure (field matrix :pixelKeys)]
+      (cond
+        (and (sequential? counts) (= 3 (count counts)) (every? pos-int? counts))
+        (let [[cx cy cz] counts]
+          {:counts (vec counts)
+           :positions (into {} (for [z (range cz) y (range cy) x (range cx)]
+                                 [(default-pixel-key counts [(inc x) (inc y) (inc z)]) [x y z]]))})
+        (and (sequential? structure) (every? sequential? structure) (every? #(every? sequential? %) structure))
+        (let [cells (for [[z rows] (map-indexed vector structure)
+                          [y row] (map-indexed vector rows)
+                          [x key] (map-indexed vector row) :when (some? key)]
+                      [(str key) [x y z]])]
+          (when (and (seq cells) (apply distinct? (map first cells)))
+            {:counts [(apply max 1 (for [rows structure row rows] (count row)))
+                      (apply max 1 (map count structure))
+                      (count structure)]
+             :positions (into {} cells)}))))))
+
+(defn- pixel-order [{:keys [positions]} repeat-for]
+  (let [abc (vec (sort compare-natural (keys positions)))]
+    (cond
+      (= "eachPixelABC" repeat-for) abc
+      (and (string? repeat-for) (re-matches #"eachPixel[XYZ]{3}" repeat-for)
+           (= #{\X \Y \Z} (set (subs repeat-for 9))))
+      (let [[first-axis second-axis third-axis] (map {\X 0 \Y 1 \Z 2} (subs repeat-for 9))]
+        (vec (sort-by (fn [key] (let [p (get positions key)] [(p third-axis) (p second-axis) (p first-axis)])) abc)))
+      (and (sequential? repeat-for) (seq repeat-for) (every? #(contains? positions (str %)) repeat-for))
+      (mapv str repeat-for))))
+
+(defn- expand-insert
+  "Resolved [channel-name pixel-key] pairs for one matrixChannels insert block,
+  or a diagnostic."
+  [matrix block index]
+  (let [templates (field block :templateChannels)
+        order (field block :channelOrder)
+        pixels (when matrix (pixel-order matrix (field block :repeatFor)))
+        path [:mode :channels index]]
+    (cond
+      (not= "matrixChannels" (field block :insert))
+      {:diagnostic (diagnostic :error :matrix-mode path "Only matrixChannels insert blocks are supported")}
+      (nil? matrix)
+      {:diagnostic (diagnostic :error :matrix-mode path "Insert block needs the fixture's matrix with pixelCount or pixelKeys")}
+      (not (and (sequential? templates) (seq templates)
+                (every? #(and (string? %) (str/includes? % "$pixelKey")) templates)))
+      {:diagnostic (diagnostic :error :matrix-mode path "Insert block needs template channel names containing $pixelKey")}
+      (nil? pixels)
+      {:diagnostic (diagnostic :error :pixel-groups path
+                               "repeatFor must be eachPixelABC, an eachPixelXYZ order or a list of pixel keys; pixel groups are not supported yet")}
+      (not (#{"perPixel" "perChannel"} order))
+      {:diagnostic (diagnostic :error :matrix-mode path "channelOrder must be perPixel or perChannel")}
+      :else
+      {:channels (vec (if (= "perPixel" order)
+                        (for [pixel pixels template templates] [(str/replace template "$pixelKey" pixel) pixel])
+                        (for [template templates pixel pixels] [(str/replace template "$pixelKey" pixel) pixel])))})))
+
+(defn- matrix-pitch-m
+  "Distance between neighbouring pixel centres per axis in metres, and whether it
+  was known."
+  [physical counts]
+  (let [pixels (field physical :matrixPixels)
+        size (field pixels :dimensions) spacing (field pixels :spacing)
+        dimensions (field physical :dimensions)
+        mm? (fn [v] (and (sequential? v) (= 3 (count v)) (every? #(and (number? %) (not (neg? %))) v)))]
+    (cond
+      (mm? size) [(mapv #(/ (+ %1 %2) 1000.0) size (if (mm? spacing) spacing [0 0 0])) true]
+      (mm? dimensions) [(mapv #(/ (double %1) 1000.0 %2) dimensions counts) true]
+      :else [[0.0 0.0 0.0] false])))
+
+(defn- pixel-positions-m
+  "Local head positions in metres, centred on the fixture. OFL X runs left to
+  right, Y top to bottom and Z front to back; Tolglow's Y is up, so Y and Z flip."
+  [{:keys [counts positions]} pitch]
+  (let [round #(/ (Math/round (* % 1e6)) 1e6)]
+    (update-vals positions
+                 (fn [position]
+                   (mapv (fn [axis sign]
+                           (round (* sign (nth pitch axis) (- (nth position axis) (/ (dec (nth counts axis)) 2.0)))))
+                         [0 1 2] [1.0 -1.0 -1.0])))))
+
 (defn import-ofl
   "Import an OFL JSON string or parsed map. opts accepts :mode, :id, :version,
-  :manufacturer, :source, :license. Multi-mode files require :mode. Complex mode
-  insert blocks and >16-bit fine channels return invalid candidates, never silently
+  :manufacturer, :source, :license. Multi-mode files require :mode. Matrix
+  channels become :heads, one positioned pixel head per OFL pixel key. Pixel
+  groups and >16-bit fine channels return invalid candidates, never silently
   patchable definitions. All unsupported source fields are retained in :source-data."
   ([data] (import-ofl data {}))
   ([data opts]
@@ -127,39 +260,70 @@
          mode (select-mode modes (:mode opts) #(field % :name))
          _ (when-not (and (string? (field mode :name)) (vector? (field mode :channels)) (seq (field mode :channels)))
              (throw (ex-info "OFL mode needs a name and nonempty channel vector" {})))
-         aliases (into {} (for [[name definition] available
-                               [index alias] (map-indexed vector (field definition :fineChannelAliases))]
-                           [(label alias) {:coarse name :byte (inc index)}]))
-         entries (mapv (fn [index channel-name]
-                         (let [alias (get aliases channel-name)
-                               definition (get available (or (:coarse alias) channel-name))]
-                           {:offset (inc index) :key channel-name
-                            :attribute (when definition (ofl-attribute definition))
-                            :fine? (boolean alias) :fine-byte (:byte alias)
-                            :coarse-key (:coarse alias)
-                            :capabilities (if definition (ofl-capabilities definition) [])
-                            :source-data definition}))
-                       (range) (field mode :channels))
-         diagnostics (vec
-                      (mapcat (fn [{:keys [key offset attribute fine-byte source-data]}]
-                                (cond
-                                  (nil? key) []
-                                  (map? key) [(diagnostic :error :matrix-mode [:mode :channels (dec offset)]
-                                                          "OFL matrix/insert expansion is not supported yet")]
-                                  (nil? source-data) [(diagnostic :error :missing-channel [:mode :channels (dec offset)]
-                                                                  "Mode references an undefined channel")]
-                                  (and fine-byte (> fine-byte 1)) [(diagnostic :error :fine-resolution [:channels key]
-                                                                                             "Only coarse plus one fine byte is supported")]
-                                  (nil? attribute) [(diagnostic :warning :unmapped-channel [:channels key]
-                                                               "Channel preserved as data; no generic renderer attribute inferred")]
-                                  :else [])) entries))]
+         matrix (ofl-matrix (field raw :matrix))
+         templates (into {} (map (fn [[k v]] [(label k) v])) (field raw :templateChannels))
+         ;; Resolved template names; an available channel of the same name overrides
+         ;; the template's definition but stays that pixel's channel.
+         resolved (into {} (for [pixel (keys (:positions matrix)) [template definition] templates
+                                 :when (str/includes? template "$pixelKey")]
+                             [(str/replace template "$pixelKey" pixel) {:definition definition :pixel pixel}]))
+         resolved-aliases (into {} (for [pixel (keys (:positions matrix)) [template definition] templates
+                                         [index alias] (map-indexed vector (field definition :fineChannelAliases))]
+                                     [(str/replace (label alias) "$pixelKey" pixel)
+                                      {:coarse (str/replace template "$pixelKey" pixel) :byte (inc index) :pixel pixel}]))
+         aliases (merge resolved-aliases
+                        (into {} (for [[name definition] available
+                                       [index alias] (map-indexed vector (field definition :fineChannelAliases))]
+                                   [(label alias) {:coarse name :byte (inc index)}])))
+         expanded (reduce (fn [acc [index channel]]
+                            (if (map? channel)
+                              (let [{:keys [channels diagnostic]} (expand-insert matrix channel index)]
+                                (if diagnostic
+                                  (-> acc (update :slots conj {:key channel}) (update :diagnostics conj diagnostic))
+                                  (update acc :slots into (map (fn [[name pixel]] {:key name :pixel pixel}) channels))))
+                              (update acc :slots conj {:key (some-> channel label)})))
+                          {:slots [] :diagnostics []}
+                          (map-indexed vector (field mode :channels)))
+         entries (mapv (fn [index {channel-name :key insert-pixel :pixel}]
+                         (let [alias (when (string? channel-name) (get aliases channel-name))
+                               coarse-name (or (:coarse alias) channel-name)
+                               template (get resolved coarse-name)
+                               definition (when (string? coarse-name) (or (get available coarse-name) (:definition template)))
+                               pixel (or insert-pixel (:pixel alias) (:pixel template))]
+                           (cond-> {:offset (inc index) :key channel-name
+                                    :attribute (when definition (ofl-attribute definition))
+                                    :fine? (boolean alias) :fine-byte (:byte alias)
+                                    :coarse-key (:coarse alias)
+                                    :capabilities (if definition (ofl-capabilities definition) [])
+                                    :source-data definition}
+                             pixel (assoc :pixel-key pixel))))
+                       (range) (:slots expanded))
+         [pitch pitch-known?] (when matrix
+                                (matrix-pitch-m (or (field mode :physical) (field raw :physical)) (:counts matrix)))
+         diagnostics (-> (:diagnostics expanded)
+                         (into (mapcat (fn [{:keys [key offset attribute fine-byte source-data]}]
+                                         (cond
+                                           (nil? key) []
+                                           (map? key) []
+                                           (nil? source-data) [(diagnostic :error :missing-channel [:mode :channels (dec offset)]
+                                                                           "Mode references an undefined channel")]
+                                           (and fine-byte (> fine-byte 1)) [(diagnostic :error :fine-resolution [:channels key]
+                                                                                                      "Only coarse plus one fine byte is supported")]
+                                           (nil? attribute) [(diagnostic :warning :unmapped-channel [:channels key]
+                                                                        "Channel preserved as data; no generic renderer attribute inferred")]
+                                           :else []))
+                                       entries))
+                         (cond-> (and (some :pixel-key entries) (not pitch-known?))
+                           (conj (diagnostic :warning :pixel-spacing-unknown [:physical :matrixPixels]
+                                             "No matrixPixels or fixture dimensions; every pixel head sits at the fixture origin"))))]
      (finish (merge (ofl-optics raw mode)
                     {:format :ofl :name (field raw :name)
               :manufacturer (or (:manufacturer opts) (field raw :manufacturer))
               :mode (field mode :name) :footprint (count entries)
               :physical (or (field mode :physical) (field raw :physical))})
              entries diagnostics (if (string? data) data (json/write-str (canonical data)))
-             raw (assoc opts :checksum-kind (if (string? data) :source-text :canonical-json))))))
+             raw (assoc opts :checksum-kind (if (string? data) :source-text :canonical-json))
+             (if matrix (pixel-positions-m matrix pitch) {})))))
 
 (defn- children [^Node node]
   (let [nodes (.getChildNodes node)]

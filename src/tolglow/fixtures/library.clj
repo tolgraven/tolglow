@@ -224,6 +224,10 @@
                      (concat
                       (map #(assoc % :severity :error :code :invalid-definition)
                            (registry/validate-definition :fixtures definition))
+                      (when (seq (:heads definition))
+                        [{:severity :error :code :headed-fixture :path [:heads]
+                          :message (str "This fixture type has " (count (:heads definition))
+                                        " pixel heads; patch it as a patch group (a rig :fixtures map such as {:bars {:universe 1 :list [<type id>]}}) until Studio can place headed types")}])
                       (when-not (or (keyword? (:id options)) (and (string? (:id options)) (not (str/blank? (:id options)))))
                         [{:severity :error :code :missing-instance-id :path [:id] :message "Choose a stable fixture instance ID"}])
                       (when-not (and (integer? (:universe options)) (pos? (:universe options)))
