@@ -1,4 +1,4 @@
-# OLA and direct Art-Net output
+# OLA, direct Art-Net and sACN output
 
 Studio retains OLA output for USB DMX interfaces and all other transports that
 olad can drive. Its direct Art-Net sender remains independent of OLA. Both
@@ -21,6 +21,12 @@ sink explicitly for the current process:
 
 # Direct Art-Net, without an OLA daemon
 ./bin/studio --artnet-host 10.0.0.42
+
+# sACN (E1.31) multicast to 239.255.hi.lo:5568
+./bin/studio --output sacn
+
+# sACN unicast to one node
+./bin/studio --sacn-host 10.0.0.50
 ```
 
 `--host` and `--port` select the Studio HTTP listener; `--ola-host` and
@@ -45,10 +51,24 @@ not musical durations. Set the write budget to the desired output deadline;
 25ms is one frame at 40fps. The connect budget covers TCP connection setup;
 system hostname resolution occurs before that setup and can take longer.
 
+## sACN (E1.31)
+
+`{:sacn {...}}` opens Afterglow's direct sACN sink (`afterglow.output.sacn/open-sacn!`).
+Without `:host` each universe goes to its standard multicast group
+239.255.hi.lo on UDP port 5568; with `:host` every universe is unicast there.
+Options: `:port`, `:priority` (0..200, default 100), `:source-name` (the CLI
+uses "Tolglow"), `:cid` (a `#uuid`; set a stable one so receivers and mergers
+recognise this source across restarts, otherwise each start gets a new one),
+`:interface` (network interface name for multicast) and `:ttl`. Universes are
+1..63999 and each keeps its own sequence number. Stopping the show sends the
+stream-terminated option three times for every universe sent, so receivers
+release the source at once instead of waiting out their timeout. Synchronization
+packets and universe discovery are not sent.
+
 ## Several outputs at once
 
-`:outputs` opens Afterglow's OLA and Art-Net drivers side by side, so OLA keeps
-USB/raw DMX while one or more Art-Net nodes run independently. Each route names
+`:outputs` opens Afterglow's OLA, Art-Net and sACN drivers side by side, so OLA
+keeps USB/raw DMX while Art-Net and sACN nodes run independently. Each route names
 one driver and the show universes it carries. A vector or set sends those
 universes unchanged; a map renumbers show universes to the device's universes:
 
@@ -57,21 +77,23 @@ universes unchanged; a map renumbers show universes to the device's universes:
                         ;; show universes 3 and 4 become Art-Net 1 and 2 on node A
                         {:artnet {:host "10.0.0.42"} :universes {3 1 4 2}}
                         ;; universe 1 is mirrored to node B as well
-                        {:artnet {:host "10.0.0.43"} :universes [1]}]})
+                        {:artnet {:host "10.0.0.43"} :universes [1]}
+                        ;; universes 5..8 as sACN multicast universes 101..104
+                        {:sacn {:source-name "Tolglow"} :universes {5 101 6 102 7 103 8 104}}]})
 ```
 
 In a `TOLGLOW_CONFIG`/`--config` file the same vector goes under `:show
 :outputs`. Command-line output flags replace it.
 
-- Every route is validated before any transport opens: exactly one of `:ola` or
-  `:artnet`, a non-empty `:universes`, show universes 0..65535, device universes
-  in the driver's range (OLA 0..65535, Art-Net 1..32768), and no two show
-  universes on one device universe within a route. `:outputs` cannot be
-  combined with top-level `:ola` or `:artnet`.
+- Every route is validated before any transport opens: exactly one of `:ola`,
+  `:artnet` or `:sacn`, a non-empty `:universes`, show universes 0..65535,
+  device universes in the driver's range (OLA 0..65535, Art-Net 1..32768, sACN
+  1..63999), and no two show universes on one device universe within a route.
+  `:outputs` cannot be combined with a top-level driver key.
 - A show universe listed in no route is not sent. One listed in several routes
   is mirrored.
 - Routes open in order. If one fails to open, those already opened close.
-- Routes send in order on the publication thread. List Art-Net (UDP) routes
+- Routes send in order on the publication thread. List Art-Net and sACN (UDP) routes
   before an OLA route whose TCP write can wait for its deadline.
 - Each frame goes to every route carrying one of its universes. A route whose
   send fails (for example a dropped OLA connection, which closes itself) is
@@ -102,6 +124,7 @@ Starting Tolglow does not change those daemon settings.
 | --- | --- | --- | --- |
 | OLA | Universe ID passes through unchanged, 0..65535 | 1..512 bytes | Native OLA TCP streaming RPC |
 | Direct Art-Net | Rig universe 1..32768 maps to wire Port-Address 0..32767 | Even length, 2..512 bytes | ArtDMX UDP datagrams |
+| sACN | Universe 1..63999 passes through unchanged | 1..512 slots, start code 0 | E1.31 data packets, UDP multicast or unicast |
 
 Use OLA universe 1 for rig universe 1. The direct Art-Net mapping deliberately
 retains the application's existing one-based convention; it is not OLA's
@@ -133,7 +156,7 @@ Art-Net™ Designed by and Copyright Artistic Licence.
 ## Connection ownership and failure behavior
 
 `tolglow.output/open-sink!` accepts `{:ola {...}}`, `{:artnet {...}}`,
-`{:outputs [...]}` or none of them. `open-ola!` and `open-artnet!` return
+`{:sacn {...}}`, `{:outputs [...]}` or none of them. `open-ola!` and `open-artnet!` return
 `{:send! (fn [universes frame-number]) :close! (fn []) :description {...}}`.
 The host owns their lifetime. Output happens on the dedicated serial publication
 thread, outside pure effect evaluation and frame-worker state transitions.

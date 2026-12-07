@@ -1,12 +1,13 @@
 (ns tolglow.output
   "Select physical sinks from a Tolglow show's startup options."
   (:require [afterglow.output.artnet :as artnet]
-            [afterglow.output.ola :as ola]))
+            [afterglow.output.ola :as ola]
+            [afterglow.output.sacn :as sacn]))
 
 (def output-keys
   "Show option keys that open physical output. Callers that must start a show
   preview-only remove all of them."
-  [:ola :artnet :outputs])
+  [:ola :artnet :sacn :outputs])
 
 (defn without-output
   "Show options with every physical output choice removed."
@@ -14,12 +15,12 @@
   (apply dissoc show-options output-keys))
 
 (def ^:private device-universe-range
-  {:ola [0 65535] :artnet [1 32768]})
+  {:ola [0 65535] :artnet [1 32768] :sacn [1 63999]})
 
 (defn- driver [route]
-  (let [drivers (filter #(get route %) [:ola :artnet])]
+  (let [drivers (filter #(get route %) [:ola :artnet :sacn])]
     (when-not (= 1 (count drivers))
-      (throw (ex-info "Each output route needs exactly one of :ola or :artnet" {:route route})))
+      (throw (ex-info "Each output route needs exactly one of :ola, :artnet or :sacn" {:route route})))
     (first drivers)))
 
 (defn- universe-map
@@ -55,7 +56,10 @@
         routes))
 
 (defn- open-driver! [kind options]
-  (case kind :ola (ola/open-ola! options) :artnet (artnet/open-artnet! options)))
+  (case kind
+    :ola (ola/open-ola! options)
+    :artnet (artnet/open-artnet! options)
+    :sacn (sacn/open-sacn! options)))
 
 (defn- add-failure [error failure]
   (if error (doto ^Throwable error (.addSuppressed failure)) failure))
@@ -77,7 +81,7 @@
 
 (defn open-routes!
   "Open one sink per route and return a single owned sink that fans each frame
-  out by universe. A route is {:ola {...}} or {:artnet {...}} with :universes,
+  out by universe. A route is {:ola {...}}, {:artnet {...}} or {:sacn {...}} with :universes,
   a collection of show universes sent unchanged or a map that renumbers show
   universes to the device's universes. A show universe may appear in several
   routes (mirroring); one that appears in none is not sent. All routes are
@@ -125,15 +129,16 @@
 
 (defn open-sink!
   "Open the explicitly configured physical output; nil means preview. Choose
-  one of {:ola {...}}, {:artnet {...}} or {:outputs [route ...]} (see
-  `open-routes!`). Conflicting choices are refused before anything opens."
-  [{:keys [ola artnet outputs] :as options}]
-  (when (< 1 (count (filter #(get options %) output-keys)))
-    (throw (ex-info "Choose one of :ola, :artnet or :outputs" {})))
-  (cond
-    outputs (open-routes! outputs)
-    (or ola artnet)
-    (let [options (or ola artnet)]
-      (when-not (map? options)
-        (throw (ex-info "Output configuration must be a map" {})))
-      (if ola (ola/open-ola! options) (artnet/open-artnet! options)))))
+  one of {:ola {...}}, {:artnet {...}}, {:sacn {...}} or {:outputs [route ...]}
+  (see `open-routes!`). Conflicting choices are refused before anything opens."
+  [{:keys [outputs] :as options}]
+  (let [chosen (filter #(get options %) output-keys)]
+    (when (< 1 (count chosen))
+      (throw (ex-info "Choose one of :ola, :artnet, :sacn or :outputs" {})))
+    (cond
+      outputs (open-routes! outputs)
+      (seq chosen)
+      (let [kind (first chosen) driver-options (get options kind)]
+        (when-not (map? driver-options)
+          (throw (ex-info "Output configuration must be a map" {})))
+        (open-driver! kind driver-options)))))

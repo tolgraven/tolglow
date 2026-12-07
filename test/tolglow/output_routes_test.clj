@@ -3,6 +3,7 @@
   (:require [clojure.test :refer [deftest is testing]]
             [afterglow.output.artnet :as artnet]
             [afterglow.output.ola :as ola]
+            [afterglow.output.sacn :as sacn]
             [tolglow.output :as output])
   (:import [java.net DatagramPacket DatagramSocket InetAddress]))
 
@@ -36,7 +37,11 @@
                        {:outputs [{:artnet {:host "h"} :universes {1 5 2 5}}]}
                        {:outputs [{:ola {} :universes [1.0]}]}
                        {:outputs [{:ola {} :universes [1]}] :ola {}}
-                       {:outputs [{:ola {} :universes [1]}] :artnet {:host "h"}}]]
+                       {:outputs [{:ola {} :universes [1]}] :artnet {:host "h"}}
+                       {:outputs [{:sacn {} :universes [64000]}]}
+                       {:outputs [{:sacn {} :artnet {:host "h"} :universes [1]}]}
+                       {:sacn {} :artnet {:host "h"}}
+                       {:sacn :multicast}]]
         (is (thrown? clojure.lang.ExceptionInfo (output/open-sink! options)) (pr-str options)))
       (is (empty? @opened))
       (is (nil? (output/open-sink! {:ola nil :outputs nil})) "nil choices still mean preview")
@@ -114,4 +119,30 @@
             (is (= [-1 0 -128 64] (subvec data 18))))
           (is (thrown? java.net.SocketTimeoutException (.receive receiver (DatagramPacket. (byte-array 600) 600)))
               "unrouted show universe 8 is not sent"))
+        (finally ((:close! sink)))))))
+
+(deftest sacn-opens-alone-or-as-a-route-beside-ola-and-artnet
+  (let [opened (atom []) opener (capture-opener opened) sinks (atom {})]
+    (with-redefs [ola/open-ola! (comp #(do (swap! sinks assoc :ola %) %) (opener :ola))
+                  artnet/open-artnet! (comp #(do (swap! sinks assoc :artnet %) %) (opener :artnet))
+                  sacn/open-sacn! (comp #(do (swap! sinks assoc :sacn %) %) (opener :sacn))]
+      (is (= {:type :sacn :host "node"} (:description (output/open-sink! {:sacn {:host "node"}}))))
+      (let [sink (output/open-sink! {:outputs [{:ola {:host "usb"} :universes [1]}
+                                               {:artnet {:host "a"} :universes [2]}
+                                               {:sacn {:host "s"} :universes {3 63999}}]})]
+        ((:send! sink) {1 (buffer 1 1) 2 (buffer 2 2) 3 (buffer 3 3)} 4)
+        (is (= {:ola [[4 {1 [1 1]}]] :artnet [[4 {2 [2 2]}]] :sacn [[4 {63999 [3 3]}]]}
+               (update-vals @sinks (comp deref ::sent))))))))
+
+(deftest sacn-route-reaches-the-wire-renumbered
+  (with-open [receiver (doto (DatagramSocket. 0 (InetAddress/getLoopbackAddress)) (.setSoTimeout 2000))]
+    (let [sink (output/open-sink! {:outputs [{:sacn {:host "127.0.0.1" :port (.getLocalPort receiver)}
+                                              :universes {5 300}}]})]
+      (try
+        ((:send! sink) {5 (buffer 9 8 7)} 1)
+        (let [packet (DatagramPacket. (byte-array 700) 700)]
+          (.receive receiver packet)
+          (let [data (mapv #(bit-and 255 %) (take (.getLength packet) (.getData packet)))]
+            (is (= [1 44] (subvec data 113 115)) "show universe 5 goes out as sACN universe 300")
+            (is (= [0 9 8 7] (subvec data 125)) "start code then slots")))
         (finally ((:close! sink)))))))
