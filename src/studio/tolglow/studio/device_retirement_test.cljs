@@ -41,6 +41,14 @@
     (is (re-find #":device/closing" page))
     (is (not (re-find #"<button" page)) "Read-only: Studio does not open devices")))
 
+(deftest a-closing-session-the-retired-list-shows-is-listed-once
+  (let [page (html {:show {:runtime-id "server-a"
+                           :status {:device-retirement (dissoc status :last-refusal)
+                                    :device-reconnect {:sessions [{:session-id "direct-push" :kind "push-2" :state "closing"}]}}}})]
+    (is (re-find #"1 still closing" page) "the chip still counts it")
+    (is (= 1 (count (re-seq #"retirement-id\">direct-push" page))))
+    (is (re-find #":push-2" page) "listed with its kind")))
+
 (deftest a-cleared-refusal-and-closed-sessions-leave-the-panel-quiet
   (let [page (html {:show {:status {:device-retirement (-> status (assoc :closing [] :pending 0)
                                                            (dissoc :last-refusal :last-error))}}})]
