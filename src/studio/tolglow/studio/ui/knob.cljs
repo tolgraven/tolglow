@@ -57,11 +57,12 @@
 
 (defn step-from
   "The step after (`dir` 1) or before (`dir` -1) `value`. An off-step value
-  goes to its neighbour in that direction; the ends stay put."
+  goes to its neighbour in that direction; a value at or past an end in that
+  direction stays where it is."
   [steps value dir]
   (if (pos? dir)
-    (or (first (filter #(> % value) steps)) (peek steps))
-    (or (last (filter #(< % value) steps)) (first steps))))
+    (or (first (filter #(> % value) steps)) (cljs.core/max value (peek steps)))
+    (or (last (filter #(< % value) steps)) (cljs.core/min value (first steps)))))
 
 (defn key-value
   "The value after a key press, or nil when the key does not turn the knob.
@@ -70,7 +71,8 @@
   (let [value (if (number? value) value (first steps))
         top (or max (peek steps))
         bottom (first steps)
-        clamp #(cljs.core/max bottom (cljs.core/min top %))]
+        ;; A value already past an end (after a unit change) may stay there.
+        clamp #(cljs.core/max (cljs.core/min bottom value) (cljs.core/min (cljs.core/max top value) %))]
     (case key
       ("ArrowUp" "ArrowRight") (if (and shift? fine) (clamp (+ (round-to value fine) fine)) (step-from steps value 1))
       ("ArrowDown" "ArrowLeft") (if (and shift? fine) (clamp (- (round-to value fine) fine)) (step-from steps value -1))
@@ -162,6 +164,8 @@
                         (when-let [next (key-value steps value (.-key event) (.-shiftKey event) {:fine fine :max max})]
                           (.preventDefault event)
                           (when (not= next value) (on-change next))))
+         ;; Inside a <label>, a click would focus the readout instead.
+         :on-click (fn [^js event] (.preventDefault event))
          :on-pointer-down (fn [event] (when (capture! event) (turn! event)))
          :on-pointer-move (fn [event] (when (captured? event) (turn! event)))
          :on-pointer-up release!

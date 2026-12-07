@@ -31,7 +31,7 @@
 .step-knob input.step-knob__entry {
   position: absolute;
   inset-block-start: 42%;
-  inset-inline: 22%;
+  inset-inline: 27%;
   inline-size: auto;
   min-inline-size: 0;
   block-size: auto;
@@ -42,7 +42,9 @@
   border-radius: .2858rem;
   background: transparent;
   color: var(--fg-0);
-  font: 600 calc(var(--knob-size) * .25)/1.2 inherit;
+  font-weight: 600;
+  font-size: calc(var(--knob-size) * .25);
+  line-height: 1.2;
   font-variant-numeric: tabular-nums;
   text-align: center;
   appearance: textfield;

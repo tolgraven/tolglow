@@ -29,7 +29,12 @@
   (is (= 20 (knob/key-value bars 19 "ArrowUp" true {:fine 1 :max 64})) "Shift goes past the last step up to max")
   (is (= 1 (knob/key-value bars 1 "ArrowDown" true {:fine 1})))
   (is (= 1 (knob/key-value bars nil "Home" false {})))
-  (is (nil? (knob/key-value bars 4 "a" false {}))))
+  (is (nil? (knob/key-value bars 4 "a" false {})))
+  (is (= 1500 (knob/key-value bars 1500 "ArrowUp" false {:fine 1})) "a value past the top does not turn down")
+  (is (= 16 (knob/key-value bars 1500 "ArrowDown" false {:fine 1})))
+  (is (= 1500 (knob/key-value bars 1500 "ArrowUp" true {:fine 1})) "nor past it without :max")
+  (is (= 0.25 (knob/key-value bars 0.25 "ArrowDown" false {:fine 1})) "a value below the bottom does not turn up")
+  (is (= 1 (knob/key-value bars 0.25 "ArrowUp" false {:fine 1}))))
 
 (deftest labels-show-quarters-as-fractions
   (is (= "¼" (knob/value-label 0.25)))
