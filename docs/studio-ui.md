@@ -512,9 +512,12 @@ may run another macro (inlined; a macro already being expanded is skipped, so
 a cycle runs each macro's steps once) but never records itself. Record is
 refused while recording or when all 26 registers are full. `@ @` after `@a` repeats `@a`.
 Code evaluated in the REPL console while recording is a step too ("Evaluate
-(+ 1 2)"); replay opens that REPL session and evaluates it in the background,
-without opening the console, and stops the macro on an error. Opening and
-closing the console is not recorded.
+(+ 1 2)") once it completes; a failed evaluation is not recorded. Replay opens
+that REPL session and evaluates it in the background, without opening the
+console, and stops the macro on an error or after 120 s (the evaluation keeps
+running in its session until interrupted there). Opening and closing the
+console is not recorded, and the popped-out REPL window records nothing. REPL
+steps always count as per-user: their source isn't read for show IDs.
 Macros appear in the palette titled from their steps ("Toggle blackout, then Go
 to Rig & space"); F2 or the pencil renames one inline, × deletes it. Per Joen's
 decision, a macro whose steps name a show ID would be saved with the show;

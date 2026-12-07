@@ -182,7 +182,11 @@
   (fn [{:keys [db]} [_ run-id steps index]]
     (when (= run-id (get-in db [:actions :running :run-id]))
       (if-let [{:keys [id args]} (get steps index)]
-        {:dispatch [:actions/invoke id :macro args [:action-macro/step run-id steps (inc index)]]}
+        (if (false? (:recordable? (actions/by-id id)))
+          ;; A step the registry no longer records (an older macro's console
+          ;; toggle) is skipped, not a reason to stop.
+          {:dispatch [:action-macro/step run-id steps (inc index)]}
+          {:dispatch [:actions/invoke id :macro args [:action-macro/step run-id steps (inc index)]]})
         {:db (update db :actions dissoc :running)}))))
 
 (rf/reg-event-fx :action-macro/rename

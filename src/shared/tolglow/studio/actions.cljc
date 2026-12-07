@@ -71,7 +71,7 @@
     {:id :perform/toggle-edit :title "Toggle cue grid editing" :category :perform :view :perform
      :keywords ["edit" "grid" "arrange" "cells"] :run [:studio/toggle-edit]}
     {:id :repl/eval :title "Evaluate in the REPL" :category :develop
-     :keywords ["clojure" "eval" "code"] :run [:repl/background-eval] :continues? true
+     :keywords ["clojure" "eval" "code"] :run [:repl/background-eval] :continues? true :requires #{:connected}
      ;; A macro step: what you evaluate in the REPL while recording.
      :surfaces #{:macro} :repeatable? false}
     {:id :repl/toggle :title "Toggle REPL console" :category :develop
@@ -387,7 +387,8 @@
 (defn macro-scope
   "Where a macro is saved (Joen, #1326): :show when any step names a show ID
   (a cue, instance, fixture...), otherwise :user. No registry action takes a
-  show ID yet, so today every macro is :user."
+  show ID yet, so today every macro is :user. REPL steps are :user too: their
+  source can't be reliably read for show IDs."
   [{:keys [steps]}]
   (if (some (fn [{:keys [args]}] (some #{:cue-id :instance-id :fixture-id :effect-id :page-id} (keys args))) steps)
     :show :user))

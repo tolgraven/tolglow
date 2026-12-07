@@ -162,11 +162,14 @@
         {:db (set-state db (-> s (assoc :run unique :running? true :error nil) (update :activity (fnil inc 0))
                                 (update :entries #(vec (take-last 100 (conj % {:request-id unique :source source :events []}))))))
          :repl/scroll true
-         :repl/stream {:body (guard s {:source source :request-id unique}) :run unique :token (token db)}
-         ;; While a macro records, this evaluation becomes a step (#1326).
-         :dispatch [:actions/note :repl/eval {:source source :session-id (:session-id s)}
-                    (str "Evaluate " (let [line (first (str/split-lines (str/trim source)))]
-                                       (if (> (count line) 48) (str (subs line 0 47) "…") line)))]}))))
+         :repl/stream {:body (guard s {:source source :request-id unique}) :run unique :token (token db)}}))))
+
+(defn step-title
+  "A macro step's title from its source's first line, cut by code points."
+  [source]
+  (let [line (or (first (str/split-lines (str/trim (str source)))) "")
+        points (js/Array.from line)]
+    (str "Evaluate " (if (> (.-length points) 48) (str (.join (.slice points 0 47) "") "…") line))))
 (rf/reg-event-fx :repl/event
   (fn [{:keys [db]} [_ captured run event]]
     (let [s (state db)]
@@ -175,7 +178,13 @@
                             (= "done" (:type event)) (assoc :running? false)
                             (= "done" (:type event)) (update :activity (fnil inc 0))))
          :repl/scroll true
-         :dispatch (when (= "done" (:type event)) [:repl/poll])}))))
+         :fx (cond-> []
+               (= "done" (:type event)) (conj [:dispatch [:repl/poll]])
+               ;; While a macro records, a completed evaluation becomes a step (#1326);
+               ;; a failed one doesn't, so replay won't stop where you fixed a typo.
+               (and (= "done" (:type event)) (= "completed" (:status event)))
+               (conj [:dispatch (let [source (:source (some #(when (= run (:request-id %)) %) (:entries s)))]
+                                  [:actions/note :repl/eval {:source source :session-id (:session-id s)} (step-title source)])]))}))))
 (defn- read-events!
   "Read a REPL server-sent event stream to its end; resolve with the last
   done event."
@@ -184,6 +193,7 @@
     (letfn [(consume [chunk]
               (let [parts (str/split (str/replace (str @buffer chunk) #"\r\n" "\n") #"\n\n" -1)]
                 (reset! buffer (last parts))
+                (when (> (count @buffer) 1048576) (throw (js/Error. "REPL stream event exceeded the buffer limit.")))
                 (doseq [block (butlast parts)
                         :let [data (->> (str/split-lines block) (filter #(str/starts-with? % "data:"))
                                         (map #(str/triml (subs % 5))) (str/join "\n"))] :when (seq data)]
@@ -197,16 +207,29 @@
                              (do (consume (.decode decoder (.-value part) #js {:stream true})) (read-next)))))))]
       (read-next))))
 
-(defn- post-json [path body]
+(defn- post-json [path body & [signal]]
   (js/fetch path #js {:method "POST" :headers #js {"Content-Type" "application/json"}
-                      :body (js/JSON.stringify (clj->js body))}))
+                      :body (js/JSON.stringify (clj->js body)) :signal signal}))
+
+(def background-step-timeout-ms
+  "How long a macro waits for one REPL step before it stops (the evaluation
+  itself keeps running in its session until interrupted there)."
+  120000)
+
+(defonce ^:private background (atom nil))
 
 (rf/reg-fx :repl/background-stream
   ;; A macro's REPL step: open the session, evaluate, wait for done, without
   ;; the console. A failure or error result stops the macro.
   (fn [{:keys [body then]}]
-    (-> (post-json "/api/repl/session" (select-keys body [:session-id :runtime-id :expected-epoch]))
-        (.then (fn [response] (if (.-ok response) (post-json "/api/repl/eval" body)
+    ;; One background step at a time: a new one (a new macro run) detaches the old.
+    (when-let [{:keys [controller timer]} @background] (.abort controller) (js/clearTimeout timer))
+    (let [controller (js/AbortController.)
+          timer (js/setTimeout #(.abort controller) background-step-timeout-ms)
+          signal (.-signal controller)]
+      (reset! background {:controller controller :timer timer})
+    (-> (post-json "/api/repl/session" (select-keys body [:session-id :runtime-id :expected-epoch]) signal)
+        (.then (fn [response] (if (.-ok response) (post-json "/api/repl/eval" body signal)
                                 (-> (.text response) (.then #(throw (js/Error. %)))))))
         (.then (fn [response] (if (.-ok response) (read-events! response)
                                 (-> (.text response) (.then #(throw (js/Error. %)))))))
@@ -215,7 +238,14 @@
                    (when then (rf/dispatch then))
                    (rf/dispatch [:studio/failure (str "Macro stopped: REPL step "
                                                       (or (get-in done [:error :message]) (:reason done) (:status done) "did not finish"))]))))
-        (.catch #(rf/dispatch [:studio/failure (str "Macro stopped: REPL step failed: " (.-message %))])))))
+        (.catch (fn [error]
+                  (when (= controller (:controller @background))
+                    (rf/dispatch [:studio/failure
+                                  (if (.-aborted signal)
+                                    (str "Macro stopped: REPL step still running after " (quot background-step-timeout-ms 1000)
+                                         " s; it keeps running in session " (:session-id body) " until interrupted there.")
+                                    (str "Macro stopped: REPL step failed: " (.-message error)))]))))
+        (.finally #(when (= controller (:controller @background)) (js/clearTimeout timer) (reset! background nil)))))))
 
 (rf/reg-event-fx :repl/background-eval [(rf/inject-cofx :studio/unique)]
   (fn [{:keys [db unique]} [_ {:keys [source session-id]} then]]

@@ -152,6 +152,23 @@
         (is (= {:session-id "main" :source "(+ 1 2)" :runtime-id "rt" :expected-epoch 1}
                (dissoc body :request-id)))
         (is (= then (:then stream))))))
+  (testing "a completed console evaluation is noted; a failed one isn't"
+    (let [db (-> connected
+                 (assoc-in [:actions :recording] {:register "r" :steps []})
+                 (assoc :repl {:session-id "main" :run "r1" :generation 0
+                               :entries [{:request-id "r1" :source "(+ 1 2)" :events []}]}))
+          token (tolglow.studio.repl/token db)
+          noted (fn [status] (some (fn [[k v]] (when (and (= :dispatch k) (= :actions/note (first v))) v))
+                                   (:fx (transition db [:repl/event token "r1" {:type "done" :status status :request-id "r1"}]))))]
+      (is (= [:actions/note :repl/eval {:source "(+ 1 2)" :session-id "main"} "Evaluate (+ 1 2)"] (noted "completed")))
+      (is (nil? (noted "error")))))
+  (testing "step titles cut by code points"
+    (is (= "Evaluate (+ 1 2)" (tolglow.studio.repl/step-title "(+ 1 2)\n(+ 3 4)")))
+    (is (not (re-find #"[\uD800-\uDBFF]…" (tolglow.studio.repl/step-title (str (apply str (repeat 46 "x")) "🎛️ fader"))))))
+  (testing "a step the registry no longer records is skipped"
+    (let [db (assoc-in connected [:actions :running] {:register "a" :run-id "run"})
+          steps [{:id :repl/toggle} {:id :tabs/next}]]
+      (is (= [:action-macro/step "run" steps 1] (:dispatch (transition db [:action-macro/step "run" steps 0]))))))
   (testing "the REPL step is only a macro step, not a palette row or an API action"
     (is (not (tolglow.studio.actions/allowed? (tolglow.studio.actions/by-id :repl/eval) :palette)))
     (is (not (tolglow.studio.actions/allowed? (tolglow.studio.actions/by-id :repl/eval) :api)))))
