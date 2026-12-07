@@ -461,7 +461,7 @@
   name a `:default-choice`, the view before the operator picks one (the
   schema's own `:auto` otherwise)."
   [schema value & [options]]
-  (r/with-let [local-choice (r/atom (:default-choice options :auto)) local-window (r/atom 4)]
+  (r/with-let [local-choice (r/atom (or (:default-choice options) :auto)) local-window (r/atom 4)]
     (let [{:keys [choice window set-choice! set-window!]}
           (view-state (:view-key options) local-choice local-window (:default-choice options))
           mode (views/studio-view schema choice)]

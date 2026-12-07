@@ -168,6 +168,7 @@ try {
   const sent = reader.read(sentResponse.request().postData());
   for (const key of ['runtime-id', 'expected-epoch'])
     assert.ok(transit.equals(sent.get(kw(key)), identity.get(kw(key))), 'send and capture name one show: ' + key);
+  assert.equal(sent.get(kw('capture?')), true, 'Send asks the show to capture the phrase first');
   const take = reader.read(await capture.text());
   const takeId = take.get(kw('capture-id'));
   assert.ok(transit.equals(take.get(kw('status')), kw('captured')));

@@ -12,6 +12,8 @@
 import {spawn, execFileSync} from 'node:child_process';
 import {existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync, createWriteStream} from 'node:fs';
 import {createServer} from 'node:net';
+import {createHash} from 'node:crypto';
+import {homedir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {entries} from './qa-manifest.mjs';
 
@@ -56,12 +58,16 @@ function freePort() {
   });
 }
 
-// One `lein classpath` per profile set, cached against project.clj and the
-// Afterglow pin's project.clj.
+// One `lein classpath` per profile set and Afterglow root, cached against the
+// files that decide it (project.clj resolves Afterglow via build_manifest.clj).
 function classpath(profiles) {
-  const key = profiles.length ? profiles.join('+') : 'default';
+  const afterglow = process.env.AFTERGLOW_ROOT ||
+    [join(root, 'checkouts/afterglow'), join(root, '../afterglow')].find(d => existsSync(join(d, 'project.clj'))) || 'none';
+  const tag = createHash('sha1').update(resolve(afterglow)).digest('hex').slice(0, 8);
+  const key = (profiles.length ? profiles.join('+') : 'default') + '-' + tag;
   const file = join(outRoot, `classpath-${key}.txt`);
-  const inputs = ['project.clj', 'checkouts/afterglow/project.clj'].map(f => join(root, f)).filter(existsSync);
+  const inputs = [join(root, 'project.clj'), join(root, 'dev/tolglow/build_manifest.clj'), join(afterglow, 'project.clj'),
+                  join(homedir(), '.lein/profiles.clj')].filter(existsSync);
   const newest = Math.max(...inputs.map(f => statSync(f).mtimeMs));
   if (existsSync(file) && statSync(file).mtimeMs > newest) return readFileSync(file, 'utf8').trim();
   const lein = profiles.length ? ['with-profile', profiles.map(p => `+${p}`).join(','), 'classpath'] : ['classpath'];
@@ -79,24 +85,40 @@ function fill(values, list) {
   }));
 }
 
-function start(command, argv, {log, env}) {
+function start(command, argv, {log, env, ready}) {
   const child = spawn(command, argv, {cwd: root, env: {...process.env, ...env}, detached: true,
                                       stdio: ['ignore', 'pipe', 'pipe']});
+  live.add(child);
+  // Ready patterns are matched as output arrives, on either stream.
   child.output = '';
-  child.stdout.on('data', chunk => { child.output = (child.output + chunk).slice(-65536); });
+  const watch = chunk => {
+    child.output = (child.output + chunk).slice(-4096);
+    if (ready && !child.readySeen && ready.test(child.output)) child.readySeen = true;
+  };
+  child.stdout.on('data', watch);
+  child.stderr.on('data', watch);
   child.stdout.pipe(log, {end: false});
   child.stderr.pipe(log, {end: false});
-  child.done = new Promise(ok => child.on('exit', (code, signal) => ok({code, signal})));
+  // 'close' waits for the output streams too, so nothing writes to an ended log.
+  child.done = new Promise(ok => child.on('close', (code, signal) => { live.delete(child); ok({code, signal}); }));
   return child;
 }
 
+// Kill the whole process group even when its leader has already exited:
+// a driver can leave Chromium or node grandchildren behind.
 function stop(child) {
-  if (child.exitCode !== null || child.signalCode !== null) return;
-  try { process.kill(-child.pid, 'SIGTERM'); } catch {}
+  try { process.kill(-child.pid, 'SIGTERM'); } catch { return; }
   setTimeout(() => { try { process.kill(-child.pid, 'SIGKILL'); } catch {} }, 5000).unref();
 }
 
-function java(entry, ns, argv, opts) {
+// Children run in their own process groups, so Ctrl-C reaches only the runner.
+const live = new Set();
+for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => {
+  for (const c of live) { try { process.kill(-c.pid, 'SIGKILL'); } catch {} }
+  process.exit(130);
+});
+
+function java(entry, ns, argv, opts = {}) {
   const cp = classpath(entry.profiles || []);
   return start('java', ['-Djava.awt.headless=true', '-XX:+UseZGC', ...(entry.jvmOpts || []),
                         '-cp', cp, 'clojure.main', '-m', ns, ...argv], opts);
@@ -106,8 +128,9 @@ function java(entry, ns, argv, opts) {
 async function waitForHost(origin, host, ms, ready) {
   const deadline = Date.now() + ms;
   while (Date.now() < deadline) {
-    if (host.exitCode !== null) throw new Error(`host exited with ${host.exitCode} before it was ready`);
-    if (ready) { if (new RegExp(ready).test(host.output)) return; }
+    if (host.exitCode !== null || host.signalCode !== null)
+      throw new Error(`host exited with ${host.exitCode ?? host.signalCode} before it was ready`);
+    if (ready) { if (host.readySeen) return; }
     else try { const r = await fetch(origin + '/'); if (r.ok) return; } catch {}
     await new Promise(r => setTimeout(r, 500));
   }
@@ -125,6 +148,7 @@ async function run(entry) {
   rmSync(out, {recursive: true, force: true});
   mkdirSync(join(out, 'work'), {recursive: true});
   const log = createWriteStream(join(out, 'log.txt'));
+  log.on('error', () => {});
   const port = await freePort();
   const values = {port, origin: `http://127.0.0.1:${port}`, out: join(out, 'artifacts'), work: join(out, 'work'), root};
   mkdirSync(values.out, {recursive: true});
@@ -140,7 +164,8 @@ async function run(entry) {
       const {code, signal} = await withTimeout(child.done, (entry.timeout || 600) * 1000, 'driver');
       if (code !== 0) throw new Error(`driver exited with ${code ?? signal}`);
     } else {
-      const host = java(entry, entry.host.ns, fill(values, entry.host.args), {log, env});
+      const ready = entry.host.ready && new RegExp(entry.host.ready);
+      const host = java(entry, entry.host.ns, fill(values, entry.host.args), {log, env, ready});
       children.push(host);
       await waitForHost(values.origin, host, (entry.host.startup || 240) * 1000, entry.host.ready);
       for (const step of entry.steps || [{args: entry.scriptArgs || ['{origin}', '{out}']}]) {
@@ -181,8 +206,13 @@ const problems = check();
 if (problems.length) { problems.forEach(p => console.error(p)); process.exit(1); }
 const unknown = names.filter(n => !entries.some(e => e.name === n));
 if (unknown.length) { console.error(`unknown entries: ${unknown.join(', ')}`); process.exit(1); }
+const unrunnable = entries.filter(e => names.includes(e.name) && (e.status === 'manual' || e.status === 'helper'));
+if (unrunnable.length) {
+  unrunnable.forEach(e => console.error(`${e.name} is ${e.status}: ${e.reason || 'run by another entry'}`));
+  process.exit(1);
+}
 const selected = names.length
-  ? entries.filter(e => names.includes(e.name) && e.status !== 'manual' && e.status !== 'helper')
+  ? entries.filter(e => names.includes(e.name))
   : entries.filter(e => e.status === 'nightly');
 if (!existsSync(join(root, 'resources/studio/js/main.js'))) {
   console.warn('warning: no optimized Studio bundle found; run npm run studio:build first');
