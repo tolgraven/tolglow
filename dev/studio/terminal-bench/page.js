@@ -41,7 +41,7 @@ async function run(engine, only) {
   }
   // keystroke-like echo: small write -> first animation frame where it is actually painted
   const canvas = host.querySelector('canvas'); const ctx = canvas && canvas.getContext('2d', { willReadFrequently: true });
-  const snap = () => { if (engine === 'ghostty') { const d = ctx.getImageData(0, 0, canvas.width, canvas.height).data; let h = 0; for (let i = 0; i < d.length; i += 64) h = (h * 31 + d[i]) | 0; return h; } return host.querySelector('.xterm-rows').textContent; };
+  const snap = () => { if (engine === 'ghostty') { const d = ctx.getImageData(0, 0, canvas.width, canvas.height).data; let h = 0; for (let i = 0; i < d.length; i += 4) h = (h * 31 + d[i]) | 0; return h; } return host.querySelector('.xterm-rows').textContent; };
   term.reset(); await frame();
   const lat = [];
   for (let i = 0; i < 120; i++) {

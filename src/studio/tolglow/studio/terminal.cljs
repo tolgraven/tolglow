@@ -286,9 +286,8 @@
   byte history into the new emulator, like returning to the pane."
   [key engine-id]
   (let [node (atom nil) disposed? (atom false)
-        {Terminal :terminal FitAddon :fit} (get engines engine-id)
         create!
-        (fn []
+        (fn [{Terminal :terminal FitAddon :fit}]
           ;; Hinted: the classes come from the engines map, so without ^js
           ;; advanced compilation renames .loadAddon and friends.
           (let [^js terminal (Terminal. #js {:cursorBlink true :fontSize 13 :scrollback 3000
@@ -308,6 +307,10 @@
                 observer (let [^js host (or (some-> @node .-ownerDocument .-defaultView) js/window)]
                            (js/Reflect.construct (aget host "ResizeObserver") #js [#(rf/dispatch [:terminal/fit key])]))]
             (.loadAddon terminal fit) (.open terminal @node)
+            ;; Ghostty's open retitles the container as a second "Terminal
+            ;; input" textbox; its hidden textarea is the real input.
+            (.removeAttribute @node "role")
+            (.setAttribute @node "aria-label" "Shell terminal")
             (swap! resources assoc key {:terminal terminal :fit fit :observer observer :node @node
                                         :input (.onData terminal #(rf/dispatch [:terminal/input key %]))})
             (.observe observer @node)
@@ -319,13 +322,15 @@
      {:display-name "Studio terminal"
       :component-did-mount
       (fn [_]
-        (if (= "ghostty" engine-id)
+        ;; ghostty-web draws with the main window's document, animation frames
+        ;; and DPR, so a detached view window renders with xterm.js instead.
+        (if (and (= "ghostty" engine-id) (identical? js/window (some-> @node .-ownerDocument .-defaultView)))
           (-> (ghostty-init!)
-              (.then #(when-not @disposed? (create!)))
-              (.catch (fn [error]
-                        (js/console.error "Ghostty terminal failed to start; using xterm.js" error)
-                        (rf/dispatch [:terminal/set-engine "xterm" false]))))
-          (create!)))
+              (.then #(when-not @disposed? (create! (get engines "ghostty")))
+                     (fn [error]
+                       (js/console.error "Ghostty terminal failed to start; using xterm.js" error)
+                       (rf/dispatch [:terminal/set-engine "xterm" false]))))
+          (create! (get engines "xterm"))))
       :component-will-unmount
       (fn [_]
         (reset! disposed? true)
@@ -388,7 +393,9 @@
   [key]
   (let [id (str key "-engine") current @(rf/subscribe [:terminal/engine])]
     [inputs/<field> {:title "Emulator" :for id}
-     [:select {:id id :value current :on-change #(rf/dispatch [:terminal/set-engine (.. % -target -value)])}
+     ;; Locked while a shell is opening: a remount would make its reply stale.
+     [:select {:id id :value current :disabled (= "opening" (:status @(rf/subscribe [:terminal/state key])))
+               :on-change #(rf/dispatch [:terminal/set-engine (.. % -target -value)])}
       (for [[value {:keys [label]}] engines] ^{:key value} [:option {:value value} label])]]))
 
 (defn- description [s launch repo]
@@ -438,7 +445,9 @@
                         :title (when (tmux? s) "Detach: Ctrl-P Ctrl-Q")
                         :on-click #(rf/dispatch [:terminal/close key])}
         (if (tmux? s) "Detach" "End shell")]
-       [:button.button.primary {:type "button" :disabled (= "opening" (:status s))
+       ;; Ghostty mounts its view asynchronously (fonts, WASM); opening before
+       ;; that would be invalidated by the mount's generation bump.
+       [:button.button.primary {:type "button" :disabled (or (= "opening" (:status s)) (not (:mounted? s)))
                                 :on-click #(rf/dispatch [:terminal/open key workspace-id repo])}
         (if (= "tmux" (:kind launch)) "Attach tmux" "Open shell")])]))
 

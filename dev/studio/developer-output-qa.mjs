@@ -12,6 +12,8 @@ let page;
 try {
   await mkdir(output, {recursive: true});
   page = await browser.newPage({viewport: {width: 1100, height: 845}});
+  // Reads the xterm.js DOM (.xterm-rows); Ghostty, the default, draws to a canvas.
+  await page.addInitScript(() => localStorage.setItem('tolglow.terminal.engine', 'xterm'));
   const reads = [], errors = [], queries = [], bodies = [];
   page.setDefaultTimeout(90000);
   page.on('pageerror', error => errors.push(error.message));
