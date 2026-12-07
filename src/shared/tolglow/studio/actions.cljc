@@ -170,6 +170,19 @@
                                true))
           (:requires action)))
 
+;; Modes
+
+(def modes
+  "Every mode a binding can be limited to: Studio's own keyboard modes and
+  the modes a Push session is in. A binding row with no :mode applies in
+  every mode."
+  {:normal {:title "Normal" :source :studio}
+   :recording {:title "Recording macro" :source :studio}
+   :push/live {:title "Push: live" :source :push}
+   :push/cue-grid {:title "Push: cue grid (Select or Reorder)" :source :push}
+   :push/step-editor {:title "Push: step editor" :source :push}
+   :push/macro-draft {:title "Push: macro draft" :source :push}})
+
 ;; MIDI and controller bindings
 
 (def device-labels
@@ -183,6 +196,25 @@
 
 (defn- target-shape? [target]
   (or (keyword? target) (and (vector? target) (<= 1 (count target) 2) (keyword? (first target)))))
+
+(defn device-rows
+  "A controller binding as rows [{:mode m-or-nil :target t}]. It is written
+  as a target (every mode), one row {:mode :target}, or a vector of rows; a
+  row without :mode applies in every mode. nil when the shape is wrong."
+  [binding]
+  (let [row? #(and (map? %) (contains? % :target) (every? #{:mode :target} (keys %)))]
+    (cond
+      (row? binding) [binding]
+      (and (vector? binding) (seq binding) (every? row? binding)) binding
+      (target-shape? binding) [{:target binding}])))
+
+(defn device-target
+  "The target of binding rows in mode: the row naming mode, else the row
+  without one, else nil."
+  [binding mode]
+  (let [rows (device-rows binding)]
+    (:target (or (some #(when (= mode (:mode %)) %) rows)
+                 (some #(when (nil? (:mode %)) %) rows)))))
 
 (defn device-command
   "The owner command a controller binding runs on surface (:push or
@@ -198,6 +230,19 @@
       (not (allowed? action surface)) {:error (str id " is not offered on " (name surface))}
       :else (command-for action args))))
 
+(defn device-rows-error
+  "Why controller binding rows can't be used on surface, else nil."
+  [binding surface]
+  (if-let [rows (device-rows binding)]
+    (let [ids (map :mode rows)]
+      (or (some (fn [{:keys [mode target]}]
+                  (cond (and (some? mode) (not= :push (get-in modes [mode :source])))
+                        (str mode " is not a " (name surface) " mode")
+                        :else (:error (device-command target surface))))
+                rows)
+          (when-not (apply distinct? ids) "Each mode takes one row")))
+    "A binding is an action id, [id args], {:mode :target} or a vector of those"))
+
 (defn device-control-label
   "A controller binding's label: \"Push 3: Note\", \"Push 2: CC 90\",
   \"MIDI: ch 1 CC 20\"."
@@ -211,10 +256,15 @@
 
 (defn device-binding-labels
   "{action-id [label ...]} for controller bindings [{:device-kind :control
-  :target}], for the palette's shortcut hints."
+  :target}], for the palette's shortcut hints. :target may be binding rows;
+  a row limited to a mode adds the mode's title in parentheses."
   [bindings]
   (reduce (fn [acc {:keys [target] :as b}]
-            (update acc (first (binding-target target)) (fnil conj []) (device-control-label b)))
+            (reduce (fn [acc {:keys [mode target]}]
+                      (update acc (first (binding-target target)) (fnil conj [])
+                              (cond-> (device-control-label b)
+                                mode (str " (" (get-in modes [mode :title] (name mode)) ")"))))
+                    acc (device-rows target)))
           {} bindings))
 
 ;; Keyboard bindings

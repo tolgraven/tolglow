@@ -91,7 +91,15 @@
   its ::macro-draft/draft, and the velocity button ::velocity-held and its
   LED ::velocity-sent."
   [::push/grid ::sent ::overlay-sent ::push/capture ::push/vector ::vector-sent ::vector-shown ::period-sent
-   ::steps/steps ::macro-draft/draft ::velocity-held ::velocity-sent])
+   ::steps/steps ::macro-draft/draft ::velocity-held ::velocity-sent action-bindings/held-key])
+
+(defn mode
+  "The Push mode of tolglow.studio.actions/modes this session is in."
+  [state]
+  (cond (get-in state [::steps/steps :open?]) :push/step-editor
+        (get-in state [::macro-draft/draft :open?]) :push/macro-draft
+        (cue-grid/open? (::push/grid state)) :push/cue-grid
+        :else :push/live))
 
 ;; ---------------------------------------------------------------------------
 ;; Addresses
@@ -947,6 +955,7 @@
       ;; Outermost: a bound button runs its registry action and nothing else.
       action-bindings
       (action-bindings/wrap {:bindings action-bindings
+                             :mode mode
                              :button (fn [{:keys [type control-id pressed?]}]
                                        (when (= :button type) [control-id (boolean pressed?)]))}))))
 

@@ -1,7 +1,9 @@
 (ns tolglow.surface.action-bindings-test
-  (:require [clojure.test :refer [deftest is testing]]
+  (:require [afterglow.control.devices.session :as session]
+            [clojure.test :refer [deftest is testing]]
             [tolglow.show :as show]
             [tolglow.studio.actions :as actions]
+            [tolglow.surface.push-2 :as push-2]
             [tolglow.surface.push-vector-encoders-test :as capture]))
 
 (def ^:private layout
@@ -21,6 +23,30 @@
   (is (= {:show/play ["Push 3: Note" "Push 2: CC 85"]}
          (actions/device-binding-labels [{:device-kind :push-3 :control :note :target :show/play}
                                          {:device-kind :push-2 :control 85 :target [:show/play nil]}]))))
+
+(deftest bindings-can-be-limited-to-a-push-mode
+  (let [rows [{:mode :push/cue-grid :target :show/pause} {:target :show/play}]]
+    (is (= :show/pause (actions/device-target rows :push/cue-grid)))
+    (is (= :show/play (actions/device-target rows :push/live)) "A row without :mode is the fallback")
+    (is (nil? (actions/device-target {:mode :push/cue-grid :target :show/play} :push/live)))
+    (is (= :show/play (actions/device-target :show/play :push/step-editor)))
+    (is (nil? (actions/device-rows-error rows :push)))
+    (is (actions/device-rows-error [{:mode :normal :target :show/play}] :push) "A Studio mode")
+    (is (actions/device-rows-error [{:mode :push/live :target :show/play} {:mode :push/live :target :show/pause}] :push))
+    (is (actions/device-rows-error [{:mode :push/live}] :push) "A row needs a target")
+    (is (actions/device-rows-error [] :push))
+    (is (= {:show/pause ["Push 2: CC 87 (Push: cue grid (Select or Reorder))"] :show/play ["Push 2: CC 87"]}
+           (actions/device-binding-labels [{:device-kind :push-2 :control 87 :target rows}]))))
+  (let [{:keys [runtime input! tick!] :as h} (#'capture/harness)]
+    (try
+      (let [device (#'capture/connect-2! h "modes" {:active-cue-grid? true :action-bindings {87 {:mode :push/cue-grid :target [:show/blackout-set {:value true}]}}})]
+      (input! "modes" [0xb0 87 127]) (input! "modes" [0xb0 87 0]) (tick!)
+      (is (false? (blackout? runtime)) "Outside the cue grid the button is unbound")
+      (input! "modes" [0xb0 48 127]) (input! "modes" [0xb0 48 0]) (tick!)
+      (is (= :push/cue-grid (push-2/mode (:local (session/snapshot device)))))
+      (input! "modes" [0xb0 87 127]) (tick!)
+      (is (true? (blackout? runtime)) "In the cue grid it runs its action"))
+      (finally (show/stop! runtime)))))
 
 (deftest push-buttons-run-their-bound-registry-actions
   (doseq [[device-family press release]
