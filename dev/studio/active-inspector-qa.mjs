@@ -114,7 +114,9 @@ try {
   await patch.getByRole('spinbutton',{name:'Scale'}).fill('0.5');
   const [resp] = await Promise.all([page.waitForResponse(r => r.url().endsWith('/api/definition') && r.request().method()==='POST'),patch.getByRole('button',{name:'Publish connection'}).tap()]);
   assert.ok(resp.ok(), await resp.text());
-  await card.getByText('v2 · preserve state',{exact:true}).waitFor();
+  // The header shows the version; the policy has its own select (#1371).
+  await card.getByText('v2',{exact:true}).waitFor();
+  assert.equal(await card.getByRole('combobox',{name:'Reload policy'}).inputValue(),'preserve-state');
   const instance = (await read('/api/state')).instances.find(i=>i.id===launched['instance-id']);
   assert.equal(instance.params.x,1);
   assert.equal(instance.params['aim-vector'][1],4);

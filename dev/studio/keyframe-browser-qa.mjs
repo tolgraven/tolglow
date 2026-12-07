@@ -80,7 +80,8 @@ try {
   assert.ok(response.ok(),await response.text());
   // The new definition remounts the timing panel. Wait for the pushed
   // Studio revision before opening it, rather than racing an HTTP read.
-  await card.getByText(/^v2 ·/).waitFor();
+  // The header shows the version; the policy has its own select (#1371).
+  await card.getByText('v2',{exact:true}).waitFor();
   await open();
   const updated = (await request('/api/state')).instances.find(x=>x.id===launch['instance-id']);
   assert.equal(updated.definition.keyframes.curve.type,'cubic-bezier');
@@ -102,7 +103,7 @@ try {
   const savedCap = page.waitForResponse(r=>r.url().endsWith('/api/definition') && r.request().method()==='POST');
   await card.getByRole('button',{name:'Publish keyframe settings'}).tap();
   assert.ok((await savedCap).ok());
-  await card.getByText(/^v3 ·/).waitFor();
+  await card.getByText('v3',{exact:true}).waitFor();
   await open();
   assert.equal(await interval.count(),0);
   assert.equal(await editor.getByLabel('Maximum sample interval',{exact:true}).inputValue(),'1/8');
