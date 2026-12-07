@@ -46,7 +46,8 @@
   (let [{:keys [stem mix]} (signals)
         moved (assoc route :source "audio/kick-rms")
         recalibrated (substitute/recalibrate moved stem mix)]
-    (is (not= (:source-range moved) (:source-range recalibrated)))
+    (testing "an inverted route recalibrates the same way"
+      (is (< (substitute/distance (assoc route :invert? true) stem (assoc recalibrated :invert? true) mix) 0.1)))
     (let [before (substitute/distance route stem moved mix)
           after (substitute/distance route stem recalibrated mix)]
       (testing "recalibrated, the destination's distribution is within 0.1 of the stem's"
@@ -60,6 +61,11 @@
                                               :sources {"audio/kick-rms" {:kind :audio :range [0.0 1.0]}}
                                               :destinations {:dimmer {:knob-id :level :range [0.0 1.0] :combine :max}}
                                               :routes [(dissoc recalibrated :curve :invert? :priority :range)]}))))))))
+  (testing "a sparse original, at rest most of the time, matches on wider percentiles"
+    (let [sparse (concat (repeat 97 0.0) [1.0 0.8 0.6])
+          [c d] (substitute/source-range [0.0 1.0] sparse (map #(* 0.3 %) sparse))]
+      (is (< (Math/abs c) 1.0e-9))
+      (is (< (Math/abs (- d 0.3)) 1.0e-9))))
   (testing "a signal with no spread has nothing to match"
     (is (nil? (substitute/source-range [0.0 1.0] [0.2 0.8 0.5] (repeat 10 0.3))))
     (is (= route (substitute/recalibrate route [0.2 0.8 0.5] (repeat 10 0.3))))))
@@ -76,4 +82,8 @@
   (let [original (mapv #(/ % 100.0) (range 101))
         substitute (mapv #(+ 0.5 (* 0.5 %)) original)]
     (is (< (Math/abs (- 0.65 (substitute/confidence-floor 0.3 original substitute))) 0.01))
-    (is (= 0.0 (substitute/confidence-floor 0.0 original substitute)))))
+    (is (= 0.0 (substitute/confidence-floor 0.0 original substitute)))
+    (testing "an original that refused everything gives a floor above every substitute confidence"
+      (let [floor (substitute/confidence-floor 0.9 [0.1 0.2 0.3] [0.4 0.5 0.6])]
+        (is (every? #(< % floor) [0.4 0.5 0.6]))))
+    (is (= [0.5] (substitute/destination-values route [0.5 ##NaN ##Inf])) "only finite values")))

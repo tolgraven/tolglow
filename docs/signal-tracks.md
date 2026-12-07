@@ -254,7 +254,8 @@ When a translation substitutes a same-meaning signal (a kick stem's route
 moved to the mix's kick band, #886), `tolglow.rig.signal-substitute` fits the
 route again from recorded values of both signals over the same passage. The
 substitute's 5th and 95th percentiles are lined up with where the original's
-fell in the original source range, which gives the new `:source-range`.
+fell in the original source range, which gives the new `:source-range`. A
+sparse signal with no spread there falls back to wider percentiles.
 `confidence-floor` passes the same share of samples as the original's
 `:min-confidence` did. Smoothing is kept, because it is the route's musical
 response.
@@ -267,7 +268,8 @@ response.
 
 On the club rehearsal passage, a kick stem route moved to a mix kick band
 built from the same drums lands within 0.06 of the stem's destination
-distribution, against 0.2 unrecalibrated (`signal-substitute-test`). The #670
+distribution, against 0.2 unrecalibrated (`signal-substitute-test`; a linear
+or inverted route; a route quantised to a few steps lands nearer 0.1). The #670
 passages carry no mix audio, so that band is built in the test. A recorded
 passage with both signals replaces it.
 
