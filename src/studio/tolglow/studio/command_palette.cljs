@@ -106,10 +106,21 @@
          (catch :default _ nil))))
 
 (rf/reg-fx :action-macro/store
-  (fn [macros]
+  (fn [{:keys [user show settings?]}]
     ;; Per-user macros (no show IDs in their steps) live in this browser (#1326).
-    (try (some-> (storage) (.setItem storage-key (pr-str macros)))
-         (catch :default _ nil))))
+    (try (some-> (storage) (.setItem storage-key (pr-str user)))
+         (catch :default _ nil))
+    ;; Show macros as EDN in the show's ui settings, so step IDs keep their namespaces.
+    ;; Through an event, so the save carries the show's epoch guard and can't
+    ;; land in a show opened meanwhile.
+    (when settings? (rf/dispatch [::save-show-macros show]))))
+
+(rf/reg-event-fx ::save-show-macros
+  (fn [_ [_ show]]
+    {:studio/http {:path "/api/settings" :body {:scope "ui" :values {:action-macros (pr-str show)}}
+                   :on-success [::saved]}}))
+
+(rf/reg-event-fx ::saved (fn [_ _] {}))
 
 (defn mac?
   "Apple platforms show ⌘/⇧ glyphs; others spell Ctrl/Shift."
@@ -121,13 +132,18 @@
 (defn- macro-actions [db]
   (mapv (fn [[register macro]] (actions/macro-action (name register) macro)) (sort-by key (macros db))))
 
+(defn- cue-actions [db]
+  (mapv actions/cue-action (get-in db [:show :cues])))
+
 (defn- lookup
-  "The registry action for id, or a recorded macro's action."
+  "The registry action for id, a recorded macro's action or a cue's launch."
   [db id]
   (or (actions/by-id id)
       (when (= "action-macro" (namespace id))
         (when-let [macro (get (macros db) (keyword (name id)))]
-          (actions/macro-action (name id) macro)))))
+          (actions/macro-action (name id) macro)))
+      (when (= "cue-launch" (namespace id))
+        (some #(when (= (name id) (actions/cue-key (:id %))) (actions/cue-action %)) (get-in db [:show :cues])))))
 
 (defn context
   "The registry context for db: view, connection, recording, the replaying
@@ -142,7 +158,15 @@
    :bindings (key-bindings db)
    :extra (macro-actions db)})
 
-(defn- store-fx [db] [:action-macro/store (into {} (filter #(= :user (actions/macro-scope (val %)))) (macros db))])
+(defn- store-fx
+  "Save the macros: per user in this browser, and those naming show IDs (a
+  cue launch) with the show's ui settings (Joen, #1326)."
+  [db]
+  (let [by-scope (group-by #(actions/macro-scope (val %)) (macros db))
+        settings? (boolean (:settings-supported? db))]
+    ;; Without show settings (an older owner), show macros stay in this browser.
+    [:action-macro/store {:user (into {} (concat (:user by-scope) (when-not settings? (:show by-scope))))
+                          :show (into {} (:show by-scope)) :settings? settings?}]))
 
 (defn run-fx
   "Effects that run action from surface with args: switch to its view first
@@ -168,7 +192,7 @@
            (and (not= :macro surface) (not (false? (:repeatable? action))))
            (assoc-in [:actions :last] {:id id :surface surface
                                         ;; 3@a then @@ runs @a once, as in Vim.
-                                        :args (cond-> args (= "action-macro" (namespace id)) (dissoc :count))})
+                                        :args (cond-> args (#{"action-macro" "cue-launch"} (namespace id)) (dissoc :count))})
            record? (update-in [:actions :recording] actions/record-step action args))
      :fx (cond-> []
            (and view (not= view here)) (conj [:dispatch [:studio/set-view view]])
@@ -228,7 +252,8 @@
     (if-let [{:keys [id surface args]} (get-in db [:actions :last])]
       (cond
         (nil? count) {:dispatch [:actions/invoke id surface args]}
-        (= "action-macro" (namespace id)) {:dispatch [:actions/invoke id surface (assoc args :count count)]}
+        ;; Macros and cues take the count themselves (a cue spaces its runs by bars).
+        (#{"action-macro" "cue-launch"} (namespace id)) {:dispatch [:actions/invoke id surface (assoc args :count count)]}
         ;; Through the macro step runner: each waits for the one before (an
         ;; owner command for its ack) and a refusal stops the rest.
         :else (let [run-id (str (random-uuid))]
@@ -534,10 +559,16 @@
 
 (rf/reg-sub ::context (fn [db _] (context db)))
 
+(rf/reg-sub ::cue-actions (fn [db _] (cue-actions db)))
+
 (rf/reg-sub ::results
-  :<- [::palette] :<- [::context]
-  (fn [[{:keys [query shortcuts?]} ctx] _]
-    (actions/search (or query "") (assoc ctx :bound-only? shortcuts?))))
+  :<- [::palette] :<- [::context] :<- [::cue-actions]
+  (fn [[{:keys [query shortcuts?]} ctx cues] _]
+    ;; "3 strobe": a leading count, then the query. Cues join the list once
+    ;; something is typed, so the empty palette stays short (#1423).
+    (let [[_ query] (actions/query-count (or query ""))]
+      (actions/search query (cond-> (assoc ctx :bound-only? shortcuts?)
+                              (and (not shortcuts?) (not (str/blank? query))) (update :extra into cues))))))
 
 (rf/reg-event-db :palette/move
   (fn [db [_ delta count]]
@@ -550,9 +581,44 @@
 
 (rf/reg-event-fx :palette/run
   (fn [{:keys [db]} [_ id]]
-    {:db (update db :ui dissoc :palette)
-     ;; After the dialog closes, so focus is back on the page when the action runs.
-     :dispatch-later [{:ms 0 :dispatch [:actions/invoke id :palette]}]}))
+    (let [[n] (actions/query-count (get-in db [:ui :palette :query]))]
+      {:db (update db :ui dissoc :palette)
+       ;; After the dialog closes, so focus is back on the page when the action runs.
+       :dispatch-later [{:ms 0 :dispatch (cond-> [:actions/invoke id :palette]
+                                           (and n (actions/count-applies? id)) (conj {:count n}))}]})))
+
+(defn- cue-run-args
+  "[args then] from the event tail after a cue ID: an optional args map
+  ({:count n}) and an optional continuation event."
+  [more]
+  [(first (filter map? more)) (first (filter vector? more))])
+
+(rf/reg-event-fx :actions/cue-run
+  ;; A cue launch (#1423). One run uses the Perform launch mode; a count runs
+  ;; it as a one-shot that many times, the first on the next bar line and each
+  ;; next one whole bars after the last started (its length rounded up to a
+  ;; bar), all on the owner's beat-clock scheduler.
+  (fn [{:keys [db]} [_ cue-id & more]]
+    (let [[{:keys [count]}] (cue-run-args more)
+          n (min 64 (or count 1))]
+      (if (<= n 1)
+        {:dispatch [:studio/launch cue-id]}
+        (let [cue (events/cue db cue-id)
+              meter (get-in db [:show :transport :meter])
+              bpm (get-in db [:show :transport :bpm])
+              launch (actions/counted-launch cue bpm)
+              bars (actions/repeat-bars cue meter bpm)]
+          {:fx [(events/command db "schedule/post"
+                                {:events [{:op :cue/launch :cue-id cue-id :launch launch :grid {:bars 1}}]}
+                                [:actions/cue-run-rest cue-id launch n bars])]})))))
+
+(rf/reg-event-fx :actions/cue-run-rest
+  ;; The first launch's receipt names its beat; the rest follow from it.
+  (fn [{:keys [db]} [_ cue-id launch n bars {:keys [due-beats]}]]
+    (when-let [first-beat (first due-beats)]
+      {:fx [(events/command db "schedule/post"
+                            {:events (actions/counted-launch-events cue-id launch first-beat n bars
+                                                                    (get-in db [:show :transport :meter :beats-per-bar] 4))})]})))
 
 ;; Keyboard
 

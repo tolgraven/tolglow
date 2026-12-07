@@ -570,6 +570,19 @@ cancelled after 20 s and stopped by Assistant's cancel-all) and uses it unless
 you have typed or cleared one. REPL steps go to the provider as "Evaluate REPL
 code", never their source. Without a provider the step title stays; F2 or the pencil renames one inline, × deletes it.
 
+Every cue is an action too (`:cue-launch/<cue id>`, "Launch Strobe"), listed in
+the palette once you type and recordable in macros (no keys or Push pads yet).
+Run once, it launches with the Perform launch mode. With a count (a palette
+query like `3 strobe`, up to 64, or `3@@` after it) it runs as a one-shot that many times on the owner's
+beat clock: the first on the next bar line, each next one whole bars after the
+last started (its length rounded up to a bar, one bar when it has none), so a
+2-bar chase times 3 fills 6 bars (#1423). Macros with a cue step are saved with
+the show (the show's `ui` settings, `action-macros` as EDN) instead of this
+browser (in the browser when the owner has no settings), and a show's set
+replaces the previous show's when it loads; a register this browser already
+fills keeps its own macro. Cue launches count as playing the show, so vim Normal
+mode blocks them. A counted run of a ms-timed cue lasts its length in beats.
+
 Change any keyboard action's shortcut from the palette: Option/Alt+Enter on a
 row (or its ⌨ button) waits for one key or chord, which replaces the action's
 keys and is taken from whatever action had it (the toast names it). Escape
