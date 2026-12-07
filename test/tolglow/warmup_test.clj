@@ -24,4 +24,6 @@
 (deftest app-entry-points-add-the-warm-up-unless-the-config-opts-out
   (is (= [:web-server :warm-up] (get-in (app/with-warm-up {:init {:modules [:web-server]}}) [:init :modules])))
   (is (= [:warm-up] (get-in (app/with-warm-up {:init {:modules [:warm-up]}}) [:init :modules])))
+  (is (= [:web-server] (get-in (app/with-warm-up {:init {:modules [:web-server] :post [:warm-up]}}) [:init :modules])))
+  (is (= [:a :warm-up] (get-in (app/with-warm-up {:init {:modules '(:a)}}) [:init :modules])))
   (is (= [:web-server] (get-in (app/with-warm-up {:init {:modules [:web-server]} :warm-up false}) [:init :modules]))))

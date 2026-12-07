@@ -198,9 +198,10 @@
   names it already or sets `:warm-up false`. Tests and embedded hosts that call
   start! directly don't get it."
   [cfg]
-  (if (or (some #{:warm-up} (get-in cfg [:init :modules])) (false? (:warm-up cfg)))
+  (if (or (some #{:warm-up} (mapcat #(get-in cfg [:init %]) [:components :modules :post]))
+          (false? (:warm-up cfg)))
     cfg
-    (update-in cfg [:init :modules] (fnil conj []) :warm-up)))
+    (update-in cfg [:init :modules] #(conj (vec %) :warm-up))))
 
 (defn stop! [runtime]
   (if-let [close! (get-in runtime [:application :stop!])] (close!) (show/stop! runtime)))
