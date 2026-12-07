@@ -1,2 +1,29 @@
-.studio-terminal{margin-top:1rem;border:1px solid var(--bruvbox-bg2);border-radius:12px;background:var(--bruvbox-bg);padding:12px;min-width:0}.studio-terminal-toolbar,.studio-terminal-toolbar>div{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.studio-terminal-toolbar{justify-content:space-between}.studio-terminal-screen{width:100%;height:clamp(240px,55vh,1200px);min-height:160px;min-width:0;overflow:hidden;resize:vertical}.studio-terminal .xterm{height:100%;padding:4px}.studio-terminal .xterm-viewport{border-radius:6px}.studio-terminal .form-error{white-space:pre-wrap;overflow-wrap:anywhere}.studio-terminal button{min-height:40px}@media(pointer:coarse){.studio-terminal button{min-height:44px}}@media(max-width:600px){.studio-terminal-screen{height:clamp(220px,45vh,900px)}.studio-terminal{padding:8px}.studio-terminal-toolbar{gap:8px}}
-.studio-terminal-launch{display:flex;gap:10px;flex-wrap:wrap;align-items:end;margin:8px 0}.studio-terminal-field{display:flex;flex-direction:column;gap:4px;font-size:.85rem}.studio-terminal-field input{width:9rem}
+/* Nerd Font glyphs (Powerline, prompt and tmux theme icons) without a local
+   install. The range is the font's symbol code points only. See fonts/README.md. */
+@font-face{font-family:"Tolglow Symbols Nerd Font Mono";src:url("/studio/fonts/SymbolsNerdFontMono-Regular.woff2") format("woff2");font-display:swap;unicode-range:U+23FB-23FE,U+2630,U+2665,U+26A1,U+276C-2771,U+2B58,U+E000-F8FF,U+F0000-F1AF0}
+
+.studio-terminal{display:flex;flex-direction:column;min-width:0;background:#262525;border:thin solid var(--bruvbox-bg2);border-radius:var(--space-m);overflow:hidden}
+.studio-terminal-screen{width:100%;height:clamp(17rem,55vh,86rem);min-height:11.5rem;min-width:0;overflow:hidden;resize:vertical;background:#262525}
+.studio-terminal .xterm{height:100%;padding:var(--space-xxs) 0 var(--space-xxs) var(--space-xs)}
+.studio-terminal .form-error,.studio-terminal-note{margin:0;padding:var(--space-xxs) var(--space-s);font-size:.8rem;background:var(--panel);border-bottom:thin solid var(--line)}
+.studio-terminal .form-error{white-space:pre-wrap;overflow-wrap:anywhere}
+.studio-terminal-note{color:var(--muted)}
+
+/* Session bar: title, state, launch options and the session action. */
+.studio-terminal-toolbar{display:flex;align-items:center;gap:var(--space-s);margin-left:auto;padding:var(--space-xxs) var(--space-s);min-width:0}
+.studio-terminal-title{display:flex;align-items:center;gap:var(--space-xs);min-width:0;font-size:.85rem}
+.studio-terminal-title>strong{font-weight:550;font-family:"SFMono-Regular",Menlo,Consolas,monospace;font-size:.8rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.studio-terminal-status{color:var(--muted);font-size:.8rem;white-space:nowrap}
+.studio-terminal-state{flex:none;width:.5em;height:.5em;border-radius:50%;background:#59645a}
+.studio-terminal-state[data-status=running]{background:var(--bruvbox-green,#b4b88d);box-shadow:0 0 .45em color-mix(in srgb,var(--bruvbox-green,#b4b88d) 50%,transparent)}
+.studio-terminal-state:is([data-status=opening],[data-status=closing]){background:var(--bruvbox-yellow,#dabd7a)}
+.studio-terminal-toolbar .button{min-height:var(--control-h);display:inline-flex;align-items:center}
+.studio-terminal-options{position:relative}
+.studio-terminal-options>summary{list-style:none;cursor:pointer;user-select:none}
+.studio-terminal-options>summary::-webkit-details-marker{display:none}
+.studio-terminal-options[open]>summary{background:var(--raised);border-color:var(--accent)}
+.studio-terminal-popover{position:absolute;right:0;top:calc(100% + var(--space-xxs));z-index:30;width:min(34rem,calc(100vw - 2 * var(--space-l)));display:grid;gap:var(--space-s);padding:var(--space-m);background:var(--raised);border:thin solid var(--line);border-radius:var(--space-s);box-shadow:0 .85rem 2.85rem #000a}
+.studio-terminal-popover>p{margin:0;line-height:1.6}
+.studio-terminal-popover>.button{justify-self:start}
+.studio-terminal-launch{display:grid;grid-template-columns:repeat(auto-fit,minmax(7.5rem,1fr));gap:var(--space-s)}
+@media(max-width:51.5rem){.studio-terminal-toolbar{gap:var(--space-xs)}.studio-terminal-title>strong{max-width:40vw}.studio-terminal-popover{position:fixed;left:var(--space-s);right:var(--space-s);top:auto;width:auto}}

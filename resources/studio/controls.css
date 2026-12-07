@@ -1,0 +1,48 @@
+/* Shared Studio scale and controls. Size gaps and padding from the spacing
+   scale and controls from --control-h. Sizes are rem/em, never px (1rem is
+   the 14px root); hairline borders use the `thin` keyword. */
+:root {
+  --space-3xs: .125rem;
+  --space-xxs: .25rem;
+  --space-xs: .375rem;
+  --space-s: .5rem;
+  --space-m: .75rem;
+  --space-l: 1rem;
+  --space-xl: 1.5rem;
+  --space-xxl: 2rem;
+  --space-3xl: 3rem;
+  /* Inputs, pickers and buttons. A device that can touch (any touch pointer,
+     including touch-screen laptops) keeps the full touch target. */
+  --control-h: 2.875rem;
+  --control-pad-y: .5rem;
+  --control-pad-x: .625rem;
+  --control-radius: .4rem;
+  --chevron-size: .7rem;
+  --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23aab5a5' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+@media (any-pointer: coarse) { :root { --control-h: 3.15rem; --control-pad-y: .65rem; } }
+
+/* One picker chevron for every select, inset like the text on the left. */
+select:not([multiple]):not([size]) {
+  appearance: none; -webkit-appearance: none;
+  background-image: var(--chevron);
+  background-repeat: no-repeat;
+  background-size: var(--chevron-size) auto;
+  background-position: right var(--control-pad-x) center;
+  padding-right: calc(var(--control-pad-x) * 2 + var(--chevron-size));
+  text-overflow: ellipsis;
+}
+
+/* Field titles. Placement is chosen document-wide via data-field-label
+   (inset, right, inside); inset is the default. */
+.field { display: grid; gap: var(--space-3xs); min-width: 0; font-size: .8rem; color: var(--muted); }
+.field > :is(input, select, textarea) { width: 100%; min-width: 0; min-height: var(--control-h); }
+.field-title { line-height: 1.35; padding-inline: var(--control-pad-x); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+[data-field-label=right] .field-title { text-align: right; }
+[data-field-label=inside] .field { position: relative; gap: 0; }
+[data-field-label=inside] .field-title {
+  position: absolute; top: var(--space-3xs); right: var(--control-pad-x); z-index: 1; max-width: 60%;
+  padding: 0; font-size: .65rem; line-height: 1.35; letter-spacing: .03em; pointer-events: none;
+}
+[data-field-label=inside] .field > select { background-position: right var(--control-pad-x) bottom calc(var(--control-h) / 2 - .55rem); }
+[data-field-label=inside] .field > input { padding-right: calc(var(--control-pad-x) + 7ch); }

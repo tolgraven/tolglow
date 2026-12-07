@@ -906,7 +906,7 @@
   (-> (routes services)
       wrap-query-params
       wrap-same-origin
-      (wrap-content-type {:mime-types {"wasm" "application/wasm" "js" "text/javascript" "mjs" "text/javascript"}})
+      (wrap-content-type {:mime-types {"wasm" "application/wasm" "woff2" "font/woff2" "js" "text/javascript" "mjs" "text/javascript"}})
       wrap-errors
       wrap-response-format
       wrap-isolation))

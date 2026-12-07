@@ -78,3 +78,23 @@
     (is (some? (:error (terminal/state (:db invalid) key))))
     (is (nil? (terminal/launch-request {:kind "tmux" :session ""})))
     (is (nil? (terminal/launch-request {:kind "tmux" :session "x;id"})))))
+
+(defn- sent-text [effects]
+  (some->> (get-in effects [:studio/http :body :data]) terminal/decode (.decode (js/TextDecoder.))))
+
+(deftest ctrl-p-ctrl-q-detaches-tmux-and-other-keys-pass-through
+  (let [tmux (assoc-in base [:terminals key :launch] {:kind "tmux" :session "show"})
+        [prefix finish] terminal/detach-keys
+        armed (transition tmux [:terminal/input key prefix])
+        detach (transition (:db armed) [:terminal/input key finish])
+        other (transition (:db armed) [:terminal/input key "x"])
+        released (transition (:db armed) (-> armed :dispatch-later first :dispatch))
+        stale (transition (:db other) (-> armed :dispatch-later first :dispatch))
+        shell (transition base [:terminal/input key prefix])]
+    (is (nil? (:dispatch armed)) "Ctrl-P is held, not sent")
+    (is (= [:terminal/close key] (:dispatch detach)))
+    (is (= (str prefix "x") (sent-text (transition (:db other) (:dispatch other)))) "Ctrl-P reaches the pane with the next key")
+    (is (= prefix (sent-text (transition (:db released) (:dispatch released)))) "A lone Ctrl-P is released after the wait")
+    (is (nil? (:dispatch stale)) "A release from an earlier press does nothing")
+    (is (= prefix (sent-text (transition (:db shell) (:dispatch shell)))) "A login shell gets Ctrl-P at once")
+    (is (= [:terminal/send key] (:dispatch (transition tmux [:terminal/input key "\u0003"]))) "Ctrl-C goes to the pane")))
