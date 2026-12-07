@@ -2,7 +2,8 @@
   "Blind take comparison (#840): pairs of club takes that differ only in the
   agent's seed, seeded presentation with hidden repeats, the preference
   ledger and rater reliability."
-  (:require [clojure.java.io :as io]
+  (:require [clojure.data.json :as json]
+            [clojure.java.io :as io]
             [clojure.test :refer [deftest is testing]]
             [tolglow.rehearsal.pairs :as pairs]))
 
@@ -116,3 +117,43 @@
       (is (= prior (:weight (pairs/reliability (pairs/read-ledger inconsistent) "dj-2")))))
     (io/delete-file consistent true)
     (io/delete-file inconsistent true)))
+
+(deftest a-clip-replays-its-take-and-keeps-the-frames-of-its-bars
+  (let [clip (pairs/clip-passage @pair :b {:from-bar 1 :bars 1})
+        {:keys [frames sequence]} clip
+        path (temp-ledger)]
+    (is (= (get-in @pair [:takes :b :sequence]) sequence))
+    (is (seq frames))
+    (testing "from the last frame at or before beat 4 to beat 8"
+      (is (<= (:beat (first frames)) 4.0))
+      (is (< 4.0 (:beat (second frames))))
+      (is (every? #(<= (:beat %) 8.0) frames)))
+    (is (apply < (map :beat frames)))
+    (is (every? #(and (seq (get-in % [:snapshot :rig :fixtures])) (seq (get-in % [:snapshot :output :values]))) frames))
+    (testing "the show measured lighting activity, so the L0 strobe and flashing meters are numbers"
+      (is (every? #(and (number? (get-in % [:meters :flashing])) (number? (get-in % [:meters :strobe]))) frames)))
+    (testing "written as the passage file room-clip.mjs reads"
+      (pairs/write-clip-passage! path clip)
+      (let [read (json/read-str (slurp path))]
+        (is (= (count frames) (count (get read "frames"))))
+        (is (= #{"beat" "snapshot" "meters"} (set (keys (first (get read "frames"))))))
+        (is (contains? (get-in read ["frames" 0 "snapshot"]) "frame-number"))))
+    (io/delete-file path true)))
+
+(deftest a-clip-from-bar-zero-holds-the-first-committed-frame-from-beat-zero
+  (let [{:keys [frames]} (pairs/clip-passage @pair :a {:bars 1})]
+    (is (= 0.0 (:beat (first frames))))
+    (is (pos? (:held-from-beat (first frames))))
+    (is (= (:snapshot (first frames)) (:snapshot (second frames))))))
+
+(defrecord Point [x y])
+
+(deftest a-clip-file-writes-records-as-maps-and-non-finite-numbers-as-null
+  (let [path (temp-ledger)]
+    (pairs/write-clip-passage! path {:window {:from-bar 0 :bars 1}
+                                     :frames [{:beat 0.0 :meters {:flashing Double/NaN :strobe Double/POSITIVE_INFINITY}
+                                               :snapshot {:rig (->Point 1.0 2.0)}}]})
+    (let [read (json/read-str (slurp path))]
+      (is (= {"flashing" nil "strobe" nil} (get-in read ["frames" 0 "meters"])))
+      (is (= {"x" 1.0 "y" 2.0} (get-in read ["frames" 0 "snapshot" "rig"]))))
+    (io/delete-file path true)))

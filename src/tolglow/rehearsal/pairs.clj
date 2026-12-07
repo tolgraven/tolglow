@@ -17,13 +17,20 @@
 
   Everything here is pure except the ledger file functions (`append!`,
   `read-ledger`, `choose!`), which the caller runs off the lighting deadline.
-  Clips for a pair are rendered from its takes' frames after the session
-  (dev/preview/room-clip.mjs); this namespace never renders."
-  (:require [clojure.edn :as edn]
+  Clips are rendered after the session, never during a show: `clip-passage`
+  replays one take with the show measuring lighting activity and keeps each
+  committed frame in a bar window as {beat, snapshot, meters}, and
+  `write-clip-passage!` writes it as the passage file
+  dev/preview/room-clip.mjs renders (room-clip/1). This namespace never
+  renders."
+  (:require [clojure.data.json :as json]
+            [clojure.edn :as edn]
             [clojure.java.io :as io]
+            [clojure.walk :as walk]
             [tolglow.automation.random :as random]
             [tolglow.rehearsal :as rehearsal]
             [tolglow.rehearsal.passage :as passage]
+            [tolglow.show :as show]
             [tolglow.signal-tracks :as signal-tracks]))
 
 (defn command-sequence
@@ -219,3 +226,75 @@
     (when (some #(and (= (:session-id session) (:session-id %)) (= trial-id (:trial-id %))) (read-ledger path))
       (throw (ex-info "Trial already answered" {:trial-id trial-id})))
     (append! path (choice-event session trial-id picked (str (java.time.Instant/now))))))
+
+(defn- clip-frame
+  "One committed frame as room-clip/1 reads it: its beat, the snapshot fields
+  the Room draws (rig and per-fixture output values) and the L0 flashing and
+  strobe meters of the same frame, null when unmeasured."
+  [runtime record]
+  (let [view (show/snapshot runtime)
+        meters (get (show/look runtime) "meters")]
+    {:beat (:beat record)
+     :snapshot (-> (select-keys view [:show-id :epoch :revision :frame-number :time-ms :rig :master :blackout? :cut?])
+                   (assoc :output (select-keys (:output view) [:values])))
+     :meters {:flashing (get meters "flashing") :strobe (get meters "strobe")}}))
+
+(defn clip-passage
+  "Replay take (:a or :b) of pair with the show measuring lighting activity,
+  keeping the committed frames from bar from-bar for bars bars (default the
+  whole passage) as room-clip/1 frames, starting with the last frame at or
+  before the window's first beat, which the clip shows until the next one.
+  The owner commits its first frame after beat 0, so a window from bar 0
+  shows that first frame from beat 0, stamped :held-from-beat.
+
+  The replay uses the passage's own model with lighting activity metered;
+  supply :model (the one the pair's takes ran with) for a pair made with a
+  custom model. Other options go to run-take, as they did for make-pair. Throws unless the replay made the
+  take's decisions, so a clip always shows the sequence its ledger events
+  name. Returns {:pair-id :take :sequence :window :frames}."
+  ([pair take] (clip-passage pair take {}))
+  ([{:keys [pair-id passage takes]} take {:keys [from-bar bars] :or {from-bar 0} :as options}]
+   (let [{:keys [agent-seed sequence]} (get takes take)
+         _ (when-not sequence (throw (ex-info "No such take" {:take take :pair-id pair-id})))
+         p (take-passage (:seed passage) take agent-seed)
+         start (* from-bar passage/beats-per-bar)
+         end (if bars (* (+ from-bar bars) passage/beats-per-bar) Double/POSITIVE_INFINITY)
+         model (assoc-in (or (:model options) (passage/model (:bpm p))) [:settings :lighting-activity :enabled?] true)
+         run (rehearsal/run-take p (merge (dissoc options :from-bar :bars :model)
+                                          {:model model
+                                           :observe-frame (fn [runtime {:keys [beat] :as record}]
+                                                            (when (<= (- start passage/beats-per-bar) beat end)
+                                                              (clip-frame runtime record)))}))
+         replayed (sequence-id run)]
+     (when-not (= sequence replayed)
+       (throw (ex-info "The clip replay made other decisions than the take" {:take take :expected sequence :replayed replayed})))
+     {:pair-id pair-id :take take :sequence sequence :window {:from-bar from-bar :bars bars}
+      :frames (let [frames (into [] (keep :observed) (:frames run))
+                    before (count (take-while #(<= (:beat %) start) frames))]
+                (cond
+                  (pos? before) (subvec frames (dec before))
+                  (seq frames) (into [(assoc (first frames) :beat (double start) :held-from-beat (:beat (first frames)))] frames)
+                  :else frames))})))
+
+(defn- json-data
+  "data as JSON-ready values: keywords as their names (with namespace),
+  records as maps, sets as vectors and non-finite numbers as null."
+  [data]
+  (walk/prewalk (fn [x] (cond (record? x) (into {} x)
+                             (keyword? x) (subs (str x) 1)
+                             (set? x) (vec x)
+                             (and (double? x) (not (Double/isFinite x))) nil
+                             (and (float? x) (not (Float/isFinite x))) nil
+                             :else x))
+                data))
+
+(defn write-clip-passage!
+  "Write a clip-passage result as the JSON passage file room-clip.mjs reads
+  (--passage), with the pair, take and sequence beside the frames. Returns
+  the path."
+  [path clip]
+  (let [file (io/file path)]
+    (io/make-parents file)
+    (with-open [writer (io/writer file)]
+      (json/write (json-data clip) writer))
+    (str path)))

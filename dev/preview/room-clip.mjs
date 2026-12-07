@@ -7,7 +7,9 @@
 //
 // A passage file is JSON `{"frames": [{"beat", "snapshot", "meters"?}, …]}`:
 // the committed frames of a seeded replay, in beat order. Without one the
-// synthetic dense rig is used. Writes OUT/frame-NNN.png and OUT/manifest.json.
+// synthetic dense rig is used. A passage file's "window" ({"from-bar", "bars"},
+// as tolglow.rehearsal.pairs writes it) is the default for --from-bar and
+// --bars. Writes OUT/frame-NNN.png and OUT/manifest.json.
 // Clips are evidence for blind comparison, not foreground-display evidence;
 // with --angle swiftshader they also say nothing about GPU cost.
 import {build} from 'esbuild';
@@ -32,14 +34,17 @@ const whole = (name, fallback) => {
   return n;
 };
 const [width, height] = arg('size', '640x360').split('x').map(Number);
-const clipWindow = {fromBar: whole('from-bar', 0), bars: whole('bars', 2)};
+const passageFile = arg('passage', null);
+const passageData = passageFile ? JSON.parse(await readFile(passageFile, 'utf8')) : null;
+const fileWindow = passageData?.window ?? {};
+const clipWindow = {fromBar: whole('from-bar', fileWindow['from-bar'] ?? 0), bars: whole('bars', fileWindow.bars ?? 2)};
 const options = {size: [width, height], quality: arg('quality', 'desktop'), camera: arg('camera', 'foh'), framesPerBeat: whole('fpb', 8)};
-const fixtures = whole('fixtures', 32), passageFile = arg('passage', null);
+const fixtures = whole('fixtures', 32);
 const angle = arg('angle', process.platform === 'darwin' ? 'metal' : 'swiftshader');
 const out = path.resolve(arg('out', 'target/room-clip')), port = whole('port', process.env.ROOM_CLIP_PORT || 19200);
 const executablePath = process.env.CHROMIUM_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 if (!existsSync(executablePath)) throw new Error('Set CHROMIUM_PATH to a Chrome executable');
-const passage = passageFile ? JSON.parse(await readFile(passageFile, 'utf8')).frames : null;
+const passage = passageData ? passageData.frames : null;
 
 const bundle = await build({entryPoints: [path.join(root, 'dev/preview/room-clip-page.mjs')], bundle: true, format: 'esm',
   platform: 'browser', target: ['es2022'], write: false, logLevel: 'warning', nodePaths: [path.join(root, 'node_modules')]});
