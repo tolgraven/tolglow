@@ -1,5 +1,5 @@
 name: Bench on a quiet hosted runner
-run-name: ${{ inputs.main || 'bench self-check' }} ${{ inputs.args }} @ ${{ inputs.tolglow_ref || github.head_ref }}${{ inputs.afterglow_ref && format(' + afterglow {0}', inputs.afterglow_ref) || '' }}${{ inputs.baseline_ref && format(' vs {0}', inputs.baseline_ref) || '' }}
+run-name: ${{ inputs.main || 'bench self-check' }} ${{ inputs.args }}${{ inputs.gc == 'zgc' && ' [zgc]' || '' }} @ ${{ inputs.tolglow_ref || github.head_ref }}${{ inputs.afterglow_ref && format(' + afterglow {0}', inputs.afterglow_ref) || '' }}${{ inputs.baseline_ref && format(' vs {0}', inputs.baseline_ref) || '' }}
 # Runs one dev/ benchmark main on a dedicated GitHub-hosted runner, nothing
 # else on the box, with the load average sampled throughout. Use it for
 # quiet-host gates (load < 4) and for paired A/B runs: with baseline_ref
@@ -35,6 +35,11 @@ on:
         type: choice
         options: ['1', '2', '3', '4', '5']
         default: '1'
+      gc:
+        description: g1 (the benchmark profile's fixed 768 MB G1 heap) or zgc (the show host's collector, same heap)
+        type: choice
+        options: [g1, zgc]
+        default: g1
       profile:
         description: none, or jfr to record a JDK Flight Recording (profile settings) per run
         type: choice
@@ -60,6 +65,7 @@ jobs:
       HAS_BASELINE: ${{ inputs.baseline_ref != '' }}
       PROFILE: ${{ github.event_name == 'pull_request' && 'jfr' || inputs.profile }}
       AFTERGLOW_REF: ${{ inputs.afterglow_ref }}
+      LEIN_PROFILES: ${{ inputs.gc == 'zgc' && '+benchmark,+zgc' || '+benchmark' }}
     steps:
       - name: Validate inputs
         run: |
@@ -145,7 +151,7 @@ jobs:
                 jvm_opts="-XX:FlightRecorderOptions=stackdepth=1024 -XX:StartFlightRecording=filename=$out/$tree-$i.jfr,settings=profile,dumponexit=true"
               set +e
               # Lein adds JVM_OPTS to the project JVM only.
-              (cd "$tree" && JVM_OPTS="$jvm_opts" lein with-profile +benchmark run -m "$MAIN" "${argv[@]}") \
+              (cd "$tree" && JVM_OPTS="$jvm_opts" lein with-profile "$LEIN_PROFILES" run -m "$MAIN" "${argv[@]}") \
                 > "$out/$tree-$i.edn" 2> "$out/$tree-$i.log"
               code=$?
               set -e
