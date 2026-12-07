@@ -207,3 +207,16 @@
     (let [base (actions/effective-bindings (actions/rebind {} :show/blackout-toggle "x"))]
       (is (= :show/blackout-toggle (get (actions/mode-bindings :normal base) "x")))
       (is (= :action-macro/stop (get (actions/mode-bindings :recording base) "q"))))))
+
+(deftest surface-commands
+  (testing "agents may play and pause, never master, blackout or holds"
+    (is (= {:op :transport/set :transport {:playing? false}} (actions/surface-command :show/pause nil :agent)))
+    (is (:error (actions/surface-command :show/blackout-set {:value true} :agent)))
+    (is (:error (actions/surface-command "show/master-set" {:value 0.2} :agent)))
+    (is (:error (actions/surface-command :show/clear-holds nil :agent))))
+  (testing "the scheduler gets only what it can schedule"
+    (is (= {:op :blackout/set :value true} (actions/surface-command "show/blackout-set" {:value true} :scheduler)))
+    (is (:error (actions/surface-command :show/pause nil :scheduler))))
+  (testing "Studio-only and unknown actions say why"
+    (is (re-find #"only in Studio" (:error (actions/surface-command :palette/open nil :agent))))
+    (is (re-find #"Unknown action" (:error (actions/surface-command :show/nope nil :agent))))))

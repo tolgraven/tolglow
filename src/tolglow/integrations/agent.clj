@@ -207,6 +207,14 @@
     :parameters {:type "object" :properties {:event-ids {:type "array" :items id-schema} :label {:type "string"}
                                              :destination {:type "object"} :mine? {:type "boolean"}}
                  :additionalProperties false}}
+   {:name "run_action"
+    :description (str "Run a Studio action from the shared action registry (#1326) by id, with its args. "
+                      "Agents may run show/play and show/pause; human master, blackout and holds stay with the operator, "
+                      "and other ids are refused with the reason.")
+    :parameters {:type "object"
+                 :properties {:id {:type "string" :description "Action id, e.g. show/pause."}
+                              :args {:type "object" :description "The action's arguments, if it takes any."}}
+                 :required ["id"] :additionalProperties false}}
    {:name "inspect_schedule"
     :description "Compact read-back of the beat clock: current beat/bar, upcoming events [due-beat id op label], active ramps [id destination progress value to end-beat], recent outcomes [id status reason] and performer holds [destination until-beat or touched] you cannot write."
     :parameters {:type "object" :properties {} :additionalProperties false}}])
