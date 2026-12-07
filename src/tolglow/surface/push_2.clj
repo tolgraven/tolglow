@@ -331,7 +331,8 @@
             used (cond-> (into (into occupied profile-ccs) selection-ccs)
                    period (conj period)
                    (:host-button pad-overlay) (conj (:host-button pad-overlay)))
-            studio-ccs (when (map? studio-mode) (remove nil? (into [(:button studio-mode)] (:view-buttons studio-mode))))
+            studio-ccs (when (map? studio-mode)
+                         (cons (:button studio-mode) (when (vector? (:view-buttons studio-mode)) (:view-buttons studio-mode))))
             _ (when (some? studio-mode)
                 (let [{:keys [button view-buttons report refusal]} (when (map? studio-mode) studio-mode)]
                   (when-not (and (map? studio-mode) (every? studio/option-keys (keys studio-mode))
@@ -444,7 +445,9 @@
     (cond
       mode (cond-> (assoc state :pad-overlay {::mode mode ::source source})
              (not (contains? overlay ::mode)) (dissoc :target-picker))
-      (contains? overlay ::mode) (assoc state :pad-overlay {::mode nil})
+      ;; Closing a mode overlay lets the next mode open while its LEDs clear.
+      (contains? overlay ::mode) (assoc state :pad-overlay {::mode nil} ::push/overlay-handoff true)
+      (and (nil? overlay) (not (:pad-overlay-clearing? state))) (dissoc state ::push/overlay-handoff)
       :else state)))
 
 (defn- pad-identity [{:keys [channel note]}] [:pad (or channel 0) note])
@@ -467,8 +470,10 @@
         ;; While the host's own overlay (cue variations) holds the pads, the
         ;; mode buttons are consumed, as the profile did for its own grid.
         (and action (not (cue-grid/open? grid)) (#{:cue-grid/select :cue-grid/reorder} action)
-             (or (and (some? (:pad-overlay state)) (not (contains? (:pad-overlay state) ::mode)))
-                 (:pad-overlay-clearing? state)))
+             (or (and (some? (:pad-overlay state)) (not (contains? (:pad-overlay state) ::mode))
+                      ;; A Studio mode just closed hands the pads over at once.
+                      (not (and (studio/push-2-overlay? (:pad-overlay state)) (nil? (::studio/overlay (:pad-overlay state))))))
+                 (and (:pad-overlay-clearing? state) (not (::push/overlay-handoff state)))))
         {:state state}
 
         ;; Page buttons keep their profile use while the grid is closed.
@@ -890,7 +895,8 @@
       (studio/with-push-2-studio-mode (assoc (select-keys studio-mode [:button :view-buttons :report :refusal])
                                              :session-id (:session-id options)
                                              :pad-coordinates codec/pad-coordinates
-                                             :grid-overlay? #(contains? % ::mode)))
+                                             :grid-overlay? #(contains? % ::mode)
+                                             :modes (set (keys (mode-buttons options)))))
       history-button (history/with-navigation (partial history-event history-button)
                                               (partial button-message default-leds history-button)
                                               (and (:staged-cue-launch options) (= 119 history-button)))

@@ -181,12 +181,30 @@
           (is (= :push/studio (mode)))))
       (finally (show/stop! runtime)))))
 
+(deftest push-2-switches-between-studio-and-the-cue-grid
+  (is (not-any? #{:push/open-step-editor :push/open-macro-draft}
+                (map :id (studio/pad-actions #{:push/cue-grid :push/studio})))
+      "Pads skip Push overlays this Push lacks")
+  (is (some #{:push/open-cue-grid :push/close-overlay} (map :id (studio/pad-actions #{:push/cue-grid}))))
+  (let [{:keys [runtime] :as h} (#'capture/harness)]
+    (try
+      (let [device (#'capture/connect-2! h "p2" {:vector-encoders false :active-cue-grid? true :studio-mode {:button 30}})
+            mode #(push-2/mode (local device))]
+        (is (= :accepted (:status (show/push-mode-set! runtime {:mode :push/studio}))))
+        (is (= :push/studio (mode)))
+        (is (= :accepted (:status (show/push-mode-set! runtime {:mode :push/cue-grid}))) "Straight from Studio to the grid")
+        (is (= :push/cue-grid (mode)))
+        (is (= :accepted (:status (show/push-mode-set! runtime {:mode :push/studio}))) "And back")
+        (is (= :push/studio (mode))))
+      (finally (show/stop! runtime)))))
+
 (deftest push-2-refuses-studio-buttons-it-cannot-own
   (let [{:keys [runtime] :as h} (#'capture/harness)]
     (try
       (doseq [options [{:studio-mode {:button 49}} {:studio-mode {:button 30 :view-buttons [30]}}
                        {:studio-mode {:button 30 :view-buttons [102]} :vector-encoders true}
-                       {:studio-mode {:button 71}} {:studio-mode {}}]]
+                       {:studio-mode {:button 71}} {:studio-mode {}}
+                       {:studio-mode {:button 30 :view-buttons [102 nil]}} {:studio-mode {:button 30 :view-buttons 5}}]]
         (is (thrown? clojure.lang.ExceptionInfo (#'capture/connect-2! h "bad" (merge {:vector-encoders false} options)))
             (pr-str options)))
       (finally (show/stop! runtime)))))

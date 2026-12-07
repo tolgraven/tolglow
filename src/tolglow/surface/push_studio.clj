@@ -59,11 +59,23 @@
                   (not (:error (actions/device-command (:id action) :push)))))
            actions/actions)))
 
+(defn- mode-reachable?
+  "Whether action id can run on a Push with modes (a set, or nil for any):
+  a Push overlay action needs its overlay there."
+  [modes id]
+  (let [{:keys [op mode]} (actions/device-command id :push)]
+    (or (nil? modes) (not= :push/mode-set op) (= :push/live mode) (contains? modes mode))))
+
+(def ^:private pad-actions-for
+  (memoize (fn [modes] (filterv #(mode-reachable? modes (:id %)) @pad-action-list))))
+
 (defn pad-actions
   "The actions the pads show, in order: owner-command actions offered on
-  :push that need no arguments. The registry is static, so it is built once."
-  []
-  @pad-action-list)
+  :push that need no arguments, without the Push overlays a Push with modes
+  (a set of tolglow.studio.actions/modes ids) lacks. The registry is static,
+  so each list is built once."
+  ([] (pad-actions nil))
+  ([modes] (pad-actions-for modes)))
 
 (defn pad-index
   "The action index of pad [x y] (bottom origin) on an 8×8 grid: rows from
@@ -71,28 +83,31 @@
   [[x y]]
   (+ x (* 8 (- 7 y))))
 
-(defn- runnable? [{:keys [id]}]
+(defn- runnable? [modes {:keys [id]}]
   (let [action (actions/by-id id)]
     (and action (actions/allowed? action :push)
-         (or (not (:command action)) (not (:error (actions/device-command id :push)))))))
+         (or (not (:command action))
+             (and (not (:error (actions/device-command id :push))) (mode-reachable? modes id))))))
 
 (def ^:private shown-cache
-  "[report actions] of the last report filtered: it changes only when the
-  tab reports again, and feedback reads it every frame."
+  "[[report modes] actions] of the last report filtered: it changes only
+  when the tab reports again, and feedback reads it every frame."
   (atom [nil []]))
 
 (defn shown-actions
-  "The pads' actions for report (the claiming tab's, or nil): its actions
-  that can run from a Push, else pad-actions."
-  [report]
-  (if (seq (:actions report))
-    (let [[cached actions] @shown-cache]
-      (if (identical? cached report)
-        actions
-        (let [actions (filterv runnable? (:actions report))]
-          (reset! shown-cache [report actions])
-          actions)))
-    (pad-actions)))
+  "The pads' actions for report (the claiming tab's, or nil) on a Push with
+  modes (nil: any): the report's actions that can run there, else
+  pad-actions."
+  ([report] (shown-actions report nil))
+  ([report modes]
+   (if (seq (:actions report))
+     (let [[[cached cached-modes] actions] @shown-cache]
+       (if (and (identical? cached report) (= cached-modes modes))
+         actions
+         (let [actions (filterv (partial runnable? modes) (:actions report))]
+           (reset! shown-cache [[report modes] actions])
+           actions)))
+     (pad-actions modes))))
 
 (defn pad-action
   "The action under pad xy, or nil."
@@ -145,7 +160,7 @@
 
 (defn- flashing? [studio id] (and id (= id (get-in studio [:flash :action]))))
 
-(defn- studio-input [{:keys [button view-buttons session-id report]} underlying state event model envelope]
+(defn- studio-input [{:keys [button view-buttons session-id report modes]} underlying state event model envelope]
   (let [{:keys [type control-id pressed?]} event
         studio (::studio state)
         open? (:open? studio)
@@ -178,7 +193,7 @@
 
       (= :mine route)
       (let [;; The actions the pads showed at the last frame, so a press runs what its LED shows.
-            shown (or (:shown studio) (shown-actions (when report (report))))
+            shown (or (:shown studio) (shown-actions (when report (report)) modes))
             action (when (and (= :pad type) pressed?) (get shown (pad-index control-id)))
             command (when (and action (:available? action true)) (run-command (:id action) session-id))]
         {:state (assoc-in state [::studio :takeover] takeover)
@@ -186,7 +201,7 @@
 
       :else (below studio))))
 
-(defn- studio-feedback [{:keys [layout leds button view-buttons report refusal pad-message button-message pad-caches]}
+(defn- studio-feedback [{:keys [layout leds button view-buttons report refusal modes pad-message button-message pad-caches]}
                         underlying state model envelope]
   (let [base (if underlying (or (underlying state model envelope) {:state state}) {:state state})
         current (:state base state)
@@ -194,7 +209,7 @@
         studio (cond-> (::studio state) refusal (track-refusal (refusal) open? (:time-ms envelope)))
         sent (:sent studio {})
         report (when (and open? report) (report))
-        shown (when open? (shown-actions report))
+        shown (when open? (shown-actions report modes))
         current-view (some->> (:view report) name (keyword "view"))
         intent (fn [xy]
                  (when-let [action (get shown (pad-index xy))]
@@ -250,7 +265,8 @@
   "Wrap a Push profile with the Studio mode. options: :button and :layout,
   :leds, :pad-message and :button-message from the device namespace, and
   :pad-caches, the state keys (or key paths) of the LED caches below to
-  clear on closing so those layers repaint the pads."
+  clear on closing so those layers repaint the pads, and :modes, the Push
+  modes this device has (pads skip overlays it lacks)."
   [profile options]
   (let [{:keys [input feedback stop reset-model stale-input initial-state]} profile]
     (assoc profile
@@ -322,11 +338,13 @@
       (and cc? (= button controller))
       (cond
         (not down?) {:state state :commands []}
-        open? {:state (-> state (assoc-in [::studio :open?] false) (assoc :pad-overlay {::overlay nil}))
+        ;; The next mode (the cue grid) may open while the profile clears these LEDs.
+        open? {:state (-> state (assoc-in [::studio :open?] false)
+                          (assoc :pad-overlay {::overlay nil} ::push/overlay-handoff true))
                :commands []}
         ;; Another overlay (cue variations, the Period picker) keeps the pads, as the cue grid does.
         (or (and (some? overlay) (not (push-2-overlay? overlay)) (not (grid-overlay? overlay)))
-            (:pad-overlay-clearing? state) (:target-picker state))
+            (and (:pad-overlay-clearing? state) (not (::push/overlay-handoff state))) (:target-picker state))
         {:state state :commands []}
         ;; Opening replaces the cue grid, which shares the one profile overlay.
         :else {:state (-> state (assoc-in [::studio :open?] true)
@@ -354,13 +372,15 @@
 
       :else (below))))
 
-(defn- push-2-feedback [{:keys [button view-buttons report refusal leds]} underlying state model envelope]
+(defn- push-2-feedback [{:keys [button view-buttons report refusal modes leds]} underlying state model envelope]
   (let [open? (get-in state [::studio :open?])
         studio (cond-> (::studio state) refusal (track-refusal (refusal) open? (:time-ms envelope)))
         overlay (:pad-overlay state)
         report (when (and open? report) (report))
-        shown (when open? (shown-actions report))
+        shown (when open? (shown-actions report modes))
         state (cond-> (assoc state ::studio studio)
+                ;; The handoff ends once the profile has cleared the closed overlay.
+                (and (nil? overlay) (not (:pad-overlay-clearing? state))) (dissoc ::push/overlay-handoff)
                 (and open? (or (nil? overlay) (push-2-overlay? overlay)))
                 (assoc :pad-overlay {::overlay {:shown shown :report report :flash (:flash studio)}}))
         base (or (underlying state model envelope) {:state state})
@@ -395,8 +415,8 @@
   that projects this mode's overlay (push-2-overlay?, push-2-projection),
   with the Studio mode. options: :button and :view-buttons CCs, :report,
   :refusal, :session-id, :pad-coordinates (note -> [x y] or nil),
-  :grid-overlay? (whether a profile overlay state is the cue grid's) and
-  :leds (push-2-leds)."
+  :grid-overlay? (whether a profile overlay state is the cue grid's),
+  :modes (as for with-studio-mode) and :leds (push-2-leds)."
   [profile options]
   (let [options (update options :leds #(merge push-2-leds %))
         {:keys [input feedback stop reset-model stale-input initial-state]} profile]
