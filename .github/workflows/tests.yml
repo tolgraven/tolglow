@@ -226,6 +226,15 @@ jobs:
           npm ci
           npx --no-install playwright-core install --with-deps chromium
           echo "CHROMIUM_PATH=$(node --input-type=module -e 'import {chromium} from "playwright-core"; process.stdout.write(chromium.executablePath())')" >> "$GITHUB_ENV"
+      - name: Restore the ClojureScript compile cache
+        # shadow-cljs checks each cached namespace against its source, so an
+        # older cache only saves less. Release builds still re-run Closure.
+        uses: actions/cache@v6.1.0
+        with:
+          path: tolglow/.shadow-cljs
+          key: shadow-cljs-${{ runner.os }}-${{ hashFiles('tolglow/shadow-cljs.edn', 'tolglow/package-lock.json', 'tolglow/project.clj') }}-${{ hashFiles('tolglow/src/**/*.cljs', 'tolglow/src/**/*.cljc') }}
+          restore-keys: |
+            shadow-cljs-${{ runner.os }}-${{ hashFiles('tolglow/shadow-cljs.edn', 'tolglow/package-lock.json', 'tolglow/project.clj') }}-
       - name: Run re-frame tests and production build
         working-directory: tolglow
         run: |

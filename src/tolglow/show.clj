@@ -438,7 +438,10 @@
                                                  :member-slots (mapv :id (get-in run [:definition :slots]))))))
                                 (sort-by (comp str :id) (vals (:compositions model))))
             :scene-draft (not-empty (dissoc audition :output))
-            :draft-output (when-let [frame (:output audition)]
+            ;; A translation audition renders another rig's heads; the live
+            ;; rig's Room cannot show it (#889).
+            :draft-output (when-let [frame (when-not (= :translation (get-in audition [:draft :preview :kind]))
+                                             (:output audition))]
                             {:values (reflections/with-footprints optics (preview/values frame fixtures gains))
                              :draft (select-keys (:draft audition) [:id :revision])
                              :frame-revision (:frame-revision audition)
@@ -689,13 +692,16 @@
 
 (defn- compiler-context
   "The rig's compiler and program cache. `submit` runs compiles off the frame
-  owner (see tolglow.show.programs). GPU expression groups prepare against
-  the show's compute session, so a show using them compiles on the owner."
+  owner (see tolglow.show.programs), GPU expression groups included (#830):
+  preparing a group only captures immutable descriptors (native
+  `session/group`) or a distributed packet. The GPU program builds on the
+  native session's executor at first draw, or the distributed pool evaluates
+  the packet, under the frame deadline with a CPU fallback."
   [fixtures batch? compute-owner submit]
   (let [gpu? (compute/expressions-enabled? compute-owner)
         options (cond-> {:enabled? batch? :bind-pure reuse/evaluator}
                   gpu? (assoc :prepare-group (compute/group-preparer compute-owner)))]
-    (assoc (programs/context (batch/compiler-for-rig fixtures options) (when-not gpu? submit))
+    (assoc (programs/context (batch/compiler-for-rig fixtures options) submit)
            :fixtures fixtures)))
 
 (defn- cached-compile [compiler-context]
@@ -1759,6 +1765,68 @@
                                :retune {:seq 0 :candidate candidate :value (double value)} :retuned 0)))
         ack))))
 
+(def translation-draft-id
+  "Room draft ID of a cross-rig translation audition (#889)."
+  "translation")
+
+(def ^:private translated-keys
+  "What a translation replaces in the private copy: the target rig and the
+  translated definitions, pages and settings. Running instances are not
+  carried; the audition launches the cues it was asked for."
+  [:rig :registry :pages :variables :waveforms :settings :extensions])
+
+(defn- translation-audition
+  "Owner admission for a :translation-audition message (#889), which only
+  tolglow.rig.translation-review submits, with a show it translated off the
+  owner. :stage auditions that show as an audition-only Room draft on its own
+  rig, with :cue-ids launched in it; :discard drops it. Neither changes the
+  show model, and live output keeps the committed frame. The draft can never
+  be applied: a translation is applied as a new show document."
+  [runtime model {:keys [op cue-ids preview source review-id] translated :model} time-ms]
+  (let [state (draft-state runtime)
+        {:keys [draft pending-apply]} @state
+        reply (fn [status details]
+                {:model model :ack (merge (select-keys model [:show-id :epoch :revision]) {:status status} details)})
+        reject (fn [code message] (reply :rejected {:code code :message message}))]
+    (cond
+      (and draft (not= translation-draft-id (:id draft)))
+      (reject :draft-active "Discard the current Room draft first")
+
+      pending-apply (reject :apply-pending "A Room draft is scheduled to apply")
+
+      ;; A review ends only its own audition.
+      (= :discard op)
+      (let [own? (and draft (= review-id (get-in draft [:preview :review-id])))]
+        (when own? (reset! state nil))
+        (reply :accepted {:draft-id translation-draft-id :discarded? (boolean own?)}))
+
+      (not (and (= :stage op) (map? translated) (map? (:rig translated))))
+      (reject :invalid-audition "A translation audition needs the translated show")
+
+      :else
+      (let [launch (fn [m cue-id]
+                     (let [{m' :model ack :ack}
+                           (command m {:op :cue/launch :cue-id cue-id :launch {:mode :persistent}
+                                       :command-id (str "translation-audition:" (name cue-id))
+                                       :source (or source {:adapter :studio})}
+                                    time-ms nil)]
+                       (if (= :rejected (:status ack))
+                         (throw (ex-info (str "Cue " (name cue-id) " cannot launch on the target rig")
+                                         {:code :audition-launch-refused :cue-id cue-id :refusal ack}))
+                         m')))
+            {:keys [ack] staged :draft}
+            (scene-draft/stage-preview model draft {:draft-id translation-draft-id :preview preview} time-ms
+                                       #(reduce launch (-> % (merge (select-keys translated translated-keys))
+                                                           ;; Runs and modulation name source instances.
+                                                           (assoc :instances {} :composition-runs {} :composition-tokens {}
+                                                                  :modulation (modulation/new-state)))
+                                                cue-ids))]
+        (when staged
+          ;; The live frame's state belongs to another rig: the private
+          ;; timeline starts from an empty frame of the target rig.
+          (reset! state (assoc (begin-audition runtime staged) :frame {:model (:model staged)})))
+        {:model model :ack ack}))))
+
 (defn- knob-candidate-audition
   "Owner admission for :knob-candidate/audition. Like a Room stage it leaves the
   show model untouched; the candidate's preview replaces the Room's frame."
@@ -2293,6 +2361,7 @@
                          (video-source/resolve-file (get-in payload [:source :file]) (:roots (:video runtime))))
                        {:model (video-history/apply-edit model payload)
                         :ack {:status :accepted}}))
+    :translation-audition (translation-audition runtime model payload time-ms)
     :personality (personalities/apply-operation model payload)
     :signal-tracks {:model model :ack {::deferred-signal-write true}}
     :event-subscriber (let [inline-registration (::inline-registration payload)]
@@ -2422,6 +2491,13 @@
     :composition-append (apply-composition-append model payload)
     :composition-cards {:model (composition/set-cards model (:id payload) (select-keys payload composition/card-changes))
                         :ack {:status :accepted :id (:id payload)}}
+    :composition-capture (let [result (composition/capture-macro model (select-keys payload [:id :name :instance-ids :replace?]))]
+                           {:model (:model result)
+                            :ack (merge {:status :accepted} (select-keys result [:id :slot-count :skipped]))})
+    :composition-step (let [result (composition/edit-step model (:id payload) (select-keys payload [:op :step-id :after-id :new-id :muted? :duration]) time-ms)]
+                        {:model (:model result)
+                         :ack (merge {:status :accepted :id (:id payload)}
+                                     (select-keys result [:step-id :saved? :live? :live-refusal]))})
     :composition-run {:model (composition/start model (:id payload) time-ms (requester payload)) :ack {:status :accepted}}
     :composition-stop {:model (composition/stop model (:id payload) time-ms) :ack {:status :accepted}}
     ;; Dependent on any held definition, so cleanup admits releases against the latest protection.
@@ -4481,10 +4557,10 @@
   10000)
 
 (defn- rig-submit
-  "The worker a rig edit compiles on, or nil when this show compiles on the
-  owner: no worker, an audition, or GPU expression groups."
+  "The worker a rig edit compiles on, or nil when this show has no compile
+  worker (auditions are built without one) and compiles on the owner."
   [runtime]
-  (when (and runtime (not (compute/expressions-enabled? (:compute runtime))))
+  (when runtime
     (some-> (:compile-worker runtime) compile-submit)))
 
 (defn- running-programs
@@ -5018,7 +5094,12 @@
                          hdr? (assoc :hdr hdr-opts)
                          (:observe-hdr? space) (assoc :observe-hdr? true)
                          (false? (:typed-layers? runtime)) (assoc :typed-layers? false)
-                         (post-effects/masks? model) (assoc :blackout-ids (post-effects/blackout-ids model)))
+                         (post-effects/masks? model) (assoc :blackout-ids (post-effects/blackout-ids model))
+                         ;; The effect workers are idle once advance returns, so a large rig
+                         ;; packs its DMX in fixture ranges on them.
+                         (not (or audition? (:serial-effects? runtime)))
+                         (assoc :pack-mapper (executor/mapper (:executor runtime))
+                                :pack-workers (executor/workers (:executor runtime))))
         followers (into #{} (keep :follower) (get-in model [:rig :edge-tracking]))
         resolved (effect-faults/resolve-output result
                    ;; A head no effect positions this frame holds its last committed pose.
@@ -6817,7 +6898,11 @@
   On Push 3, :period-buttons {captured-button-id beats} jumps the touched
   encoder's LFO straight to a period in one press, e.g. the scene buttons
   with tolglow.surface.push-3/note-value-beats (\"1/4\" is one beat).
-  They light while a period can be set, full on the current one."
+  They light while a period can be set, full on the current one.
+  On Push 3, :step-editor {:button id :mute-button id :page-buttons [prev
+  next] :sequence-id id} shows a running sequence's steps on the pads while
+  :button is on; hold :mute-button and tap a step to mute or unmute it live
+  (tolglow.surface.push-steps). Not with :cue-grid or :cue-variation-pads?."
   [runtime kind {:keys [session-id ::restore-lease ::reconnect-lease] :as options}]
   (require-devices! runtime [:connect-device kind])
   (let [id session-id epoch (get-in @(:state runtime) [:model :epoch])
@@ -6873,13 +6958,16 @@
             push-period? (or (some? period-button) (and (= :push-3 kind) (some? (:period-buttons options))))
             _ (when (and (some? (:period-buttons options)) (not= :push-3 kind))
                 (throw (ex-info "Period buttons are available on Push 3 only" {:kind kind :code :invalid-period-buttons})))
+            _ (when (and (some? (:step-editor options)) (not= :push-3 kind))
+                (throw (ex-info "The step editor is available on Push 3 only" {:kind kind :code :invalid-step-editor})))
+            _ (when (= :push-3 kind) (push-3-surface/validate-step-editor! options))
             _ (when push-2-surface? (push-2-surface/validate-options! options))
             _ (when (and (= :push-3 kind) (some? (:capture-button options)))
                 (push-3-surface/validate-capture! options))
             push-3-surface? (and (= :push-3 kind)
                                  (or push-3-grid? push-period? (some? (:capture-button options)) (true? (:cue-variation-pads? options))
                                      (some? (:vector-encoders options)) (some? (:staged-cue-launch options))
-                                     (some? (:period-buttons options))
+                                     (some? (:period-buttons options)) (some? (:step-editor options))
                                      (push-3-surface/timeline-encoder! options)))
             push-3-history? (and (= :push-3 kind) (push-3-surface/history-button! options))
             surface-grid? (or push-2-grid? push-3-grid?)
@@ -6962,7 +7050,15 @@
                                                                            (#{:history/undo :history/redo} (:op command)))
                                                              staged-action? (and push-source (= push-source (:source command))
                                                                                  (push-staging/stage-operations (:op command)))
+                                                             step-edit? (= :composition/step (:op command))
                                                              reply (cond
+                                                                     step-edit?
+                                                                     ;; The step overlay (#554) edits through the shared owner command.
+                                                                     (submit! runtime :composition-step
+                                                                              (assoc (select-keys payload [:id :step-id :muted? :after-id :new-id
+                                                                                                           :duration :expected-epoch])
+                                                                                     :op (:step-op payload)))
+
                                                                      period-edit?
                                                                      ;; Surface picks may change its period and one supported shape axis.
                                                                      (submit! runtime :modulation-bind

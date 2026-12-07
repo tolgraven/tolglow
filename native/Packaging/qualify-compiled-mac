@@ -3,12 +3,15 @@
 # the app and smoke-test it on one Apple Silicon Mac: the tolglow-ci lane that
 # replaces the hosted Apple native images package job when the operator's Mac
 # claims a run. Exit 69 means the Mac is not set up, so the run falls back.
-# Needs: JAVA_HOME (JDK 21+ for Leiningen), GRAALVM_HOME (pinned GraalVM CE),
-# node/npm, lein, xcodegen, Xcode, and the checkouts/afterglow submodule.
+# Needs Xcode and the checkouts/afterglow submodule; the pinned GraalVM, Node,
+# Leiningen and XcodeGen install on demand (bin/lib/env.sh; GRAALVM_HOME overrides).
 set -euo pipefail
 out="${1:?Pass an empty output directory}"
 root="$(cd "$(dirname "$0")/../.." && pwd)"
-[[ -n "${GRAALVM_HOME:-}" && -x "$GRAALVM_HOME/bin/native-image" ]] || { echo "GRAALVM_HOME has no native-image" >&2; exit 69; }
+source "$root/bin/lib/env.sh"
+ensure native-image npm lein xcodegen || exit 69
+GRAALVM_HOME="${GRAALVM_HOME:-$("$root/subsystems/graalvm/bin/get-java-home")}"
+[[ -n "${GRAALVM_HOME:-}" && -x "$GRAALVM_HOME/bin/native-image" ]] || { echo "No native-image at $GRAALVM_HOME; run make init TARGET=graalvm" >&2; exit 69; }
 [[ -f "$root/checkouts/afterglow/project.clj" ]] || { echo "The checkouts/afterglow submodule is missing" >&2; exit 69; }
 mkdir -p "$out/release"
 out="$(cd "$out" && pwd)"

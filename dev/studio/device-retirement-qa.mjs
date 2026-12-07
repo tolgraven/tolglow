@@ -69,10 +69,14 @@ const readPanel = panel => panel.evaluate(section => ({
   chip: section.querySelector('.connection-chip')?.textContent,
   counts: Object.fromEntries([...section.querySelectorAll('.retirement-count')]
     .map(div => [div.querySelector('dt').textContent, Number(div.querySelector('dd').textContent)])),
-  sessions: [...section.querySelectorAll('.retirement-session')].map(li => ({
+  // The still-closing list; retired sessions Studio may reconnect (#1296) are
+  // listed separately.
+  sessions: [...section.querySelectorAll('ul[aria-label="Device sessions still closing"] .retirement-session')].map(li => ({
     id: li.querySelector('.retirement-id')?.textContent,
     state: li.querySelector('.retirement-state')?.textContent,
   })),
+  retired: Object.fromEntries([...section.querySelectorAll('ul[aria-label="Retired device sessions"] .retirement-session')]
+    .map(li => [li.querySelector('.retirement-id')?.textContent, li.querySelector('.retirement-state')?.textContent])),
   buttons: section.querySelectorAll('button').length,
   lastRefusal: section.querySelector('.retirement-refusal')?.textContent ?? null,
   skin: section.dataset.skin,
@@ -93,18 +97,22 @@ try {
   const panel = await openPanel(page);
   const before = await until(panel, 'the status', view => view.counts['Closed'] !== undefined);
   assert.deepEqual(before.sessions, []);
+  assert.deepEqual(before.retired, {});
   pass('no retired sessions before the import', before);
   await panel.screenshot({path: join(output, 'device-sessions-before.png')});
 
   touch('import');
   const imported = await state('imported');
+  // qa-push is listed once: in the retired list, which names its kind (#1296).
   const closing = await until(panel, 'qa-push closing',
-    view => view.sessions.length === 1 && view.sessions[0].id === 'qa-push' && view.sessions[0].state === 'Closing'
+    view => view.retired['qa-push'] === 'Closing' && view.sessions.length === 0
          && view.counts['Closed'] === 1 && view.lastRefusal);
   assert.equal(closing.chip, '1 still closing');
   assert.equal(closing.counts['Closing'], 1);
   assert.equal(closing.counts['Refused connects'], 1);
-  assert.equal(closing.buttons, 0, 'the panel is read-only');
+  assert.deepEqual(closing.retired, {'qa-push': 'Closing', 'qa-midi': 'Reconnect at the REPL'},
+                   'the retired list shows qa-push closing and qa-midi (built from functions) as REPL-only');
+  assert.equal(closing.buttons, 0, 'no Reconnect is offered for a closing or REPL-only session');
   assert.equal(imported.retirement.pending, 1);
   assert.deepEqual(imported.retirement.closing, ['qa-push']);
   assert.ok(imported.packets > imported['packets-before-import'], 'captured output kept flowing through the import');
@@ -121,7 +129,7 @@ try {
 
   touch('release');
   const released = await state('released');
-  const closed = await until(panel, 'qa-push closed', view => view.sessions.length === 0);
+  const closed = await until(panel, 'qa-push closed', view => view.retired['qa-push'] !== 'Closing' && view.sessions.length === 0);
   assert.equal(closed.chip, 'None closing');
   assert.equal(closed.counts['Closing'], 0);
   assert.equal(closed.counts['Closed'], 2);

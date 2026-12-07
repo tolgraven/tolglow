@@ -4,6 +4,10 @@ Search [GitHub Issues](https://github.com/tolgraven/tolglow/issues) when a reque
 
 When a show feature changes, review it from both the running REPL and Studio. Name the common command or data, check feedback in each direction and record any remaining gap. See [REPL and Studio parity](docs/repl-studio-parity.md).
 
+Follow the [style guide](docs/style-guide.md) for all UI, CSS and Clojure/ClojureScript
+work; it is mandatory. Never `px` for sizing: `rem`/`em`, or viewport units where
+those are the point (the guide lists the few exceptions and the px→rem divisors).
+
 Read the [architecture index](docs/README.md), the [v1 contract](docs/implementation-contract-v1.md)
 and the relevant issue before architectural work.
 The later [expressive performance requirements](docs/product/expressive-performance.md)
@@ -42,7 +46,8 @@ musical Live patchbay, dual-host Link/AbleSet, rich device widgets and sharing.
   `git -C checkouts/afterglow pull --ff-only origin master` (or
   `git submodule update --remote checkouts/afterglow`), then commit the new
   gitlink in a Tolglow PR to move the pin. CI checks out the committed gitlink
-  (`submodules: true`); nothing else in CI names an Afterglow SHA.
+  (`submodules: true`); nothing else in CI names an Afterglow SHA, except
+  `bench.yml`'s optional `afterglow_ref`, which swaps the pin for one run.
 - The studio frontend is **ClojureScript with re-frame and Reagent**. The backend
   is **Ring**, with a separate Jetty server adapter. Keep domain transitions in
   the common model; re-frame app-db owns client projections/interaction state.
@@ -58,6 +63,14 @@ musical Live patchbay, dual-host Link/AbleSet, rich device widgets and sharing.
 ## Development contract
 
 - Leave a blank line between adjacent top-level Clojure and ClojureScript definitions. Run `lein check-definition-spacing` to check tracked source.
+- `make init` (bin/init) does first-clone setup: submodules, pinned toolchains
+  (GraalVM JDK 25, Node, Leiningen, XcodeGen) into `subsystems/<tool>/current`
+  via `subsystems/<tool>/bin/download` (one pin + sha256 each, shared helpers in
+  bin/lib/toolchain.sh), npm ci, and an Xcode check. bin/ scripts source
+  bin/lib/env.sh, which puts those tools first on PATH, and call `ensure <cmd>` to
+  install anything missing (subsystem first, else brew/apt). Never install Xcode
+  without asking (Joen); bin/init only offers the Command Line Tools interactively.
+  Apple workflows and the Mac lane get GraalVM only through the graalvm script.
 - Java 25 is the only supported JVM (CI and the bundled app runtime); don't add
   compatibility code or CI lanes for other versions.
 - Run `lein test-pure` and applicable `lein test` against the paired

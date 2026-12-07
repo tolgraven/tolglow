@@ -193,6 +193,23 @@ matrices are required. Multirate quality, transient scheduling, compound layers
 and pixel modifiers run when their workload exists at both Tolglow revisions.
 The comparison report records exclusions.
 
+## Core usage
+
+`tolglow.perf.core-usage [workers ...]` plays the showcase timelines once per
+effect worker count, with warm program caches and compiles on the owner. It
+reports frame times and each thread group's share of CPU time (owner,
+`afterglow-runtime` effect workers, observers; JIT and GC threads are not
+visible),
+and CPU over wall time as busy cores. Ticks run back to back, so that is a
+saturated loop's core use, not a paced show's. Run it through `bench.yml` for
+a quiet host.
+
+`tolglow.perf.compile-warmup [threads ...]` starts each showcase timeline on
+a fresh runtime, ticking every 25 ms, and runs its compile tasks on one thread
+or on a pool. It reports task counts and durations, when the queue drained
+and the first two seconds of frame times, to estimate what more compile
+threads would save.
+
 ## One benchmark on a quiet hosted runner
 
 `.github/workflows/bench.yml` runs any `dev/` benchmark main alone on a fresh
@@ -200,13 +217,23 @@ GitHub-hosted runner and samples `/proc/loadavg` every five seconds, so a
 quiet-host gate (load < 4) can be checked without an attended Mac. With
 `baseline_ref` set, baseline and candidate alternate `repeats` times on the
 same runner, each in a fresh JVM. `profile=jfr` records a JDK Flight
-Recording of each run into the artifact. Dispatch it with, for example:
+Recording of each run into the artifact, with stacks 1,024 frames deep so
+deep lazy-sequence stacks still reach Tolglow and Afterglow frames. The
+recording starts at JVM launch: filter samples by start time to leave out
+namespace loading. Dispatch it with, for example:
 
 ```shell
 gh api -X POST repos/tolgraven/tolglow/actions/workflows/bench.yml/dispatches \
   -f ref=master -f 'inputs[main]=tolglow.bench-reload-takeover' \
   -f 'inputs[args]=20 mixed background bursts' -f 'inputs[repeats]=3'
 ```
+
+To measure an unmerged Afterglow branch pushed to tolgraven/afterglow, set
+`afterglow_ref` to it (a branch, tag or full sha) and
+`baseline_ref` to the same Tolglow revision: the candidate's
+`checkouts/afterglow` pin is swapped for that branch, and the baseline keeps
+the pin. `*-afterglow-commit.txt` records the pinned gitlink, then the
+commit that ran.
 
 The artifact holds each run's report, `runs.tsv` with the load before and after
 each run, and `load.tsv`. Post results on the matching `benchmark` issue. A

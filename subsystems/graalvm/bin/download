@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Install the pinned GraalVM Community JDK 25 (Tolglow's one JVM) into subsystems/graalvm/current.
+# HASH_GEN=1 prints a fresh hash table for a new pin.
+here="$(cd "$(dirname "$0")/.." && pwd)"
+source "$here/../../bin/lib/toolchain.sh"
+release=graal-25.6.5.1
+version=25.0.5.1
+archive_for() { echo "graalvm-community-jdk-25i6-${version}_${1}_bin.tar.gz"; }
+base="https://github.com/graalvm/graalvm-ce-builds/releases/download/$release"
+if [[ "${HASH_GEN:-}" == 1 ]]; then
+  for p in macos-aarch64 linux-x64 linux-aarch64; do
+    printf '  %s) sha=%s ;;\n' "$p" "$(curl -fsSL "$base/$(archive_for "$p").sha256" | cut -c1-64)"
+  done
+  exit 0
+fi
+p="$(platform)"
+case "$p" in
+  macos-aarch64) sha=19ef5175f18fe2a957a5ec4cc3dd263a164e88ae621cf80ee1c715ede72469f0 ;;
+  linux-x64) sha=d792848db26f1602f0a5cf2cd9279d9a652d32ab450d891ce616c9ca67e359d0 ;;
+  linux-aarch64) sha=d8e6edf0009bb5d70c6a670eb030d36aa804795427306434c0f7f63c01435307 ;;
+  *) echo "No pinned GraalVM build for $p" >&2; exit 69 ;;
+esac
+url="$base/$(archive_for "$p")"
+installed "$here" "$url" && { echo "GraalVM $version already installed"; exit 0; }
+install_archive "$here" "$url" "$sha" 1
+"$("$here/bin/get-java-home")/bin/native-image" --version

@@ -63,6 +63,10 @@
 
 (def ^:private block-query-path "/api/translation/blocks/query")
 
+(def ^:private review-path
+  "Translation review operations (#889): typed Transit, as the REPL's maps."
+  "/api/translation/review")
+
 (def ^:private look-preview-path "/api/agent/observation/preview")
 
 (defn- read-body-text [request]
@@ -153,8 +157,8 @@
   (fn [request]
     (let [mime (some-> (get-in request [:headers "content-type"]) (str/split #";" 2) first str/trim str/lower-case)
           transit? (= mime transit-type)
-          _ (when (and (= block-query-path (:uri request)) (not transit?))
-              (throw (ex-info "Block assignments require typed Transit input"
+          _ (when (and (#{block-query-path review-path} (:uri request)) (not transit?))
+              (throw (ex-info "This route requires typed Transit input"
                               {:http/status 415 :code :transit-required})))
           text (read-body-text request)
           decoded (cond transit? (transit/decode-command text)
@@ -165,7 +169,7 @@
                  {:source text}
                  decoded)
           form? (and (or (not transit?) (= "studio-v1" (get-in request [:headers "x-tolglow-form"])))
-                     (not= block-query-path (:uri request))
+                     (not (#{block-query-path review-path} (:uri request)))
                      (not (str/starts-with? (:uri request) "/api/fixtures/"))
                      ;; Tool arguments are validated as sent, against their JSON schemas.
                      (not= access/agent-tool-path (:uri request)))
@@ -259,7 +263,7 @@
    "/api/aim-path" :aim-path "/api/surface-aim" :surface-aim
    "/api/lighting-scene" :lighting-scene "/api/personality" :personality
    "/api/audio/returns/configure" :audio-return-configure
-   "/api/composition" :composition "/api/composition/append" :composition-append "/api/composition/cards" :composition-cards "/api/composition/run" :composition-run
+   "/api/composition" :composition "/api/composition/append" :composition-append "/api/composition/cards" :composition-cards "/api/composition/step" :composition-step "/api/composition/capture" :composition-capture "/api/composition/run" :composition-run
    "/api/composition/stop" :composition-stop "/api/import" :import "/api/auto" :auto "/api/auto/plan" :auto-plan
    "/api/response" :response "/api/response/release" :response-release
    "/api/response/delete" :response-delete "/api/page/generate" :page-generate "/api/settings" :settings
@@ -444,7 +448,7 @@
    (available service message (fn [request] (ok (service operation (params request)))))))
 
 (defn- get-routes
-  [{:keys [snapshot! materials! definition! export! heartbeat! provider-get! chat-history! patch! checkpoint!
+  [{:keys [snapshot! materials! definition! export! translation-document! heartbeat! provider-get! chat-history! patch! checkpoint!
            app-agent! fixture! rdm! audio! video! sync! section-reference! waveform! workspace! terminal! sensor! repl! calibration! photometry! fog-calibration! event-subscribers! show-identity!
            capture! live-runs! live-launcher! run-signals! parameter-frames! agent-observation! rehearsal!]}]
   (merge
@@ -485,6 +489,14 @@
     "/api/export" (fn [_] {:status 200 :headers {"Content-Type" transit-type
                                                  "Content-Disposition" "attachment; filename=tolglow-show.transit"}
                            :body (export!)})
+    "/api/translation/review/document"
+    (available translation-document! "Translation review unavailable"
+               (fn [{:keys [query-params]}]
+                 (if-let [document (translation-document! (get query-params "review-id"))]
+                   {:status 200 :headers {"Content-Type" transit-type "Cache-Control" "no-store"
+                                          "Content-Disposition" "attachment; filename=tolglow-translated-show.transit"}
+                    :body document}
+                   (data-response 404 {:message "Apply the translation first"}))))
     "/api/providers" (available provider-get! "Provider service unavailable" (fn [_] (ok (provider-get!))))
     "/api/chat/history" (available chat-history! "Chat history unavailable" (fn [_] (ok (chat-history!))))
     "/api/patch" (available patch! "Routing unavailable" (fn [_] (ok (patch!))))
@@ -613,6 +625,7 @@
 (defn- post-routes [{:keys [material-preview! variable-sources! spatial-search! submit! submit-history! submit-staged-action! heartbeat! provider-put! chat! chat-select!
                              submit-agent-launch-budget!
                              app-agent! checkpoint! cue-variation-preview! block-assignment-query! agent-look-preview!
+                             translation-review!
                              sensor! terminal! workspace! repl! repl-eval! waveform! expressive! fixture! rdm! audio! sync! section-reference!
                              capture! video! live-launcher! live-runs! run-signals! parameter-frames! rehearsal!
                              device!]
@@ -694,6 +707,8 @@
                  "Parameter frames unavailable")
    {block-query-path
     (available block-assignment-query! "Block assignments unavailable" #(ok (block-assignment-query! (:json-params %))))
+    review-path
+    (available translation-review! "Translation review unavailable" #(ok (translation-review! (:json-params %))))
     look-preview-path
     (available agent-look-preview! "Candidate look preview unavailable" #(ok (agent-look-preview! (:json-params %))))
     "/api/cue-variations/preview"

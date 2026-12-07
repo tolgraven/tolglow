@@ -5,7 +5,8 @@
   A launch renders on its start: its program is warmed ahead, or compiled in
   the frame as a fallback. The compile worker is stepped by hand here:
   assertions count frames, versions and compilations, never clocks."
-  (:require [afterglow.runtime.engine :as engine]
+  (:require [afterglow.render.compute :as compute]
+            [afterglow.runtime.engine :as engine]
             [clojure.test :refer [deftest is testing]]
             [tolglow.spatial.targets :as targets]
             [tolglow.demo :as demo]
@@ -45,13 +46,14 @@
   :compiled records every call of the rig compiler as [phase id version
   targets], where phase is :frame inside a tick and :worker in `work!`."
   ([n] (show n {}))
-  ([n {:keys [model fail inline?]}]
+  ([n {:keys [model fail inline? runtime-options]}]
    (let [output (atom []) tasks (atom []) compiled (atom []) phase (atom :setup)
          rt (show/create-runtime (cond-> {:model (or model (show-model n)) :workspace-options nil :effect-log! (fn [_])
                                           :workers 2
                                           :sink {:send! (fn [universes _]
                                                           (swap! output conj (mapv #(bit-and 255 %) (get universes 1))))}}
-                                   (not inline?) (assoc :background-compile (fn [task] (swap! tasks conj task)))))]
+                                   (not inline?) (assoc :background-compile (fn [task] (swap! tasks conj task)))
+                                   runtime-options (merge runtime-options)))]
      (swap! (:compiler-context rt) update :compiler
             (fn [compiler]
               (fn [{:keys [id version targets] :as program}]
@@ -173,6 +175,23 @@
             (is (= 5 (count reloaded)))
             (is (every? #(= [published-frame (+ 2 published-frame)] [(:pending-since-frame %) (:adopted-frame %)]) reloaded))))
         (is (every? (comp nil? :reload-fault) (vals (instances s))))
+        (is (nil? (get-in @(:state (:rt s)) [:status :error]))))
+      (finally (stop! s)))))
+
+(deftest a-gpu-expression-group-show-compiles-off-the-frame-too
+  ;; #830: a show whose effects prepare expression groups against its compute
+  ;; session uses the worker like any other; nothing compiles inside a frame.
+  (let [s (show 3 {:runtime-options {:batch? true :compute-backend :distributed}})]
+    (try
+      (is (compute/expressions-enabled? (:compute (:rt s))) "the show prepares expression groups")
+      (let [t (launch-all! s 3 nil)
+            acks (publish! s (mapv #(probe % 2 {:outputs {:dimmer {:op :const :value 1.0}}}) (range 3)) t)]
+        (is (= (repeat 3 :accepted) acks))
+        (tick! s (+ t 25))
+        (work! s)
+        (tick! s (+ t 50))
+        (is (= [2 2 2] (versions s 3)) "every probe adopts its revision")
+        (is (= [] (frame-compiles s)) "no revision compiles inside a frame")
         (is (nil? (get-in @(:state (:rt s)) [:status :error]))))
       (finally (stop! s)))))
 

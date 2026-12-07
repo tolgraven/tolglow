@@ -742,6 +742,25 @@ From the running REPL, use the IDs from `show/snapshot`, preserving keyword and 
 
 To retry an uncertain reply, resubmit `append-request` unchanged. If it has expired, inspect the committed slots before starting another append. The shared operation saves cue membership and leaves running instances in place.
 
+## Edit a running sequence's steps
+
+The REPL and `POST /api/composition/step` send the same `:composition-step` command. It mutes a step, adds an empty step, sets a duration or deletes a step, by step ID, on the saved sequence and on its running run without a restart ([#554](https://github.com/tolgraven/tolglow/issues/554)). In **Compose**, each sequence step has a mute button and **Add empty step** adds a silent step. While the opened sequence plays, a mute on a saved step reaches playback at once; other draft edits wait for **Save & play**. On Push 3, `:step-editor` shows the steps on the pads; hold Mute and tap a step to send the same command ([details](native-composition.md#mute-steps-from-push-3)). The examples and timing rules are in [native-composition.md](native-composition.md#edit-a-running-sequence).
+
+```clojure
+@(show/submit! runtime :composition-step {:id :chase :op :set-muted :step-id :wash :muted? true})
+```
+
+## Capture the running cues as a macro
+
+`:composition-capture` saves the running cues as a macro, one slot per running cue instance, in render order, with each instance's current parameter values; launch mode, targets, transforms and opacity are not captured ([#546](https://github.com/tolgraven/tolglow/issues/546)). Nothing running changes. Launching the macro later starts those cues again with the captured values, persistently. `:instance-ids` narrows the capture, and an existing ID is kept unless `:replace? true`.
+
+```clojure
+@(show/submit! runtime :composition-capture {:id :opening-look :name "Opening look"})
+;; => {:status :accepted :id :opening-look :slot-count 3 :skipped []}
+```
+
+In **Compose**, **Capture running** asks for a name and sends the same command to `POST /api/composition/capture`. The Push draft overlay comes next.
+
 ## Size a macro's cards
 
 A running macro shows its member cards together on the Live board. **Arrange** on its heading shows **S**, **M** and **L** and **‹**/**›** on each card ([#795](https://github.com/tolgraven/tolglow/issues/795)). Studio sends `:composition-cards` with a `:resize` or `:move`, which the show applies to the arrangement it holds when the command arrives. The REPL submits the same command, or replaces the whole arrangement with `:cards`. `nil` returns every card to the default small size in slot order. Other running cards keep their standard sizes, and the macro still launches its slots in slot order.
@@ -2130,8 +2149,46 @@ The translation record (#887) is the same pass as reviewable data,
 (xrig/saved-record translated)
 ```
 
-**Tracked gap.** Studio cannot run, audition or review a translation or make
-a hand choice on its record; that is #889. A sharing export of the record
+A review (#889) runs that pass on a worker beside the running show and keeps
+operator edits as human decisions. Studio's Rig & space page sends the same
+operation maps (Translation review panel, Transit `POST /api/translation/review`)
+and reads the same projection; its edits are logged as `{:adapter :studio}`:
+
+```clojure
+(require '[tolglow.rig.translation-review :as review])
+(def id (:review-id (review/operate! runtime {:op :translation/plan :target :movers-pars})))
+(review/await-ready runtime id 5000)             ; :planning until the worker finishes
+(review/operate! runtime {:op :translation/decide :review-id id :decision "d-role-back.pixel"
+                          :edit {:choice :candidate :value "to:back.beam"}
+                          :actor {:adapter :repl :session-id "me"}})
+(review/projection runtime id)                   ; items by cue, lost, counts, edit log
+```
+
+Audition and apply are the same maps from both sides (Studio: Audition, End
+audition, Apply as new show, Download translated show):
+
+```clojure
+(review/operate! runtime {:op :translation/audition :review-id id})   ; cues running at plan time
+(review/operate! runtime {:op :translation/audition :review-id id :cue-ids [:wave]})
+(show/scene-draft runtime)                        ; :preview {:kind :translation …}, frames rendered
+(review/operate! runtime {:op :translation/audition :review-id id :discard? true})
+(review/operate! runtime {:op :translation/apply :review-id id :path "/tmp/on-movers.transit"})
+```
+
+The audition is an audition-only Room draft whose private show is the
+translation on the target rig; live output keeps the committed frame. Apply
+writes a new show document with the record in its extensions (Studio cannot
+name a path; it downloads `GET /api/translation/review/document`). Opening it
+is the ordinary show restore.
+
+`:edit` is `{:choice :pin}`, `{:choice :lost}`, `{:choice :confirm}` or a
+candidate. Refusals come back with a `:code` (`:unknown-decision`,
+`:not-a-candidate`, `:review-not-ready`, …).
+
+**Tracked gap.** Studio's Room draws the live rig, so it does not show a
+translation audition yet (the draft is omitted from `:draft-output`); the
+target-rig view and the side-by-side look are next (#889). Pin, lost and confirm edits are
+logged but do not change the translated show yet. A sharing export of the record
 waits for portable packages (#270). Volumes, literal aim points and aim
 paths (including `:sync-arrival?`
 moves, published again on the target) are translated; an aim computed from

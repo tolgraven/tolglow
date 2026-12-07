@@ -28,6 +28,7 @@ on:
       - '.github/workflows/apple-native.yml'
       - '.github/scripts/choose-mac-runner'
       - 'native/Packaging/qualify-compiled-mac'
+      - 'subsystems/graalvm/**'
 permissions: {contents: read, actions: read, statuses: read}
 concurrency:
   group: apple-native-${{ github.head_ref || github.ref_name }}
@@ -78,19 +79,10 @@ jobs:
       - uses: actions/checkout@v7.0.1
       - uses: actions/download-artifact@v4
         with: {name: studio-runtime, path: build/release}
-      - name: Install pinned GraalVM Community for Apple Silicon
+      - name: Install the pinned GraalVM Community JDK
         run: |
-          release="graal-25.6.5.1"
-          archive="graalvm-community-jdk-25i6-25.0.5.1_macos-aarch64_bin.tar.gz"
-          checksum="19ef5175f18fe2a957a5ec4cc3dd263a164e88ae621cf80ee1c715ede72469f0"
-          installation="$(mktemp -d "$RUNNER_TEMP/tolglow-graalvm.XXXXXXXX")"
-          curl --fail --location --silent --show-error --retry 3 \
-            "https://github.com/graalvm/graalvm-ce-builds/releases/download/$release/$archive" \
-            --output "$installation/$archive"
-          printf '%s  %s\n' "$checksum" "$installation/$archive" | shasum -a 256 --check
-          tar -xzf "$installation/$archive" --strip-components=1 -C "$installation"
-          java_home="$installation/Contents/Home"
-          "$java_home/bin/native-image" --version
+          subsystems/graalvm/bin/download
+          java_home="$(subsystems/graalvm/bin/get-java-home)"
           printf 'JAVA_HOME=%s\n' "$java_home" >> "$GITHUB_ENV"
           printf '%s\n' "$java_home/bin" >> "$GITHUB_PATH"
       - name: Link the compiled Clojure show host

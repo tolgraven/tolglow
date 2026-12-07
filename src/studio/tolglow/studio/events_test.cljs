@@ -1664,6 +1664,50 @@
     (is (views/sequence-only-steps? [{:cue-id "ember" :muted? true}]))
     (is (not (views/sequence-only-steps? [{:cue-id "ember" :muted? false}])))))
 
+(deftest step-mutes-reach-a-running-sequence-and-empty-steps-join-the-draft
+  (let [db (-> base
+               (assoc-in [:ui :composition] {:id "chase" :mode "sequence" :slots [{:id "a" :cue-id "ember"} {:cue-id "ember"}]})
+               (assoc-in [:ui :composition-saved-id] "chase")
+               (assoc-in [:show :compositions] [{:id :chase :mode :sequence :running? true :member-slots ["a"]}]))
+        live (transition db [:studio/slot-muted 0 true])
+        request (:studio/http live)
+        draft-only (transition db [:studio/slot-muted 1 true])
+        stopped (transition (assoc-in db [:show :compositions 0 :running?] false) [:studio/slot-muted 0 true])
+        unmuted (transition (:db live) [:studio/slot-muted 0 false])
+        added (transition db [:studio/composition-add-empty])]
+    (is (true? (get-in live [:db :ui :composition :slots 0 :muted?])))
+    (is (= "/api/composition/step" (:path request)))
+    (is (= {:id "chase" :op "set-muted" :step-id "a" :muted? true} (select-keys (:body request) [:id :op :step-id :muted?])))
+    (is (true? (get-in draft-only [:db :ui :composition :slots 1 :muted?])))
+    (is (nil? (:studio/http draft-only)) "An unsaved step waits for Save")
+    (is (nil? (:studio/http stopped)))
+    (is (not (contains? (get-in unmuted [:db :ui :composition :slots 0]) :muted?)))
+    (is (= {:kind "empty" :duration {:beats 1}} (peek (get-in added [:db :ui :composition :slots]))))
+    (is (nil? (:studio/http (transition (assoc-in db [:ui :composition :id] "renamed") [:studio/slot-muted 0 true])))
+        "An unsaved Identifier edit never reaches another running sequence")
+    (is (nil? (:studio/http (transition (assoc-in db [:ui :composition-saved-id] "other") [:studio/slot-muted 0 true]))))
+    (let [failed (transition (:db live) (conj (:on-failure request) "refused"))]
+      (is (not (contains? (get-in failed [:db :ui :composition :slots 0]) :muted?)) "A refused live mute reverts")
+      (is (= [:studio/failure "refused"] (:dispatch failed))))
+    (is (= "Saved. Playback unchanged: the sequence is no longer playing"
+           (get-in (transition db [:studio/slot-muted-live true {:live? false}]) [:dispatch 1])))
+    (is (= "Saved. Playback unchanged: gone"
+           (get-in (transition db [:studio/slot-muted-live true {:live? false :live-refusal "gone"}]) [:dispatch 1])))))
+
+(deftest capturing-running-cues-asks-for-a-name-and-sends-the-shared-command
+  (let [asked (transition base [:studio/capture-macro])
+        named (assoc-in (:db asked) [:ui :prompt :value] "  Opening look ")
+        sent (transition named [:studio/prompt-submit])
+        request (:studio/http sent)]
+    (is (= :capture-macro (get-in asked [:db :ui :prompt :action])))
+    (is (nil? (get-in sent [:db :ui :prompt])))
+    (is (= "/api/composition/capture" (:path request)))
+    (is (= "Opening look" (get-in request [:body :name])))
+    (is (re-matches #"opening-look-.{8}" (get-in request [:body :id])))
+    (is (nil? (get-in sent [:db :ui :page-id])) "Capturing creates no page")
+    (is (= "Saved 2 running cues as a macro. Skipped 1 without a saved cue."
+           (get-in (transition base [:studio/macro-captured {:slot-count 2 :skipped ["0:3"]}]) [:dispatch 1])))))
+
 (deftest saved-cue-defaults-apply-before-slot-overrides-and-component-edits
   (let [db (-> base
                (assoc-in [:show :effects 0 :params] {:level {:default 0.2} :aim {:default [0 0 0]}})

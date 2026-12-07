@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Print export lines for the repo-local toolchains: eval "$(bin/get-path)".
+set -euo pipefail
+source "$(dirname "$0")/lib/env.sh"
+printf 'export JAVA_HOME=%q\nexport PATH=%q\n' "${JAVA_HOME:-}" "$PATH"

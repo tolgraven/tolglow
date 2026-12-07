@@ -35,13 +35,14 @@ are explicit operations; starting the Studio does not activate a rig by itself.
 
 ## Run the studio
 
-With Leiningen 2.13.1 and the Java/Node versions listed in
-[dependency upgrades](docs/dependency-upgrades.md):
+`make init` installs the pinned Java, Node and Leiningen versions into
+`subsystems/` (nothing system-wide); `bin/` scripts use them automatically:
 
 ```sh
-git clone --recurse-submodules https://github.com/tolgraven/tolglow.git
+git clone https://github.com/tolgraven/tolglow.git
 cd tolglow
-npm ci
+make init   # submodules, pinned JDK/Node/Leiningen/XcodeGen in subsystems/, npm ci
+eval "$(bin/get-path)"   # optional: use those tools in this shell too
 npm run studio:build
 ./bin/studio --port 8500
 ```

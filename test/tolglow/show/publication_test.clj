@@ -264,12 +264,13 @@
    :personality :dependent :signal-tracks :dependent :event-subscriber :dependent :venue-surface :dependent :fog-calibration :dependent
    :photometry :dependent :calibration :dependent :patch-save :dependent :patch-enabled :dependent
    :definition :dependent :material-edit :dependent :agent-cue :dependent :rig :dependent :fixture-patch :dependent
-   :composition :dependent :composition-append :dependent :composition-cards :dependent :composition-run :dependent
+   :composition :dependent :composition-append :dependent :composition-cards :dependent :composition-step :dependent :composition-capture :dependent :composition-run :dependent
    :composition-stop :dependent :showcase-stop :dependent
    :response :dependent :response-release :dependent :response-delete :dependent
    :page-generate :dependent :modulation-start :dependent :waveform :dependent :modulation-stop :dependent
    :aim-path :dependent :modulation-cue :dependent :variable-block :dependent :audio-return-configure :dependent
-   :settings :dependent :auto :dependent :auto-plan :dependent :import :dependent :agent-goal :dependent})
+   :settings :dependent :auto :dependent :auto-plan :dependent :import :dependent :agent-goal :dependent
+   :translation-audition :dependent})
 
 (def ^:private independent-ops
   #{:blackout/set :master/set :transport/set :param/set :param/ramp :variable/set
@@ -286,7 +287,7 @@
 
 (def ^:private dependent-ops
   #{:registry/publish :cue/put :cue/save-params :cue/clear-saved-params :cue/delete :instance/retry
-    :page/put :page/delete :show/restart :schedule/post :schedule/cancel :schedule/move :schedule/decide :macro/run :macro/stop
+    :page/put :page/delete :show/restart :schedule/post :schedule/cancel :schedule/move :schedule/decide :instance/set-reload-policy :macro/run :macro/stop
     :cue-variation/append :cue-variation/apply :cue-variation/overwrite :cue-variation/ratio-mode
     :cue-variation/ratio-set :scene-draft/apply :scene-draft/discard :scene-draft/stage
     :knob-candidate/discard :knob-candidate/generate :knob-candidate/keep :knob-candidate/link

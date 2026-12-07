@@ -6,7 +6,7 @@
             [reagent.core :as r]
             [tolglow.studio.events :as events]
             [tolglow.studio.application-agents :as application-agents]
-            [tolglow.studio.field :as field]
+            [tolglow.studio.ui.inputs :as inputs]
             [tolglow.studio.terminal :as terminal]))
 
 (def defaults
@@ -362,7 +362,7 @@
       (for [[k title placeholder] [[:id "Workspace ID · optional" "lighting-architecture"]
                                    [:tolglow "Tolglow base ref" "HEAD"]
                                    [:afterglow "Afterglow base ref" "HEAD"]]]
-        ^{:key k} [field/field {:title title}
+        ^{:key k} [inputs/<field> {:title title}
                    [:input {:type "text" :value (get-in s [:create k]) :disabled busy?
                             :placeholder placeholder :on-change #(set-field! [:create k] %)}]])]
      [error-box s :create]
@@ -399,7 +399,7 @@
        [:button.button.workspace-more {:type "button" :disabled busy? :on-click #(rf/dispatch [:workspace/tree offset])} "Load more files"])
      [:details.workspace-new-file
       [:summary "New file"]
-      [field/field {:title "Path in an existing directory"}
+      [inputs/<field> {:title "Path in an existing directory"}
        [:input {:type "text" :value (:new-path s) :placeholder "tolglow/new_effect.clj" :on-change #(set-field! [:new-path] %)}]]
       [error-box s :new-file]
       [:button.button {:type "button" :on-click #(navigate! [:workspace/new-file])} "Open new buffer"]]]))
@@ -427,7 +427,7 @@
         [:div.workspace-file-heading [:div [:strong (:path file)]
                                       [:span.small.muted (str (if (= "missing" (:hash file)) "New file" (str "SHA " (short-hash (:hash file))))
                                                              (when (dirty? file) " · Unsaved edits"))]]
-         [field/field {:title "Editor"}
+         [inputs/<field> {:title "Editor"}
           [:select {:value (name (:editor s)) :disabled (boolean (:binary? file)) :aria-label "Application file editor engine"
                     :on-change #(navigate! [:workspace/editor (keyword (.. % -target -value))])}
            [:option {:value "text"} "Accessible text"] [:option {:value "neovim"} "Neovim · WebAssembly"]]]
@@ -515,7 +515,7 @@
   (let [{:keys [selected-id workspaces create-open?]} s]
     [:div.workspace-selection
      (when (seq workspaces)
-       [field/field {:title "Workspace"}
+       [inputs/<field> {:title "Workspace"}
         [:select {:value (or selected-id "") :aria-label "Development workspace"
                   :on-change #(navigate! [:workspace/select (.. % -target -value)])}
          (when-not selected-id [:option {:value ""} "Choose workspace"])
@@ -543,7 +543,7 @@
   [s actions]
   (let [repos (get-in s [:statuses (:selected-id s) :repositories])
         entries (or (seq (sort-by (comp wire key) repos)) [[:tolglow {}] [:afterglow {}]])]
-    [:div.workspace-subbar
+    [:div.workspace-main__bar
      [:div.workspace-repositories {:role "group" :aria-label "Paired repositories"}
       (for [[repo {:keys [branch base]}] entries :let [id (wire repo)]]
         ^{:key id} [:button {:type "button" :aria-pressed (= id (:repo s))
@@ -576,10 +576,10 @@
      ;; The tab strip and its pane are one container: the strip carries the
      ;; workspace choice on its right, the pane carries everything else.
      [:div.workspace-tabs
-      [:div.workspace-tabbar
+      [:div.workspace-tabs__bar
        [workspace-panes s]
        (when (not= :agent pane) [workspace-picker s])]
-      [:div.workspace-body
+      [:div.workspace-tabs__body
        [:div#workspace-create {:hidden (not create?)} (when create? [create-form s])]
        (if (= :agent pane)
          [application-agents/panel]

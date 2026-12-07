@@ -1,48 +1,73 @@
-/* Shared Studio scale and controls. Size gaps and padding from the spacing
-   scale and controls from --control-h. Sizes are rem/em, never px (1rem is
-   the 14px root); hairline borders use the `thin` keyword. */
+/* Shared control styling: the select chevron and the field primitive
+   (tolglow.studio.ui.inputs/<field>). Tokens come from tokens.css. */
 :root {
-  --space-3xs: .125rem;
-  --space-xxs: .25rem;
-  --space-xs: .375rem;
-  --space-s: .5rem;
-  --space-m: .75rem;
-  --space-l: 1rem;
-  --space-xl: 1.5rem;
-  --space-xxl: 2rem;
-  --space-3xl: 3rem;
-  /* Inputs, pickers and buttons. A device that can touch (any touch pointer,
-     including touch-screen laptops) keeps the full touch target. */
-  --control-h: 2.875rem;
-  --control-pad-y: .5rem;
-  --control-pad-x: .625rem;
-  --control-radius: .4rem;
-  --chevron-size: .7rem;
   --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23aab5a5' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  --chevron-size: .7rem;
 }
-@media (any-pointer: coarse) { :root { --control-h: 3.15rem; --control-pad-y: .65rem; } }
 
-/* One picker chevron for every select, inset like the text on the left. */
+/* One chevron for every picker, inset by the same amount as its text. */
 select:not([multiple]):not([size]) {
-  appearance: none; -webkit-appearance: none;
+  -webkit-appearance: none;
+  appearance: none;
   background-image: var(--chevron);
+  background-position: right var(--control-pad-x) center;
   background-repeat: no-repeat;
   background-size: var(--chevron-size) auto;
-  background-position: right var(--control-pad-x) center;
-  padding-right: calc(var(--control-pad-x) * 2 + var(--chevron-size));
+  padding-right: calc(2 * var(--control-pad-x) + var(--chevron-size));
   text-overflow: ellipsis;
 }
 
-/* Field titles. Placement is chosen document-wide via data-field-label
-   (inset, right, inside); inset is the default. */
-.field { display: grid; gap: var(--space-3xs); min-width: 0; font-size: .8rem; color: var(--muted); }
-.field > :is(input, select, textarea) { width: 100%; min-width: 0; min-height: var(--control-h); }
-.field-title { line-height: 1.35; padding-inline: var(--control-pad-x); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-[data-field-label=right] .field-title { text-align: right; }
-[data-field-label=inside] .field { position: relative; gap: 0; }
-[data-field-label=inside] .field-title {
-  position: absolute; top: var(--space-3xs); right: var(--control-pad-x); z-index: 1; max-width: 60%;
-  padding: 0; font-size: .65rem; line-height: 1.35; letter-spacing: .03em; pointer-events: none;
+.field {
+  color: var(--muted);
+  display: grid;
+  font-size: var(--font-xs);
+  gap: var(--space-3xs);
+  min-width: 0;
 }
-[data-field-label=inside] .field > select { background-position: right var(--control-pad-x) bottom calc(var(--control-h) / 2 - .55rem); }
-[data-field-label=inside] .field > input { padding-right: calc(var(--control-pad-x) + 7ch); }
+
+.field > :is(input, select, textarea) {
+  min-height: var(--control-h);
+  min-width: 0;
+  width: 100%;
+}
+
+/* Title placement is one document-wide choice, data-field-label on the
+   root element: inset (default), right or inside. */
+.field__title {
+  line-height: 1.35;
+  overflow: hidden;
+  padding-inline: var(--control-pad-x);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+[data-field-label=right] .field__title {
+  text-align: right;
+}
+
+[data-field-label=inside] .field {
+  gap: 0;
+  position: relative;
+}
+
+[data-field-label=inside] .field__title {
+  font-size: var(--font-3xs);
+  letter-spacing: .03em;
+  max-width: 60%;
+  padding: 0;
+  pointer-events: none;
+  position: absolute;
+  right: var(--control-pad-x);
+  top: var(--space-3xs);
+  z-index: var(--z-raised);
+}
+
+/* The value sits below the title band so a long value never runs under it. */
+[data-field-label=inside] .field > input {
+  padding-bottom: calc(var(--control-pad-y) - .2rem);
+  padding-top: calc(var(--control-pad-y) + .45rem);
+}
+
+[data-field-label=inside] .field > select {
+  background-position: right var(--control-pad-x) bottom calc(var(--control-h) / 2 - .55rem);
+}

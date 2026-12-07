@@ -57,6 +57,7 @@
             [tolglow.surface.push-period :as period]
             [tolglow.surface.period-picker :as period-picker]
             [tolglow.surface.push-staging :as staging]
+            [tolglow.surface.push-steps :as steps]
             [tolglow.surface.vector-encoders :as vectors]))
 
 (def viewport :grid)
@@ -84,8 +85,9 @@
   ::sent, the overlay LEDs ::overlay-sent, Capture ::push/capture, and the
   vector takeover ::push/vector, its button LEDs ::vector-sent and the
   display view it last decorated ::vector-shown, and the period buttons'
-  LEDs ::period-sent."
-  [::push/grid ::sent ::overlay-sent ::push/capture ::push/vector ::vector-sent ::vector-shown ::period-sent])
+  LEDs ::period-sent, and the step overlay its ::steps/steps."
+  [::push/grid ::sent ::overlay-sent ::push/capture ::push/vector ::vector-sent ::vector-shown ::period-sent
+   ::steps/steps])
 
 ;; ---------------------------------------------------------------------------
 ;; Addresses
@@ -765,6 +767,36 @@
             (get-in encoder-bindings [id :param])))
         (sort-by (comp (juxt :channel :controller) val) (:encoders layout))))
 
+(defn validate-step-editor!
+  "Check :step-editor (#554) before any port opens: :button and
+  :mute-button, and the optional :page-buttons [previous next], are distinct
+  captured, unbound User Mode buttons; captured pads in an aftertouch mode;
+  and no cue grid or cue variation pads, which also own the pads."
+  [{:keys [step-editor layout expression-mode cue-grid cue-variation-pads? capture-button vector-encoders period-buttons]
+    :as options}]
+  (when (some? step-editor)
+    (let [{:keys [button mute-button page-buttons sequence-id]} (when (map? step-editor) step-editor)
+          pages? (or (nil? page-buttons) (and (vector? page-buttons) (= 2 (count page-buttons))))
+          ids (into [button mute-button] (when pages? page-buttons))
+          ;; Buttons the other Push 3 parts already own.
+          taken (set (remove nil? (concat [capture-button (history-button! options)]
+                                          (vals (staging-options! options)) (:buttons vector-encoders)
+                                          (keys period-buttons))))]
+      (when-not (and (map? step-editor) (every? steps/option-keys (keys step-editor)) pages?
+                     (every? keyword? ids) (apply distinct? ids)
+                     (every? (partial free-button? options) ids)
+                     (not-any? taken ids)
+                     ;; Saved compositions are keyed by keyword ID.
+                     (or (nil? sequence-id) (keyword? sequence-id))
+                     (seq (:pads layout))
+                     (#{:poly-aftertouch :mono-aftertouch} expression-mode)
+                     (nil? cue-grid) (not (true? cue-variation-pads?)))
+        (throw (ex-info (str "A Push 3 step editor needs distinct captured, unbound :button and :mute-button "
+                             "(and optional :page-buttons [previous next]), captured pads in an aftertouch mode, "
+                             "and no :cue-grid or :cue-variation-pads?")
+                        {:push-3/error :invalid-step-editor :step-editor step-editor})))
+      step-editor)))
+
 (defn period-button!
   "Use a free captured :right in an aftertouch layout with a receipted display.
   A session can name another free captured button or disable Period with false."
@@ -774,7 +806,9 @@
     (let [button (or period-button :right)
           reserved (into (hash-set capture-button (history-button! options))
                         (concat (vals (staging-options! options)) (keys (:buttons cue-grid)) (:buttons vector-encoders)
-                                (keys (:period-buttons options))))
+                                (keys (:period-buttons options))
+                                (let [{:keys [button mute-button page-buttons]} (:step-editor options)]
+                                  (remove nil? (into [button mute-button] page-buttons)))))
           usable? (and (keyword? button) (free-button? options button) (not (reserved button))
                        (or (false? effect-selection?) (not (#{:solo :mute} button)))
                        (#{:poly-aftertouch :mono-aftertouch} expression-mode)
@@ -802,14 +836,16 @@
         history-button (history-button! options)
         timeline-encoder (timeline-encoder! options)
         period-buttons (validate-period-buttons! options)
+        step-editor (validate-step-editor! options)
         period-button (period-button! options)
         host (cond-> (:pad-overlay options)
                period-button (period/overlay period-button (true? (:cue-variation-pads? options))))
         reserved (into (hash-set (:capture-button options) history-button
                                  (:cancel-button staging-config) (:undo-button staging-config) period-button)
-                       (concat (keys buttons) (:buttons vector-encoders) (keys period-buttons)))
+                       (concat (keys buttons) (:buttons vector-encoders) (keys period-buttons)
+                               (remove nil? (into [(:button step-editor) (:mute-button step-editor)] (:page-buttons step-editor)))))
         afterglow-options (cond-> (-> (dissoc options :vector-encoders :staged-cue-launch :history-button :timeline-zoom-encoder
-                                             :period-button :period-buttons)
+                                             :period-button :period-buttons :step-editor)
                                       (assoc :effect-selection-reserved-buttons reserved))
                             host (assoc :pad-overlay host)
                             timeline-encoder (bind-timeline-encoder timeline-encoder))]
@@ -840,6 +876,13 @@
                                                      (or (= period-button control-id)
                                                          (contains? period-buttons control-id)))))})
       (or period-button period-buttons) push/with-period-outbox
+      ;; Outermost of the pad users: while open it takes every pad event.
+      step-editor
+      (steps/with-step-overlay (assoc step-editor :layout (:layout options) :leds (merge default-leds (:pad-leds options))
+                                      :pad-message pad-message :button-message button-message
+                                      :viewport-position viewport-position
+                                      ;; The period picker's pad LEDs repaint after the overlay closes.
+                                      :pad-caches [::overlay-sent]))
       history-button
       (history/with-navigation (partial history-event options history-button)
                                (partial button-message default-leds (get-in options [:layout :buttons history-button]))

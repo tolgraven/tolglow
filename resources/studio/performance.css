@@ -124,3 +124,11 @@
 .live-variation-row > button { min-height: 2rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .live-variation-row .live-variation-actions { flex-wrap: nowrap; margin: 0; }
 .live-cue-variations input[type="number"] { width: 4rem; }
+/* Authored spill falloff points (#1271). */
+.falloff-editor { display: grid; gap: 6px; margin: 8px 0; }
+.falloff-plot { width: 100%; height: 56px; background: #151a15; border: 1px solid var(--line); border-radius: 6px; }
+.falloff-plot polyline { fill: none; stroke: var(--accent); stroke-width: 1.2; vector-effect: non-scaling-stroke; }
+.falloff-plot line { stroke: var(--text); stroke-width: 2; vector-effect: non-scaling-stroke; }
+.falloff-point { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr) auto; gap: 6px; align-items: end; }
+.conduct .falloff-point button, .conduct .falloff-actions button, .conduct .falloff-editor + .text-button, .conduct button.text-button { width: auto; }
+.falloff-actions { display: flex; align-items: center; gap: 12px; }

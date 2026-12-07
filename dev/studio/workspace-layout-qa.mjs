@@ -65,20 +65,43 @@ async function exerciseEditor(page) {
 async function terminalPane(page,height) {
   const pane=name=>page.getByRole('navigation',{name:'Development workspace views'}).getByRole('button',{name,exact:true});
   await pane('Terminal').click();
-  const screen=page.locator('.studio-terminal-screen');
+  const screen=page.locator('.studio-terminal__screen');
   await screen.waitFor();
   const [slot,box]=await Promise.all([page.locator('.workspace-terminal-slot').boundingBox(),screen.boundingBox()]);
   assert.equal(Math.round(box.width),Math.round(slot.width),'terminal spans the pane');
   assert.ok(box.y+box.height<=height+1 && box.y+box.height>height-80,'terminal fills to the viewport bottom '+JSON.stringify(box));
   await page.getByRole('button',{name:'Open shell',exact:true}).waitFor();
   await screenshot(page,'desktop-terminal');
-  await page.getByLabel('Terminal launch options').click();
-  await page.getByLabel('Launch').selectOption('tmux');
-  await page.getByLabel('Session').waitFor();
+  await page.getByRole('button',{name:'Terminal launch options'}).click();
+  const options=page.locator('.studio-terminal__popover');
+  // A wrapping label's text includes the option names, so find the select directly.
+  await options.locator('select').selectOption('tmux');
+  await options.getByRole('textbox').first().waitFor();
   await screenshot(page,'desktop-terminal-options');
-  await page.getByLabel('Launch').selectOption('shell');
-  await page.getByLabel('Terminal launch options').click();
+  await options.locator('select').selectOption('shell');
+  await page.getByRole('button',{name:'Terminal launch options'}).click();
   await pane('Files').click();
+}
+
+// Field title placements under review (?field-label=), captured for the PR.
+async function fieldVariants(page) {
+  const pane=name=>page.getByRole('navigation',{name:'Development workspace views'}).getByRole('button',{name,exact:true});
+  for (const variant of ['inset','right','inside']) {
+    await page.goto(origin+'/develop?field-label='+variant);
+    await page.waitForFunction(()=>document.querySelector('.workspace-selection select')?.value==='studio-layout');
+    assert.equal(await page.evaluate(()=>document.documentElement.dataset.fieldLabel),variant);
+    await page.locator('.workspace-file[title="src/core.clj"]').click();
+    await page.locator('#workspace-source').waitFor();
+    await page.locator('.workspace-tabs').screenshot({path:join(out,`field-${variant}-files.png`),clip:undefined});
+    await pane('Terminal').click();
+    await page.getByRole('button',{name:'Terminal launch options'}).click();
+    const options=page.locator('.studio-terminal__popover');
+    await options.locator('select').selectOption('tmux');
+    await options.screenshot({path:join(out,`field-${variant}-terminal.png`)});
+    await options.locator('select').selectOption('shell');
+    await page.keyboard.press('Escape');
+    await pane('Files').click();
+  }
 }
 
 // Hold the provider response in the browser to exercise the pane lifetime without starting an external agent.
@@ -145,8 +168,8 @@ async function verifySize(name,width,height) {
     assert.equal(m.overflow,0);
     assert.ok(m.source[1]<height*.65,name+' source starts in first viewport');
     assert.ok(m.save[1]+m.save[3]<height,name+' save is accessible with the buffer');
-    // Touch devices keep 44 px targets; a mouse-only desktop uses --control-h (2.875rem).
-    const target=name==='desktop'?40:44;
+    // Touch devices keep 44 px targets; a mouse-only desktop uses --control-h (2.75rem, 38.5 px).
+    const target=name==='desktop'?38:44;
     assert.ok(m.repository[3]>=target && m.save[3]>=target,name+' control heights '+JSON.stringify(m));
     if (name==='phone') {
       const browse=page.getByRole('button',{name:'Browse files'});
@@ -160,6 +183,7 @@ async function verifySize(name,width,height) {
     if (name==='ipad') await exerciseEditor(page);
     if (name==='desktop') await terminalPane(page,height);
     if (name==='desktop') await delayedStart(page);
+    if (name==='desktop') await fieldVariants(page);
     assert.deepEqual(errors,[]);
   } finally {await page.close();}
 }

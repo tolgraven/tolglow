@@ -113,6 +113,34 @@ try {
   await box(hdr, 'Affected fixtures').selectOption({label: 'Entire rig'});
   assert.equal((await write(hdr.getByRole('button', {name: 'Apply HDR settings'}))).settings.hdr.scope, 'global');
 
+  // An authored spill falloff, edited point by point (#1271).
+  await hdr.getByRole('button', {name: 'Edit as a curve', exact: true}).click();
+  const points = hdr.getByRole('group', {name: 'Spill falloff points'});
+  const field = (i, what) => points.getByRole('textbox', {name: `Point ${i} ${what}`, exact: true});
+  await points.locator('.falloff-point').first().waitFor();
+  assert.equal(await points.locator('.falloff-point').count(), 5, 'the linear preset starts a five-point curve');
+  assert.ok(await field(1, 'distance').isDisabled() && await field(5, 'distance').isDisabled(), 'the end distances are fixed');
+  await field(3, 'weight').fill('1/4');
+  await field(2, 'distance').fill('0.6');
+  await points.getByText('Falloff distances must increase').waitFor();
+  let posted = false;
+  const watch = r => { if (r.url().endsWith('/api/settings') && r.method() === 'POST') posted = true; };
+  page.on('request', watch);
+  await hdr.getByRole('button', {name: 'Apply HDR settings'}).click();
+  await hdr.getByRole('alert').filter({hasText: 'Falloff distances must increase'}).waitFor();
+  await page.waitForTimeout(300);
+  page.off('request', watch);
+  assert.equal(posted, false, 'an invalid curve is refused before it is sent');
+  await field(2, 'distance').fill('0.2');
+  await points.getByRole('button', {name: 'Remove point 4', exact: true}).click();
+  await points.getByRole('button', {name: 'Add point', exact: true}).click();
+  await page.screenshot({path: process.env.FALLOFF_SHOT || '/tmp/falloff-editor.png', fullPage: false, clip: await hdr.boundingBox()}).catch(() => {});
+  const curve = (await write(hdr.getByRole('button', {name: 'Apply HDR settings'}))).settings.hdr.falloff;
+  assert.deepEqual(curve, [[0, 1], [0.2, 0.75], [0.5, 0.25], [0.75, 0.125], [1, 0]], 'the committed curve is the edited one');
+  assert.equal(await box(hdr, 'Spill falloff').locator('option:checked').textContent(), 'Authored curve · 5 points');
+  await box(hdr, 'Spill falloff').selectOption({label: 'Linear'});
+  assert.equal((await write(hdr.getByRole('button', {name: 'Apply HDR settings'}))).settings.hdr.falloff, 'linear');
+
   const envelope = page.getByRole('region', {name: 'Output response envelope'});
   await box(envelope, 'Attack response').selectOption('linear');
   await box(envelope, 'Attack unit').selectOption('beats');

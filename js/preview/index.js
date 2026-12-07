@@ -16,3 +16,4 @@ export {draftPixelProjector} from './pixel-frame.js';
 export {CanvasPlayback, canPresentCanvas} from './playback.js';
 export {PushScene} from './push-scene.js';
 export {LookRenderer, LOOK_RENDERER, LOOK_CAMERAS, lookCameras, summarizeSamples, contactSheet, lookDigest} from './look.js';
+export {ClipRenderer, CLIP_RENDERER, CLIP_DEFAULTS, clipSchedule, clipMeters} from './clip.js';

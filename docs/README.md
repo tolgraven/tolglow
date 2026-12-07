@@ -35,6 +35,7 @@ cleanup and connection resumption occur outside the frame-owner lock.
 | [Measure room fog with iPhone](iphone-fog-calibration.md) | Capture clear air, fog delivery and clearance using a fixed contrast target |
 | [Relative fixture brightness](relative-fixture-brightness.md) | Measure full-white output with a locked camera and save per-type calibration |
 | [Venue fog](venue-fog.md) | Rated fogger output, elapsed DMX time, mixing and venue ventilation |
+| [Style guide](style-guide.md) | Mandatory UI, CSS and Clojure conventions: rem/em units, tokens, breakpoints, touch sizing, status colours, motion, naming |
 | [Starting a show](application-startup.md) | Config module order, headless and Studio entry points, REPL and shutdown |
 | [Fog machine and venue controls](studio-atmosphere.md) | Configure rated fog output, DMX response, nozzle direction, ventilation and decay |
 | [Spatial cue actions](spatial-show.md) | Select live fixture targets, observe volume contacts and run owned cues |

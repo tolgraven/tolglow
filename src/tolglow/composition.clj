@@ -2,13 +2,15 @@
   "Pure bridge from reusable slot editors to owned control-model instances.
   The host supplies milliseconds and, for beat sequences, transport :beat/:bpm.
   No clock, transport or output is started by loading this namespace."
-  (:require [tolglow.spatial :as spatial]
+  (:require [afterglow.control.instance-order :as instance-order]
+            [tolglow.spatial :as spatial]
             [afterglow.render.layers :as layers]
             [afterglow.time :as time]
             [clojure.string :as str]
             [tolglow.authoring.card-layout :as card-layout]
             [tolglow.registry :as registry]
             [tolglow.composition.sequence :as sequence]
+            [tolglow.composition.sequence-edit :as sequence-edit]
             [tolglow.composition.macro :as macro]))
 
 (defn- fail! [path message]
@@ -123,7 +125,8 @@
   member's effect names its parameters, and pins whose parameter that effect
   no longer declares are dropped, so a stale pin never refuses a save or a
   load. Running executions retain their captured definition; restart
-  explicitly to use an edited one."
+  explicitly to use an edited one, or edit a running sequence's steps with
+  `edit-step`."
   [model definition]
   (when-not (and (map? definition) (registry/data? definition)
                  (identifier? (:id definition)) (#{:macro :sequence} (:mode definition))
@@ -395,7 +398,7 @@
                        (assoc execution :state state :clock clock
                               :playback {:kind :sequence :timebase (:timebase spec :ms)
                                          :playing? (:playing? clock) :started? (not waiting?)
-                                         :slot-count (count (:steps spec)) :index (:step-index state)
+                                         :slot-count (count (:steps spec)) :index (when-not (:vacated? state) (:step-index state))
                                          :slot-id (:id step) :cue-id (:cue-id step)
                                          :step-kind (when step (:kind step :cue)) :muted? (boolean (:muted? step))
                                          :phase (some-> phase double)
@@ -403,3 +406,130 @@
                                          :remaining-beats (some-> remaining-beats double) :done? done?}))))
 
        :else model)) model (sort-by (comp pr-str key) (:composition-runs model))))
+
+(def step-ops
+  "The step edits a :composition-step command names by :op."
+  #{:set-muted :add-empty :delete :set-duration})
+
+(defn- fresh-step-id
+  "The first \"step-N\" from the sequence's length that no given slot uses."
+  [definition slots]
+  (let [taken (set (map (comp sequence/step-key :id) slots))]
+    (first (remove taken (map #(str "step-" %) (iterate inc (count (:slots definition))))))))
+
+(defn- edit-steps [definition {:keys [op step-id after-id new-id muted? duration]}]
+  (case op
+    :set-muted (if (= (boolean muted?) (boolean (:muted? (sequence-edit/select-step definition step-id))))
+                 definition
+                 (sequence-edit/toggle-muted definition step-id))
+    :add-empty (sequence-edit/add-empty-step definition after-id new-id)
+    :delete (sequence-edit/delete-step definition step-id)
+    :set-duration (sequence-edit/set-duration definition step-id duration)))
+
+(defn- attempt-edit
+  "The edited definition, or the refusal when the step (or a new step's ID)
+  does not fit this copy; other failures throw."
+  [definition edit]
+  (try {:definition (edit-steps definition edit)}
+       (catch clojure.lang.ExceptionInfo cause
+         (if (#{:unknown-step :duplicate-step-id} (:code (ex-data cause)))
+           {:refusal cause}
+           (throw cause)))))
+
+(defn- retargeted-playback
+  "Playback naming the run's step right after an edit, before the next advance."
+  [playback spec state]
+  (let [vacated? (:vacated? state)
+        step (when (and (:started? playback) (not vacated?))
+               (get-in spec [:steps (:step-index state)]))]
+    (assoc playback :slot-count (count (:steps spec))
+           :index (when-not vacated? (:step-index state))
+           :slot-id (:id step) :cue-id (:cue-id step)
+           :step-kind (when step (:kind step :cue)) :muted? (boolean (:muted? step)))))
+
+(defn edit-step
+  "Edit one step of a saved sequence by its stable ID and, when the sequence
+  is running, its live run, without a restart (#554). The edit is
+  `{:op :set-muted :step-id :muted? bool}`, `{:op :add-empty :after-id id}`
+  (nil after-id appends; optional :new-id, else the first free \"step-N\"),
+  `{:op :delete :step-id}` or `{:op :set-duration :step-id :duration {...}}`
+  in the sequence's clock domain. Push, Studio and the REPL share it.
+
+  The saved definition validates like a save. The run takes the same edit
+  on the definition it captured, so saved but unrestarted edits stay out of
+  playback. A step that only one of the two has is edited there alone:
+  :saved? and :live? say which took it, and :live-refusal says why the run
+  did not. A command neither copy accepts is refused. See
+  `tolglow.composition.sequence/retarget` for timing. Returns
+  {:model :step-id :saved? :live? :live-refusal}."
+  [model id edit time-ms]
+  (time! time-ms)
+  (let [definition (get-in model [:compositions id])
+        op (:op edit)]
+    (when-not (= :sequence (:mode definition))
+      (fail! [:id] "Choose an existing saved sequence"))
+    (when-not (step-ops op)
+      (fail! [:op] "Step edit is :set-muted, :add-empty, :delete or :set-duration"))
+    (when (and (= :set-muted op) (not (boolean? (:muted? edit))))
+      (fail! [:muted?] "Muted is true or false"))
+    (let [run (get-in model [:composition-runs id])
+          running? (and (:spec run) (= (:epoch run) (:epoch model)))
+          edit (cond-> edit (and (= :add-empty op) (nil? (:new-id edit)))
+                 (assoc :new-id (fresh-step-id definition (concat (:slots definition)
+                                                                  (when running? (get-in run [:definition :slots]))))))
+          saved-edit (attempt-edit definition edit)
+          run-edit (when running? (attempt-edit (:definition run) edit))
+          _ (when (and (:refusal saved-edit) (or (nil? run-edit) (:refusal run-edit)))
+              (throw (:refusal saved-edit)))
+          edited (:definition saved-edit)
+          ;; An edit that changes nothing (muting a muted step) leaves the model as it was.
+          saved (if (or (nil? edited) (= edited definition)) model (save model edited))
+          captured (:definition run-edit)
+          live-refusal (cond (not running?) nil
+                             (:refusal run-edit) (.getMessage ^Exception (:refusal run-edit))
+                             (empty? (:slots captured)) "A running sequence keeps at least one step")
+          live (cond (or (not running?) live-refusal) nil
+                     (= captured (:definition run)) run
+                     :else (let [spec (sequence-spec captured)
+                                 state (sequence/retarget (:spec run) spec (:state run))]
+                             (assoc run :definition captured :spec spec :state state
+                                    :playback (retargeted-playback (:playback run) spec state))))]
+      (cond-> {:model (cond-> saved live (assoc-in [:composition-runs id] live))
+               :step-id (if (= :add-empty op) (:new-id edit) (:step-id edit))
+               :saved? (some? edited) :live? (some? live)}
+        live-refusal (assoc :live-refusal live-refusal)))))
+
+(defn capture-macro
+  "Save the running cues as a macro (#546): one slot per running cue
+  instance, in render order, with the instance's current values of the
+  parameters its effect declares. The slots launch persistently; launch
+  mode, targets, transforms, opacity and gain are not captured. :instance-ids narrows the
+  capture to those instances (still in render order). Instances without a
+  registered cue are skipped. An existing composition with this :id is kept
+  unless :replace? is true. Nothing running changes. Returns {:model :id
+  :slot-count :skipped}."
+  [model {:keys [id name instance-ids replace?]}]
+  (when-not (identifier? id)
+    (fail! [:id] "Name the macro to capture into"))
+  (when (and (some? name) (not (string? name)))
+    (fail! [:name] "A macro name is text"))
+  (when (and (some? instance-ids) (not (and (sequential? instance-ids) (every? string? instance-ids))))
+    (fail! [:instance-ids] "Instance IDs are a list of running instance IDs"))
+  (when (and (contains? (:compositions model) id) (not (true? replace?)))
+    (fail! [:id] "A composition already uses this ID; choose another or replace it"))
+  (let [wanted (when instance-ids (set instance-ids))
+        running (->> (vals (:instances model))
+                     (filter #(and (= :running (:phase %)) (or (nil? wanted) (wanted (:id %)))))
+                     (sort instance-order/render-instance-comparator))
+        captured (filter #(get-in model [:registry :cues (:cue-id %)]) running)
+        _ (when-let [missing (seq (remove (set (map :id running)) instance-ids))]
+            (fail! [:instance-ids] (str "Not running: " (str/join ", " missing))))
+        _ (when (empty? captured)
+            (fail! [] "No running cue to capture"))
+        ;; Only parameters the cue's effect still declares: an effect reload may have dropped one.
+        declared (fn [instance] (select-keys (:params instance)
+                                             (keys (:params (registry/cue-effect (:registry model)
+                                                                                 (get-in model [:registry :cues (:cue-id instance)]))))))
+        slots (mapv (fn [instance] {:cue-id (:cue-id instance) :params (declared instance)}) captured)
+        saved (save model (cond-> {:id id :mode :macro :slots slots} name (assoc :name name)))]
+    {:model saved :id id :slot-count (count slots) :skipped (mapv :id (remove (set captured) running))}))

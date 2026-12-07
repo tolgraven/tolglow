@@ -44,6 +44,7 @@
 }
 #repl-console select, #repl-console .repl-session-row input,
 .workspace-view input, .workspace-view select {
-  background: var(--bruvbox-bg-hard2); border-color: var(--bruvbox-bg2); color: var(--bruvbox-fg);
+  /* background-color, not the shorthand: the shorthand would drop the shared select chevron. */
+  background-color: var(--bruvbox-bg-hard2); border-color: var(--bruvbox-bg2); color: var(--bruvbox-fg);
 }
 #repl-console ::selection, .workspace-view ::selection { background: var(--bruvbox-bg2); color: var(--bruvbox-fg); }

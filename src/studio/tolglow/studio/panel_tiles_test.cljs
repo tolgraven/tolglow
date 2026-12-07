@@ -144,3 +144,13 @@
       (let [failed (transition (:db popping) [:panel-window/failed :live 1 :blocked])]
         (is (not= :popped (:phase (window/state (:db failed) :live))))
         (is (str/includes? (second (:dispatch failed)) "Allow pop-ups"))))))
+
+(deftest a-stand-in-source-is-labelled-on-its-trigger
+  (reset! rf-db/app-db {})
+  (let [source {:sources [{:type :lfo :stand-in {:track-id "audio/kick-rms" :signal :kick-rms}}]}
+        markup (renderToStaticMarkup (r/as-element [sources/trigger "0:1" :level "Level" source]))
+        plain (renderToStaticMarkup (r/as-element [sources/trigger "0:1" :level "Level" {:sources [{:type :lfo}]}]))]
+    (is (re-find #">Stand-in</button>" markup))
+    (is (re-find #"Stand-in for audio/kick-rms" markup))
+    (is (re-find #">Source</button>" plain))
+    (is (not (re-find #"Stand-in" plain)))))

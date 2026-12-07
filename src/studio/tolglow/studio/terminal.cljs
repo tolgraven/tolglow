@@ -3,13 +3,14 @@
   tmux session/window/pane. Ghostty's emulator core (ghostty-web, WASM) renders
   by default; xterm.js remains a selectable fallback (#1334). All UI state is in
   re-frame; terminal instances and ResizeObservers have explicit component lifetimes."
-  (:require [re-frame.core :as rf]
+  (:require [clojure.string :as str]
+            [re-frame.core :as rf]
             [reagent.core :as r]
             ["@xterm/xterm" :as xterm]
             ["@xterm/addon-fit" :as xterm-fit]
             ["ghostty-web" :as ghostty]
             [tolglow.studio.events :as events]
-            [tolglow.studio.field :as field]
+            [tolglow.studio.ui.inputs :as inputs]
             [tolglow.studio.output-reader :as output]))
 
 (def defaults {:generation 0 :session-id nil :status "closed" :cursor 0
@@ -107,16 +108,28 @@
 
 (rf/reg-fx :terminal/focus (fn [key] (some-> (get @resources key) focus!)))
 (rf/reg-fx :terminal/reset (fn [_] (doseq [[_ {:keys [^js terminal]}] @resources] (.reset terminal))))
+(defn- place-screen!
+  "Record where the screen starts on the page as `--terminal-top` (rem), so CSS
+  can size a full-pane terminal down to the viewport bottom whatever notes or
+  wrapped bars sit above it. Only the owned screen node is touched."
+  [^js node]
+  (let [^js doc (.-ownerDocument node) ^js win (.-defaultView doc)
+        root-px (js/parseFloat (.-fontSize (.getComputedStyle win (.-documentElement doc))))
+        top-px (+ (.-top (.getBoundingClientRect node)) (.-scrollY win))]
+    (when (pos? root-px)
+      (.setProperty (.-style node) "--terminal-top" (str (.toFixed (/ top-px root-px) 3) "rem")))))
+
 (rf/reg-fx :terminal/fit
   (fn [key]
-    (when-let [{:keys [^js terminal fit]} (get @resources key)]
+    (when-let [{:keys [^js terminal fit node]} (get @resources key)]
+      (when node (place-screen! node))
       (js-invoke fit "fit")
       (rf/dispatch [:terminal/resize key (.-rows terminal) (.-cols terminal)]))))
 (rf/reg-event-db :terminal/mount
   (fn [db [_ key]]
-    (assoc-in db [:terminals key] (-> (state db key) (assoc :mounted? true :cursor 0 :draining? true) (update :generation inc)))))
+    (assoc-in db [:terminals key] (-> (state db key) (assoc :mounted? true :cursor 0 :draining? true :detach-armed nil) (update :generation inc)))))
 (rf/reg-event-db :terminal/unmount
-  (fn [db [_ key]] (update-in db [:terminals key] #(-> (merge defaults %) (assoc :mounted? false :input "" :sending? false) (update :generation inc)))))
+  (fn [db [_ key]] (update-in db [:terminals key] #(-> (merge defaults %) (assoc :mounted? false :input "" :sending? false :detach-armed nil) (update :generation inc)))))
 (rf/reg-event-fx :terminal/runtime-change
   (fn [{:keys [db]} _]
     {:db (update db :terminals #(into {} (map (fn [[key s]]
@@ -180,7 +193,7 @@
   Ctrl-C belongs to the program in the pane, so it never detaches."
   ["\u0010" "\u0011"])
 
-(def ^:private detach-wait-ms 800)
+(def ^:private detach-wait-ms 500)
 
 (defn tmux? [s] (= "tmux" (some-> (:launch s) :kind name)))
 
@@ -298,6 +311,9 @@
             (swap! resources assoc key {:terminal terminal :fit fit :observer observer :node @node
                                         :input (.onData terminal #(rf/dispatch [:terminal/input key %]))})
             (.observe observer @node)
+            ;; A note or error appearing above the screen moves it without
+            ;; resizing it; the section around it does resize.
+            (some->> (.-parentElement @node) (.observe observer))
             (rf/dispatch [:terminal/mount key])))]
     (r/create-class
      {:display-name "Studio terminal"
@@ -316,8 +332,8 @@
         (when-let [{:keys [^js terminal ^js input ^js observer]} (get @resources key)]
           (.disconnect observer) (.dispose input) (.dispose terminal) (swap! resources dissoc key))
         (rf/dispatch [:terminal/unmount key]))
-      :reagent-render (fn [_ _] [:div.studio-terminal-screen {:ref #(reset! node %) :aria-label "Shell terminal"
-                                                             :data-engine engine-id}])})))
+      :reagent-render (fn [_ _] [:div.studio-terminal__screen {:ref #(reset! node %) :aria-label "Shell terminal"
+                                                              :data-engine engine-id}])})))
 
 (rf/reg-event-fx :terminal/fit (fn [_ [_ key]] {:terminal/fit key}))
 
@@ -337,18 +353,18 @@
       "running" (if tmux "attached" "running")
       "opening" (if tmux "attaching" "starting")
       "closing" (if tmux "detaching" "ending")
-      (cond (and tmux (:session-id s)) "detached"
-            (some? (:exit-code s)) "exited"
+      (cond (some? (:exit-code s)) "exited"
+            (and tmux (:session-id s)) "detached"
             :else "not started"))))
 
 (defn- launch-controls [key launch disabled?]
   (let [text-field (fn [id title k placeholder]
-                     [field/field {:title title :for id}
+                     [inputs/<field> {:title title :for id}
                       [:input {:id id :value (get launch k) :placeholder placeholder :disabled disabled?
                                :auto-complete "off" :spell-check false :max-length 64
                                :on-change #(rf/dispatch [:terminal/launch-field key k (.. % -target -value)])}]])]
-    [:div.studio-terminal-launch
-     [field/field {:title "Launch" :for (str key "-kind")}
+    [:div.studio-terminal__launch
+     [inputs/<field> {:title "Launch" :for (str key "-kind")}
       [:select {:id (str key "-kind") :value (:kind launch) :disabled disabled?
                 :on-change #(rf/dispatch [:terminal/launch-field key :kind (.. % -target -value)])}
        [:option {:value "shell"} "Login shell"]
@@ -363,7 +379,7 @@
   "Switching engines keeps the session: the view remounts and replays history."
   [key]
   (let [id (str key "-engine") current @(rf/subscribe [:terminal/engine])]
-    [field/field {:title "Emulator" :for id}
+    [inputs/<field> {:title "Emulator" :for id}
      [:select {:id id :value current :on-change #(rf/dispatch [:terminal/set-engine (.. % -target -value)])}
       (for [[value {:keys [label]}] engines] ^{:key value} [:option {:value value} label])]]))
 
@@ -377,29 +393,37 @@
       (str (or (:shell s) "Your login shell") " in the " (events/wire-id repo)
            " worktree. Ending it hangs up the shell."))))
 
+(defn- options-id [key] (str "terminal-options-" (str/replace key #"[^A-Za-z0-9_-]" "-")))
+
 (defn toolbar
-  "Title, state and session actions for the bar above the terminal; launch
-  settings sit in a disclosure so the terminal keeps the container."
+  "Title, state and session actions for the bar above the terminal. Launch
+  settings sit in a non-modal popover so the terminal keeps the pane and live
+  controls stay usable."
   [workspace-id repo]
   (let [key (panel-key workspace-id repo)
         s @(rf/subscribe [:terminal/state key])
         launch @(rf/subscribe [:terminal/launch key])
         active? (#{"opening" "running" "closing"} (:status s))
-        shown (or (:launch s) (launch-request launch) launch)]
-    [:div.studio-terminal-toolbar {:role "group" :aria-label "Terminal session"}
-     [:span.studio-terminal-title
-      [:span.studio-terminal-state {:data-status (:status s) :aria-hidden true}]
-      [:strong (launch-label shown)]
-      [:span.studio-terminal-status (status-label s)]]
-     [:details.studio-terminal-options
-      [:summary.button {:aria-label "Terminal launch options" :title "Launch options"} "Options"]
-      [:div.studio-terminal-popover
-       [launch-controls key launch (boolean active?)]
-       [engine-control key]
-       [:p.small.muted (description s launch repo)]
-       [:button.button {:type "button" :disabled (not= "running" (:status s))
-                        :title "Send an interrupt (^C) to the program in the terminal"
-                        :on-click #(rf/dispatch [:terminal/input key "\u0003"])} "Send Ctrl-C"]]]
+        ;; The live session's target while it runs; the selection otherwise.
+        shown (or (when active? (:launch s)) (launch-request launch) launch)
+        popover (options-id key)]
+    [:div.studio-terminal__toolbar {:role "group" :aria-label "Terminal session"}
+     [:span.studio-terminal__title
+      [:span.studio-terminal__state {:data-status (:status s) :aria-hidden true}]
+      [:strong.studio-terminal__name (launch-label shown)]
+      [:span.studio-terminal__status (status-label s)]]
+     (when (and (tmux? s) (= "running" (:status s)))
+       [:kbd.studio-terminal__hint "Ctrl-P Ctrl-Q detaches"])
+     [:button.button.studio-terminal__options {:type "button" :popover-target popover
+                                               :aria-label "Terminal launch options" :title "Launch options"}
+      "Options"]
+     [:div.studio-terminal__popover {:id popover :popover "auto" :role "group" :aria-label "Launch settings"}
+      [launch-controls key launch (boolean active?)]
+      [engine-control key]
+      [:p.studio-terminal__about (description s launch repo)]
+      [:button.button {:type "button" :disabled (not= "running" (:status s))
+                       :title "Send an interrupt (^C) to the program in the terminal"
+                       :on-click #(rf/dispatch [:terminal/input key "\u0003"])} "Send Ctrl-C"]]
      (if (#{"running" "closing"} (:status s))
        [:button.button {:type "button" :disabled (= "closing" (:status s))
                         :aria-keyshortcuts (when (tmux? s) "Control+P Control+Q")
@@ -416,14 +440,14 @@
     [:section.studio-terminal {:aria-label "Terminal"}
      (when-let [query (output-query s)]
        (output/at query [:terminal/output key @(rf/subscribe [:terminal/token key]) (:cursor s)]))
-     (when (:error s) [:p.form-error {:role "alert"} (:error s)])
+     (when (:error s) [:p.form-error.studio-terminal__note {:role "alert"} (:error s)])
      (cond
        ;; Closing hangs up the PTY, so its exit status is the hangup, not the shell's.
        (= "closed" (:status s))
        (when (:session-id s)
-         [:p.studio-terminal-note (if (tmux? s)
-                                    "Detached. The tmux session keeps running."
-                                    "Shell ended.")])
-       (some? (:exit-code s)) [:p.studio-terminal-note "Process exited with code " (:exit-code s)])
+         [:p.studio-terminal__note (if (tmux? s)
+                                     "Detached. The tmux session keeps running."
+                                     "Shell ended.")])
+       (some? (:exit-code s)) [:p.studio-terminal__note "Process exited with code " (:exit-code s)])
      (let [engine-id @(rf/subscribe [:terminal/engine])]
        ^{:key (str key "/" engine-id)} [viewport key engine-id])]))
