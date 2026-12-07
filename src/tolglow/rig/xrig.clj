@@ -27,7 +27,8 @@
   (#888) name their tolglow-agent-log/1 record under \"log\".
 
   Everything here is pure."
-  (:require [afterglow.runtime.replay :as replay]
+  (:require [afterglow.control.pages :as pages]
+            [afterglow.runtime.replay :as replay]
             [clojure.string :as str]
             [tolglow.rig.signal-plan :as signal-plan]
             [tolglow.rig.translate :as translate]))
@@ -108,7 +109,13 @@
   (let [{:keys [model] rec :record} result
         inventory (signal-plan/inventory target signals)
         signals (signal-plan/plan source-model inventory (:id rules) choices)
-        decisions (into (mapv decision (:decisions rec)) (:decisions signals))
+        dropped (into #{} (keep #(when (= "lost" (get % "chosen")) (second (get % "subject")))) (:drops result))
+        ;; A dropped cue's own decisions no longer stand for anything.
+        decisions (-> (into [] (remove #(and (= "cue" (get % "kind")) (dropped (str (second (get % "subject"))))))
+                            (map decision (:decisions rec)))
+                      (into (:decisions signals))
+                      (into (:drops result)))
+        already-lost (into #{} (keep #(when (= :cue (:kind %)) (label (:id %)))) (:lost rec))
         role-ds (filter #(= "role" (get % "kind")) decisions)
         source-digest (replay/digest (document source-model))
         target-digest (:rig (:target rec))
@@ -129,11 +136,81 @@
                       (get-in d ["detail" "target-role"])]))
      "decisions" decisions
      "signals" (:signals signals)
-     "report" {"lost" (jsonish (:lost rec))
+     "report" {"lost" (into (jsonish (:lost rec))
+                            (for [d (:drops result) :when (and (= "lost" (get d "chosen"))
+                                                               (not (already-lost (second (get d "subject")))))]
+                              {"kind" "cue" "id" (second (get d "subject")) "reason" "dropped-by-operator"}))
                "stretched" [] "skipped" [] "stand_ins" (:stand-ins signals)
                "unfollowed_source_heads" (:unfollowed-source-heads rec)
                "unused_target_heads" (:unused-target-heads rec)}
      "result" {"digest" (result-digest model)}}))
+
+(def ^:private drop-prefix "d-drop-cue-")
+
+(defn drop-decision-id
+  "The record ID of the operator's decision to drop a cue on purpose (XO2)."
+  [cue-id]
+  (str drop-prefix (label cue-id)))
+
+(defn- dropped-cues
+  "Source cue IDs the record's choices drop, sorted, each with its choice."
+  [source-model choices]
+  (let [by-decision (into {} (map (fn [id] [(drop-decision-id id) id])) (keys (get-in source-model [:registry :cues])))]
+    (sort-by (comp label key)
+             (for [[decision choice] choices
+                   :when (str/starts-with? decision drop-prefix)
+                   :let [cue-id (by-decision decision)]
+                   :when cue-id]
+               [cue-id choice]))))
+
+(defn- without-cue
+  "model without cue-id, as the shared :cue/delete leaves it: out of the
+  registry, the recent page and every page cell."
+  [model cue-id]
+  (-> model
+      (update-in [:registry :cues] dissoc cue-id)
+      (pages/forget-cue cue-id)
+      (update :pages translate/carried-pages (dissoc (get-in model [:registry :cues]) cue-id))))
+
+(defn- drop-decisions
+  "The translated model with the cues the operator dropped removed, and one
+  operator decision per drop choice (kept or lost)."
+  [source-model model rules choices]
+  (reduce (fn [acc [cue-id {:keys [chosen by]}]]
+            (cond-> (update acc :decisions conj
+                            {"id" (drop-decision-id cue-id) "kind" "drop" "subject" ["cue" (label cue-id)]
+                             "rule" "XO2" "class" "operator" "resolution" "resolved"
+                             "reason" (if (= "lost" chosen) "dropped-by-operator" "kept-by-operator")
+                             "inputs" (replay/digest {:rules (:id rules) :cue (get-in source-model [:registry :cues cue-id])})
+                             "depends" [] "by" (label (or by :human))
+                             "default" "keep" "candidates" [{"id" "keep"} {"id" "lost"}] "chosen" chosen})
+              (= "lost" chosen) (update :model without-cue cue-id)))
+          {:model model :decisions []}
+          (dropped-cues source-model choices)))
+
+(defn- translated
+  "translate/translate plus the operator's drops: {:model :record :drops}."
+  [source-model target {:keys [rules choices] :as opts}]
+  (let [result (translate/translate source-model target opts)
+        {:keys [model decisions]} (drop-decisions source-model (:model result) rules choices)]
+    (assoc result :model model :drops decisions)))
+
+(defn drop-cue
+  "record with cue-id dropped on purpose by an operator (XO2): an operator
+  decision whose choice is \"lost\", the result marked stale. `refresh` then
+  derives the show without the cue; choosing \"keep\" on the decision brings
+  it back. at is an optional timestamp string."
+  ([record cue-id] (drop-cue record cue-id nil))
+  ([record cue-id at]
+   (let [id (drop-decision-id cue-id)
+         d (cond-> {"id" id "kind" "drop" "subject" ["cue" (label cue-id)] "rule" "XO2" "class" "operator"
+                    "resolution" "resolved" "reason" "dropped-by-operator" "inputs" (replay/digest [:pending id])
+                    "depends" [] "by" "human" "default" "keep"
+                    "candidates" [{"id" "keep"} {"id" "lost"}] "chosen" "lost"}
+             at (assoc "at" at))]
+     (-> record
+         (update "decisions" (fn [ds] (conj (vec (remove #(= id (get % "id")) ds)) d)))
+         (assoc-in ["result" "stale"] true)))))
 
 (defn derive-record
   "Translate source-model onto target under opts (:choices, :rules, :policy,
@@ -141,7 +218,7 @@
   return {:model :record}, the record in tolglow-xrig/1."
   [source-model target {:keys [rules] :as opts}]
   (let [rules (or rules translate/rules)
-        result (translate/translate source-model target (assoc (dissoc opts :signals) :rules rules))]
+        result (translated source-model target (assoc (dissoc opts :signals) :rules rules))]
     {:model (:model result) :record (build source-model target (assoc opts :rules rules) result)}))
 
 (defn record
@@ -179,7 +256,7 @@
   ([source-model target record] (apply-record source-model target record {}))
   ([source-model target record {:keys [rules]}]
    (let [rules (rule-table record rules)
-         {:keys [model]} (translate/translate source-model target {:rules rules :choices (choices record)})]
+         {:keys [model]} (translated source-model target {:rules rules :choices (choices record)})]
      {:model model :digest (result-digest model)})))
 
 (defn- by-id [record] (into {} (map (juxt #(get % "id") identity)) (get record "decisions")))
@@ -249,7 +326,9 @@
             ;; follows the choice. Same inputs and choice, same bytes.
             "decisions" (vec (for [d (get fresh "decisions")
                                    :let [id (get d "id") was (get old id)]]
-                               (cond (again id) d
+                               (cond (again id) (cond-> d
+                                                  ;; A re-derived human choice keeps when and why.
+                                                  (and was (not= "rule" (get was "by"))) (merge (select-keys was ["at" "log"])))
                                      (and was (not= "rule" (get was "by"))) (merge d (select-keys was ["at" "log"]))
                                      :else was)))))))
 

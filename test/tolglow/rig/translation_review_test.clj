@@ -76,6 +76,24 @@
                                                                  :decision (:key target) :edit {:choice :pin}}))))
           (is (= :unknown-operation (:code (review/operate! runtime {:op :translation/burn})))))))))
 
+(deftest a-lost-edit-drops-the-cue-from-audition-and-apply
+  (with-runtime
+    (fn [runtime]
+      (let [[id {:keys [items]}] (planned runtime)
+            cue-item (first (filter #(= "cue" (first (:group %))) items))
+            cue-id (keyword (second (:group cue-item)))
+            reply (review/operate! runtime {:op :translation/decide :review-id id :decision (:key cue-item)
+                                            :edit {:choice :lost}})
+            record (:record (get @(#'review/held runtime) id))]
+        (is (= :accepted (:status reply)))
+        (is (= "lost" (get (first (filter #(= (xrig/drop-decision-id cue-id) (get % "id")) (get record "decisions"))) "chosen")))
+        (is (nil? (get-in (#'review/translated-show (get @(#'review/held runtime) id)) [:registry :cues cue-id])))
+        (is (= :cannot-drop (:code (review/operate! runtime {:op :translation/decide :review-id id
+                                                             :decision "d-role-back.pixel" :edit {:choice :lost}}))))
+        (is (= :cannot-drop (:code (review/operate! runtime {:op :translation/decide :review-id id
+                                                             :decision (xrig/drop-decision-id cue-id)
+                                                             :edit {:choice :lost}}))) "a drop is not dropped again")))))
+
 (deftest picking-another-candidate-derives-its-dependants-again
   (with-runtime
     (fn [runtime]

@@ -776,7 +776,7 @@
      :decisions (vec (concat (mapcat :decisions (vals effect-results)) (mapcat :decisions (vals cue-results))))
      :lost (vec (concat (keep :lost (vals effect-results)) (keep :lost (vals cue-results))))}))
 
-(defn- carried-pages
+(defn carried-pages
   "Source pages with cells naming lost cues removed."
   [pages cues]
   (let [carried? (fn [id] (contains? cues id))]
