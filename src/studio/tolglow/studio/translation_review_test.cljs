@@ -74,3 +74,24 @@
     (is (re-find #"chose to:back.wash; replaced no role by rule" markup))
     (is (re-find #"<option value=\"to:back.beam\">to:back.beam</option>" markup))
     (is (re-find #"by rules" markup))))
+
+(deftest audition-and-apply-send-the-shared-maps-and-show-their-outcome
+  (let [ready (-> db (assoc ::review/review {:owner {:runtime-id "rt" :show-id "s" :epoch 0} :token "t1" :review-id "r1"
+                                             :phase :ready :projection projection}))
+        ready (assoc-in ready [::review/review :owner] (:owner (review/review (:db (review/plan db :pars "t1")))))
+        {busy :db http :studio/http} (review/act ready :audition)]
+    (is (= {:op :translation/audition :review-id "r1"} (:body http)))
+    (is (nil? (review/act busy :apply)) "one outcome request at a time")
+    (is (= [::review/poll "t1"] (:dispatch (review/acted busy "t1" {:status :accepted}))))
+    (is (= "No room" (:error (review/review (:db (review/act-failed busy "t1" "No room"))))))
+    (is (= {:op :translation/audition :review-id "r1" :discard? true} (get-in (review/act ready :end-audition) [:studio/http :body])))
+    (is (= {:op :translation/apply :review-id "r1"} (get-in (review/act ready :apply) [:studio/http :body])))
+    (is (= "/api/translation/review/document?review-id=r%2F1" (review/document-href "r/1"))))
+  (let [state {:phase :ready :projection (assoc projection :target :movers-pars
+                                                :audition {:cue-ids [:wave] :status :auditioning}
+                                                :applied {:digest "0123456789"})}
+        markup (renderToStaticMarkup (r/as-element [#'review/results state]))]
+    (is (re-find #"End audition" markup))
+    (is (re-find #"Auditioning wave on movers pars. Live output is unchanged." markup))
+    (is (re-find #"Download translated show" markup))
+    (is (re-find #"result 01234567" markup))))

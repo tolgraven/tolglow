@@ -101,6 +101,43 @@
                                   (assoc :phase (if (:projection %) (:phase %) :failed)
                                          :error (or message "The request failed"))))}))
 
+(defn act
+  "Audition, end the audition or apply: the same maps the REPL sends. The
+  reply re-reads the review, whose projection carries the audition and the
+  applied document."
+  [db op]
+  (let [{:keys [review-id token busy]} (review db)]
+    (when (and review-id (not busy))
+      {:db (update db ::review assoc :busy op :error nil)
+       :studio/http (assoc (request token (case op
+                                            :audition {:op :translation/audition :review-id review-id}
+                                            :end-audition {:op :translation/audition :review-id review-id :discard? true}
+                                            :apply {:op :translation/apply :review-id review-id})
+                                    [::acted])
+                           :on-failure [::act-failed token])})))
+
+(defn acted
+  "Refusals arrive through act-failed. A reply the worker queued says so;
+  the panel's next read shows the outcome once it lands."
+  [db token {:keys [status]}]
+  (when (current? db token)
+    {:db (update db ::review #(cond-> (dissoc % :busy)
+                                (= :queued status) (assoc :error "Still working on the review worker; read again shortly")))
+     :dispatch [::poll token]}))
+
+(defn act-failed [db token message]
+  (when (current? db token)
+    {:db (update db ::review assoc :busy nil :error (or message "The request failed"))}))
+
+(defn document-href [review-id]
+  (str path "/document?review-id=" (js/encodeURIComponent review-id)))
+
+(rf/reg-event-fx ::act (fn [{:keys [db]} [_ op]] (act db op)))
+
+(rf/reg-event-fx ::acted (fn [{:keys [db]} [_ token response]] (acted db token response)))
+
+(rf/reg-event-fx ::act-failed (fn [{:keys [db]} [_ token message]] (act-failed db token message)))
+
 (rf/reg-event-fx ::plan (fn [{:keys [db]} [_ target]] (plan db target (str (random-uuid)))))
 
 (rf/reg-event-fx ::planned (fn [{:keys [db]} [_ token response]] (planned db token response)))
@@ -167,11 +204,35 @@
          [:option {:value ""} "Another candidate…"]
          (for [a alternatives] ^{:key a} [:option {:value a} a])])]]))
 
-(defn- results [{:keys [projection pending]}]
+(defn- outcome [{:keys [projection busy]}]
+  (let [{:keys [review-id audition applied target]} projection]
+    [:div.translation-review-outcome
+     [:div.translation-review-actions
+      (if audition
+        [:button.button {:type "button" :disabled (some? busy) :on-click #(rf/dispatch [::act :end-audition])}
+         "End audition"]
+        [:button.button {:type "button" :disabled (some? busy) :on-click #(rf/dispatch [::act :audition])}
+         "Audition"])
+      [:button.button {:type "button" :disabled (some? busy) :on-click #(rf/dispatch [::act :apply])}
+       "Apply as new show"]
+      (when applied
+        [:a.button {:href (document-href review-id) :download "tolglow-translated-show.transit"}
+         "Download translated show"])]
+     (when (and audition (:digest audition) (not= (:digest audition) (:digest projection)))
+       [:p.small {:role "alert"} "The audition shows an earlier result. Audition again to hear this one."])
+     (when audition
+       [:p.small (str "Auditioning " (if (seq (:cue-ids audition)) (str/join ", " (map name (:cue-ids audition))) "no cues")
+                      " on " (words target) ". Live output is unchanged.")])
+     (when applied
+       [:p.small (str "Applied as a new show document (result " (subs (str (:digest applied)) 0 8)
+                      "). Open it to replace the running show.")])]))
+
+(defn- results [{:keys [projection pending] :as state}]
   (let [{:keys [items lost counts groups digest]} projection
         by-group (group-by :group items)]
     [:div.translation-review-results
      [:p.small {:role "status"} (str (count items) " decisions · " (counts-text counts) (when digest (str " · result " (subs digest 0 8))))]
+     [outcome state]
      (when (seq lost)
        [:details.translation-review-lost {:open true}
         [:summary (str "Lost (" (count lost) ")")]

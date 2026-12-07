@@ -2171,12 +2171,30 @@ and reads the same projection; its edits are logged as `{:adapter :studio}`:
 (review/projection runtime id)                   ; items by cue, lost, counts, edit log
 ```
 
+Audition and apply are the same maps from both sides (Studio: Audition, End
+audition, Apply as new show, Download translated show):
+
+```clojure
+(review/operate! runtime {:op :translation/audition :review-id id})   ; cues running at plan time
+(review/operate! runtime {:op :translation/audition :review-id id :cue-ids [:wave]})
+(show/scene-draft runtime)                        ; :preview {:kind :translation …}, frames rendered
+(review/operate! runtime {:op :translation/audition :review-id id :discard? true})
+(review/operate! runtime {:op :translation/apply :review-id id :path "/tmp/on-movers.transit"})
+```
+
+The audition is an audition-only Room draft whose private show is the
+translation on the target rig; live output keeps the committed frame. Apply
+writes a new show document with the record in its extensions (Studio cannot
+name a path; it downloads `GET /api/translation/review/document`). Opening it
+is the ordinary show restore.
+
 `:edit` is `{:choice :pin}`, `{:choice :lost}`, `{:choice :confirm}` or a
 candidate. Refusals come back with a `:code` (`:unknown-decision`,
 `:not-a-candidate`, `:review-not-ready`, …).
 
-**Tracked gap.** Neither side can yet audition a translation as a Room draft or
-apply it as a new show (#889). Pin, lost and confirm edits are
+**Tracked gap.** Studio's Room draws the live rig, so it does not show a
+translation audition yet (the draft is omitted from `:draft-output`); the
+target-rig view and the side-by-side look are next (#889). Pin, lost and confirm edits are
 logged but do not change the translated show yet. A sharing export of the record
 waits for portable packages (#270). Volumes, literal aim points and aim
 paths (including `:sync-arrival?`

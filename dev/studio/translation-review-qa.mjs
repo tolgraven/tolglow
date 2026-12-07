@@ -8,8 +8,9 @@
 // Translation review, plans the running show onto the movers-and-pars
 // reference rig, reads the decision list and the lost cue, picks another
 // candidate for the back pixel role and sees it logged as the operator's
-// choice. The live show's captured packets are compared before and after:
-// the review must not change them. Writes stills and report.json, then stops
+// choice, auditions the translation as a Room draft, ends it, and applies it
+// as a new show document it downloads. The live show's captured packets are
+// compared before, during the audition and after: none of it may change them. Writes stills and report.json, then stops
 // the show. Headless desktop Chrome is not evidence for iPad Safari.
 import assert from 'node:assert/strict';
 import {existsSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
@@ -73,10 +74,29 @@ try {
   await role.scrollIntoViewIfNeeded();
   await panel.screenshot({path: join(output, 'edited.png')});
 
+  await panel.getByRole('button', {name: 'Audition', exact: true}).click();
+  await panel.getByText(/^Auditioning wave on movers pars\. Live output is unchanged\./).waitFor({timeout: 15000});
+  await page.waitForTimeout(500);
+  const auditioning = await sample();
+  pass('audition-staged');
+  await panel.screenshot({path: join(output, 'auditioning.png')});
+  await panel.getByRole('button', {name: 'End audition', exact: true}).click();
+  await panel.getByRole('button', {name: 'Audition', exact: true}).waitFor({timeout: 15000});
+  pass('audition-ended');
+
+  await panel.getByRole('button', {name: 'Apply as new show', exact: true}).click();
+  const link = panel.getByRole('link', {name: 'Download translated show'});
+  await link.waitFor({timeout: 15000});
+  const download = await page.request.get(origin + await link.getAttribute('href'));
+  assert.equal(download.status(), 200);
+  assert.match(await download.text(), /tolglow-xrig\/1/, 'the document carries its translation record');
+  pass('applied-as-new-show-document');
+
   const after = await sample();
   assert.ok(after.count > before.count, 'frames kept committing through the review');
-  assert.equal(after.hash, before.hash, 'the live show output is unchanged by planning and editing');
-  pass('live-output-unchanged', {before, after});
+  assert.equal(auditioning.hash, before.hash, 'the live show output is unchanged during the audition');
+  assert.equal(after.hash, before.hash, 'the live show output is unchanged by planning, editing, audition and apply');
+  pass('live-output-unchanged', {before, auditioning, after});
 
   const phone = await browser.newPage({viewport: {width: 390, height: 844}, deviceScaleFactor: 2});
   await phone.goto(origin + '/rig');
