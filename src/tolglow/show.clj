@@ -6087,18 +6087,23 @@
 
 (declare push-mode-set! enqueue-owner!)
 
+(defonce ^:private push-mode-queue (agent nil))
+
 (defn- enqueue! [runtime type payload authority {:keys [checkpoint-request staged-outcome? sidecar-directory timeline-restore?] :as options}]
    (if (and (= :command type) (= :push/mode-set (keyword (:op payload))))
      ;; Push modes live in device sessions, not the model (#1326). Off the
      ;; caller's thread: a bound Push button arrives holding its session lock.
      (let [reply (promise)
            epoch (get payload :expected-epoch (:epoch (:model @(:state runtime))))]
-       (future (deliver reply (try (if (and @(:running runtime) (= epoch (:epoch (:model @(:state runtime))))
+       ;; One transition at a time, in submission order: two quick presses
+       ;; must not both see :push/live and undo each other.
+       (send-off push-mode-queue
+                 (fn [_] (deliver reply (try (if (and @(:running runtime) (= epoch (:epoch (:model @(:state runtime))))
                                             (or (nil? (:runtime-id payload)) (= (:id runtime) (:runtime-id payload))))
                                      (push-mode-set! runtime payload)
                                      {:status :rejected :code :stale-epoch :message "Show stopped or session changed"
                                       :command-id (:command-id payload)})
-                                   (catch Exception error {:status :rejected :message (.getMessage error)}))))
+                                   (catch Exception error {:status :rejected :message (.getMessage error)})))))
        reply)
      (enqueue-owner! runtime type payload authority options)))
 
@@ -6980,7 +6985,7 @@
                                  :let [buttons (::push-mode-buttons device)
                                        now #((::push-mode device) (:local @(:state device)))
                                        press! #(doseq [message %] (device-session/receive! device message))]]
-                             (do
+                             (locking (:lock device)
                                ;; A cue grid opened with Reorder needs Select twice to close.
                                (loop [n 0]
                                  (let [current (now)]

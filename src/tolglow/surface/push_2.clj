@@ -171,10 +171,11 @@
 
 (defn mode-buttons
   "{mode [press release]} raw CC messages of the overlay buttons a Push 2
-  connection has: the cue grid's Select button."
+  connection has: the cue grid's Select button, else its Reorder button."
   [options]
-  (when-let [cc (some (fn [[cc action]] (when (= :cue-grid/select action) cc))
-                      (:buttons (grid-options options)))]
+  (when-let [cc (let [buttons (:buttons (grid-options options))
+                      button (fn [wanted] (some (fn [[cc action]] (when (= wanted action) cc)) buttons))]
+                  (or (button :cue-grid/select) (button :cue-grid/reorder)))]
     {:push/cue-grid [[0xb0 cc 127] [0xb0 cc 0]]}))
 
 (defn- modifier-cc [{:keys [temporary-encoder-modifier]}]
