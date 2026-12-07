@@ -1,0 +1,61 @@
+/* Panel rhythm (#1449). Stacked panels sit one --space-m apart, the same
+   as the Perform grid's gap, and never set their own outer margins: before
+   this sheet the gap between panels was 0, 12, 14, 15, 16, 20, 22 or 24px
+   depending on which feature sheet added a margin. Loaded after the
+   feature sheets so it wins over their margins at equal specificity. */
+:root {
+  --panel-stack-gap: var(--space-m);
+  --panel-inset: 1.4286rem;
+}
+
+/* Views that are a plain column of panels. A [hidden] view stays hidden:
+   display would otherwise override the attribute. */
+:is(#view-rig, #view-connections, #view-compose, #view-library):not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  gap: var(--panel-stack-gap);
+}
+
+:is(#view-rig, #view-connections, #view-compose, #view-library)>*,
+#view-perform :is(.performance-live, .performance-tools)>*,
+.connections-layout>* {
+  margin-block: 0;
+}
+
+#view-perform :is(.performance-live, .performance-tools) {
+  display: flex;
+  flex-direction: column;
+  gap: var(--panel-stack-gap);
+}
+
+.connections-layout {
+  gap: var(--panel-stack-gap);
+}
+
+/* Connections panels mounted beside the view, straight under main. */
+main>:is(.agent-credential, .expressive-panel) {
+  margin-block-start: var(--panel-stack-gap);
+}
+
+/* Panel bodies that had no inset of their own and touched the card edges. */
+.spatial-panel>:not(.panel-top) {
+  padding-inline: var(--panel-inset);
+}
+
+.spatial-panel>:last-child {
+  padding-block-end: var(--panel-inset);
+}
+
+.spatial-panel>.panel-top+* {
+  padding-block-start: var(--space-m);
+}
+
+.agent-goals-panel>.agent-event-limit-settings {
+  padding: 0 1.1429rem var(--space-m);
+}
+
+/* The header's actions centre on the header row instead of riding its
+   baseline up over the card's top border. */
+:is(.agent-goals-panel, .agent-credential)>.panel-top {
+  align-items: center;
+}
