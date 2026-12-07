@@ -193,6 +193,26 @@ matrices are required. Multirate quality, transient scheduling, compound layers
 and pixel modifiers run when their workload exists at both Tolglow revisions.
 The comparison report records exclusions.
 
+## One benchmark on a quiet hosted runner
+
+`.github/workflows/bench.yml` runs any `dev/` benchmark main alone on a fresh
+GitHub-hosted runner and samples `/proc/loadavg` every five seconds, so a
+quiet-host gate (load < 4) can be checked without an attended Mac. With
+`baseline_ref` set, baseline and candidate alternate `repeats` times on the
+same runner, each in a fresh JVM. `profile=jfr` records a JDK Flight
+Recording of each run into the artifact. Dispatch it with, for example:
+
+```shell
+gh api -X POST repos/tolgraven/tolglow/actions/workflows/bench.yml/dispatches \
+  -f ref=master -f 'inputs[main]=tolglow.bench-reload-takeover' \
+  -f 'inputs[args]=20 mixed background bursts' -f 'inputs[repeats]=3'
+```
+
+The artifact holds each run's report, `runs.tsv` with the load before and after
+each run, and `load.tsv`. Post results on the matching `benchmark` issue. A
+hosted runner is not Naut: quote its CPU model and do not compare absolute
+numbers across machines.
+
 The comparison has a 40-minute job limit and a 37-minute deadline that includes
 provisioning and dependency resolution. The remaining time is reserved for
 upload. Ordinary single-revision runs keep the full suite, checkout rules and
