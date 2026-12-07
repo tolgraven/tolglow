@@ -196,11 +196,12 @@ The comparison report records exclusions.
 ## Core usage
 
 `tolglow.perf.core-usage [workers ...]` plays the showcase timelines once per
-effect worker count, with the application's background compile and observer
-workers. It reports frame times and each thread group's share of CPU time
-(owner, `afterglow-runtime` effect workers, `tolglow-program-compiler` and
-the rest), and CPU over wall time as busy cores. Run it through `bench.yml`
-for a quiet host.
+effect worker count, with warm program caches and compiles on the owner. It
+reports frame times and each thread group's share of CPU time (owner,
+`afterglow-runtime` effect workers, observers, JVM compiler and GC threads),
+and CPU over wall time as busy cores. Ticks run back to back, so that is a
+saturated loop's core use, not a paced show's. Run it through `bench.yml` for
+a quiet host.
 
 ## One benchmark on a quiet hosted runner
 
