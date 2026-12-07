@@ -370,7 +370,7 @@
       ;; replaying the default seed again just to learn the frame count.
       (let [seven (:dmx (showcase/replay {:timeline showcase/after-hours :to-bar 2 :seed 7}))]
         (is (< 100 (count seven) (count (:dmx first-run))))
-        (is (not= seven (subvec (:dmx first-run) 0 (count seven)))))))))
+        (is (not= seven (subvec (:dmx first-run) 0 (count seven))))))))
 
 (deftest the-application-module-plays-a-named-timeline
   (let [runtime (show/create-runtime {:model (showcase/model) :workspace-options nil :worker-timeout-ms 60000})]
