@@ -41,6 +41,7 @@
     tolglow.rig.capability-substitution-test tolglow.rig.block-assignment-test tolglow.rig.translate-test
     tolglow.rig.passage-audition-test
     tolglow.rig.signal-plan-test
+    tolglow.rig.signal-substitute-test
     tolglow.rig.xrig-test
     tolglow.integrations.fixtures-test tolglow.integrations.ableton-test
     tolglow.integrations.audio-test tolglow.studio.audio-return-test tolglow.integrations.providers-test
