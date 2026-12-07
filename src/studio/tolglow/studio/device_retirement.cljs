@@ -116,9 +116,11 @@
   (let [status @(rf/subscribe [::status])
         skin (some-> @(rf/subscribe [:ui/knob-skin]) name)
         ids (closing-ids status)
-        ;; A closing session the retired list already shows (with its kind)
-        ;; is listed once, there.
-        listed (into #{} (map :session-id) (:sessions @(rf/subscribe [::reconnect])))
+        ;; A session the retired list already shows as Closing (with its kind)
+        ;; is listed once, there. One it shows as restoring or connecting
+        ;; keeps its Closing row: it still holds its port.
+        listed (into #{} (keep #(when (= "closing" (events/wire-id (:state %))) (:session-id %)))
+                     (:sessions @(rf/subscribe [::reconnect])))
         {:keys [last-error last-refusal last-lease-loss]} status]
     [:section.panel.device-retirement {:aria-label "Device sessions" :data-skin skin}
      [:div.panel-top [:span.section-label "DEVICE SESSIONS"]

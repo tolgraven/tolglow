@@ -49,6 +49,13 @@
     (is (= 1 (count (re-seq #"retirement-id\">direct-push" page))))
     (is (re-find #":push-2" page) "listed with its kind")))
 
+(deftest a-session-restoring-while-it-closes-keeps-its-closing-row
+  (let [page (html {:show {:runtime-id "server-a"
+                           :status {:device-retirement (dissoc status :last-refusal)
+                                    :device-reconnect {:sessions [{:session-id "direct-push" :kind "push-2" :state "restoring"}]}}}})]
+    (is (re-find #"Reopening after restore" page))
+    (is (re-find #"retirement-state\">Closing" page) "it still holds its port")))
+
 (deftest a-cleared-refusal-and-closed-sessions-leave-the-panel-quiet
   (let [page (html {:show {:status {:device-retirement (-> status (assoc :closing [] :pending 0)
                                                            (dissoc :last-refusal :last-error))}}})]
