@@ -347,7 +347,7 @@
                                     :send! (fn [& _])}
                              :display-options {:sink {:device kind :open! (constantly :sink) :close! (fn [_])
                                                       :render! (fn [_ _])}}}
-                      (= kind :push-3) (assoc :user-mode? true :expression-mode :poly-aftertouch
+                      (= kind :push-3) (assoc :user-mode? true :factory-buttons? false :expression-mode :poly-aftertouch
                                             :layout {:encoders {:level {:channel 0 :controller 71}}
                                                      :encoder-touches {:level {:channel 0 :note 0}}}
                                             :encoder-bindings {:level {:param :level}}))

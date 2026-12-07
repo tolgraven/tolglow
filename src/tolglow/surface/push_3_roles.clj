@@ -1,0 +1,138 @@
+(ns tolglow.surface.push-3-roles
+  "Push 3 factory buttons and their fixed roles (#1447). Joen: think Ableton
+  Live; pads, display buttons and encoders are for customisation, the other
+  buttons do something out of the box, lit in a role colour that shows
+  their state, and the REPL can still change them.
+
+  - factory-layout names every channel-0 Push 3 button (Ableton's Push MIDI
+    map plus the Push 3 extras) in a session's :layout, unless a capture
+    already named that address. The codec decodes only buttons named in
+    the layout, so before this an uncaptured button (Lock) did nothing,
+    and Studio's learn could not see it either.
+  - roles are the buttons' default behaviour: :lock toggles blackout, red,
+    blinking while blacked out (Joen's pick, #1447); :play starts and pauses
+    the transport, green while playing. :button-roles {id role-or-false} on the
+    session replaces or turns off a default; a button an action binding
+    (#1326) or another part takes is not given its role.
+
+  Role buttons light in their role colour, the palette entry nearest it
+  (:pad-leds :palette); other factory buttons no part uses get a dim
+  backlight so the operator sees the surface."
+  (:require [tolglow.surface.push :as push]))
+
+(def factory-buttons
+  "Push 3 User Mode button CCs on channel 0 by name: Ableton's Push 2 MIDI
+  map with the Push 3 extras (New moved to CC 92; Capture, Sets, Learn,
+  Save, Lock, Add, Swap, Volume and Pan-Send are Push 3 only). Scene 1 is
+  the top scene button. Display buttons are :upper-1..8 and :lower-1..8.
+  Unverified per button on hardware beyond the extras listed in #1439."
+  (merge {:tap-tempo 3 :metronome 9 :master 28 :stop-clip 29 :setup 30 :layout 31 :add 32 :swap 33
+          :convert 35 :left 44 :right 45 :up 46 :down 47 :select 48 :shift 49 :note 50 :session 51
+          :octave-down 54 :octave-up 55 :repeat 56 :accent 57 :scale 58 :user 59 :mute 60 :solo 61
+          :page-left 62 :page-right 63 :capture 65 :sets 80 :learn 81 :save 82 :lock 83 :play 85 :record 86
+          :duplicate 88 :automate 89 :fixed-length 90 :new 92 :device 110 :browse 111 :mix 112 :clip 113
+          :volume 114 :pan-send 115 :quantize 116 :double-loop 117 :delete 118 :undo 119}
+         (into {} (for [i (range 8)] [(keyword (str "scene-" (inc i))) (- 43 i)]))
+         (into {} (for [i (range 8)] [(keyword (str "lower-" (inc i))) (+ 20 i)]))
+         (into {} (for [i (range 8)] [(keyword (str "upper-" (inc i))) (+ 102 i)]))))
+
+(defn factory-layout
+  "layout with every factory button it lacks: a name already in it, or an
+  address it already captures (under any name, buttons or encoders), keeps
+  the capture."
+  [layout]
+  (let [layout (if (map? layout) layout {})
+        taken (into #{} (comp (mapcat vals) (filter map?)) [(:buttons layout) (:encoders layout)])]
+    (reduce (fn [layout [id cc]]
+              (let [address {:channel 0 :controller cc}]
+                (if (or (contains? (:buttons layout) id) (contains? taken address))
+                  layout
+                  (assoc-in layout [:buttons id] address))))
+            layout (sort-by key factory-buttons))))
+
+(def colors
+  "Role colours [r g b], 0-1."
+  {:danger [1 0 0] :transport [0 1 0] :idle [0.12 0.15 0.18]})
+
+(def roles
+  "Each role: :command (model -> owner command or nil) on press, :on?
+  (model -> on), :blink? (model -> blinking), :color while on and
+  :off-color otherwise. The default palette has few entries, so a dim role
+  colour falls on grey: Lock stays red and blinks while blacked out; Play
+  is grey until it plays, as in Live."
+  {:blackout {:color (:danger colors) :off-color (:danger colors)
+              :command (fn [model] {:op :blackout/set :value (not (:blackout? model))})
+              :on? :blackout? :blink? :blackout?}
+   :transport {:color (:transport colors) :off-color (mapv #(* 0.35 %) (:transport colors))
+               :command (fn [model] {:op :transport/set :transport {:playing? (not (get-in model [:transport :playing?]))}})
+               :on? #(boolean (get-in % [:transport :playing?]))}})
+
+(def default-roles
+  "Factory button -> role."
+  {:lock :blackout :play :transport})
+
+(def blink-ms
+  "Half a blink period."
+  250)
+
+(defn session-roles
+  "{button role} for a session: default-roles with :button-roles merged
+  over (false turns a default off), on captured buttons free? allows."
+  [{:keys [button-roles layout]} free?]
+  (into {} (filter (fn [[id role]] (and role (contains? roles role) (contains? (:buttons layout) id) (free? id))))
+        (merge default-roles button-roles)))
+
+(defn- role-input [{:keys [roles-by-button]} underlying state {:keys [type control-id pressed?] :as event} model envelope]
+  (if-let [role (when (= :button type) (some->> (get roles-by-button control-id) (get roles)))]
+    {:state state
+     :commands (if pressed?
+                 (if-let [command ((:command role) model)] (push/fence model [command]) [])
+                 [])}
+    (underlying state event model envelope)))
+
+(defn- role-value
+  "The palette value role's button shows now."
+  [palette role model time]
+  (let [on? (boolean ((:on? role (constantly false)) model))
+        blink? (boolean ((:blink? role (constantly false)) model))
+        dark? (and blink? (odd? (quot (long (or time 0)) blink-ms)))]
+    (cond
+      dark? 0
+      on? (push/nearest-palette-index palette (:color role))
+      :else (push/nearest-palette-index palette (:off-color role (:color role))))))
+
+(defn- role-feedback [{:keys [roles-by-button idle layout palette]} underlying state model envelope]
+  (let [base (or (when underlying (underlying state model envelope)) {:state state})
+        current (:state base state)
+        sent (::sent state {})
+        message (fn [id value] (let [{:keys [channel controller]} (get-in layout [:buttons id])]
+                                 [(bit-or 0xb0 (or channel 0)) controller value]))
+        idle-value (push/nearest-palette-index palette (:idle colors))
+        desired (merge (into {} (map (fn [id] [id (message id idle-value)])) idle)
+                       (into {} (map (fn [[id role]] [id (message id (role-value palette (get roles role) model (:time-ms envelope)))]))
+                             roles-by-button))
+        ready? (and (:ready? current true) (nil? (:fault current)))
+        messages (when ready? (mapv val (filter (fn [[id m]] (not= m (get sent id))) (sort-by key desired))))]
+    (-> base
+        (assoc :state (assoc current ::sent (if ready? (merge sent desired) sent)))
+        (update :midi (fnil into []) messages))))
+
+(defn- role-stop [_ state result disconnected?]
+  (let [dark (keep (fn [[_ [status controller value]]] (when-not (zero? value) [status controller 0]))
+                   (sort-by key (::sent state)))]
+    (cond-> (update result :state dissoc ::sent)
+      (not disconnected?) (update :midi (fnil into []) dark))))
+
+(def own-keys
+  "The state key of the role LEDs sent."
+  [::sent])
+
+(defn with-roles
+  "Wrap a Push 3 profile with factory roles. options: :roles-by-button
+  (session-roles), :idle (buttons to backlight), :layout and :palette."
+  [profile options]
+  (let [{:keys [input feedback stop]} profile]
+    (assoc profile
+           :input (partial role-input options input)
+           :feedback (partial role-feedback options feedback)
+           :stop (push/guarded-stop stop (partial role-stop options) #(dissoc % ::sent)))))

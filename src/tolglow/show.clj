@@ -46,6 +46,7 @@
             [tolglow.surface.period-picker :as period-picker]
             [tolglow.surface.push-2 :as push-2-surface]
             [tolglow.surface.push-3 :as push-3-surface]
+            [tolglow.surface.push-3-roles :as push-3-roles]
             [tolglow.surface.action-bindings :as action-bindings]
             [tolglow.surface.push-staging :as push-staging]
             [tolglow.surface.x-touch :as x-touch]
@@ -7310,6 +7311,10 @@
             ;; Linked knobs (#666): validated before any port opens.
             knob-page (when (and (= :push-2 kind) (contains? options :knob-page))
                         (push-knobs/push-2-encoder-overlay (:knob-page options) options))
+            ;; Every Push 3 button works without a capture (#1447): roles, learn and bindings see it.
+            options (cond-> options
+                      (and (= :push-3 kind) (not (false? (:factory-buttons? options))))
+                      (update :layout push-3-roles/factory-layout))
             options (cond-> options (= :push-3 kind) push-knobs/push-3-options)
             period-button (case kind
                             :push-2 (push-2-surface/period-button! options)
@@ -7353,6 +7358,8 @@
                                      ;; Bindings the show stores for Push 3 (#1326).
                                      (seq (get-in (:model @(:state runtime)) (conj action-bindings/settings-path :push-3)))
                                      (some? (:velocity-button options))
+                                     ;; Factory roles and the button backlight (#1447).
+                                     (not (false? (:factory-buttons? options)))
                                      (push-3-surface/timeline-encoder! options)))
             push-3-history? (and (= :push-3 kind) (push-3-surface/history-button! options))
             surface-grid? (or push-2-grid? push-3-grid?)

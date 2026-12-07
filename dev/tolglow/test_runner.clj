@@ -96,6 +96,7 @@
     tolglow.surface.push-2-display-test tolglow.surface.push-capture-test tolglow.surface.push-period-test tolglow.surface.action-bindings-test tolglow.surface.velocity-target-test tolglow.surface.push-steps-test
     tolglow.surface.push-macro-draft-test
     tolglow.surface.push-studio-test
+    tolglow.surface.push-3-roles-test
     tolglow.surface.vector-encoders-test tolglow.surface.push-vector-encoders-test tolglow.surface.push-staging-test tolglow.param-nudge-test
     tolglow.timeline-test tolglow.surface.push-timeline-zoom-test
     tolglow.preview.airplay-test
