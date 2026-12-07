@@ -126,17 +126,19 @@
       {:state (assoc-in state [::steps :mute-held?] (boolean pressed?))}
 
       (and own-button? (= copy-button control-id))
-      (let [{:keys [copy-source pasted? sequence-id]} steps]
-        {:state (update state ::steps assoc :copy-held? (boolean pressed?) :copy-source nil :pasted? false)
-         ;; A release with a source but no paste duplicates the source in place.
-         :commands (if (and (not pressed?) (:open? steps) copy-source (not pasted?) sequence-id)
-                     (copy-command model sequence-id copy-source nil)
+      (let [{:keys [copy-source copy-sequence pasted?]} steps]
+        {:state (update state ::steps assoc :copy-held? (boolean pressed?) :copy-source nil :copy-sequence nil :pasted? false)
+         ;; A release with a source but no paste duplicates the source in place,
+         ;; in the sequence it was picked from, while that still has it.
+         :commands (if (and (not pressed?) (:open? steps) copy-source (not pasted?)
+                            (= copy-sequence (:sequence-id steps)) (some? (muted? model copy-sequence copy-source)))
+                     (copy-command model copy-sequence copy-source nil)
                      [])})
 
       own-button?
       {:state (cond-> state
-                ;; Paging waits for Mute's release: held pads keep their steps.
-                (and pressed? (:open? steps) (not (:mute-held? steps)))
+                ;; Paging waits for Mute's or Copy's release: held pads keep their steps.
+                (and pressed? (:open? steps) (not (:mute-held? steps)) (not (:copy-held? steps)))
                 (update-in [::steps :page] #(max 0 (min (+ (or % 0) (if (= previous control-id) -1 1))
                                                         (dec (:pages steps 1))))))}
 
@@ -161,13 +163,15 @@
 
           ;; Copy held: the first tap picks the source, each later tap pastes after its step.
           (and (:copy-held? steps) (nil? (:copy-source steps)))
-          {:state (update state ::steps assoc :takeover takeover :copy-source step-id) :commands []}
+          {:state (update state ::steps assoc :takeover takeover :copy-source step-id :copy-sequence sequence) :commands []}
 
           (:copy-held? steps)
-          {:state (update state ::steps assoc :takeover takeover :pasted? true)
-           :commands (if (some? (muted? model sequence (:copy-source steps)))
-                       (copy-command model sequence (:copy-source steps) step-id)
-                       [])}
+          ;; Only into the sequence the source came from, while it still has the source.
+          (if (and (= sequence (:copy-sequence steps)) (some? (muted? model sequence (:copy-source steps))))
+            {:state (update state ::steps assoc :takeover takeover :pasted? true)
+             :commands (copy-command model sequence (:copy-source steps) step-id)}
+            {:state (update state ::steps assoc :takeover takeover :copy-source nil :copy-sequence nil)
+             :commands []})
 
           :else {:state (assoc-in state [::steps :takeover] takeover) :commands []}))
 
@@ -186,7 +190,9 @@
                       (update :slots (partial mapv #(cond-> % (= source (sequence/step-key (:id %))) (assoc :copy-source? true)))))
         {:keys [page pages pads]} (cond
                                     (nil? found) {:page 0 :pages 1 :pads {}}
-                                    (and (:mute-held? steps) (= (:id found) (:sequence-id steps)) (seq (:pads steps)))
+                                    ;; Held Mute or Copy: pads keep their steps, so a tap lands where the finger aims.
+                                    (and (or (:mute-held? steps) (:copy-held? steps)) (= (:id found) (:sequence-id steps))
+                                         (seq (:pads steps)))
                                     (held-view found (:pads steps) (:page steps 0) (:pages steps 1))
                                     :else
                                     (page-view found (reading-order (:pads layout) viewport-position) (:page steps 0)))
@@ -221,7 +227,8 @@
                                                     :pads (into {} (map (fn [[xy {:keys [step-id]}]] [xy step-id])) pads))))
         (update :midi (fnil into []) messages))))
 
-(def initial-state {:open? false :page 0 :pages 1 :mute-held? false :copy-held? false :copy-source nil :pasted? false
+(def initial-state {:open? false :page 0 :pages 1 :mute-held? false :copy-held? false :copy-source nil :copy-sequence nil
+                    :pasted? false
                     :pads {} :sent {} :takeover takeover/initial})
 
 (defn- reset-steps
@@ -259,7 +266,7 @@
                                         (assoc-in state [::steps :mute-held?] false)
                                         ;; A lost Copy release drops the source without pasting.
                                         (and (= :button type) (= (:copy-button options) control-id) (not pressed?))
-                                        (update state ::steps assoc :copy-held? false :copy-source nil :pasted? false)
+                                        (update state ::steps assoc :copy-held? false :copy-source nil :copy-sequence nil :pasted? false)
                                         ;; Keep pad ownership exact through stale input too.
                                         (= :pad type)
                                         (update-in state [::steps :takeover] takeover/stale event)

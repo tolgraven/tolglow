@@ -110,6 +110,26 @@
         (is (= [:a "step-3" :b "step-4" :c] (ids))))
       (finally (show/stop! runtime)))))
 
+(deftest a-copy-stays-in-the-sequence-it-was-picked-from
+  (let [profile (steps/with-step-overlay {} (assoc editor :copy-button :copy :layout layout :leds push-3/default-leds
+                                                   :pad-message push-3/pad-message :button-message push-3/button-message
+                                                   :viewport-position push-3/viewport-position :pad-caches []))
+        model {:epoch 0 :compositions {:chase {:id :chase :mode :sequence :slots [{:id :a :cue-id :c0}]}
+                                       :other {:id :other :mode :sequence :slots [{:id :a :cue-id :c0}]}}}
+        run (fn [state event] ((:input profile) state event model {}))
+        step (fn [state event] (:state (run state event)))
+        state (-> (:initial-state profile)
+                  (update ::steps/steps assoc :open? true :sequence-id :chase :pads {[0 7] :a})
+                  (step {:type :button :control-id :copy :pressed? true})
+                  (step {:type :pad :control-id [0 7] :pressed? true})
+                  (step {:type :pad :control-id [0 7] :pressed? false})
+                  ;; Another run became the target meanwhile.
+                  (assoc-in [::steps/steps :sequence-id] :other))]
+    (is (= [] (:commands (run state {:type :button :control-id :copy :pressed? false}))) "No duplicate into the other sequence")
+    (is (= [] (:commands (run state {:type :pad :control-id [0 7] :pressed? true}))) "No paste into it either")
+    (is (= [{:op :composition/step :id :chase :step-op :copy :step-id :a :epoch 0}]
+           (:commands (run (assoc-in state [::steps/steps :sequence-id] :chase) {:type :button :control-id :copy :pressed? false}))))))
+
 (deftest the-step-editor-refuses-buttons-it-cannot-own
   (doseq [options [{:step-editor (assoc editor :mute-button :steps)}
                    {:step-editor (assoc editor :button :not-captured)}

@@ -166,7 +166,8 @@ With `:step-editor`, a Push 3 shows a sequence's steps on its captured pads:
 - Hold the optional `:copy-button` and tap a step to pick it (it lights white).
   Each further tap pastes a copy of it after the tapped step. Releasing Copy
   without a paste duplicates the picked step right after itself. Copies keep
-  the cue, duration and mute, and go through the `:composition-step` `:copy` op.
+  the cue, duration and mute, and go through the `:composition-step` `:copy` op. As with
+  Mute, the pads keep their steps while Copy is held, and paging waits.
 - While the overlay is on, pads never launch or audition a cue. It cannot be
   combined with `:cue-grid` or `:cue-variation-pads?`, which also own the pads.
 

@@ -434,7 +434,7 @@
   [definition edit]
   (try {:definition (edit-steps definition edit)}
        (catch clojure.lang.ExceptionInfo cause
-         (if (#{:unknown-step :duplicate-step-id} (:code (ex-data cause)))
+         (if (#{:unknown-step :duplicate-step-id :invalid-step-clipboard} (:code (ex-data cause)))
            {:refusal cause}
            (throw cause)))))
 
