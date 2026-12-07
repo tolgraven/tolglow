@@ -700,7 +700,22 @@ names any other control the same way it names a Push button.
                                      :ch1-cc-20 [:show/blackout-set {:value true}]}}}})
 ```
 
-Push overlays as actions follow in a later slice.
+Push overlays are registry actions too: "Open the Push cue grid", "Open
+the Push step editor", "Open the Push macro draft" and "Close the Push
+overlay" (`:push/open-cue-grid`, `:push/open-step-editor`,
+`:push/open-macro-draft`, `:push/close-overlay`). Each sends `{:op
+:push/mode-set :mode m}`, optionally with `:session-id`. The show doesn't hand
+it to the owner: `show/push-mode-set!` presses the overlay's own button on
+every connected Push that has one (the open overlay's button first, to close
+it), so the Push ends up as if a player had pressed it. A Push without that
+overlay, such as a Push 2 for the step editor, is skipped, and the command is
+refused when no Push can get there. The palette, keys, macros, the API and
+bound MIDI or Push controls can run them; agents and the scheduler can't.
+
+```clojure
+(show/push-mode-set! runtime {:mode :push/step-editor})
+;; => {:status :accepted :sessions {"push" :push/step-editor}}
+```
 
 ## Windows and tabs
 

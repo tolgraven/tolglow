@@ -101,6 +101,22 @@
         (cue-grid/open? (::push/grid state)) :push/cue-grid
         :else :push/live))
 
+(defn mode-buttons
+  "{mode [press release]} raw CC messages of the overlay buttons a Push 3
+  connection has (step editor, macro draft, cue grid Select, else Reorder), from its
+  captured layout."
+  [{:keys [layout step-editor macro-editor cue-grid]}]
+  (let [messages (fn [id]
+                   (when-let [{:keys [channel controller]} (get-in layout [:buttons id])]
+                     (when (and (int? channel) (int? controller))
+                       [[(+ 0xb0 channel) controller 127] [(+ 0xb0 channel) controller 0]])))
+        button (fn [wanted] (some (fn [[id action]] (when (= wanted action) id)) (:buttons cue-grid)))
+        select (or (button :cue-grid/select) (button :cue-grid/reorder))]
+    (not-empty (into {} (keep (fn [[mode id]] (when-let [m (and id (messages id))] [mode m])))
+                     {:push/step-editor (:button step-editor)
+                      :push/macro-draft (:button macro-editor)
+                      :push/cue-grid select}))))
+
 ;; ---------------------------------------------------------------------------
 ;; Addresses
 

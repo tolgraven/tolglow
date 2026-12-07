@@ -5,6 +5,7 @@
             [tolglow.studio.actions :as actions]
             [tolglow.surface.action-bindings :as action-bindings]
             [tolglow.surface.push-2 :as push-2]
+            [tolglow.surface.push-3 :as push-3]
             [tolglow.surface.push-vector-encoders-test :as capture]))
 
 (def ^:private layout
@@ -226,3 +227,36 @@
       "A note cue binding never takes a CC")
   (is (= {:action-bindings {:push-3 {:push3/foo :show/play}}}
          (action-bindings/normalize-settings {:action-bindings {:push-3 {:push3/foo :show/play}}}))))
+
+(deftest the-palette-switches-push-modes-by-pressing-overlay-buttons
+  (is (= {:push/step-editor [[0xb4 28 127] [0xb4 28 0]]}
+         (push-3/mode-buttons {:layout layout :step-editor {:button :note}})))
+  (is (= {:push/cue-grid [[0xb0 88 127] [0xb0 88 0]]} (push-2/mode-buttons {:cue-grid {:buttons {88 :cue-grid/reorder}}}))
+      "A grid with only Reorder opens and closes with it")
+  (let [{:keys [runtime tick!] :as h} (#'capture/harness)
+        modes #(get-in (show/snapshot runtime) [:status :push-modes])]
+    (try
+      (#'capture/connect-2! h "grid" {:active-cue-grid? true :action-bindings {87 :push/open-cue-grid}})
+      (testing "a button on the same Push opens it without waiting on its own lock"
+        (let [started (System/nanoTime)]
+          ((:input! h) "grid" [0xb0 87 127] [0xb0 87 0])
+          (is (< (- (System/nanoTime) started) 2e9) "The press doesn't wait out the 5 s device reply"))
+        (loop [n 0] (when (and (< n 100) (not= {"grid" :push/cue-grid} (modes))) (Thread/sleep 20) (recur (inc n))))
+        (is (= {"grid" :push/cue-grid} (modes)))
+        (show/push-mode-set! runtime {:mode :push/live}))
+      (is (= {:status :accepted :sessions {"grid" :push/cue-grid}} (show/push-mode-set! runtime {:mode :push/cue-grid})))
+      (is (= {"grid" :push/cue-grid} (modes)))
+      (testing "quick repeated commands run in order and don't undo each other"
+        (let [replies (doall (repeatedly 3 #(show/submit! runtime {:op :push/mode-set :mode :push/cue-grid})))]
+          (is (every? #(= :accepted (:status (deref % 2000 ::missing))) replies))
+          (is (= {"grid" :push/cue-grid} (modes)))))
+      (is (= :rejected (:status (show/push-mode-set! runtime {:mode :push/step-editor}))) "Push 2 has no step editor")
+      (is (= :rejected (:status (show/push-mode-set! runtime {:mode :normal}))) "A Studio mode")
+      (is (= :human-only (:code (show/push-mode-set! runtime {:mode :push/live :source {:adapter :agent}}))))
+      (testing "the registry action runs through the command path"
+        (let [command (actions/device-command :push/close-overlay :midi)
+              reply (show/submit! runtime command)]
+          (tick!)
+          (is (= :accepted (:status (deref reply 2000 ::missing))))
+          (is (= {"grid" :push/live} (modes)))))
+      (finally (show/stop! runtime)))))

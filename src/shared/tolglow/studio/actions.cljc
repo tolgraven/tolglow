@@ -136,6 +136,29 @@
     :command {:op :preference/signal :fields {:signal :keep}} :requires #{:connected}
     :on-ack [:preference/confirmed "Kept"]
     :params {:decision-id {:type "string"}}
+    :surfaces #{:palette :keyboard :midi :push :api :macro}}
+   ;; Push overlays (#1326): the show presses the overlay's button on each
+   ;; connected Push that has it (tolglow.show/push-mode-set!). Hardware
+   ;; modes stay with people, so agents and the scheduler don't get them.
+   {:id :push/open-cue-grid :title "Open the Push cue grid" :category :push
+    :keywords ["select" "launches" "pads" "mode"]
+    :command {:op :push/mode-set :fields {:mode :push/cue-grid}} :requires #{:connected}
+    :params {:session-id {:type "string"}}
+    :surfaces #{:palette :keyboard :midi :push :api :macro}}
+   {:id :push/open-step-editor :title "Open the Push step editor" :category :push
+    :keywords ["steps" "sequence" "composition" "mode"]
+    :command {:op :push/mode-set :fields {:mode :push/step-editor}} :requires #{:connected}
+    :params {:session-id {:type "string"}}
+    :surfaces #{:palette :keyboard :midi :push :api :macro}}
+   {:id :push/open-macro-draft :title "Open the Push macro draft" :category :push
+    :keywords ["composition" "draft" "macro" "mode"]
+    :command {:op :push/mode-set :fields {:mode :push/macro-draft}} :requires #{:connected}
+    :params {:session-id {:type "string"}}
+    :surfaces #{:palette :keyboard :midi :push :api :macro}}
+   {:id :push/close-overlay :title "Close the Push overlay" :category :push
+    :keywords ["close" "overlay" "exit" "mode"]
+    :command {:op :push/mode-set :fields {:mode :push/live}} :requires #{:connected}
+    :params {:session-id {:type "string"}}
     :surfaces #{:palette :keyboard :midi :push :api :macro}}])
 
 (defn- label [x] (cond (keyword? x) (subs (str x) 1) (nil? x) nil :else (str x)))
@@ -191,7 +214,7 @@
     (:command action) (assoc :params (or (:params action) {}) :required (vec (:required action)))))
 
 (def category-labels
-  {:studio "Studio" :show "Show" :view "View" :perform "Perform" :develop "Develop" :macro "Macro"})
+  {:studio "Studio" :show "Show" :view "View" :perform "Perform" :develop "Develop" :macro "Macro" :push "Push"})
 
 (defn allowed?
   "Whether action may be offered from surface. Actions without :surfaces are
