@@ -39,12 +39,22 @@
   (signal-tracks/content-hash (command-sequence take)))
 
 (defn take-passage
-  "The club passage for passage-seed, played by the agent with agent-seed."
-  [passage-seed agent-seed]
-  (assoc (passage/club passage-seed) :take-seed agent-seed))
+  "Take (:a or :b) of the club passage for passage-seed, played by the agent
+  with agent-seed. The agent's take seed is derived from both, as concert
+  takes derive theirs, so one agent seed draws differently on another
+  passage. The take keeps the two runs' recording and run IDs apart."
+  [passage-seed take agent-seed]
+  (assoc (passage/club passage-seed) :take take :agent-seed agent-seed
+         :take-seed (random/derive-seed passage-seed :take agent-seed)))
 
-(defn pair-id [passage-seed [seed-a seed-b]]
-  (str "club-" passage-seed "-" seed-a "-" seed-b))
+(defn- short-hash [x]
+  (subs (signal-tracks/content-hash x) 7 19))
+
+(defn pair-id
+  "The pair's ID: passage seed, agent seeds and a short hash of both command
+  sequences, so takes run with other options never share an ID."
+  [passage-seed [seed-a seed-b] sequences]
+  (str "club-" passage-seed "-" seed-a "-" seed-b "-" (short-hash sequences)))
 
 (defn make-pair
   "Run the club passage for passage-seed with each agent seed and return the
@@ -56,11 +66,11 @@
   ([passage-seed [seed-a seed-b :as agent-seeds] options]
    (when (= seed-a seed-b)
      (throw (ex-info "A pair needs two different agent seeds" {:agent-seeds agent-seeds})))
-   (let [runs (mapv #(rehearsal/run-take (take-passage passage-seed %) options) agent-seeds)
+   (let [runs (mapv #(rehearsal/run-take (take-passage passage-seed %1 %2) options) [:a :b] agent-seeds)
          ids (mapv sequence-id runs)]
      (when (apply = ids)
        (throw (ex-info "Both takes made the same decisions" {:agent-seeds agent-seeds :sequence (first ids)})))
-     {:pair-id (pair-id passage-seed agent-seeds)
+     {:pair-id (pair-id passage-seed agent-seeds ids)
       :passage {:id :club :seed passage-seed :beats (passage/length-beats (:passage (first runs)))}
       :takes {:a {:agent-seed seed-a :sequence (ids 0)}
               :b {:agent-seed seed-b :sequence (ids 1)}}
@@ -71,8 +81,8 @@
   their command sequences."
   ([pair] (replays? pair {}))
   ([{:keys [passage takes]} options]
-   (every? (fn [[_ {:keys [agent-seed sequence]}]]
-             (= sequence (sequence-id (rehearsal/run-take (take-passage (:seed passage) agent-seed) options))))
+   (every? (fn [[take {:keys [agent-seed sequence]}]]
+             (= sequence (sequence-id (rehearsal/run-take (take-passage (:seed passage) take agent-seed) options))))
            takes)))
 
 (defn- unit [seed & parts]
@@ -89,7 +99,9 @@
   their ledger form without :runs). Options: :seed (integer, required),
   :rater (string ID, required), :role (:operator, :dj or :audience),
   :viewpoint (the camera the clips use) and :repeats (hidden repeat pairs,
-  default 1, at most the number of pairs). Trials list the pairs in a seeded
+  default 1, at most the number of pairs). The session ID names the rater,
+  the seed and a hash of the pairs and options, so another session never
+  reuses its trial IDs in the ledger. Trials list the pairs in a seeded
   order with a seeded side for take :a; repeats follow every original with
   the sides swapped."
   [pairs {:keys [seed rater role viewpoint repeats] :or {repeats 1 role :operator}}]
@@ -98,9 +110,9 @@
   (when-not (#{:operator :dj :audience} role) (throw (ex-info "Unknown rater role" {:role role})))
   (let [pairs (mapv #(dissoc % :runs) pairs)
         ids (mapv :pair-id pairs)
-        _ (when-not (and (seq ids) (apply distinct? ids))
+        _ (when-not (and (seq ids) (every? string? ids) (apply distinct? ids))
             (throw (ex-info "A session needs pairs with distinct IDs" {:pair-ids ids})))
-        repeats (max 0 (min (long repeats) (count pairs)))
+        repeats (max 0 (min (long (or repeats 1)) (count pairs)))
         order (seeded-shuffle seed [:order rater] ids)
         side (fn [id] (if (< (unit seed :side rater id) 0.5) [:a :b] [:b :a]))
         originals (mapv (fn [i id] {:trial-id (str "t" i) :pair-id id :order (side id)}) (range) order)
@@ -110,7 +122,8 @@
                                     {:trial-id (str "t" (+ (count originals) i)) :pair-id pair-id
                                      :order (vec (reverse order)) :repeat-of trial-id}))
                      repeated)]
-    {:session-id (str "pairs-" rater "-" seed) :seed seed :rater rater :role role :viewpoint viewpoint
+    {:session-id (str "pairs-" rater "-" seed "-" (short-hash [(sort ids) (map :takes pairs) role viewpoint repeats]))
+     :seed seed :rater rater :role role :viewpoint viewpoint
      :pairs (zipmap ids pairs) :trials trials}))
 
 (defn choice-event
@@ -134,14 +147,15 @@
 (defn reliability
   "A rater's agreement with themselves on hidden repeats in events:
   {:repeats n :consistent k :weight (k + 1) / (n + 2)}. A repeat counts once
-  both it and its original were answered."
+  both it and its original were answered; a trial answered twice (two
+  processes appending to one ledger) counts by its first answer."
   [events rater]
   (let [own (filter #(and (= :preference/pair (:type %)) (= rater (:rater %))) events)
-        by-trial (into {} (map (juxt (juxt :session-id :trial-id) identity)) own)
+        by-trial (reduce (fn [m e] (update m [(:session-id e) (:trial-id e)] #(or % e))) {} own)
         answered (keep (fn [{:keys [session-id repeat-of winner]}]
                          (when-let [original (and repeat-of (by-trial [session-id repeat-of]))]
                            (= winner (:winner original))))
-                       own)
+                       (vals by-trial))
         n (count answered)
         k (count (filter true? answered))]
     {:repeats n :consistent k :weight (/ (+ k 1.0) (+ n 2.0))}))
@@ -154,19 +168,29 @@
 
 (defn read-ledger
   "Every event in the ledger file at path, oldest first; [] when it does not
-  exist."
+  exist. A last line that does not read, as a write cut short leaves it, is
+  left out; any other unreadable line throws."
   [path]
   (let [file (io/file path)]
     (if-not (.exists file)
       []
-      (with-open [reader (io/reader file)]
-        (into [] (comp (remove #(re-matches #"\s*" %)) (map edn/read-string)) (line-seq reader))))))
+      (let [lines (with-open [reader (io/reader file)]
+                    (into [] (remove #(re-matches #"\s*" %)) (line-seq reader)))
+            last-index (dec (count lines))]
+        (into [] (keep-indexed (fn [i line]
+                                 (try (edn/read-string line)
+                                      (catch Exception error
+                                        (when (< i last-index)
+                                          (throw (ex-info "Unreadable preference ledger line"
+                                                          {:path (str path) :line (inc i)} error)))))))
+              lines)))))
 
 (def ^:private ledger-lock (Object.))
 
 (defn append!
   "Append event to the ledger file at path as one EDN line. Events are never
-  rewritten. Returns event."
+  rewritten; a partial last line, which only a write cut short leaves, is
+  dropped first. Returns event."
   [path event]
   (let [file (io/file path)
         line (binding [*print-length* nil *print-level* nil *print-meta* false
@@ -174,12 +198,22 @@
                (pr-str event))]
     (locking ledger-lock
       (io/make-parents file)
+      ;; A write cut short leaves a partial line, never a whole event: drop it.
+      (when (.exists file)
+        (with-open [f (java.io.RandomAccessFile. file "rw")]
+          (let [end (loop [i (.length f)]
+                      (if (zero? i) 0
+                          (do (.seek f (dec i))
+                              (if (= 10 (.read f)) i (recur (dec i))))))]
+            (when (< end (.length f)) (.setLength f end)))))
       (spit file (str line "\n") :append true))
     event))
 
 (defn choose!
   "Record picking :left or :right in a pending trial of session to the
-  ledger at path, the REPL operation. Refuses a trial already answered."
+  ledger at path, the REPL operation. Refuses a trial already answered in
+  this process's view of the ledger (the lock is per JVM: one writer per
+  ledger file)."
   [session path trial-id picked]
   (locking ledger-lock
     (when (some #(and (= (:session-id session) (:session-id %)) (= trial-id (:trial-id %))) (read-ledger path))

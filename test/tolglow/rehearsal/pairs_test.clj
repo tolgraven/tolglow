@@ -16,7 +16,7 @@
 
 (deftest two-agent-seeds-give-a-pair-that-replays-exactly
   (let [{:keys [pair-id passage takes runs]} @pair]
-    (is (= "club-670-1-2" pair-id))
+    (is (re-matches #"club-670-1-2-[0-9a-f]{12}" pair-id))
     (is (= {:id :club :seed 670} (select-keys passage [:id :seed])))
     (testing "the takes share the music and differ in the agent's decisions"
       (is (= (get-in runs [:a :passage :onsets]) (get-in runs [:b :passage :onsets])))
@@ -25,6 +25,10 @@
       (is (re-matches #"sha256:[0-9a-f]{64}" (get-in takes [:a :sequence]))))
     (testing "replaying with the same seeds reproduces both command sequences"
       (is (pairs/replays? @pair)))))
+
+(deftest an-agent-seed-draws-differently-on-another-passage
+  (is (not= (:take-seed (pairs/take-passage 670 :a 1)) (:take-seed (pairs/take-passage 671 :a 1))))
+  (is (= [:a :b] (map #(get-in @pair [:runs % :passage :take]) [:a :b]))))
 
 (deftest equal-seeds-are-not-a-pair
   (is (thrown-with-msg? clojure.lang.ExceptionInfo #"two different agent seeds" (pairs/make-pair 670 [3 3]))))
@@ -52,7 +56,10 @@
                        (map (juxt :pair-id :order) (:trials (pairs/new-session three-pairs %))))
                 (concat (for [s (range 8 20)] {:seed s :rater "r1" :repeats 2})
                         [{:seed 7 :rater "r2" :repeats 2}]))))
-    (is (thrown? clojure.lang.ExceptionInfo (pairs/new-session three-pairs {:seed 7 :rater "r1" :role :critic})))))
+    (testing "another set of pairs is another session, with its own trial IDs in the ledger"
+      (is (not= (:session-id session) (:session-id (pairs/new-session (take 2 three-pairs) {:seed 7 :rater "r1" :repeats 2})))))
+    (is (thrown? clojure.lang.ExceptionInfo (pairs/new-session three-pairs {:seed 7 :rater "r1" :role :critic})))
+    (is (thrown? clojure.lang.ExceptionInfo (pairs/new-session [(dissoc (first three-pairs) :pair-id)] {:seed 7 :rater "r1"})))))
 
 (deftest a-choice-is-a-ledger-pair-naming-both-sequences-the-rater-viewpoint-and-order
   (let [path (temp-ledger)
@@ -70,6 +77,21 @@
     (is (= [] (pairs/pending session (pairs/read-ledger path))))
     (is (thrown-with-msg? clojure.lang.ExceptionInfo #"already answered" (pairs/choose! session path trial-id :right)))
     (is (= 1 (count (pairs/read-ledger path))))))
+
+(deftest a-write-cut-short-loses-only-itself
+  (let [path (temp-ledger)
+        session (pairs/new-session three-pairs {:seed 5 :rater "r1" :repeats 0})
+        [t0 t1] (map :trial-id (:trials session))]
+    (pairs/choose! session path t0 :left)
+    (spit path "{:type :preference/pair :event-id \"cut" :append true)
+    (is (= [t0] (map :trial-id (pairs/read-ledger path))))
+    (pairs/choose! session path t1 :right)
+    (is (= [t0 t1] (map :trial-id (pairs/read-ledger path))))
+    (testing "an unreadable line before the last one is an error"
+      (spit path "{:also \"cut\n" :append true)
+      (spit path (str (pr-str {:type :note}) "\n") :append true)
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Unreadable" (pairs/read-ledger path))))
+    (io/delete-file path true)))
 
 (defn- answer-all!
   "Answer every trial, picking the take named by prefer (a fn of pair ID),
