@@ -257,7 +257,9 @@
   "Rows for an authored falloff's points. The end distances are fixed at the
   source (0) and the spill radius (1), so only interior points can go."
   [section path points]
-  (let [n (count points) last-i (dec n) write! #(edit! section path %)
+  ;; Each edit applies to the points current in app-db, not those this render
+  ;; saw: two fields changed before a re-render must not undo one another.
+  (let [n (count points) last-i (dec n) write! #(edit! section path (fn [current] (if (vector? current) (% current) current)))
         problem (falloff-problem points)]
     [:div.falloff-editor {:role "group" :aria-label "Spill falloff points"}
      [falloff-plot points]
@@ -268,16 +270,16 @@
         [:label "Distance"
          [:input {:type "text" :input-mode "decimal" :value (point-text d) :disabled end?
                   :aria-label (str "Point " (inc i) " distance")
-                  :on-change #(write! (assoc-in points [i 0] (.. % -target -value)))}]]
+                  :on-change #(let [v (.. % -target -value)] (write! (fn [pts] (assoc-in pts [i 0] v))))}]]
         [:label "Weight"
          [:input {:type "text" :input-mode "decimal" :value (point-text w)
                   :aria-label (str "Point " (inc i) " weight")
-                  :on-change #(write! (assoc-in points [i 1] (.. % -target -value)))}]]
+                  :on-change #(let [v (.. % -target -value)] (write! (fn [pts] (assoc-in pts [i 1] v))))}]]
         [:button.text-button {:type "button" :disabled end? :aria-label (str "Remove point " (inc i))
-                              :on-click #(write! (into (subvec points 0 i) (subvec points (inc i))))} "Remove"]])
+                              :on-click #(write! (fn [pts] (into (subvec pts 0 i) (subvec pts (inc i)))))} "Remove"]])
      [:div.falloff-actions
       [:button.text-button {:type "button" :disabled (or (>= n max-falloff-points) (some? problem))
-                            :on-click #(write! (add-falloff-point points))} "Add point"]
+                            :on-click #(write! add-falloff-point)} "Add point"]
       [:span.small.muted (str n " of " max-falloff-points " points")]]
      (when problem [:p.performance-error {:role "status"} problem])]))
 

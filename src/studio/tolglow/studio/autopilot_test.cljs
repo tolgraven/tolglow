@@ -180,3 +180,12 @@
         "editing one coordinate leaves the other exact")
     (is (= 4 (count (autopilot/add-falloff-point curve))))))
 
+(deftest two-falloff-edits-before-a-render-both-stand
+  (let [curve [[0 1] [0.5 0.5] [1 0]]
+        db (assoc-in db [:server-projection :view :settings :hdr] {:enabled? true :falloff curve})
+        edited (-> db
+                   (autopilot/edit-db :hdr [:falloff] #(assoc-in % [1 1] "1/4"))
+                   (autopilot/edit-db :hdr [:falloff] #(assoc-in % [1 0] "0.4")))]
+    (is (= [[0 1] [0.4 (transit/->BeatFraction "1" "4")] [1 0]]
+           (get-in (autopilot/write-settings edited :hdr nil) [:studio/http :body :values :falloff])))))
+
