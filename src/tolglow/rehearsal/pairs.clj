@@ -235,7 +235,7 @@
   (let [view (show/snapshot runtime)
         meters (get (show/look runtime) "meters")]
     {:beat (:beat record)
-     :snapshot (-> (select-keys view [:show-id :epoch :revision :frame-number :time-ms :rig])
+     :snapshot (-> (select-keys view [:show-id :epoch :revision :frame-number :time-ms :rig :master :blackout? :cut?])
                    (assoc :output (select-keys (:output view) [:values])))
      :meters {:flashing (get meters "flashing") :strobe (get meters "strobe")}}))
 
@@ -243,7 +243,13 @@
   "Replay take (:a or :b) of pair with the show measuring lighting activity,
   keeping the committed frames from bar from-bar for bars bars (default the
   whole passage) as room-clip/1 frames, starting with the last frame at or
-  before the window's first beat, which the clip shows until the next one. Throws unless the replay made the
+  before the window's first beat, which the clip shows until the next one.
+  The owner commits its first frame after beat 0, so a window from bar 0
+  shows that first frame from beat 0, stamped :held-from-beat.
+
+  The replay uses the passage's own model with lighting activity metered;
+  supply :model (the one the pair's takes ran with) for a pair made with a
+  custom model. Other options go to run-take, as they did for make-pair. Throws unless the replay made the
   take's decisions, so a clip always shows the sequence its ledger events
   name. Returns {:pair-id :take :sequence :window :frames}."
   ([pair take] (clip-passage pair take {}))
@@ -253,8 +259,8 @@
          p (take-passage (:seed passage) take agent-seed)
          start (* from-bar passage/beats-per-bar)
          end (if bars (* (+ from-bar bars) passage/beats-per-bar) Double/POSITIVE_INFINITY)
-         model (assoc-in (passage/model (:bpm p)) [:settings :lighting-activity :enabled?] true)
-         run (rehearsal/run-take p (merge (dissoc options :from-bar :bars)
+         model (assoc-in (or (:model options) (passage/model (:bpm p))) [:settings :lighting-activity :enabled?] true)
+         run (rehearsal/run-take p (merge (dissoc options :from-bar :bars :model)
                                           {:model model
                                            :observe-frame (fn [runtime {:keys [beat] :as record}]
                                                             (when (<= (- start passage/beats-per-bar) beat end)
@@ -265,13 +271,22 @@
      {:pair-id pair-id :take take :sequence sequence :window {:from-bar from-bar :bars bars}
       :frames (let [frames (into [] (keep :observed) (:frames run))
                     before (count (take-while #(<= (:beat %) start) frames))]
-                (subvec frames (max 0 (dec before))))})))
+                (cond
+                  (pos? before) (subvec frames (dec before))
+                  (seq frames) (into [(assoc (first frames) :beat (double start) :held-from-beat (:beat (first frames)))] frames)
+                  :else frames))})))
 
-(defn- json-data [data]
-  (walk/postwalk (fn [x] (cond (keyword? x) (subs (str x) 1)
-                              (set? x) (vec x)
-                              :else x))
-                 data))
+(defn- json-data
+  "data as JSON-ready values: keywords as their names (with namespace),
+  records as maps, sets as vectors and non-finite numbers as null."
+  [data]
+  (walk/prewalk (fn [x] (cond (record? x) (into {} x)
+                             (keyword? x) (subs (str x) 1)
+                             (set? x) (vec x)
+                             (and (double? x) (not (Double/isFinite x))) nil
+                             (and (float? x) (not (Float/isFinite x))) nil
+                             :else x))
+                data))
 
 (defn write-clip-passage!
   "Write a clip-passage result as the JSON passage file room-clip.mjs reads

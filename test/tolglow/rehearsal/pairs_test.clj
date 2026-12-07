@@ -139,3 +139,21 @@
         (is (= #{"beat" "snapshot" "meters"} (set (keys (first (get read "frames"))))))
         (is (contains? (get-in read ["frames" 0 "snapshot"]) "frame-number"))))
     (io/delete-file path true)))
+
+(deftest a-clip-from-bar-zero-holds-the-first-committed-frame-from-beat-zero
+  (let [{:keys [frames]} (pairs/clip-passage @pair :a {:bars 1})]
+    (is (= 0.0 (:beat (first frames))))
+    (is (pos? (:held-from-beat (first frames))))
+    (is (= (:snapshot (first frames)) (:snapshot (second frames))))))
+
+(defrecord Point [x y])
+
+(deftest a-clip-file-writes-records-as-maps-and-non-finite-numbers-as-null
+  (let [path (temp-ledger)]
+    (pairs/write-clip-passage! path {:window {:from-bar 0 :bars 1}
+                                     :frames [{:beat 0.0 :meters {:flashing Double/NaN :strobe Double/POSITIVE_INFINITY}
+                                               :snapshot {:rig (->Point 1.0 2.0)}}]})
+    (let [read (json/read-str (slurp path))]
+      (is (= {"flashing" nil "strobe" nil} (get-in read ["frames" 0 "meters"])))
+      (is (= {"x" 1.0 "y" 2.0} (get-in read ["frames" 0 "snapshot" "rig"]))))
+    (io/delete-file path true)))
