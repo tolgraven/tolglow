@@ -282,7 +282,7 @@
 (def ^:private reds {:colors [{:color [1.0 0.2 0.15] :weight 1} {:color [0.96 0.96 0.92] :weight 1}]})
 
 (defn- palette-change [id at-bar colour]
-  {:op "auto/configure" :id id :at {:bar at-bar} :request {:randomize {:palette [{:color colour :weight 1}]}}})
+  {:op "auto/configure" :id id :at {:bar at-bar} :request {:enabled? true :randomize {:palette [{:color colour :weight 1}]}}})
 
 (deftest colours-are-predicted-from-literal-values-only
   (let [rt (colour-runtime) m (model rt)]
@@ -342,7 +342,16 @@
       (testing "the accepted change posts through the real owner"
         (let [ack (settle! rt (show/submit! rt :command {:op :schedule/post :events (:events result)
                                                          :source {:adapter :agent :session-id "orchestrator"}}))]
-          (is (= :accepted (:status ack)) (pr-str ack))))
+          (is (= :accepted (:status ack)) (pr-str ack))
+          (testing "and, once scheduled, holds the palette against a later change"
+            (let [late (arbitration/arbitrate {:proposals [(proposal "c" "red" 0.5 [(palette-change "p3" 6 [1 0 0])])]
+                                               :model (model rt) :window window :seed 1})]
+              (is (= {["c" "red"] :incumbent} (codes late)))))))
+      (testing "auto requests that stop auto or name no palette set none"
+        (is (not (arbitration/palette-event? (update (palette-change "x" 2 [0 0 1]) :request dissoc :enabled?))))
+        (is (not (arbitration/palette-event? {:op "auto/configure" :request {:enabled? true}})))
+        (is (arbitration/palette-event? {:op "auto/configure"
+                                         :request {:enabled? true :sections [{:config {:randomize {:palette [{:color [0 0 1]}]}}}]}})))
       (finally (show/stop! rt)))))
 
 (deftest the-critic-scores-confidence-palette-novelty-and-cost

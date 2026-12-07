@@ -42,13 +42,15 @@
 
   Predicted colours come from literal values: a colour parameter's set or
   ramp target, and a launch's colour parameters (launch params, then the
-  cue's params, then the effect default). Anything else is unknown: never
-  penalised, never trusted under a locked palette.
+  cue's params, then the effect default). Anything else is unknown (an
+  expression, a cue or instance this snapshot cannot resolve, a macro or
+  scene): never penalised, never trusted under a locked palette.
 
   The default score is the proposer's own confidence. `critic` builds the
   deterministic critic (confidence, palette fit, novelty against what is on
-  stage, event cost); pass it as :score. Remaining (#827): fixture-head
-  shadowing through outputs and targets, hard limits, and brightness/activity
+  stage, event cost); pass it as :score. Hard rate limits are the
+  owner's (#831, enforced when the batch posts). Remaining (#827):
+  fixture-head shadowing through outputs and targets, and brightness/activity
   fit through the planner's forecast. Dominance is #828's."
   (:require [afterglow.time :as time]
             [tolglow.automation.launch-params :as launch-params]
@@ -107,14 +109,22 @@
         meter (get-in model [:transport :meter])]
     (double (first (subscribers/step-due event beat beat meter)))))
 
+(defn request-palettes
+  "Every palette an auto request would put on stage: its :randomize palette,
+  each section config's, and a plan edit's (:plan-delta :palette)."
+  [request]
+  (vec (keep identity
+             (concat [(get-in request [:randomize :palette]) (get-in request [:plan-delta :palette])]
+                     (map #(get-in % [:config :randomize :palette]) (:sections request))))))
+
 (defn palette-event?
-  "An auto change that sets a palette, as the scheduler's palette-change
-  limit counts it (#831): auto is not being stopped and the request carries
-  :randomize :palette."
+  "An auto change that sets a palette: it enables auto (an auto request
+  without :enabled? true stops it, as the owner reads it) and names a palette
+  in its randomize config, a section config or a plan edit."
   [event]
   (and (= "auto/configure" (id (:op event)))
-       (not (false? (get-in event [:request :enabled?])))
-       (some? (get-in event [:request :randomize :palette]))))
+       (true? (get-in event [:request :enabled?]))
+       (boolean (seq (request-palettes (:request event))))))
 
 (def ^:private cue-ops
   "Ops that act on the selected cues as a whole: claimed as their launch line."
@@ -148,7 +158,14 @@
   "Claims of the committed schedule: pending events and running ramps."
   [model window-end]
   (let [{:keys [upcoming ramps]} (subscribers/schedule-view model)
-        meter (get-in model [:transport :meter])]
+        meter (get-in model [:transport :meter])
+        ;; The view summarises an auto request without its palette: read the
+        ;; pending runs for the event IDs of palette changes.
+        palette-ids (into #{} (keep (fn [run]
+                                      (let [action (get (:steps run) (:index run 0))]
+                                        (when (and (:scheduled run) (palette-event? action))
+                                          (get-in run [:scheduled :event-id])))))
+                          (get-in model [:event-subscribers :runs]))]
     (concat
      (for [{:keys [event-id op due-beat source select over] :as entry} upcoming
            :let [op (id op)
@@ -160,7 +177,7 @@
                              ("param/set" "param/ramp") (destination-resources model entry ids)
                              "instance/opacity" (destination-resources model (assoc entry :target :opacity) ids)
                              "variable/set" [[:variable (id (:variable entry))]]
-                             "auto/configure" (if (:palette? entry) [[:mood] [:palette]] [[:mood]])
+                             "auto/configure" (if (palette-ids event-id) [[:mood] [:palette]] [[:mood]])
                              (if (cue-ops op) (mapv (fn [c] [:launch c]) ids) [[:opaque op]]))]
            resource resources]
        {:resource resource :from due-beat :event-id event-id :source source
@@ -247,7 +264,9 @@
                     (let [cue (registry-entry model :cues cue-id)
                           effect (when cue (get-in model [:registry :effects (:effect-id cue)]))
                           schema (lookup (:params effect) (:param event))]
-                      (if (= :color (:type schema)) (judge acc value) acc)))
+                      (cond (nil? effect) (update acc :unknown inc) ; an instance or cue this snapshot cannot resolve
+                            (= :color (:type schema)) (judge acc value)
+                            :else acc)))
                   empty-acc cues)))
       ("cue/launch" "effect/launch")
       (reduce (fn [acc entry-id]
@@ -255,12 +274,16 @@
                       effect (if (= op "cue/launch")
                                (when cue (get-in model [:registry :effects (:effect-id cue)]))
                                (registry-entry model :effects entry-id))]
+                  (if (nil? effect)
+                    (update acc :unknown inc)
                   (reduce (fn [acc [param schema]]
                             (let [launched (lookup (get-in event [:launch :params]) param)
                                   authored (lookup (:params cue) param)]
                               (judge acc (cond (some? launched) launched (some? authored) authored :else (:default schema)))))
-                          acc (colour-params effect))))
+                          acc (colour-params effect)))))
               empty-acc (selected-cues model (:select event)))
+      ;; Macros, scenes and other ops whose output is not predicted here.
+      ("macro/run" "lighting/scene" "callback") (update empty-acc :unknown inc)
       empty-acc)))
 
 (defn active-palette
@@ -287,8 +310,15 @@
   "Weights of the critic's features, summing to 1."
   {:confidence 0.4 :palette 0.3 :novelty 0.2 :cost 0.1})
 
-(defn- on-stage [model]
-  (into #{} (keep (fn [[_ instance]] (id (:cue-id instance)))) (:instances model)))
+(defn- on-stage
+  "What is on stage, as [:cue id] and [:effect id], so cue and effect
+  launches compare with their own kind."
+  [model]
+  (into #{} (mapcat (fn [[_ instance]]
+                      (let [cue (registry-entry model :cues (:cue-id instance))]
+                        (keep identity [(when (:cue-id instance) [:cue (id (:cue-id instance))])
+                                        (when-let [e (or (:effect-id instance) (:effect-id cue))] [:effect (id e)])]))))
+        (:instances model)))
 
 (defn critic
   "A deterministic critic for :options :score (docs/research/native-agent/
@@ -297,8 +327,8 @@
     :confidence  the proposer's own confidence
     :palette     share of predicted colours that fit the active palette
                  (1.0 with none to judge; unknown colours are left out)
-    :novelty     Jaccard distance between the cues it launches and the cues
-                 on stage (0.5 when it launches none)
+    :novelty     Jaccard distance between the cues (or effects) it launches
+                 and those on stage (0.5 when it launches none)
     :cost        1 - events/16
 
   Returns (fn [model proposal]) -> [score reasons], where reasons is
@@ -311,8 +341,13 @@
      (let [{:keys [colors tolerance-deg]} (active-palette model palette)
            events (:events proposal)
            predicted (mapcat #(:colors (predicted-colors model %)) events)
-           launched (into #{} (mapcat #(when (#{"cue/launch" "effect/launch"} (id (:op %))) (selected-cues model (:select %)))) events)
-           stage (on-stage model)
+           launched (into #{} (mapcat (fn [e] (case (id (:op e))
+                                                "cue/launch" (map (fn [c] [:cue c]) (selected-cues model (:select e)))
+                                                "effect/launch" (map (fn [x] [:effect x]) (selected-cues model (:select e)))
+                                                nil)))
+                          events)
+           kinds (set (map first launched))
+           stage (into #{} (filter (comp kinds first)) (on-stage model))
            union (into stage launched)
            features {:confidence (max 0.0 (min 1.0 (double (or (:confidence proposal) 0.0))))
                      :palette (palette-fit/fit-score colors predicted tolerance-deg)
@@ -396,7 +431,8 @@
                         kept (remove refusals kept)
                         lost (concat lost clashed)]
                   (if (or (some #(event-required? p %) clashed) (and (seq clashed) (empty? kept)))
-                    (assoc base :code :palette-clash :why (refusals (first clashed))
+                    (assoc base :code :palette-clash
+                           :why (refusals (or (first (filter #(event-required? p %) clashed)) (first clashed)))
                            :conflicts (mapv #(assoc (select-keys % [:id :op]) :why (refusals %)) clashed))
                   (assoc base :code :candidate
                          ;; The owner would number an ID-less event itself; naming
