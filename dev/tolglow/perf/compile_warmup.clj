@@ -63,7 +63,10 @@
                      (let [due (+ started (* i 25000000))]
                        (when (< (System/nanoTime) due) (Thread/sleep (max 0 (quot (- due (System/nanoTime)) 1000000))))
                        (show/tick! runtime (* 25.0 i))
-                       (let [frames (if-some [ms (get-in @(:state runtime) [:status :frame-ms])] (conj frames ms) frames)]
+                       (let [{:keys [status model]} @(:state runtime)
+                             frames (if-some [ms (:frame-ms status)]
+                                      (conj frames {:tick i :ms ms :running? (boolean (seq (:instances model)))})
+                                      frames)]
                          ;; Two seconds of frames (five past a play! lead-in), then until the
                          ;; queue drains, at most ten seconds.
                          (if (or (and (>= i (if play? 200 80)) (= (.get submitted) (.get finished))) (>= i 400))
@@ -76,9 +79,14 @@
          :unfinished (- (.get submitted) (.get finished))
          :drained-ms (when (and (pos? (.get last-finish)) (= (.get submitted) (.get finished)))
                        (Math/round (/ (- (.get last-finish) started) 1.0e6)))
-         :first-2s-frame-ms (let [f (take 80 frames)] {:p50 (quantile f 0.5) :p95 (quantile f 0.95) :max (when (seq f) (apply max f))})
-         ;; The five longest frames of the run, as [frame-index ms]: index 0 is the first tick.
-         :longest-frames (->> (map-indexed vector frames) (sort-by (comp - second)) (take 5) vec)})
+         ;; Two seconds from the first tick with a running instance: frame 0
+         ;; from a beat-0 start, the end of the lead-in from a play! start.
+         :start-tick (:tick (first (filter :running? frames)))
+         :first-2s-frame-ms (let [f (map :ms (take 80 (drop-while (complement :running?) frames)))]
+                              {:p50 (quantile f 0.5) :p95 (quantile f 0.95) :max (when (seq f) (apply max f))})
+         :lead-in-max-ms (let [f (map :ms (take-while (complement :running?) frames))] (when (seq f) (apply max f)))
+         ;; The five longest frames of the run, as [tick ms]: tick 0 is the first.
+         :longest-frames (->> frames (sort-by (comp - :ms)) (take 5) (mapv (juxt :tick :ms)))})
       (finally
         (show/stop! runtime)
         (.shutdownNow executor)
