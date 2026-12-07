@@ -36,6 +36,8 @@
             [tolglow.personalities :as personalities]
             [tolglow.signals :as signals]
             [tolglow.signal-tracks :as signal-tracks]
+            [tolglow.rig.translate :as translate]
+            [tolglow.rig.xrig :as xrig]
             [tolglow.timeline :as timeline]
             [tolglow.composition.response :as response]
             [tolglow.composition.sequence :as sequence]
@@ -457,6 +459,10 @@
   (when (contains? (:extensions model) video-history/state-key)
     (check! (video-history/valid-saved-state? (get-in model [:extensions video-history/state-key]))
             [:extensions video-history/state-key] "Invalid video edit history"))
+  ;; Cross-rig translation record (#887).
+  (when (contains? (:extensions model) translate/record-key)
+    (check! (xrig/valid-saved-state? (get-in model [:extensions translate/record-key]))
+            [:extensions translate/record-key] "Invalid translation record"))
   ;; Operator goals for the agent (#857). Structure only: a meter change must
   ;; never make a show unsavable, so meter-dependent order is the command's check.
   (when (contains? (:extensions model) agent-goals/state-key)
