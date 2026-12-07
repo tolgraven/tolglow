@@ -9,9 +9,9 @@
   unlisted path reads as absent.
 
   Development builds (goog.DEBUG) hand the panel a guarded slice: its maps
-  above the listed paths warn once when a read misses a key that no listed
-  path covers, which is how an unlisted read shows up. Release builds hand
-  over the plain map."
+  above the listed paths, and the items of a :select entry, warn once when a
+  read misses a key that no listed path or selected key covers, which is how
+  an unlisted read shows up. Release builds hand over the plain map."
   (:require [re-frame.core :as rf]))
 
 (defn- entry-path [entry] (if (map? entry) (:path entry) entry))
@@ -61,7 +61,9 @@
     (swap! misses conj [paths path])
     (js/console.warn "db-slice: a panel read" (pr-str path) "which its slice does not list" (pr-str paths))))
 
-(deftype GuardedMap [m prefix listed paths]
+(declare guard-items)
+
+(deftype GuardedMap [m prefix listed paths selects]
   Object
   (toString [_] (str m))
   ILookup
@@ -72,7 +74,9 @@
       (if (keyword-identical? value ::absent)
         ;; Reagent looks up :key on a component's first argument.
         (do (when-not (or (keyword-identical? k :key) (covered? listed path)) (miss! paths path)) not-found)
-        (guard-at value path listed paths))))
+        (if-let [ks (get selects path)]
+          (guard-items value path ks paths)
+          (guard-at value path listed paths selects)))))
   IFn
   (-invoke [this k] (-lookup this k nil))
   (-invoke [this k not-found] (-lookup this k not-found))
@@ -100,10 +104,27 @@
   IPrintWithWriter
   (-pr-writer [_ writer opts] (-pr-writer m writer opts)))
 
-(defn- guard-at [value path listed paths]
+(defn- guard-at [value path listed paths selects]
   (if (and (map? value) (not (instance? GuardedMap value)) (above-listed? listed path))
-    (GuardedMap. value path listed paths)
+    (GuardedMap. value path listed paths selects)
     value))
+
+;; The guarded items of each selected collection, so repeated reads return the
+;; same vector and identical? checks keep working in development builds.
+(defonce ^:private guarded-items (js/WeakMap.))
+
+(defn- guard-items
+  "The items of a :select collection at path, each warning on a read of a key
+  outside ks: the slice dropped it, so it reads as absent."
+  [value path ks paths]
+  (if-not (vector? value)
+    value
+    (or (.get guarded-items value)
+        (let [item (conj path '*)
+              listed (mapv #(conj item %) ks)
+              guarded (mapv #(if (map? %) (GuardedMap. % item listed paths {}) %) value)]
+          (.set guarded-items value guarded)
+          guarded))))
 
 (defn guard
   "In development builds, the slice of paths wrapped so that a read of an
@@ -111,7 +132,8 @@
   subscription adds at the top are read as present."
   [value paths]
   (if ^boolean goog/DEBUG
-    (GuardedMap. value [] (mapv entry-path paths) paths)
+    (GuardedMap. value [] (mapv entry-path paths) paths
+                 (into {} (keep #(when (and (map? %) (:select %)) [(:path %) (:select %)])) paths))
     value))
 
 (defn with-overrides

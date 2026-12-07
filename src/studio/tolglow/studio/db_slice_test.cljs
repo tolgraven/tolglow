@@ -192,6 +192,22 @@
     (is (empty? @db-slice/misses))
     (set! (.-warn js/console) warn)))
 
+(deftest the-development-guard-reports-reads-of-unselected-item-keys
+  (reset! db-slice/misses #{})
+  (let [warn (.-warn js/console)
+        _ (set! (.-warn js/console) (fn [& _]))
+        paths [{:path [:show :instances] :select [:id :cue-id]}]
+        guarded (db-slice/guard (db-slice/slice {:show {:instances [{:id "a" :cue-id "c" :params {:level 1}}]}} paths) paths)
+        [item] (get-in guarded [:show :instances])]
+    (is (= ["a" "c"] [(:id item) (:cue-id item)]))
+    (is (empty? @db-slice/misses) "selected keys read freely")
+    (is (nil? (:params item)) "an unselected key reads as absent")
+    (is (= #{[paths [:show :instances '* :params]]} @db-slice/misses) "and is reported")
+    (is (identical? (get-in guarded [:show :instances]) (get-in guarded [:show :instances]))
+        "repeated reads see one guarded collection")
+    (is (= [{:id "a" :cue-id "c"}] (get-in guarded [:show :instances])) "equality sees the plain items")
+    (set! (.-warn js/console) warn)))
+
 (deftest a-parameter-edit-leaves-the-shell-and-cue-grid-slices-equal
   (let [db (installed)
         edited (-> db
