@@ -228,7 +228,7 @@
     (:command action) (assoc :params (or (:params action) {}) :required (vec (:required action)))))
 
 (def category-labels
-  {:studio "Studio" :show "Show" :view "View" :perform "Perform" :develop "Develop" :macro "Macro" :push "Push"})
+  {:cue "Cue" :studio "Studio" :show "Show" :view "View" :perform "Perform" :develop "Develop" :macro "Macro" :push "Push"})
 
 (defn allowed?
   "Whether action may be offered from surface. Actions without :surfaces are
@@ -448,6 +448,7 @@
   agent preferences and Push overlays don't change the lights."
   [id]
   (or (contains? control-actions id)
+      (= "cue-launch" (some-> id namespace))
       (and (some? (:command (by-id id))) (= "show" (namespace id)))))
 
 (def leader
@@ -672,10 +673,10 @@
       {:n (min 100 (+ (* 10 (:n live 0)) (parse-long* step))) :at now})))
 
 (defn count-applies?
-  "Whether a count prefix applies to action id: running a macro (3@a) or
-  repeating the last action (3@@)."
+  "Whether a count prefix applies to action id: running a macro (3@a),
+  repeating the last action (3@@) or launching a cue (#1423)."
   [id]
-  (or (= :action/repeat-last id) (= "action-macro" (namespace id))))
+  (or (= :action/repeat-last id) (contains? #{"action-macro" "cue-launch"} (namespace id))))
 
 (defn mode-bindings
   "Keyboard bindings in mode, binding -> action id or [id args], over base
@@ -844,11 +845,13 @@
 
 (defn macro-scope
   "Where a macro is saved (Joen, #1326): :show when any step names a show ID
-  (a cue, instance, fixture...), otherwise :user. No registry action takes a
-  show ID yet, so today every macro is :user. REPL steps are :user too: their
-  source can't be reliably read for show IDs."
+  (a cue launch, instance, fixture...), otherwise :user. REPL steps are :user
+  too: their source can't be reliably read for show IDs."
   [{:keys [steps]}]
-  (if (some (fn [{:keys [args]}] (some #{:cue-id :instance-id :fixture-id :effect-id :page-id} (keys args))) steps)
+  (if (some (fn [{:keys [id args]}]
+              (or (= "cue-launch" (some-> id namespace))
+                  (some #{:cue-id :instance-id :fixture-id :effect-id :page-id} (keys args))))
+            steps)
     :show :user))
 
 (defn search
@@ -898,3 +901,71 @@
                                              (and recording (#{:action-macro/record :action-macro/stop} id))))
                       :command? (some? command)})))
         (search "" (assoc context :surface :push))))
+
+;; Cues (#1423)
+
+(defn cue-key
+  "A cue ID as a readable keyword name: namespaced or keyword IDs
+  (:page/a, \"user/wash\") would print as keywords EDN can't read back."
+  [id]
+  (let [text (if (keyword? id) (subs (str id) 1) (str id))]
+    (str/replace text #"[^A-Za-z0-9_.*+!?-]" "_")))
+
+(defn cue-action
+  "The palette action that launches cue {:id :name}. Its id is
+  :cue-launch/<cue-key>; a count runs it that many times, bar-spaced."
+  [{:keys [id name]}]
+  {:id (keyword "cue-launch" (cue-key id))
+   :title (str "Launch " (or (not-empty (str name)) (if (keyword? id) (subs (str id) 1) (str id))))
+   :category :cue
+   :cue-id id
+   :keywords ["cue" "launch" "fire" (str id)]
+   :run [:actions/cue-run id]
+   :requires #{:connected}
+   ;; Keys and Push pads for cues come later: rebinding and controllers only
+   ;; know the static registry.
+   :surfaces #{:palette :macro}})
+
+(defn duration-beats
+  "Beats in a musical duration {:beats :bars :phrases}, or nil."
+  [duration {:keys [beats-per-bar bars-per-phrase] :or {beats-per-bar 4 bars-per-phrase 4}}]
+  (when (map? duration)
+    (let [{:keys [beats bars phrases]} duration
+          total (+ (or beats 0) (* beats-per-bar (or bars 0)) (* beats-per-bar bars-per-phrase (or phrases 0)))]
+      (when (pos? total) total))))
+
+(defn repeat-bars
+  "Whole bars between the starts of a counted cue's runs (#1423): its
+  duration rounded up to a bar, at least one. duration-ms converts at bpm."
+  [{:keys [duration duration-ms]} meter bpm]
+  (let [per-bar (:beats-per-bar meter 4)
+        beats (or (duration-beats duration meter)
+                  (when (and (number? duration-ms) (number? bpm) (pos? bpm)) (/ (* duration-ms bpm) 60000)))]
+    (max 1 (int (#?(:clj Math/ceil :cljs js/Math.ceil) (- (/ (or beats per-bar) per-bar) 1e-9))))))
+
+(defn counted-launch
+  "The scheduler launch options for one run of a counted cue: a one-shot for
+  its musical duration, or its duration-ms in beats at bpm (the scheduler
+  takes only :mode :duration :params)."
+  [{:keys [duration duration-ms]} bpm]
+  (cond-> {:mode "one-shot"}
+    (map? duration) (assoc :duration duration)
+    (and (not (map? duration)) (number? duration-ms) (number? bpm) (pos? bpm))
+    (assoc :duration {:beats (/ (* duration-ms bpm) 60000)})))
+
+(defn counted-launch-events
+  "The later scheduled launches of a counted cue run whose first launch is
+  due at beat first: n-1 events, each a whole number of bars after the last
+  (scheduler `:at` positions are zero-based beats)."
+  [cue-id launch first n bars per-bar]
+  (vec (for [i (range 1 n)]
+         {:op :cue/launch :cue-id cue-id :launch launch :at {:beat (+ first (* i bars per-bar))}})))
+
+(defn query-count
+  "[count rest] when a palette query starts with a count (\"3 strobe\"),
+  else [nil query]."
+  [query]
+  (if-let [[_ n rest] (re-matches #"\s*([1-9][0-9]{0,2})\s+(.*)" (str query))]
+    [(min 64 (parse-long* n)) rest]
+    [nil query]))
+

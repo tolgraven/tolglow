@@ -308,6 +308,22 @@ try {
   assert.equal((await invoke({id: 'palette/open'})).status, 403);
   assert.equal((await invoke({id: 'show/master-set', args: {value: 3}})).status, 422);
 
+  // A count before a cue (#1423): "3 amber" launches the 2-bar Amber on the
+  // next bar line and schedules two more runs 2 and 4 bars after it.
+  await page.keyboard.press('Control+k');
+  await palette.waitFor();
+  await page.keyboard.type('3 amber');
+  await waitFor(async () => (await palette.locator('[role=option]').first().locator('.palette-title').innerText()) === 'Launch Amber',
+                '3 amber did not rank Launch Amber first');
+  await page.keyboard.press('Enter');
+  await palette.waitFor({state: 'detached'});
+  const upcoming = async () => ((await state()).schedule.upcoming || []).filter(e => e['cue-id'] === 'amber' || e.op === 'cue/launch');
+  await waitFor(async () => (await upcoming()).length === 2, '3 amber did not schedule two more runs', 8000);
+  const beats = (await upcoming()).map(e => e['due-beat'] ?? e.due ?? e.beat).sort((a, b) => a - b);
+  assert.equal(beats[1] - beats[0], 8, `runs not 2 bars apart: ${JSON.stringify(await upcoming())}`);
+  assert.equal(beats[0] % 4, 0, `runs not on bar lines: ${beats}`);
+  await waitFor(async () => ((await state()).instances || []).some(i => i['cue-id'] === 'amber'), 'first Amber run never started', 6000);
+
   // Vim-style keys (#1424): Control plays, Escape goes to Normal where b does
   // nothing, i comes back; the mode colour drives the accent.
   const accent = () => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--accent').trim());

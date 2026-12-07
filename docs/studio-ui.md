@@ -570,6 +570,19 @@ cancelled after 20 s and stopped by Assistant's cancel-all) and uses it unless
 you have typed or cleared one. REPL steps go to the provider as "Evaluate REPL
 code", never their source. Without a provider the step title stays; F2 or the pencil renames one inline, × deletes it.
 
+Every cue is an action too (`:cue-launch/<cue id>`, "Launch Strobe"), listed in
+the palette once you type and recordable in macros (no keys or Push pads yet).
+Run once, it launches with the Perform launch mode. With a count (a palette
+query like `3 strobe`, up to 64, or `3@@` after it) it runs as a one-shot that many times on the owner's
+beat clock: the first on the next bar line, each next one whole bars after the
+last started (its length rounded up to a bar, one bar when it has none), so a
+2-bar chase times 3 fills 6 bars (#1423). Macros with a cue step are saved with
+the show (the show's `ui` settings, `action-macros` as EDN) instead of this
+browser (in the browser when the owner has no settings), and a show's set
+replaces the previous show's when it loads; a register this browser already
+fills keeps its own macro. Cue launches count as playing the show, so vim Normal
+mode blocks them. A counted run of a ms-timed cue lasts its length in beats.
+
 Change any keyboard action's shortcut from the palette: Option/Alt+Enter on a
 row (or its ⌨ button) waits for one key or chord, which replaces the action's
 keys and is taken from whatever action had it (the toast names it). Escape
@@ -852,23 +865,6 @@ button is lit white, and the other view buttons are dark grey.
   {:session-id "push2" :vector-encoders false
    :studio-mode {:button 30 :view-buttons [102 103 104 105 106 107 108 109]}})
 ```
-
-Studio's end of the relay is `tolglow.studio.studio-intent`. A pointer or key
-press in a Studio tab posts `POST /api/studio/claim {:tab-id}` (at most once a
-second; the tab ID is the page load's session). The claimant renews every
-10 s with `:renew? true`, which never takes the claim from another tab, so a
-session driven only from the Push keeps its tab. The owner publishes
-`[:status :studio-intent] {:tab-id :runtime-id :seq :action :args}` (`:seq` restarts with the runtime); the claimant runs
-each new `:seq` through `:actions/invoke` from surface `:push`, so a macro
-being recorded records it, and answers `POST /api/studio/ack {:tab-id :seq
-:status "accepted"|"refused" :message}`. Actions not offered on `:push`, or not
-available now (Stop with nothing recording), are refused without running.
-Whenever its view or available actions change, the claimant posts `POST
-/api/studio/report {:tab-id :view :actions}`, debounced 100 ms;
-`actions/studio-report` lists up to 64 actions offered on `:push` in palette
-order, each with `:available?`, `:running?` (a macro replaying, or recording
-for Record/Stop) and `:command?` (the owner runs it, not the tab). Until the
-owner serves these endpoints the calls fail quietly.
 
 Studio's end of the relay is `tolglow.studio.studio-intent`. A pointer or key
 press in a Studio tab posts `POST /api/studio/claim {:tab-id}` (at most once a

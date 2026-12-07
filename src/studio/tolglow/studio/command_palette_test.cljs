@@ -327,6 +327,45 @@
       (let [db (assoc-in db [:actions :last] {:id :action-macro/a :surface :keyboard})]
         (is (= [:actions/invoke :action-macro/a :keyboard {:count 3}] (:dispatch (transition db [:actions/repeat-last {:count 3}]))))))))
 
+(deftest counted-cue-runs
+  (let [db (-> connected
+               (assoc-in [:connection :connected?] true)
+               (assoc-in [:show :cues] [{:id "chase" :name "Chase" :duration {:bars 2}}])
+               (assoc-in [:show :transport] {:bpm 120 :meter {:beats-per-bar 4}}))]
+    (testing "a cue's launch is an action by its ID"
+      (let [{:keys [fx]} (transition db [:actions/invoke :cue-launch/chase :palette {:count 3}])]
+        (is (some #(= [:dispatch [:actions/cue-run "chase" {:count 3}]] %) fx))))
+    (testing "one run uses the Perform launch"
+      (is (= [:studio/launch "chase"] (:dispatch (transition db [:actions/cue-run "chase"])))))
+    (testing "3 runs: the first on the next bar line, the rest posted from its due beat"
+      (let [[[_ {:keys [op fields on-success]}]] (:fx (transition db [:actions/cue-run "chase" {:count 3}]))
+            launch {:mode "one-shot" :duration {:bars 2}}]
+        (is (= "schedule/post" op))
+        (is (= [{:op :cue/launch :cue-id "chase" :launch launch :grid {:bars 1}}] (:events fields)))
+        (let [[[_ rest]] (:fx (transition db (conj on-success {:status :accepted :due-beats [16.0]})))]
+          (is (= [24.0 32.0] (map (comp :beat :at) (get-in rest [:fields :events])))))))
+    (testing "the palette passes a leading count"
+      (let [db (assoc-in db [:ui :palette :query] "3 chase")]
+        (is (= [:actions/invoke :cue-launch/chase :palette {:count 3}]
+               (:dispatch (first (:dispatch-later (transition db [:palette/run :cue-launch/chase]))))))))
+    (testing "a macro with a cue step is saved with the show"
+      (let [db (-> db (assoc :settings-supported? true)
+                   (assoc-in [:actions :macros] {:c {:steps [{:id :cue-launch/chase}]} :u {:steps [{:id :tabs/next}]}}))
+            [_ {:keys [user show settings?]}] (#'palette/store-fx db)]
+        (is (= [[:u] [:c] true] [(keys user) (keys show) settings?]))
+        (testing "and loaded back with it, replacing an earlier show's"
+          (let [loaded (tolglow.studio.events/apply-ui-preferences
+                        (assoc-in db [:actions :macros :old] {:steps [{:id :cue-launch/x}]})
+                        {:ui {:action-macros (pr-str show)}})]
+            (is (= #{:c :u} (set (keys (get-in loaded [:actions :macros])))))))
+        (testing "a register this browser fills keeps its own macro"
+          (let [loaded (tolglow.studio.events/apply-ui-preferences
+                        db {:ui {:action-macros (pr-str {:u {:steps [{:id :cue-launch/chase}]}})}})]
+            (is (= [{:id :tabs/next}] (get-in loaded [:actions :macros :u :steps])))))
+        (testing "without show settings, show macros stay in this browser"
+          (let [[_ {:keys [user]}] (#'palette/store-fx (assoc db :settings-supported? false))]
+            (is (= #{:c :u} (set (keys user))))))))))
+
 (deftest vim-style-keys-toggle-and-switch-modes
   (let [fx (transition connected [:vim/set-style])
         db (:db fx)]

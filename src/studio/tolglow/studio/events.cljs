@@ -1,7 +1,9 @@
 (ns tolglow.studio.events
   "The studio application is data + re-frame transitions. I/O lives in effects."
-  (:require [clojure.string :as str]
+  (:require [cljs.reader :as reader]
+            [clojure.string :as str]
             [re-frame.core :as rf]
+            [tolglow.studio.actions :as actions]
             [tolglow.studio.agent-launch-budget :as agent-launch-budget]
             [tolglow.studio.agent-event-limit-settings :as agent-event-limit-settings]
             [tolglow.studio.agent-retarget-settings :as agent-retarget-settings]
@@ -681,7 +683,16 @@
       (and (contains? #{nil :home} (:route-name db)) (pages/views view)) (assoc-in [:ui :view] view)
       (string? (:page-id prefs)) (assoc-in [:ui :page-id] (:page-id prefs))
       (contains? #{"toggle" "held" "one-shot"} (:launch-mode prefs)) (assoc-in [:ui :launch-mode] (:launch-mode prefs))
-      (contains? prefs :knob-skin) (assoc-in [:ui :knob-skin] (control-geometry/knob-skin (:knob-skin prefs))))))
+      (contains? prefs :knob-skin) (assoc-in [:ui :knob-skin] (control-geometry/knob-skin (:knob-skin prefs)))
+      ;; Action macros naming this show's IDs (cue launches) are saved with it
+      ;; (#1326, #1423); its set replaces whatever an earlier show left.
+      true (update-in [:actions :macros]
+                      (fn [macros]
+                        (let [saved (when (string? (:action-macros prefs))
+                                      (try (reader/read-string (:action-macros prefs)) (catch :default _ nil)))]
+                          ;; A register this browser already fills keeps its own macro.
+                          (merge (into {} (filter (fn [[k v]] (and (keyword? k) (map? v) (vector? (:steps v))))) (when (map? saved) saved))
+                                 (into {} (remove #(= :show (actions/macro-scope (val %)))) macros))))))))
 (rf/reg-event-fx :studio/settings-received
   (fn [{:keys [db]} [_ settings]]
     (let [updated (apply-ui-preferences db settings)]

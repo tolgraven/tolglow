@@ -1,5 +1,6 @@
 (ns tolglow.studio.actions-test
   (:require [cljs.test :refer [deftest is testing]]
+            [cljs.reader]
             [clojure.string]
             [tolglow.studio.actions :as actions]
             [tolglow.studio.page-routes :as pages]))
@@ -309,3 +310,43 @@
       (is (nil? (:action s1)))
       (is (= :view/compose (:action s3))))))
 
+
+(deftest counted-cue-launches
+  (testing "cues become palette actions that take a count (#1423)"
+    (let [action (actions/cue-action {:id "strobe-1" :name "Strobe"})]
+      (is (= :cue-launch/strobe-1 (:id action)))
+      (is (= "Launch Strobe" (:title action)))
+      (is (= [:actions/cue-run "strobe-1"] (:run action)))
+      (is (actions/count-applies? (:id action)))
+      (is (= :show (actions/macro-scope {:steps [{:id (:id action)}]})))
+      (is (= :cue-launch/strobe-1 (:id (first (actions/search "strobe" {:connected? true :extra [action]}))))))
+    (testing "namespaced IDs still print as readable keywords"
+      (let [id (:id (actions/cue-action {:id :page/a}))]
+        (is (= :cue-launch/page_a id))
+        (is (= id (cljs.reader/read-string (pr-str id))))
+        (is (= "Launch page/a" (:title (actions/cue-action {:id :page/a}))))))
+    (testing "a cue launch plays the show (vim Normal guard)"
+      (is (actions/control-action? :cue-launch/strobe-1))))
+  (testing "a ms-timed cue runs for its length in beats; the scheduler takes no :duration-ms"
+    (is (= {:mode "one-shot" :duration {:beats 6}} (actions/counted-launch {:duration-ms 3000} 120)))
+    (is (= {:mode "one-shot" :duration {:bars 2}} (actions/counted-launch {:duration {:bars 2} :duration-ms 9} 120)))
+    (is (= {:mode "one-shot"} (actions/counted-launch {} 120))))
+  (testing "runs are spaced by the cue's length rounded up to whole bars"
+    (let [meter {:beats-per-bar 4}]
+      (is (= 2 (actions/repeat-bars {:duration {:bars 2}} meter 120)))
+      (is (= 2 (actions/repeat-bars {:duration {:beats 6}} meter 120)))
+      (is (= 1 (actions/repeat-bars {:duration {:beats 4}} meter 120)))
+      (is (= 4 (actions/repeat-bars {:duration {:phrases 1}} meter 120)))
+      ;; 3 s at 120 bpm = 6 beats = 2 bars; no length at all = one bar.
+      (is (= 2 (actions/repeat-bars {:duration-ms 3000} meter 120)))
+      (is (= 1 (actions/repeat-bars {} meter 120)))
+      (is (= 1 (actions/repeat-bars {:duration {:beats 3}} {:beats-per-bar 3} 120)))))
+  (testing "a 2-bar chase times 3 fills 6 bars from its first bar line"
+    (is (= [{:op :cue/launch :cue-id "c" :launch {:mode "one-shot"} :at {:beat 24}}
+            {:op :cue/launch :cue-id "c" :launch {:mode "one-shot"} :at {:beat 32}}]
+           (actions/counted-launch-events "c" {:mode "one-shot"} 16 3 2 4))))
+  (testing "a palette query may start with a count"
+    (is (= [3 "strobe"] (actions/query-count "3 strobe")))
+    (is (= [64 "x"] (actions/query-count "200 x")))
+    (is (= [nil "strobe 3"] (actions/query-count "strobe 3")))
+    (is (= [nil "3"] (actions/query-count "3")))))
