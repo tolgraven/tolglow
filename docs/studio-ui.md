@@ -495,7 +495,11 @@ API lists the actions offered to it at `GET /api/actions` (id, title, params)
 and runs one with `POST /api/actions/invoke {"id": "show/master-set",
 "args": {"value": 0.5}, "epoch": …}`. Invoke goes through the `/api/command`
 handler, so the listener source, operator authority and owner validation are
-the same; a Studio-only action answers 403, bad arguments 422.
+the same; a Studio-only action answers 403, bad arguments 422. Only the
+envelope (epoch, show, runtime, command and receipt IDs, source) travels beside
+the checked args; other request fields are dropped. The op-specific input
+fixes `/api/command` applies by URI do not run for invoke, so a new command
+action whose op needs one must add `/api/actions/invoke` there.
 
 Owner commands keep their own validation and authority rules; an action's
 surfaces only narrow where it is offered. MIDI/Push bindings, agent tools, the

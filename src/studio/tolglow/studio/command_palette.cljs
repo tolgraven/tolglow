@@ -45,6 +45,9 @@
           surface (or surface :palette)]
       (cond
         (not (actions/allowed? action surface)) {}
+        (and (:command action) (:error (actions/command-for action nil)))
+        ;; Surfaces that can pass arguments (MIDI values, macro steps) come later.
+        {:dispatch [:studio/failure (str (:title action) ": " (:error (actions/command-for action nil)))]}
         (not (actions/available? action (context db)))
         {:dispatch [:studio/failure (str (:title action) ": wait for the studio to connect.")]}
         :else (run-fx db action surface)))))

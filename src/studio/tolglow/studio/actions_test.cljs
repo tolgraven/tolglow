@@ -113,6 +113,7 @@
     (is (= "Missing argument value" (:error (actions/command-for (actions/by-id :show/blackout-set) {}))))
     (is (= "Invalid value" (:error (actions/command-for (actions/by-id :show/master-set) {:value 2}))))
     (is (= "Invalid value" (:error (actions/command-for (actions/by-id :show/blackout-set) {:value "yes"}))))
+    (is (= "Arguments must be an object" (:error (actions/command-for (actions/by-id :show/master-set) "0.5"))))
     (is (= "Not an owner-command action" (:error (actions/command-for (actions/by-id :show/blackout-toggle) {})))))
   (testing "the palette offers only command actions that need no arguments"
     (doseq [action actions/actions :when (and (:command action) (actions/allowed? action :palette))]

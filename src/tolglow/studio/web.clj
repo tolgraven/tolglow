@@ -432,6 +432,10 @@
              (cue-staging/stage-actions (get-in request [:json-params :op]))) (stage-action request)
         :else (submit request)))))
 
+(def ^:private action-envelope-keys
+  "Request fields an action invocation passes to the owner besides its args."
+  [:epoch :expected-epoch :show-id :runtime-id :command-id :receipt-id :source])
+
 (defn- action-invoke-handler
   "POST /api/actions/invoke {:id :args ...envelope} (#1326): run a registry
   owner-command action through the same command path as /api/command, so
@@ -441,14 +445,16 @@
   [command]
   (fn [{:keys [json-params] :as request}]
     (let [{:keys [id args]} json-params
-          action (actions/by-id id)
+          action (actions/by-id (if (string? id) (keyword id) id))
           payload (when (actions/allowed? action :api) (actions/command-for action args))]
       (cond
         (nil? action) (data-response 404 {:status :rejected :code :unknown-action :message (str "Unknown action " id)})
         (not (actions/allowed? action :api))
         (data-response 403 {:status :rejected :code :surface-refused :message (str (:title action) " is not offered to the API")})
         (:error payload) (data-response 422 {:status :rejected :code :invalid-arguments :message (:error payload)})
-        :else (command (assoc request :json-params (merge (dissoc json-params :id :args) payload)))))))
+        ;; Only the envelope travels beside the checked args: a field the action
+        ;; doesn't declare (a :destination on clear-holds) never reaches the owner.
+        :else (command (assoc request :json-params (merge (select-keys json-params action-envelope-keys) payload)))))))
 
 (defn- query-fields [request defaults]
   (reduce-kv (fn [result k v] (assoc result k (get (:query-params request) (name k) v)))

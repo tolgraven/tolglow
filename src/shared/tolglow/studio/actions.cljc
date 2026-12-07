@@ -107,7 +107,8 @@
   {:error message} when an argument is missing, unknown or of the wrong type."
   [action args]
   (let [{:keys [params required command]} action
-        args (or args {})
+        bad-args? (not (or (nil? args) (map? args)))
+        args (if (map? args) args {})
         unknown (remove #(contains? params %) (keys args))
         missing (remove #(contains? args %) required)
         type-ok? (fn [{:keys [type minimum maximum]} v]
@@ -119,6 +120,7 @@
         wrong (remove (fn [[k v]] (type-ok? (params k) v)) (select-keys args (keys params)))]
     (cond
       (nil? command) {:error "Not an owner-command action"}
+      bad-args? {:error "Arguments must be an object"}
       (seq unknown) {:error (str "Unknown argument " (name (first unknown)))}
       (seq missing) {:error (str "Missing argument " (name (first missing)))}
       (seq wrong) {:error (str "Invalid " (name (ffirst wrong)))}

@@ -243,9 +243,15 @@
         (is (= 0.5 (:value payload)))
         (is (= 3 (:epoch payload)))
         (is (= :web (get-in payload [:source :adapter])) "a client cannot claim the REPL")))
+    (testing "fields the action doesn't declare never reach the owner"
+      (is (= 200 (:status (invoke {:id "show/clear-holds" :destination {:target "x"} :op "blackout/set"}))))
+      (let [[_ payload] (last @submitted)]
+        (is (= :holds/clear (:op payload)))
+        (is (not (contains? payload :destination)))))
     (testing "refusals"
       (is (= 404 (:status (invoke {:id "show/nothing"}))))
       (is (= 403 (:status (invoke {:id "palette/open"}))))
       (is (= 422 (:status (invoke {:id "show/master-set" :args {:value 7}}))))
       (is (= 422 (:status (invoke {:id "show/pause" :args {:op "blackout/set"}}))))
-      (is (= 1 (count @submitted)) "refused invocations submit nothing"))))
+      (is (= 422 (:status (invoke {:id "show/master-set" :args "0.5"}))))
+      (is (= 2 (count @submitted)) "refused invocations submit nothing"))))

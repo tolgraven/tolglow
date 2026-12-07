@@ -87,7 +87,8 @@ try {
   await page.keyboard.press('?');
   await palette.waitFor();
   assert.equal(await palette.locator('.palette-mode').getAttribute('aria-pressed'), 'true');
-  await page.waitForTimeout(100);
+  await waitFor(async () => (await palette.locator('.palette-title').allInnerTexts()).includes('Repeat last action'),
+                'shortcut list did not render');
   const titles = await palette.locator('.palette-title').allInnerTexts();
   assert.ok(titles.includes('Toggle blackout'), titles.join());
   assert.ok(!titles.includes('Export show'), 'unbound action listed in shortcut mode');
