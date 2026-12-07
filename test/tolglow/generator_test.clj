@@ -84,13 +84,12 @@
   (let [first-run (generate chase-source)
         other-seed (generate chase-source {:seed 12})
         pid (generator/worker-pid *sandbox*)
-        fresh (generator/open {})]
-    (try
-      (let [fresh-run (generator/generate! fresh session {:language :clojure :seed 11 :source chase-source})]
-        (is (not= pid (generator/worker-pid fresh)) "A second worker process")
-        (is (= (:digest first-run) (:digest fresh-run)))
-        (is (= (:definition first-run) (:definition fresh-run))))
-      (finally (generator/close! fresh)))
+        ;; The loose sandbox is a second, already warm worker process, so
+        ;; this needs no third JVM start.
+        fresh-run (generate chase-source {:sandbox *loose*})]
+    (is (not= pid (generator/worker-pid *loose*)) "A second worker process")
+    (is (= (:digest first-run) (:digest fresh-run)))
+    (is (= (:definition first-run) (:definition fresh-run)))
     (is (= :valid (:status other-seed)))
     (is (not= (:digest first-run) (:digest other-seed)) "The seed is the only source of randomness")))
 

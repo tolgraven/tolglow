@@ -235,18 +235,27 @@
   refinement: the reference the wave search is checked
   against. It does not assume the foot point's half-wavelength bound."
   [a lam phase x z]
-  (let [d (fn [s] (* a (Math/sin (* 2 Math/PI (+ (/ s lam) phase)))))
-        dist (fn [s] (Math/hypot (- s x) (- (d s) z)))
+  ;; Primitive loops: this reference runs a few thousand times per test run.
+  (let [a (double a) lam (double lam) phase (double phase) x (double x) z (double z)
+        dist (fn ^double [^double s]
+               (Math/hypot (- s x) (- (* a (Math/sin (* 2.0 Math/PI (+ (/ s lam) phase)))) z)))
+        ;; The last of equally near samples, as min-key over them would give.
+        nearest (fn ^double [^double start ^double step ^long n]
+                  (loop [i 0 best start best-d Double/POSITIVE_INFINITY]
+                    (if (> i n)
+                      best
+                      (let [s (+ start (* (double i) step)) ds (dist s)]
+                        (if (<= ds best-d) (recur (inc i) s ds) (recur (inc i) best best-d))))))
         h (min 5e-4 (/ lam 200.0))
-        coarse (apply min-key dist (map #(+ (- x 0.7) (* % h)) (range (inc (long (/ 1.4 h))))))
+        coarse (nearest (- x 0.7) h (long (/ 1.4 h)))
         ;; A steep flank's basin can sit between coarse samples: search a
         ;; wavelength either side of the coarse best much more finely.
         fine-h (/ lam 20000.0)
-        fine (apply min-key dist (map #(+ (- coarse lam) (* % fine-h)) (range 40001)))]
+        fine (nearest (- coarse lam) fine-h 40000)]
     (loop [lo (- fine fine-h) hi (+ fine fine-h) i 0]
       (if (= i 60)
-        (dist (/ (+ lo hi) 2))
-        (let [m1 (+ lo (/ (- hi lo) 3)) m2 (- hi (/ (- hi lo) 3))]
+        (dist (/ (+ lo hi) 2.0))
+        (let [m1 (+ lo (/ (- hi lo) 3.0)) m2 (- hi (/ (- hi lo) 3.0))]
           (if (< (dist m1) (dist m2)) (recur lo m2 (inc i)) (recur m1 hi (inc i))))))))
 
 (deftest wave-distance-matches-a-brute-force-reference-off-the-crest-and-on-steep-waves
