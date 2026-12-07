@@ -247,6 +247,7 @@
   ;; The exact projection: [:show] would present these keywords as strings.
   (let [push (-> connected
                  (assoc-in [:server-projection :view :status :push-modes] {"s1" :push/live})
+                 (assoc-in [:server-projection :view :status :controller-sessions] {"s1" :push-3})
                  (assoc-in [:server-projection :view :status :controller-learn :learned] {:device-kind :push-3 :control :note :at 5})
                  (assoc-in [:server-projection :view :settings :controllers :action-bindings] {:push-3 {:mute :show/blackout-set}}))
         http (fn [fx] (keep (fn [[k v]] (when (= :studio/http k) v)) (:fx fx)))]
@@ -279,7 +280,18 @@
       (is (some #(= {:on? true} (:body %)) (keep (fn [[k v]] (when (= :studio/http k) v)) (:fx fx))))
       (let [fx (transition (:db fx) [:actions/device-rebind :show/play {:device-kind :midi :control :ch2-cc-20}])
             body (some (fn [[k v]] (when (= :studio/http k) (:body v))) (:fx fx))]
-        (is (= {:midi {:ch2-cc-20 :show/play}} (get-in body [:values :action-bindings]))))))
+        (is (= {:midi {:ch2-cc-20 :show/play}} (get-in body [:values :action-bindings])))))
+    (testing "clearing with only MIDI connected keeps a disconnected Push's binding"
+      (let [db (-> connected
+                   (assoc-in [:server-projection :view :status :controller-sessions] {"m1" :midi})
+                   (assoc-in [:server-projection :view :settings :controllers :action-bindings]
+                             {:push-3 {:note :show/play} :midi {:ch1-cc-20 :show/play}}))
+            body (some (fn [[k v]] (when (= :studio/http k) (:body v))) (:fx (transition db [:actions/unbind :show/play])))]
+        (is (= {:push-3 {:note :show/play}} (get-in body [:values :action-bindings])))))
+    (testing "a device kind Studio can't bind is refused"
+      (let [fx (transition (assoc-in connected [:ui :palette :capturing] :show/play)
+                           [:actions/device-rebind :show/play {:device-kind :x-touch :control :mute}])]
+        (is (= :studio/failure (first (:dispatch fx)))))))
   (testing "a Studio-only action can't take a Push button"
     (let [fx (transition (assoc-in connected [:ui :palette :capturing] :palette/open)
                          [:actions/device-rebind :palette/open {:device-kind :push-3 :control :note}])]

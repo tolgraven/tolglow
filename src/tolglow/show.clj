@@ -7303,7 +7303,8 @@
                      (= :push-2 kind) (assoc ::push-mode push-2-surface/mode)
                      (= :push-3 kind) (assoc ::push-mode push-3-surface/mode)
                      ;; Sessions whose free controls learn and run stored bindings (#1326).
-                     (#{:push-2 :push-3 :midi} kind) (assoc ::controller-kind kind)
+                     ;; Same test as the learn hook above.
+                     (or push-2-surface? push-3-surface? (= :midi kind)) (assoc ::controller-kind kind)
                      (or x-touch? surface-grid?) (assoc ::surface-id id)
                      push-3-variation-pads? (assoc ::pad-overlay-operator operator-id)
                      restore-lease (assoc ::restore-lease restore-lease))

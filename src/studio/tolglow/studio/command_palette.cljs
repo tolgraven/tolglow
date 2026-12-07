@@ -184,18 +184,26 @@
   "Whether a Push or generic MIDI session is connected: their free controls
   learn and run stored bindings."
   [db]
-  (or (seq (get-in (view db) [:status :controller-sessions]))
-      (seq (get-in (view db) [:status :push-modes]))))
+  (seq (get-in (view db) [:status :controller-sessions])))
+
+(defn- connected-kinds
+  "Device kinds of the connected controller sessions."
+  [db]
+  (set (map keyword (vals (get-in (view db) [:status :controller-sessions])))))
+
+(def ^:private learn-surfaces
+  "The registry surface whose actions each learnable device kind may take."
+  {:push-2 :push :push-3 :push :midi :midi})
 
 (defn- device-bindings
-  "The show's stored Push bindings, or the copy this window just saved while
+  "The show's stored controller bindings, or the copy this window just saved while
   that save is in flight, so a second bind builds on the first."
   [db]
   (or (get-in db [:actions :device-pending]) (get-in (view db) [:settings :controllers :action-bindings])))
 
 (defn- learn-fx
-  "Turn Push learn on or off while a row captures (#1326): the next free Push
-  button pressed binds like a key."
+  "Turn controller learn on or off while a row captures (#1326): the next free
+  Push button or MIDI control pressed binds like a key."
   [on?]
   [:studio/http {:path "/api/devices/learn" :body {:on? on?}
                  :on-success [:actions/learn-answered] :on-failure [:actions/learn-failed on?]}])
@@ -207,7 +215,7 @@
     (when on? {:dispatch [:studio/toast (str "Controller learn is unavailable: " message)]})))
 
 (defn- end-learn-fx
-  "Learn off when db's palette row was capturing and a Push is connected."
+  "Learn off when db's palette row was capturing and a controller is connected."
   [db]
   (when (and (get-in db [:ui :palette :capturing]) (controller-connected? db)) [(learn-fx false)]))
 
@@ -218,7 +226,7 @@
   {:db (-> db (assoc-in [:actions :key-overrides] overrides) (update-in [:ui :palette] dissoc :capturing))
    :actions/bindings overrides
    :actions/store-bindings overrides
-   ;; A key ended the capture: stop waiting for a Push press too.
+   ;; A key ended the capture: stop waiting for a controller press too.
    :fx (vec (end-learn-fx db))})
 
 (rf/reg-event-fx :palette/capture
@@ -233,7 +241,7 @@
           (and (controller-connected? db) (nil? id) (some? was)) (assoc :fx [(learn-fx false)]))))))
 
 (defn- device-save
-  "Save the show's Push bindings through the controllers settings scope,
+  "Save the show's controller bindings through the controllers settings scope,
   keeping them pending in db until the save answers. message is toasted
   once it is stored."
   [db bindings message]
@@ -259,7 +267,10 @@
     ;; Only for the row still capturing: one press binds once.
     (when (= id (get-in db [:ui :palette :capturing]))
       (let [action (actions/by-id id)
-            problem (:error (actions/device-command id (if (= :midi device-kind) :midi :push)))
+            surface (learn-surfaces device-kind)
+            problem (if surface
+                      (:error (actions/device-command id surface))
+                      (str "Studio can't bind " (some-> device-kind name) " controls."))
             label (actions/device-control-label {:device-kind device-kind :control control})
             db (update-in db [:ui :palette] dissoc :capturing)]
         (if problem
@@ -269,12 +280,12 @@
                  :palette/focus-input true))))))
 
 (defn- device-clear
-  "Remove action id from every device's stored bindings, while a Push is
-  connected (its hints are visible then). {:db :fx} or nil."
+  "Remove action id from the stored bindings of each connected device kind
+  (those whose hints are visible). {:db :fx} or nil."
   [db id f]
   (when (controller-connected? db)
     (let [stored (device-bindings db)
-          cleared (reduce (fn [b kind] (f b kind id)) stored (keys stored))]
+          cleared (reduce (fn [b kind] (f b kind id)) stored (filter (connected-kinds db) (keys stored)))]
       (when (not= stored cleared) (device-save db cleared "Controller binding removed")))))
 
 (rf/reg-event-fx :actions/rebind
@@ -560,7 +571,7 @@
     ;; Controller hints only while a Push or generic MIDI session is connected (#1326).
     (when (controller-connected? db)
       (actions/device-binding-labels
-       (for [[kind controls] (device-bindings db) [control target] controls]
+       (for [[kind controls] (device-bindings db) :when ((connected-kinds db) kind) [control target] controls]
          {:device-kind kind :control control :target target})))))
 
 (rf/reg-sub ::learned (fn [db _] (get-in (view db) [:status :controller-learn :learned])))
@@ -638,7 +649,7 @@
                           (when-not (actions/modifier-step? step)
                             (rf/dispatch [:actions/rebind id step])
                             (when-not (actions/binding-problem step) (refocus)))))))}
-    ;; The Push prompt only while the server's learn window is open.
+    ;; The controller prompt only while the server's learn window is open.
     (if (and @(rf/subscribe [::controller-connected?]) @(rf/subscribe [::learning?])) "Press a key or a controller button…" "Press a key…")]
    [learn-watcher id @(rf/subscribe [::learned]) @(rf/subscribe [::learned-before])]
    (when overridden?
