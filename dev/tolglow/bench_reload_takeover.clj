@@ -146,6 +146,7 @@
   (let [frame (volatile! nil)
         depth (volatile! 0)
         add! (fn [k ms] (when @frame (vswap! frame #(-> % (update-in [k :ms] (fnil + 0.0) ms) (update-in [k :calls] (fnil inc 0))))))
+        admitting (volatile! false)
         timed (fn [k f] (fn [& args]
                           (let [start (System/nanoTime)
                                 result (apply f args)]
@@ -155,11 +156,14 @@
                             result)))]
     {:rt rt
      :frame frame
-     :redefs {#'cue-timing/advance (let [advance cue-timing/advance
+     :redefs (merge
+              (when *steps* (step-redefs add! admitting))
+              {#'cue-timing/advance (let [advance cue-timing/advance
                                          cpu-bean (java.lang.management.ManagementFactory/getThreadMXBean)]
                                      (fn [& args]
                                        (let [start (System/nanoTime) cpu (.getCurrentThreadCpuTime cpu-bean)
-                                             result (apply advance args)]
+                                             result (try (vreset! admitting true) (apply advance args)
+                                                         (finally (vreset! admitting false)))]
                                          (add! :grid-admission (/ (- (System/nanoTime) start) 1e6))
                                          (when @frame
                                            (vswap! frame update-in [:grid-admission :cpu-ms] (fnil + 0.0)
@@ -175,7 +179,36 @@
                                      (fn [& args]
                                        (vswap! depth inc)
                                        (try (apply (if (= 1 @depth) outer apply-message) args)
-                                            (finally (vswap! depth dec)))))}}))
+                                            (finally (vswap! depth dec)))))})}))
+
+(def ^:dynamic *steps*
+  "With the `steps` argument, the inclusive wall time of each step under grid
+  admission, per frame: where a 64-launch beat's admission goes (#940)."
+  false)
+
+(def ^:private admission-steps
+  '[tolglow.cue-timing/fire tolglow.cue-timing/emit tolglow.show/command tolglow.show/command-with-budget
+    tolglow.show/command* tolglow.show/hold-manual-params tolglow.show/override-ramps tolglow.show/hold-human-writes
+    tolglow.budget-policy/guard-result tolglow.cue-staging/prepare-launch tolglow.cue-staging/complete-launch
+    tolglow.prefabs/prepare-command tolglow.operator-owned/refusal tolglow.spatial/apply-command
+    tolglow.spatial/prepared-launch tolglow.aim-paths/launch-problem tolglow.spatial.targets/resolve-command
+    afterglow.control.model/apply-command afterglow.control.model/launch-instance
+    afterglow.control.quantization/settle afterglow.control.quantization/tick])
+
+(defn- step-redefs
+  "Timed redefinitions of `admission-steps` that count only inside grid
+  admission. Times are inclusive; a nested call of the same step counts twice."
+  [add! admitting]
+  (into {}
+        (keep (fn [sym]
+                (when-let [v (resolve sym)]
+                  (let [f @v k (keyword "step" (str sym))]
+                    [v (fn [& args]
+                         (if @admitting
+                           (let [start (System/nanoTime)]
+                             (try (apply f args) (finally (add! k (/ (- (System/nanoTime) start) 1e6)))))
+                           (apply f args)))]))))
+        admission-steps))
 
 (defn- spin-until! [deadline-ns]
   ;; A spin, not a sleep: a sleeping owner lets macOS move it to a slower core.
@@ -398,6 +431,10 @@
                                      :grid-admission-cpu-ms (bench/distribution (keep #(get-in % [:grid-admission :cpu-ms]) observations)))
       (stage :sampling) (assoc :sampling-ms (stage :sampling))
       (stage :reject-output) (assoc :reject-output-ms (stage :reject-output))
+      *steps* (assoc :admission-steps-ms
+                     (into (sorted-map)
+                           (keep (fn [k] (when-let [d (stage k)] [k (select-keys d [:p50 :p95 :mean])])))
+                           (distinct (mapcat #(filter (fn [k] (= "step" (namespace k))) (keys %)) observations))))
       (some :reload-inputs observations) (assoc :reload-inputs (frequencies (map #(or (:final-inputs %) (:reload-inputs %)) observations))))))
 
 (defn- load-average []
@@ -710,6 +747,7 @@
                                   :processors (.availableProcessors (Runtime/getRuntime))
                                   :heap-bytes (.maxMemory (Runtime/getRuntime))
                                   :load-average (load-average)}})
+    (binding [*steps* (boolean (some #{:steps} words))]
     (cond
       capture? (pprint/pprint (capture-report rounds selector?))
       alternate? (binding [pprint/*print-right-margin* 160] (pprint/pprint (alternate rounds selector?)))
@@ -718,4 +756,4 @@
       (binding [pprint/*print-right-margin* 160]
         (if (= :selectors rig)
           (doseq [n [100 500]] (pprint/pprint (selector-profile n rounds mode)))
-          (pprint/pprint (profile ((get build rig)) rounds mode bursts-only? prepare? selector?))))))))
+          (pprint/pprint (profile ((get build rig)) rounds mode bursts-only? prepare? selector?)))))))))
