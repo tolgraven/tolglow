@@ -41,7 +41,7 @@
                  ;; The window owns a private ephemeral listener even if this folder
                  ;; normally starts Studio through TLS or a LAN reverse proxy.
                  local-web {:enabled true :host "127.0.0.1" :port 0}
-                 runtime (app/start! (assoc cfg :web-server local-web))]
+                 runtime (app/start! (app/with-warm-up (assoc cfg :web-server local-web)))]
              (try
                (let [port (get-in runtime [:application :modules :web-server :port])]
                  (when-not (pos-int? port)

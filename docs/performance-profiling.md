@@ -204,11 +204,19 @@ and CPU over wall time as busy cores. Ticks run back to back, so that is a
 saturated loop's core use, not a paced show's. Run it through `bench.yml` for
 a quiet host.
 
-`tolglow.perf.compile-warmup [threads ...]` starts each showcase timeline on
+`tolglow.perf.compile-warmup [play] [warm] [threads ...]` starts each showcase timeline on
 a fresh runtime, ticking every 25 ms, and runs its compile tasks on one thread
 or on a pool. It reports task counts and durations, when the queue drained
 and the first two seconds of frame times, to estimate what more compile
-threads would save.
+threads would save. `play` starts the way `showcase/play!` does, with a
+lead-in. `warm` runs the app's launch warm-up (`tolglow.warmup/run!`) before
+the first pass, so the first pass shows how much of the cold start remains.
+
+The CLI and Mac app entry points add the `:warm-up` module
+(`application/with-warm-up`). Two seconds after startup it plays the showcase
+timelines on throwaway runtimes, with no output, on a minimum-priority thread.
+This brings the JIT to compiled code before the first real cue launches. Set
+`:warm-up false` in the config to turn it off.
 
 `tolglow.perf.launch-spikes [passes] [idle-ms]` plays each showcase timeline
 with the options `show/start!` uses, on a 25 ms cadence after `idle-ms` of
@@ -238,7 +246,12 @@ gh api -X POST repos/tolgraven/tolglow/actions/workflows/bench.yml/dispatches \
 
 The `benchmark` profile fixes a 768 MB G1 heap, while the show host runs ZGC.
 `gc=zgc` adds the `zgc` profile, which keeps the heap and switches to ZGC. A
-revision without that profile runs G1 with a Lein warning.
+revision without that profile runs G1 with a Lein warning. Spike measurements
+should use `gc=zgc`, since G1's young pauses don't happen in the show.
+
+`baseline_args` gives the baseline different arguments from `args`. To
+measure an option of the benchmark itself, set `baseline_ref` to the same
+revision, for example `args=play warm 1` against `baseline_args=play 1`.
 
 To measure an unmerged Afterglow branch pushed to tolgraven/afterglow, set
 `afterglow_ref` to it (a branch, tag or full sha) and
