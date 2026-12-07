@@ -15,7 +15,9 @@
   A show stores bindings under settings-path ({:push-2 {cc binding}
   :push-3 {button binding}}, the :controllers settings scope). Every Push
   session of that kind reads them live, on the buttons its own
-  :action-bindings could take; its own :action-bindings win per button."
+  :action-bindings could take; its own :action-bindings win per button.
+  A Push 3 connected without any Tolglow part runs the plain Afterglow
+  profile and sees stored bindings from its next connect."
   (:require [tolglow.studio.actions :as actions]
             [tolglow.surface.push :as push]))
 

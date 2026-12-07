@@ -609,7 +609,10 @@ than an encoder CC, and a device action, with mode rows as above. JSON may
 send kinds, buttons, action IDs and modes as text. Connected sessions read
 stored bindings live, on the buttons their own `:action-bindings` could take.
 A session's own `:action-bindings` win per button, and a stored binding on a
-button another part of that session uses is ignored there. Editing stored
+button another part of that session uses is ignored there. One exception: a
+Push 3 session connected with none of Tolglow's own Push 3 parts runs the
+plain Afterglow profile, so it picks up stored bindings only at its next
+connect or Reconnect. Editing stored
 bindings in Studio, generic MIDI devices and Push overlays as actions follow
 in later slices.
 
