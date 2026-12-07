@@ -279,7 +279,7 @@
               "agent" (if (some? session-id) (str "agent " session-id) "agent")
               "repl" "REPL"
               "scheduler" "scheduler"
-              "event-subscriber" (str "reaction " session-id)
+              "event-subscriber" (if (some? session-id) (str "reaction " session-id) "reaction")
               nil "show"
               (if (some? session-id) (str kind " " session-id) kind))}))
 

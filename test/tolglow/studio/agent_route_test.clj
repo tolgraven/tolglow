@@ -11,6 +11,7 @@
             [tolglow.show :as show]
             [tolglow.studio :as studio]
             [tolglow.studio.access :as access]
+            [tolglow.studio.agent-credential :as credential]
             [tolglow.studio.web :as web])
   (:import [java.io ByteArrayInputStream]
            [java.net URI]
@@ -295,6 +296,8 @@
     (try
       (testing "the credential reports the sessions that used it, never the token"
         (is (= {:configured? true :revoked? false :revoked-at-ms nil :sessions []} (studio/agent-credential web)))
+        (is (not (str/includes? (pr-str web) agent-token)) "printing the listener at the REPL hides the token")
+        (is (not (str/includes? (str (:agent-credential web)) agent-token)))
         (is (= 200 (:status (tool! {:tool "inspect_schedule" :session-id "claude"}))))
         (is (= 200 (:status (tool! {:tool "inspect_schedule" :session-id "claude"}))))
         (is (= 200 (:status (tool! {:tool "inspect_schedule" :session-id "mcp"}))))
@@ -334,3 +337,15 @@
       (is (= {:configured? false :revoked? false :revoked-at-ms nil :sessions []} (studio/agent-credential web)))
       (is (false? (:revoked? (studio/revoke-agent-credential! web))))
       (finally ((:stop! web)) (show/stop! r)))))
+
+(deftest the-session-list-is-bounded-and-keeps-the-caller
+  (let [clock (atom 0)
+        c (credential/create agent-token {:now-ms #(deref clock)})]
+    (dotimes [i 64] (credential/record-call! c (str "http-agent/s" i)))
+    ;; Two new sessions in the same millisecond as the oldest ones.
+    (credential/record-call! c "http-agent/new-a")
+    (credential/record-call! c "http-agent/new-b")
+    (let [ids (set (map :session-id (:sessions (credential/status c))))]
+      (is (= 64 (count ids)))
+      (is (contains? ids "http-agent/new-a"))
+      (is (contains? ids "http-agent/new-b") "the session calling now is never the one evicted"))))

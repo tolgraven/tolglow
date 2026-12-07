@@ -18,15 +18,27 @@
 (defn- equal-text? [^String a ^String b]
   (MessageDigest/isEqual (.getBytes a StandardCharsets/UTF_8) (.getBytes b StandardCharsets/UTF_8)))
 
+(deftype Secret [value]
+  Object
+  (toString [_] "#<agent token>"))
+
+(defmethod print-method Secret [_ ^java.io.Writer w] (.write w "#<agent token>"))
+
 (defn create
   "A credential for `token`, or an unconfigured one for nil. `now-ms` reads the
-  wall clock for the status timestamps."
+  wall clock for the status timestamps. The token prints as #<agent token>, so
+  a listener map or module value printed at the REPL never shows it."
   ([token] (create token {}))
   ([token {:keys [now-ms] :or {now-ms #(System/currentTimeMillis)}}]
-   {::token token ::now-ms now-ms
+   {::token (when (some? token) (->Secret token)) ::now-ms now-ms
     ::state (atom {:revoked-at-ms nil :sessions {}})}))
 
-(defn configured? [credential] (string? (::token credential)))
+(defn token
+  "The token itself, for the listener's admission check only."
+  [credential]
+  (some-> ^Secret (::token credential) .value))
+
+(defn configured? [credential] (string? (token credential)))
 
 (defn revoked? [credential] (some? (:revoked-at-ms @(::state credential))))
 
@@ -35,11 +47,11 @@
   not. A revoked token is still recognised so the listener can say so instead
   of asking for an operator sign-in."
   [credential header]
-  (let [token (::token credential)]
+  (let [secret (token credential)]
     (boolean
-     (and (string? token) (string? header) (< (count header) 8192)
+     (and (string? secret) (string? header) (< (count header) 8192)
           (let [[scheme param] (.split ^String header " " 2)]
-            (and param (.equalsIgnoreCase "bearer" scheme) (equal-text? token param)))))))
+            (and param (.equalsIgnoreCase "bearer" scheme) (equal-text? secret param)))))))
 
 (defn admits?
   "Whether `header` presents this credential and it has not been revoked."
@@ -54,9 +66,10 @@
            (fn [{:keys [sessions] :as s}]
              (let [sessions (update sessions session
                                     (fn [entry] {:calls (inc (:calls entry 0)) :first-ms (:first-ms entry now) :last-ms now}))]
+               ;; Evict the least recent other session; the caller always stays.
                (assoc s :sessions
                       (if (<= (count sessions) session-limit) sessions
-                          (into {} (take session-limit) (sort-by (comp - :last-ms val) sessions)))))))
+                          (dissoc sessions (key (apply min-key (comp :last-ms val) (dissoc sessions session)))))))))
     nil))
 
 (defn status

@@ -101,7 +101,7 @@
   ([handler token agent]
     (check-token! token "operator")
     (let [agent-credential (agent-credential agent)
-          agent-token (::credential/token agent-credential)]
+          agent-token (credential/token agent-credential)]
     (when (some? agent-token)
       (check-token! agent-token "agent")
       (when (equal-text? token agent-token)
@@ -155,7 +155,7 @@
   "Read the agent credential configured by `:auth {:agent-token-env ...}`
   once, as an owned revocable credential. Unconfigured without one."
   [{:keys [auth]}]
-  (when (and (contains? auth :agent-token-env) (nil? (:agent-token-env auth)))
+  (when (and (map? auth) (contains? auth :agent-token-env) (nil? (:agent-token-env auth)))
     (throw (ex-info "Studio :agent-token-env needs the name of a local environment variable" {})))
   (credential/create (when (map? auth) (some-> (:agent-token-env auth) secret-setting))))
 

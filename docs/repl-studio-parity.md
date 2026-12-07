@@ -1757,7 +1757,8 @@ HTTP agent credential itself is listener state, not show state: Studio's
 **Connections → HTTP agent credential** and the REPL's
 `(studio/agent-credential web)` list the sessions that used it, and Studio's
 Revoke and `(studio/revoke-agent-credential! web)` refuse it live while
-operator sessions keep working. [Seeing and revoking HTTP agents](studio-ui.md#seeing-and-revoking-http-agents)
+operator sessions keep working. [Seeing and revoking HTTP agents](studio-ui.md#seeing-and-revoking-http-agents).
+
 The source also decides who may change the lighting budget. Chat and
 `show/dispatch-tool!` may tighten it but not loosen it past the operator's
 setting.

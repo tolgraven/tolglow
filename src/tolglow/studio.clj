@@ -355,7 +355,8 @@
 (defn agent-credential
   "Read the agent credential of a listener returned by `listen!` (#930): whether
   one is configured, whether it was revoked, and the HTTP agent sessions that
-  called `/api/agent/tool` with it. Studio's Debug → Agents shows the same.
+  called `/api/agent/tool` with it. Studio's Connections → HTTP agent credential
+  shows the same.
 
     (agent-credential web)
     ;; => {:configured? true :revoked? false :revoked-at-ms nil
