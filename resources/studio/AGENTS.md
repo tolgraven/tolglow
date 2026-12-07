@@ -4,6 +4,9 @@ This folder holds studio styles, its minimal mount page, generated ClojureScript
 bundle, and specialized graphics/editor engines. The application UI belongs in
 `src/studio/` as Reagent components and re-frame events/subscriptions. Read `docs/studio-ui.md` before
 changing API assumptions, gestures, preview rendering or editor lifecycle.
+Write styles to the [style guide](../../docs/style-guide.md): design tokens
+(in `tokens.css` once it exists), rem/em units, BEM-ish classes, one
+declaration per line.
 
 * All show changes cross the semantic command/API boundary. A browser holds a
   projection, not authoritative effect state. Supply the current epoch and a
