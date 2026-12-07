@@ -93,6 +93,11 @@ surveyed revision.
 | Look measurement | [`lighting_activity.clj`](../../../src/tolglow/lighting_activity.clj), [`automation/prediction.clj`](../../../src/tolglow/automation/prediction.clj), [`show/preview.clj`](../../../src/tolglow/show/preview.clj) | Brightness, coverage, flashing, movement and strobe from the committed frame; a hypothetical frame for proposed launches through the real compiler and patch; per-fixture rows with pose and beam footprint |
 | Audition | [`show/scene_draft.clj`](../../../src/tolglow/show/scene_draft.clj) | A scene draft renders in the Room without touching the live show |
 
+Since #883's first slice, [`rig/translate.clj`](../../../src/tolglow/rig/translate.clj)
+implements XR1–XR5, XR12, XR15 and XR16 for saved shows: rig-box frames,
+metre scaling by `:unit :m`, per-role minimum-cost assignment and a record with
+a stable digest. The gaps below describe the survey revision.
+
 Gaps a translation has to fill:
 
 - **No roles.** Groups are venue-specific tags. Nothing says that `:moving` on
