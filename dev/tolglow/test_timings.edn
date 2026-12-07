@@ -1,58 +1,57 @@
-;; Seconds each test namespace took in CI (Java 21, ubuntu-latest).
+;; Seconds each test namespace took in CI (Java 25, ubuntu-latest; refreshed 2026-12-07).
 ;; Only balances CI shards: a missing or stale entry costs balance, never coverage.
 ;; Refresh from a run's TOLGLOW_TEST_TIMINGS output (see docs/testing.md).
-{tolglow.agent-goals-test 1.2
- tolglow.agent-log-test 2.4
- tolglow.agent-observation-test 8.0
- tolglow.agent-retarget-rate-test 0.7
+{tolglow.agent-goals-test 1.0
+ tolglow.agent-log-test 3.3
+ tolglow.agent-observation-test 6.7
+ tolglow.agent-retarget-rate-test 1.3
  tolglow.agents-test 0.4
  tolglow.agents.credentials-test 0.0
  tolglow.agents.forms-test 0.0
  tolglow.aim-paths-test 0.1
- tolglow.application-test 1.9
+ tolglow.application-test 4.6
  tolglow.atmosphere.control-test 0.2
- tolglow.audio-lfo-knobs-test 0.6
- tolglow.audio-lfo-test 2.6
- tolglow.audio.capture-test 0.2
- tolglow.audio.core-audio-test 0.2
- tolglow.audio.device-clock-test 2.4
- tolglow.audio.drift-test 1.1
- tolglow.audio.shape-test 0.7
- tolglow.audio.stems-test 7.1
+ tolglow.audio-lfo-knobs-test 1.2
+ tolglow.audio-lfo-test 3.9
+ tolglow.audio.capture-test 0.3
+ tolglow.audio.core-audio-test 0.3
+ tolglow.audio.device-clock-test 2.0
+ tolglow.audio.drift-test 1.4
+ tolglow.audio.shape-test 0.9
+ tolglow.audio.stems-test 8.9
  tolglow.authoring.card-layout-test 0.0
  tolglow.authoring.cue-variations-test 0.1
  tolglow.authoring.output-patch-test 0.0
  tolglow.authoring.parameter-controls-test 0.0
- tolglow.authoring.slot-grid-test 1.2
- tolglow.authoring.variation-control-test 3.0
- tolglow.automation.auto-plan-test 1.0
- tolglow.automation.configure-at-test 0.4
+ tolglow.authoring.slot-grid-test 0.9
+ tolglow.authoring.variation-control-test 2.6
+ tolglow.automation.auto-plan-test 1.6
+ tolglow.automation.configure-at-test 0.3
  tolglow.automation.launch-params-test 0.1
  tolglow.automation.policy-test 0.2
- tolglow.automation.prediction-test 1.5
- tolglow.automation.r1o-scenario-test 10.5
+ tolglow.automation.prediction-test 3.0
+ tolglow.automation.r1o-scenario-test 21.1
  tolglow.automation.random-test 0.0
  tolglow.automation.sections-test 0.0
- tolglow.automation.suggestion-test 0.4
- tolglow.autopilot-host-test 0.5
+ tolglow.automation.suggestion-test 0.7
+ tolglow.autopilot-host-test 0.7
  tolglow.autopilot.actions-test 0.1
  tolglow.autopilot.controller-test 0.0
  tolglow.autopilot.signal-test 0.0
  tolglow.autopilot.statistics-test 0.1
  tolglow.autopilot.target-response-test 0.0
- tolglow.beat-scheduler-test 12.0
- tolglow.block-bindings-test 0.2
+ tolglow.beat-scheduler-test 19.0
+ tolglow.block-bindings-test 0.3
  tolglow.build-manifest-test 0.0
- tolglow.docs-links-test 0.3
  tolglow.calibration-test 0.5
  tolglow.clock-test 0.1
  tolglow.compiler-test 0.0
- tolglow.compiler.batch-test 0.4
- tolglow.compiler.capability-test 0.2
- tolglow.compiler.gradient-test 1.2
+ tolglow.compiler.batch-test 0.6
+ tolglow.compiler.capability-test 0.4
+ tolglow.compiler.gradient-test 1.4
  tolglow.composition-test 0.1
  tolglow.composition.envelope-test 0.0
- tolglow.composition.follower-test 1.2
+ tolglow.composition.follower-test 1.4
  tolglow.composition.handover-test 0.0
  tolglow.composition.macro-test 0.0
  tolglow.composition.response-test 0.0
@@ -60,235 +59,239 @@
  tolglow.composition.sequence-test 0.0
  tolglow.composition.tween-test 0.0
  tolglow.compute-test 0.0
- tolglow.connections-test 0.3
- tolglow.controllers.content-browser-display-test 1.9
+ tolglow.connections-test 0.2
+ tolglow.controllers.content-browser-display-test 1.7
  tolglow.controllers.content-browser-host-test 1.2
  tolglow.controllers.content-browser-registration-test 0.0
  tolglow.controllers.content-browser-test 0.0
- tolglow.controllers.push-knobs-test 0.9
- tolglow.cue-staging-revision-test 0.3
+ tolglow.controllers.push-knobs-test 2.4
+ tolglow.cue-staging-revision-test 0.4
  tolglow.cue-staging-test 0.2
  tolglow.cue-timing-host-test 0.4
- tolglow.desktop-test 3.7
- tolglow.development-test 0.2
- tolglow.development.agents-test 1.1
- tolglow.development.terminal-test 1.4
- tolglow.development.workspace-test 1.9
+ tolglow.desktop-test 5.5
+ tolglow.development-test 0.3
+ tolglow.development.agents-test 2.2
+ tolglow.development.shell-test 2.0
+ tolglow.development.terminal-test 0.4
+ tolglow.development.workspace-test 3.9
+ tolglow.docs-links-test 0.1
  tolglow.effects-test 0.1
- tolglow.effects.faults-test 0.5
- tolglow.effects.group-channels-host-test 5.5
+ tolglow.effects.faults-test 0.6
+ tolglow.effects.group-channels-host-test 5.9
  tolglow.effects.group-channels-test 0.0
  tolglow.effects.material-design-test 0.2
- tolglow.effects.modulation-reload-test 4.3
- tolglow.effects.post-test 2.0
- tolglow.effects.reload-compile-test 0.8
+ tolglow.effects.modulation-reload-test 7.7
+ tolglow.effects.post-test 1.7
+ tolglow.effects.reload-compile-test 1.3
  tolglow.effects.sampling-quality-test 0.0
- tolglow.effects.selection-test 0.2
+ tolglow.effects.selection-test 0.3
  tolglow.effects.state-migration-test 0.1
- tolglow.effects.variable-edit-test 0.2
- tolglow.event-subscribers-test 1.5
- tolglow.expressive-test 0.1
- tolglow.fixture-photometry-test 0.1
+ tolglow.effects.variable-edit-test 0.3
+ tolglow.event-subscribers-test 2.0
+ tolglow.expressive-test 0.2
+ tolglow.fixture-photometry-test 0.2
  tolglow.fixtures-test 0.0
- tolglow.fixtures.definitions-test 0.3
+ tolglow.fixtures.definitions-test 0.4
  tolglow.fixtures.library-test 0.1
  tolglow.fixtures.patch-parity-test 0.2
  tolglow.fixtures.patch-test 0.2
- tolglow.flash-guard-test 2.0
+ tolglow.flash-guard-test 2.9
  tolglow.fog-calibration-test 0.1
  tolglow.fog-optics-test 0.0
- tolglow.generator-test 35.1
+ tolglow.generator-test 27.9
  tolglow.guest-admission-test 0.0
- tolglow.human-holds-test 2.9
+ tolglow.human-holds-test 4.8
  tolglow.integrations.ableton-test 0.0
  tolglow.integrations.agent-test 0.0
- tolglow.integrations.agent-wire-host-test 1.7
+ tolglow.integrations.agent-wire-host-test 2.4
  tolglow.integrations.agent-wire-test 0.1
- tolglow.integrations.analysis-test 1.2
+ tolglow.integrations.analysis-test 1.6
  tolglow.integrations.audio-test 0.1
  tolglow.integrations.fake-live 0.0
- tolglow.integrations.fixtures-test 0.0
- tolglow.integrations.gdtf-test 0.1
+ tolglow.integrations.fixtures-test 0.1
+ tolglow.integrations.gdtf-test 0.5
  tolglow.integrations.live-capture-roundtrip-test 0.3
- tolglow.integrations.live-capture-test 10.5
- tolglow.integrations.live-companion-contract-test 1.1
+ tolglow.integrations.live-capture-test 10.6
+ tolglow.integrations.live-companion-contract-test 2.0
  tolglow.integrations.live-connection-test 0.0
- tolglow.integrations.live-devices-test 0.4
- tolglow.integrations.live-launcher-test 0.2
- tolglow.integrations.live-runs-test 0.5
- tolglow.integrations.live-sync-test 0.3
+ tolglow.integrations.live-devices-test 0.7
+ tolglow.integrations.live-launcher-test 0.3
+ tolglow.integrations.live-runs-test 0.7
+ tolglow.integrations.live-sync-test 0.6
  tolglow.integrations.mpv-observations-test 0.0
  tolglow.integrations.mpv-player-test 0.9
- tolglow.integrations.patch-test 0.0
- tolglow.integrations.phrase-capture-host-test 0.1
+ tolglow.integrations.patch-test 0.1
+ tolglow.integrations.phrase-capture-host-test 0.9
  tolglow.integrations.phrase-capture-test 0.0
- tolglow.integrations.phrase-clip-test 0.3
- tolglow.integrations.providers-test 0.0
+ tolglow.integrations.phrase-clip-test 0.0
+ tolglow.integrations.providers-test 0.4
  tolglow.integrations.reference-position-test 0.0
  tolglow.integrations.section-patterns-test 0.1
- tolglow.integrations.section-tempo-test 11.5
- tolglow.integrations.sections-test 0.5
- tolglow.integrations.track-profile-test 0.2
+ tolglow.integrations.section-tempo-test 16.9
+ tolglow.integrations.sections-test 0.7
+ tolglow.integrations.track-profile-test 0.4
  tolglow.json-schema 0.0
- tolglow.knob-candidates-test 4.1
+ tolglow.knob-candidates-test 5.9
  tolglow.knob-candidates.generate-test 1.1
- tolglow.knob-candidates.golden-test 0.3
- tolglow.knob-follower-test 0.8
+ tolglow.knob-candidates.golden-test 0.2
+ tolglow.knob-follower-test 1.9
  tolglow.knob-presets-test 0.5
- tolglow.knob-sweep-test 1.3
- tolglow.knob-typed-destinations-test 2.4
+ tolglow.knob-sweep-test 2.1
+ tolglow.knob-typed-destinations-test 5.6
  tolglow.knobs-test 0.0
- tolglow.launch-admission-test 0.3
- tolglow.launch-burst-test 0.1
- tolglow.launch-prep-test 2.9
- tolglow.legacy-frame-oracle-test 0.5
+ tolglow.launch-admission-test 0.6
+ tolglow.launch-burst-test 0.2
+ tolglow.launch-prep-test 2.7
+ tolglow.legacy-frame-oracle-test 0.7
  tolglow.lighting-activity-test 0.1
- tolglow.lighting-budget-bound-test 1.7
+ tolglow.lighting-budget-bound-test 1.9
  tolglow.lighting-budget-test 0.2
- tolglow.lighting-capacity-test 0.1
- tolglow.lighting-scenes-test 0.8
+ tolglow.lighting-capacity-test 0.2
+ tolglow.lighting-scenes-test 1.2
  tolglow.material-inputs-test 0.0
  tolglow.material-library-test 0.0
- tolglow.mixed-stage-test 0.1
- tolglow.modulation-test 0.2
- tolglow.native-composition-test 0.1
+ tolglow.mixed-stage-test 0.2
+ tolglow.modulation-test 0.3
+ tolglow.native-composition-test 0.2
  tolglow.native.resources-test 0.0
  tolglow.observations-test 0.0
  tolglow.output-response-test 0.0
- tolglow.output.scheduler-test 0.2
+ tolglow.output-routes-test 2.0
+ tolglow.output.scheduler-test 0.3
  tolglow.param-nudge-test 0.1
- tolglow.parameter-sample-test 0.2
- tolglow.parameter-sources-test 11.1
- tolglow.parity-test 0.4
+ tolglow.parameter-sample-test 0.3
+ tolglow.parameter-sources-test 11.0
+ tolglow.parity-test 0.2
  tolglow.perf.beam-admission-test 0.0
  tolglow.perf.effect-samples-test 0.1
  tolglow.perf.independent-effects-test 0.0
- tolglow.perf.mixed-rig-test 0.2
+ tolglow.perf.mixed-rig-test 0.3
  tolglow.perf.output-deadlines-test 0.0
  tolglow.perf.weighted-live-report-test 0.0
  tolglow.perf.weighted-live-test 0.1
  tolglow.performance-controls-test 0.1
- tolglow.persistence-test 0.9
- tolglow.personalities-host-test 1.3
- tolglow.personalities-test 0.2
+ tolglow.persistence-test 1.8
+ tolglow.personalities-host-test 1.4
+ tolglow.personalities-test 0.4
  tolglow.personalities.icon-test 0.1
- tolglow.pixel-layout-host-test 0.1
+ tolglow.pixel-layout-host-test 0.2
  tolglow.pixel-layout-test 0.0
- tolglow.position-hold-test 1.4
- tolglow.predictive-keyframes-test 0.4
- tolglow.preview.airplay-test 0.1
+ tolglow.position-hold-test 3.6
+ tolglow.predictive-keyframes-test 0.3
+ tolglow.preview.airplay-test 0.6
  tolglow.push-scene-test 0.1
- tolglow.qa.audio-lfo-studio-test 8.4
- tolglow.qa.naut-display-features-test 8.4
- tolglow.qa.naut-hardware-test 23.2
- tolglow.ramp-handover-test 1.8
- tolglow.recorded-signal-grid-test 3.1
+ tolglow.qa.audio-lfo-studio-test 8.0
+ tolglow.qa.naut-display-features-test 8.9
+ tolglow.qa.naut-hardware-test 24.6
+ tolglow.ramp-handover-test 2.1
+ tolglow.recorded-signal-grid-test 4.2
  tolglow.reflected-surfaces-test 0.1
  tolglow.registry-test 0.0
- tolglow.rehearsal-test 29.3
+ tolglow.rehearsal-test 24.9
  tolglow.rehearsal.review-test 0.0
- tolglow.rehearsal.session-test 10.0
+ tolglow.rehearsal.session-test 12.5
  tolglow.render.workers-test 0.1
- tolglow.repl-test 0.2
+ tolglow.repl-test 0.1
  tolglow.repl.sessions-test 0.0
  tolglow.request-archive-test 0.0
- tolglow.rig-placement-test 0.1
+ tolglow.rig-placement-test 0.2
  tolglow.rig-surfaces-test 0.0
  tolglow.rig-test 0.0
- tolglow.rig.block-assignment-test 1.2
- tolglow.rig.capability-substitution-test 3.9
- tolglow.rig.cue-intent-test 0.3
+ tolglow.rig.block-assignment-test 2.0
+ tolglow.rig.capability-substitution-test 6.5
+ tolglow.rig.cue-intent-test 0.4
  tolglow.rig.rdm-gateway 0.0
  tolglow.rig.rdm-test 0.1
- tolglow.rig.reference-test 0.2
- tolglow.rig.retarget-test 7.3
- tolglow.rig.roles-test 0.3
+ tolglow.rig.reference-test 0.3
+ tolglow.rig.retarget-test 8.9
+ tolglow.rig.roles-test 0.4
+ tolglow.rig.translate-test 0.3
  tolglow.sensors-test 0.1
- tolglow.sensors.audience-test 0.1
+ tolglow.sensors.audience-test 0.2
  tolglow.sensors.osc-test 0.0
- tolglow.shared-fields-host-test 13.8
- tolglow.show.look-test 0.5
+ tolglow.shared-fields-host-test 6.2
+ tolglow.show.look-test 0.6
  tolglow.show.publication-test 0.4
  tolglow.show.recovery-test 4.3
- tolglow.show.rig-edit-test 7.2
- tolglow.show.scene-draft-test 1.4
- tolglow.showcase-cues-test 22.1
+ tolglow.show.rig-edit-test 5.5
+ tolglow.show.scene-draft-test 1.6
+ tolglow.showcase-cues-test 17.6
  tolglow.showcase-parity-test 0.0
- tolglow.showcase-test 23.1
+ tolglow.showcase-test 40.9
  tolglow.signal-run-session-lifecycle-test 0.1
- tolglow.signal-tracks-test 13.7
+ tolglow.signal-tracks-test 15.5
  tolglow.signals-test 0.1
- tolglow.spatial-cues-test 0.4
- tolglow.spatial-host-test 0.1
- tolglow.spatial-reload-test 3.7
+ tolglow.spatial-cues-test 0.6
+ tolglow.spatial-host-test 0.2
+ tolglow.spatial-reload-test 3.6
  tolglow.spatial.actions-test 0.0
- tolglow.spatial.sampling-test 2.7
+ tolglow.spatial.sampling-test 3.1
  tolglow.stride-break-even-test 0.0
- tolglow.studio-test 5.5
+ tolglow.studio-test 5.6
  tolglow.studio.access-test 0.2
  tolglow.studio.active-preview-test 0.1
  tolglow.studio.agent-route-test 1.0
- tolglow.studio.aim-paths-host-test 1.3
- tolglow.studio.application-agent-host-test 0.5
+ tolglow.studio.aim-paths-host-test 1.5
+ tolglow.studio.application-agent-host-test 0.6
  tolglow.studio.audio-return-test 0.1
- tolglow.studio.connections-host-test 0.6
- tolglow.studio.debug-stream-test 0.5
+ tolglow.studio.connections-host-test 1.2
+ tolglow.studio.debug-stream-test 0.9
  tolglow.studio.display-test 2.3
- tolglow.studio.fixture-host-test 1.0
+ tolglow.studio.fixture-host-test 1.2
  tolglow.studio.http-transit-test 0.0
- tolglow.studio.link-pause-test 0.1
- tolglow.studio.modulation-host-test 1.1
+ tolglow.studio.link-pause-test 0.3
+ tolglow.studio.modulation-host-test 2.6
  tolglow.studio.observation-stream-test 2.0
  tolglow.studio.origin-test 0.0
- tolglow.studio.output-isolation-test 3.1
+ tolglow.studio.output-isolation-test 3.4
  tolglow.studio.output-options-test 0.0
- tolglow.studio.pretty-test 0.6
+ tolglow.studio.pretty-test 0.7
  tolglow.studio.projection-test 0.1
- tolglow.studio.rdm-host-test 1.5
+ tolglow.studio.rdm-host-test 1.4
  tolglow.studio.repl-host-test 0.1
- tolglow.studio.restart-host-test 0.3
- tolglow.studio.routing-host-test 0.4
+ tolglow.studio.restart-host-test 0.4
+ tolglow.studio.routing-host-test 0.3
  tolglow.studio.section-reference-host-test 0.4
- tolglow.studio.sensor-host-test 0.3
- tolglow.studio.state-stream-test 16.9
- tolglow.studio.stem-routing-host-test 10.6
- tolglow.studio.sync-host-test 1.4
+ tolglow.studio.sensor-host-test 0.4
+ tolglow.studio.state-stream-test 18.4
+ tolglow.studio.stem-routing-host-test 10.3
+ tolglow.studio.sync-host-test 1.3
  tolglow.studio.video-strips-host-test 0.3
- tolglow.studio.video-surfaces-host-test 0.6
+ tolglow.studio.video-surfaces-host-test 0.4
  tolglow.studio.web-test 0.2
  tolglow.surface.descriptor-test 0.0
  tolglow.surface.link-host-test 0.4
- tolglow.surface.push-2-cue-grid-test 0.9
+ tolglow.surface.push-2-cue-grid-test 1.1
  tolglow.surface.push-2-display-test 0.1
- tolglow.surface.push-3-cue-grid-test 11.7
- tolglow.surface.push-capture-test 0.2
- tolglow.surface.push-period-test 0.7
- tolglow.surface.push-staging-test 1.3
+ tolglow.surface.push-3-cue-grid-test 12.3
+ tolglow.surface.push-capture-test 0.3
+ tolglow.surface.push-period-test 0.6
+ tolglow.surface.push-staging-test 2.7
  tolglow.surface.push-timeline-zoom-test 0.1
- tolglow.surface.push-vector-encoders-test 1.2
+ tolglow.surface.push-vector-encoders-test 1.1
  tolglow.surface.vector-encoders-test 0.0
- tolglow.surface.x-touch-host-test 1.4
+ tolglow.surface.x-touch-host-test 2.3
  tolglow.system-controls-test 0.0
  tolglow.test-support.manual-show 0.0
- tolglow.timeline-test 0.7
+ tolglow.timeline-test 0.5
  tolglow.transit-test 0.0
- tolglow.transport-pause-test 9.9
- tolglow.typed-layers-host-test 8.2
+ tolglow.transport-pause-test 14.2
+ tolglow.typed-layers-host-test 10.8
  tolglow.utils.iters-test 0.0
- tolglow.venue-fog-test 0.1
- tolglow.venue-performance-test 0.5
- tolglow.venues.gig-2023-parity-test 0.2
+ tolglow.venue-fog-test 0.0
+ tolglow.venue-performance-test 0.4
+ tolglow.venues.gig-2023-parity-test 0.0
  tolglow.venues.gig-2023-test 0.3
- tolglow.video-editing-test 0.4
- tolglow.video-shader-test 11.9
- tolglow.video-strips-test 0.8
- tolglow.video-surfaces-test 19.9
+ tolglow.video-editing-test 0.1
+ tolglow.video-shader-test 11.7
+ tolglow.video-strips-test 0.7
+ tolglow.video-surfaces-test 4.4
  tolglow.visualization.control-geometry-test 0.0
- tolglow.visualization.cue-pads-test 6.6
+ tolglow.visualization.cue-pads-test 7.1
  tolglow.visualization.musical-grid-test 0.0
- tolglow.visualization.parameter-frames-test 0.9
- tolglow.visualization.parameter-views-test 0.1
+ tolglow.visualization.parameter-frames-test 0.6
+ tolglow.visualization.parameter-views-test 0.0
  tolglow.visualization.vector-space-test 0.0
  tolglow.visualization.waveform-shapes-test 0.1
  tolglow.waveforms-test 0.8
- tolglow.worker-publication-oracle-test 6.3}
+ tolglow.worker-publication-oracle-test 4.1}
