@@ -501,9 +501,26 @@ the checked args; other request fields are dropped. The op-specific input
 fixes `/api/command` applies by URI do not run for invoke, so a new command
 action whose op needs one must add `/api/actions/invoke` there.
 
+**Action macros** (Vim `q`/`@`): `q` then a register letter starts recording,
+`q` alone stops; the chip at the bottom shows the register and step count.
+A recording collects registry invocations (action, args), not keys, so palette
+rows, shortcuts and repeats all record; the palette, shortcut list, repeat and
+recording controls themselves don't. `@` then the letter replays the steps in
+order, each after the previous one finished (an owner command after its
+acknowledgement); a refusal stops the run. A macro may run another macro
+(inlined, depth-limited) but never itself. `@ @` after `@a` repeats `@a`.
+Macros appear in the palette titled from their steps ("Toggle blackout, then Go
+to Rig & space"); F2 or the pencil renames one inline, × deletes it. Per Joen's
+decision, a macro whose steps name a show ID would be saved with the show;
+no registry action takes a show ID yet, so today every macro is a per-user
+macro saved in this browser's local storage. Toggles (B, Space) flip from their
+own value for 1.5 s, so two toggles in a row (or in a macro) flip twice even
+before the committed state streams back.
+
 Owner commands keep their own validation and authority rules; an action's
-surfaces only narrow where it is offered. MIDI/Push bindings, agent tools, the
-scheduler and vim-style action macros follow in the later phases of #1326.
+surfaces only narrow where it is offered. Counts (`3@a`), REPL steps, generated
+macro titles, MIDI/Push bindings, agent tools and the scheduler follow in the
+later phases of #1326.
 
 ## Windows and tabs
 

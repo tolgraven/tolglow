@@ -740,10 +740,31 @@
 (rf/reg-event-fx :studio/command
   (fn [{:keys [db]} [_ op fields]]
     (if (:show db) {:fx [(command db op fields)]} {:dispatch [:studio/failure "Wait for the studio to connect."]})))
-(rf/reg-event-fx :studio/blackout-toggle
-  (fn [{:keys [db]} _] {:dispatch [:studio/command "blackout/set" {:value (not (get-in db [:show :blackout?]))}]}))
-(rf/reg-event-fx :studio/transport-toggle
-  (fn [{:keys [db]} _] {:dispatch [:studio/command "transport/set" {:transport {:playing? (not (get-in db [:show :transport :playing?] true))}}]}))
+(rf/reg-cofx ::now (fn [cofx _] (assoc cofx :now (.now js/Date))))
+
+(def ^:private toggle-intent-ms
+  "How long a toggle's own value outranks the projection: long enough for the
+  committed state to stream back, so B B (or a macro toggling twice) flips
+  twice rather than reading the old value again (#1326)."
+  1500)
+
+(defn toggled
+  "The value a toggle sets: the opposite of its last intent while that is
+  fresh, else of the projected value. Returns [value db-with-intent]."
+  [db key projected now]
+  (let [{:keys [value at]} (get-in db [:ui :toggle-intent key])
+        current (if (and (some? at) (< (- now at) toggle-intent-ms)) value projected)
+        next (not current)]
+    [next (assoc-in db [:ui :toggle-intent key] {:value next :at now})]))
+
+(rf/reg-event-fx :studio/blackout-toggle [(rf/inject-cofx ::now)]
+  (fn [{:keys [db now]} _]
+    (let [[value db] (toggled db :blackout? (boolean (get-in db [:show :blackout?])) now)]
+      {:db db :dispatch [:studio/command "blackout/set" {:value value}]})))
+(rf/reg-event-fx :studio/transport-toggle [(rf/inject-cofx ::now)]
+  (fn [{:keys [db now]} _]
+    (let [[playing? db] (toggled db :playing? (get-in db [:show :transport :playing?] true) now)]
+      {:db db :dispatch [:studio/command "transport/set" {:transport {:playing? playing?}}]})))
 
 (rf/reg-cofx :studio/unique (fn [cofx _] (assoc cofx :unique (str (random-uuid)))))
 

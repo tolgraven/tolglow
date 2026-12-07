@@ -125,3 +125,28 @@
   (testing "catalog descriptions carry params for command actions only"
     (is (= {:value {:type "boolean"}} (:params (actions/describe (actions/by-id :show/blackout-set)))))
     (is (not (contains? (actions/describe (actions/by-id :repl/toggle)) :params)))))
+
+(deftest macro-bindings-and-helpers
+  (let [normal (actions/compile-bindings (actions/mode-bindings :normal))
+        recording (actions/compile-bindings (actions/mode-bindings :recording))
+        fire (fn [compiled steps]
+               (:action (reduce (fn [{:keys [state]} [step at]] (actions/resolve-key compiled state step at))
+                                {} steps)))]
+    (testing "q <register> records, @ <register> runs, q alone stops while recording"
+      (is (= [:action-macro/record {:register "a"}] (fire normal [["q" 0] ["a" 600]])))
+      (is (= [:action-macro/run {:register "z"}] (fire normal [["@" 0] ["z" 900]])))
+      (is (= :action-macro/stop (fire recording [["q" 0]])))
+      (is (= :action/repeat-last (fire normal [["@" 0] ["@" 10]])) "@ @ still repeats")
+      (is (nil? (fire normal [["q" 0] ["a" (inc actions/register-timeout-ms)]]))
+          "a register prefix times out"))
+    (testing "titles"
+      (is (= "Toggle blackout, then Next view tab ×2"
+             (actions/macro-title [{:id :show/blackout-toggle} {:id :tabs/next} {:id :tabs/next}])))
+      (is (= "Empty macro" (actions/macro-title [])))
+      (is (= "Gone action" (actions/macro-title [{:id :x/gone :title "Gone action"}]))))
+    (testing "counts are bounded"
+      (is (= 1 (count (actions/expand-steps [{:id :tabs/next}] 0))))
+      (is (= 100 (count (actions/expand-steps [{:id :tabs/next}] 1000)))))
+    (testing "a macro naming a show ID is saved with the show"
+      (is (= :user (actions/macro-scope {:steps [{:id :show/blackout-toggle}]})))
+      (is (= :show (actions/macro-scope {:steps [{:id :x/launch :args {:cue-id :wash}}]}))))))

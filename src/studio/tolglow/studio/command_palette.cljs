@@ -5,58 +5,182 @@
   (:require [clojure.string :as str]
             [re-frame.core :as rf]
             [reagent.core :as r]
-            [tolglow.studio.actions :as actions]))
+            [tolglow.studio.actions :as actions]
+            [tolglow.studio.events :as events]))
 
-(def ^:private compiled-bindings (actions/compile-bindings actions/default-bindings))
+(def ^:private compiled-modes
+  {:normal (actions/compile-bindings (actions/mode-bindings :normal))
+   :recording (actions/compile-bindings (actions/mode-bindings :recording))})
+
+(defonce ^:private key-mode
+  ;; Which binding table the listener resolves keys against. Mirrors
+  ;; [:actions :recording] (set by the :actions/key-mode effect) so the
+  ;; listener needn't read app-db.
+  (atom :normal))
+
+(rf/reg-fx :actions/key-mode (fn [mode] (reset! key-mode mode)))
+
+(def ^:private storage-key "tolglow.action-macros")
+
+(defn- storage [] (try (.-localStorage js/window) (catch :default _ nil)))
+
+(rf/reg-cofx :action-macro/stored
+  (fn [cofx _]
+    (assoc cofx :stored-macros
+           (try (some-> (storage) (.getItem storage-key) js/JSON.parse (js->clj :keywordize-keys true))
+                (catch :default _ nil)))))
+
+(rf/reg-fx :action-macro/store
+  (fn [macros]
+    ;; Per-user macros (no show IDs in their steps) live in this browser (#1326).
+    (try (some-> (storage) (.setItem storage-key (js/JSON.stringify (clj->js macros))))
+         (catch :default _ nil))))
 
 (defn mac?
   "Apple platforms show ⌘/⇧ glyphs; others spell Ctrl/Shift."
   []
   (boolean (re-find #"Mac|iPhone|iPad|iPod" (str (some-> js/navigator .-platform) " " (some-> js/navigator .-userAgent)))))
 
+(defn- macros [db] (get-in db [:actions :macros]))
+
+(defn- macro-actions [db]
+  (mapv (fn [[register macro]] (actions/macro-action (name register) macro)) (sort-by key (macros db))))
+
+(defn- lookup
+  "The registry action for id, or a recorded macro's action."
+  [db id]
+  (or (actions/by-id id)
+      (when (= "action-macro" (namespace id))
+        (when-let [macro (get (macros db) (keyword (name id)))]
+          (actions/macro-action (name id) macro)))))
+
 (defn- context [db]
   {:view (get-in db [:ui :view])
    :connected? (some? (:show db))
+   :recording (get-in db [:actions :recording])
    :recent (get-in db [:actions :recent])
-   :bindings actions/default-bindings})
+   :bindings (actions/mode-bindings :normal)
+   :extra (macro-actions db)})
+
+(defn- store-fx [db] [:action-macro/store (into {} (filter #(= :user (actions/macro-scope (val %)))) (macros db))])
 
 (defn run-fx
-  "Effects that run action from surface: switch to its view first when it
-  belongs to another one, then dispatch its event, and remember it for
-  `@ @` and the palette's recent list."
-  [db action surface]
+  "Effects that run action from surface with args: switch to its view first
+  when it belongs to another one, then dispatch its event (or send its owner
+  command), then dispatch then once it is done. Remembers it for `@ @` and
+  the palette's recent list, and appends it to a recording macro."
+  [db action surface args then]
   (let [{:keys [id view]} action
         here (get-in db [:ui :view])
-        run (or (:run action)
-                (let [{:keys [op] :as command} (actions/command-for action nil)]
-                  [:studio/command (subs (str op) 1) (dissoc command :op)]))]
+        recording (get-in db [:actions :recording])
+        record? (and recording (not= :macro surface) (not (false? (:recordable? action)))
+                     ;; A macro can't contain itself.
+                     (not= (:register action) (:register recording)))
+        step (if (:run action)
+               [:dispatch (cond-> (:run action) (seq args) (conj args))]
+               (let [{:keys [op] :as command} (actions/command-for action args)]
+                 (events/command db (subs (str op) 1) (dissoc command :op) then)))]
     {:db (cond-> db
            ;; Palette, shortcut list and repeat are how you reach actions, not actions to suggest.
-           (not (false? (:recordable? action)))
+           (and (not= :macro surface) (not (false? (:recordable? action))))
            (update-in [:actions :recent] #(vec (take 20 (cons id (remove #{id} %)))))
-           (not (false? (:repeatable? action))) (assoc-in [:actions :last] {:id id :surface surface}))
+           (and (not= :macro surface) (not (false? (:repeatable? action))))
+           (assoc-in [:actions :last] {:id id :surface surface :args args})
+           record? (update-in [:actions :recording] actions/record-step action args))
      :fx (cond-> []
            (and view (not= view here)) (conj [:dispatch [:studio/set-view view]])
-           :always (conj [:dispatch run]))}))
+           :always (conj step)
+           (and then (:run action)) (conj [:dispatch then]))}))
 
 (rf/reg-event-fx :actions/invoke
-  (fn [{:keys [db]} [_ id surface]]
-    (let [action (actions/by-id id)
-          surface (or surface :palette)]
+  (fn [{:keys [db]} [_ id surface args then]]
+    (let [action (lookup db id)
+          surface (or surface :palette)
+          problem (when (:command action) (:error (actions/command-for action args)))]
       (cond
-        (not (actions/allowed? action surface)) {}
-        (and (:command action) (:error (actions/command-for action nil)))
-        ;; Surfaces that can pass arguments (MIDI values, macro steps) come later.
-        {:dispatch [:studio/failure (str (:title action) ": " (:error (actions/command-for action nil)))]}
+        (not (actions/allowed? action surface))
+        (when (= :macro surface) {:dispatch [:studio/failure (str "Macro stopped: " (name id) " can't run from a macro.")]})
+        ;; Surfaces that can't pass arguments (palette, keys) can't run these yet.
+        problem {:dispatch [:studio/failure (str (:title action) ": " problem)]}
         (not (actions/available? action (context db)))
-        {:dispatch [:studio/failure (str (:title action) ": wait for the studio to connect.")]}
-        :else (run-fx db action surface)))))
+        {:dispatch [:studio/failure (str (:title action) (if (actions/available? action (assoc (context db) :recording true))
+                                                           ": wait for the studio to connect."
+                                                           ": nothing is recording."))]}
+        :else (run-fx db action surface args then)))))
 
 (rf/reg-event-fx :actions/repeat-last
   (fn [{:keys [db]} _]
-    (if-let [{:keys [id surface]} (get-in db [:actions :last])]
-      {:dispatch [:actions/invoke id surface]}
+    (if-let [{:keys [id surface args]} (get-in db [:actions :last])]
+      {:dispatch [:actions/invoke id surface args]}
       {:dispatch [:studio/toast "No action to repeat yet."]})))
+
+;; Action macros (vim q / @)
+
+(rf/reg-event-fx :action-macro/load [(rf/inject-cofx :action-macro/stored)]
+  (fn [{:keys [db stored-macros]} _]
+    (when (map? stored-macros)
+      {:db (update-in db [:actions :macros] #(merge stored-macros %))})))
+
+(rf/reg-event-fx :action-macro/record
+  (fn [{:keys [db]} [_ {:keys [register]}]]
+    (let [register (or register
+                       ;; From the palette: the first empty register.
+                       (first (remove #(contains? (macros db) (keyword %)) actions/registers))
+                       "q")]
+      {:db (assoc-in db [:actions :recording] {:register register :steps []})
+       :actions/key-mode :recording
+       :dispatch [:studio/toast (str "Recording @" register ". Press q to stop.")]})))
+
+(rf/reg-event-fx :action-macro/stop
+  (fn [{:keys [db]} _]
+    (when-let [{:keys [register steps]} (get-in db [:actions :recording])]
+      (let [db (update db :actions dissoc :recording)]
+        (if (empty? steps)
+          {:db db :actions/key-mode :normal :dispatch [:studio/toast (str "Nothing recorded in @" register ".")]}
+          (let [db (assoc-in db [:actions :macros (keyword register)] {:steps steps})]
+            {:db db :actions/key-mode :normal
+             :fx [(store-fx db)
+                  [:dispatch [:studio/toast (str "@" register ": " (actions/macro-title steps))]]]}))))))
+
+(defn- inline-steps
+  "Replace steps that run another macro by its steps, so nested macros run
+  in order; depth-limited against a cycle."
+  [db steps depth]
+  (vec (mapcat (fn [{:keys [id] :as step}]
+                 (if-let [macro (and (= "action-macro" (namespace id)) (get (macros db) (keyword (name id))))]
+                   (if (< depth 4) (inline-steps db (:steps macro) (inc depth)) [])
+                   [step]))
+               steps)))
+
+(rf/reg-event-fx :action-macro/run
+  (fn [{:keys [db]} [_ {:keys [register count]}]]
+    (if-let [macro (get (macros db) (keyword register))]
+      (let [run-id (str (random-uuid))
+            steps (actions/expand-steps (inline-steps db (:steps macro) 0) count)]
+        {:db (cond-> (assoc-in db [:actions :running] {:register register :run-id run-id})
+               ;; @@ after @a repeats @a, as in Vim.
+               :always (assoc-in [:actions :last] {:id (keyword "action-macro" register) :surface :keyboard}))
+         :dispatch [:action-macro/step run-id steps 0]})
+      {:dispatch [:studio/toast (str "@" register " is empty.")]})))
+
+(rf/reg-event-fx :action-macro/step
+  (fn [{:keys [db]} [_ run-id steps index]]
+    (when (= run-id (get-in db [:actions :running :run-id]))
+      (if-let [{:keys [id args]} (get steps index)]
+        {:dispatch [:actions/invoke id :macro args [:action-macro/step run-id steps (inc index)]]}
+        {:db (update db :actions dissoc :running)}))))
+
+(rf/reg-event-fx :action-macro/rename
+  (fn [{:keys [db]} [_ register title]]
+    (when (get (macros db) (keyword register))
+      (let [db (-> db (assoc-in [:actions :macros (keyword register) :title] (not-empty (str/trim (str title))))
+                   (update-in [:ui :palette] dissoc :editing))]
+        {:db db :fx [(store-fx db)]}))))
+
+(rf/reg-event-fx :action-macro/delete
+  (fn [{:keys [db]} [_ register]]
+    (let [db (update-in db [:actions :macros] dissoc (keyword register))]
+      {:db db :fx [(store-fx db)]})))
 
 (rf/reg-event-db :actions/keyboard-present
   (fn [db [_ present?]]
@@ -142,7 +266,8 @@
         ;; Only a physical keyboard reaches non-text targets; a soft keyboard types into fields.
         (when-not (or editor? (text-target? target)) (rf/dispatch [:actions/keyboard-present true]))
         (when step
-          (let [{:keys [state action binding]} (actions/resolve-key compiled-bindings @sequence-state step (.now js/Date))]
+          (let [{:keys [state action binding]} (actions/resolve-key (compiled-modes @key-mode) @sequence-state step (.now js/Date))
+                [action args] (if (vector? action) action [action nil])]
             (reset! sequence-state state)
             (when (and action
                        (if editor?
@@ -155,15 +280,59 @@
                 (if (sync-action? definition)
                   ;; Synchronously, and rendered at once, so the palette's input
                   ;; has focus before the next key arrives (type straight after Cmd-K).
-                  (do (rf/dispatch-sync run) (r/flush))
-                  (rf/dispatch [:actions/invoke action :keyboard]))))))))))
+                  (do (rf/dispatch-sync (cond-> run args (conj args))) (r/flush))
+                  (rf/dispatch [:actions/invoke action :keyboard args]))))))))))
 
 ;; View
 
-(defn- key-hints [id mac?]
+(def ^:private hint-bindings (actions/mode-bindings :normal))
+
+(defn- key-hints [{:keys [id register]} mac?]
   (into [:span.palette-keys]
-        (for [binding (take 2 (actions/bindings-for actions/default-bindings id))]
-          ^{:key binding} [:kbd (actions/binding-label binding mac?)])))
+        (if register
+          ;; Registers read as Vim writes them.
+          [^{:key register} [:kbd (str "@" register)]]
+          (for [binding (take 2 (actions/bindings-for hint-bindings id))]
+            ^{:key binding} [:kbd (actions/binding-label binding mac?)]))))
+
+(rf/reg-event-db :palette/edit
+  (fn [db [_ register]] (assoc-in db [:ui :palette :editing] register)))
+
+(defn- macro-title-editor [register title]
+  (let [draft (r/atom title)]
+    (fn [register _]
+      [:input.palette-rename
+       {:type "text" :auto-focus true :value @draft :aria-label (str "Title of macro @" register)
+        :max-length 120
+        :on-click #(.stopPropagation %)
+        :on-change #(reset! draft (.. % -target -value))
+        :on-blur #(rf/dispatch [:action-macro/rename register @draft])
+        :on-key-down (fn [e]
+                       (.stopPropagation e)
+                       (case (.-key e)
+                         "Enter" (do (.preventDefault e) (rf/dispatch [:action-macro/rename register @draft])
+                                     (some-> (.getElementById js/document "command-palette-input") .focus))
+                         "Escape" (do (.preventDefault e) (rf/dispatch [:palette/edit nil])
+                                      (some-> (.getElementById js/document "command-palette-input") .focus))
+                         nil))}])))
+
+(defn- macro-controls [register]
+  [:span.palette-macro-controls
+   [:button.palette-icon {:type "button" :title "Rename (F2)" :aria-label (str "Rename macro @" register)
+                          :on-click (fn [e] (.stopPropagation e) (rf/dispatch [:palette/edit register]))} "✎"]
+   [:button.palette-icon {:type "button" :title "Delete" :aria-label (str "Delete macro @" register)
+                          :on-click (fn [e] (.stopPropagation e) (rf/dispatch [:action-macro/delete register]))} "×"]])
+
+(rf/reg-sub ::recording (fn [db _] (get-in db [:actions :recording])))
+
+(defn recording-indicator
+  "A chip while a macro records: its register, step count and a Stop button."
+  []
+  (when-let [{:keys [register steps]} @(rf/subscribe [::recording])]
+    [:div#macro-recording.macro-recording {:role "status" :aria-live "polite"}
+     [:span.macro-recording-dot {:aria-hidden true}]
+     (str "Recording @" register " · " (count steps) (if (= 1 (count steps)) " step" " steps"))
+     [:button {:type "button" :on-click #(rf/dispatch [:actions/invoke :action-macro/stop :palette])} "Stop (q)"]]))
 
 (defn- dialog-ref [node]
   (when (and node (not (.-open node))) (.showModal node)))
@@ -171,7 +340,7 @@
 (defn palette []
   (let [mac? (mac?)]
     (fn []
-      (when-let [{:keys [query selected shortcuts?]} @(rf/subscribe [::palette])]
+      (when-let [{:keys [query selected shortcuts? editing]} @(rf/subscribe [::palette])]
         (let [results @(rf/subscribe [::results])
               keyboard? @(rf/subscribe [::keyboard?])
               n (count results)
@@ -198,6 +367,8 @@
                                "Enter" (do (.preventDefault e)
                                            (when-let [action (nth results selected nil)]
                                              (when (:available? action) (rf/dispatch [:palette/run (:id action)]))))
+                               "F2" (when-let [register (:register (nth results selected nil))]
+                                      (.preventDefault e) (rf/dispatch [:palette/edit register]))
                                nil))}]
             [:button.palette-mode {:type "button" :aria-pressed (boolean shortcuts?)
                                    :on-click #(rf/dispatch [:palette/toggle-shortcuts])}
@@ -206,16 +377,19 @@
              [:p.palette-empty (if (str/blank? query) "Nothing to show." (str "No action matches “" query "”."))]
              (into [:ul#command-palette-list.palette-list {:role "listbox" :aria-label "Actions"}]
                    (map-indexed
-                    (fn [i {:keys [id title category available?]}]
+                    (fn [i {:keys [id title category available? register] :as action}]
                       ^{:key (str id)}
                       [:li {:id (option-id i) :role "option"
                             :aria-selected (= i selected) :aria-disabled (not available?)
                             :class [(when (= i selected) "selected") (when-not available? "unavailable")]
                             :on-mouse-move #(when (not= i selected) (rf/dispatch [:palette/select i]))
                             :on-click #(when available? (rf/dispatch [:palette/run id]))}
-                       [:span.palette-title title]
+                       (if (and register (= register editing))
+                         [macro-title-editor register title]
+                         [:span.palette-title title])
+                       (when register [macro-controls register])
                        [:span.palette-category (actions/category-labels category (name category))]
-                       (when keyboard? [key-hints id mac?])]))
+                       (when keyboard? [key-hints action mac?])]))
                    results))])))))
 
 (defn footer-hint
@@ -236,3 +410,9 @@
   (when (fn? (aget js/window "matchMedia"))
     (when (.-matches (js/matchMedia "(hover: hover) and (pointer: fine)"))
       (rf/dispatch [:actions/keyboard-present true]))))
+
+(defn install!
+  "Listener-time setup: keyboard detection and the macros saved in this browser."
+  []
+  (detect-keyboard!)
+  (rf/dispatch [:action-macro/load]))
