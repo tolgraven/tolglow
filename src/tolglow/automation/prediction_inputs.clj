@@ -79,7 +79,8 @@
       ;; New controllers can write at their launch beat. Keep the owner's
       ;; already-resolved higher precedence inputs over the copied RNG layer.
       {:model (assoc model :modulation (:state random))
-       :params (merge-with merge ramp-params (:overrides random) waveform-params spatial-params)})
+       :params (merge-with merge ramp-params (:overrides random) waveform-params spatial-params)
+       :random-priorities (:priority-overrides random)})
     {:model model :params params}))
 
 (defn advance [model clock {:keys [ramp-params spatial-params]} previous]

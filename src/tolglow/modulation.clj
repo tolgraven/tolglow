@@ -637,8 +637,16 @@
                               schema (if (and (nil? (:values schema)) (:options schema))
                                        (assoc schema :values (:options schema)) schema)]]
                     {:instance-id (:id instance) :param key :schema schema :current (get values key)})
-                  (priority-target controller instance)))))))
+                  (priority-target controller instance))))))
          (sort-by :id (vals (:instances model))))))
+
+(defn priority-targeted?
+  "True when a running random controller draws this launch's layer priority."
+  [model instance-id]
+  (boolean (some (fn [controller]
+                   (some #(and (= instance-id (:instance-id %)) (= priority-param (:param %)))
+                         (targets model controller)))
+                 (get-in model [:modulation :controllers]))))
 
 (defn constrain
   "A numeric value kept inside its schema: clamped to :bounds (a colour to

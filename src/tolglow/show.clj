@@ -1167,11 +1167,13 @@
 
 (defn- hold-manual-priority
   "A manual priority or reorder command takes precedence over a waveform bound
-  to that launch's layer priority, as a parameter edit does over its source.
+  to, or a random controller drawing, that launch's layer priority, as a
+  parameter edit does over its source.
   The hold records why, and the operator resumes the waveform explicitly."
   [model result {:keys [op instance-id]}]
   (if (and (manual-priority-ops op)
-           (get-in model [:instances instance-id :parameter-bindings parameter-sources/priority-param]))
+           (or (get-in model [:instances instance-id :parameter-bindings parameter-sources/priority-param])
+               (modulation/priority-targeted? model instance-id)))
     (update-in result [:model :modulation] (fnil modulation/hold (modulation/new-state))
                {:instance-id instance-id :params [parameter-sources/priority-param] :until-beat nil
                 :reason :manual-priority})
@@ -4320,7 +4322,9 @@
   same instance's priority wins. Hysteresis state (:priorities) is untouched."
   [samples modulation-result]
   (if-let [drawn (not-empty (:priority-overrides modulation-result))]
-    (update samples :priority-overrides #(merge drawn %))
+    (-> samples
+        (update :priority-overrides #(merge drawn %))
+        (assoc :random-priority-overrides drawn))
     samples))
 
 (defn- last-good-inputs
