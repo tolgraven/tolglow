@@ -26,13 +26,13 @@
    :send! (fn [_ _])
    :close! (fn [])})
 
-(defn- play-timeline! [seed source frames]
+(defn- play-timeline! [seed source frames stop?]
   (let [runtime (show/create-runtime {:model ((showcase 'model) {:seed seed}) :workspace-options nil
                                       :prepare-launches true :sink (discard-sink)})]
     (try
       ((showcase 'play!) runtime {:timeline source :origin 0.0})
       (loop [i 0]
-        (when (and (< i frames) (not (.isInterrupted (Thread/currentThread))))
+        (when (and (< i frames) (not (stop?)))
           (show/tick! runtime (* 25.0 i))
           (recur (inc i))))
       (finally (show/stop! runtime)))))
@@ -40,34 +40,36 @@
 (defn run!
   "Play each showcase timeline for :frames ticks (default `default-frames`)
   on its own throwaway runtime, on this thread. Returns {:ms elapsed}.
-  Stops early when the thread is interrupted."
+  Stops early once :stop? (a no-argument function) returns true. Interrupts
+  alone are not enough: code under a tick may swallow them."
   ([] (run! {}))
-  ([{:keys [frames seed] :or {frames default-frames}}]
+  ([{:keys [frames seed stop?] :or {frames default-frames stop? (constantly false)}}]
    (let [started (System/nanoTime)
          seed (or seed (showcase 'default-seed))]
      (doseq [source (vals (showcase 'timelines))
-             :while (not (.isInterrupted (Thread/currentThread)))]
-       (play-timeline! seed source frames))
+             :while (not (stop?))]
+       (play-timeline! seed source frames stop?))
      {:ms (Math/round (/ (- (System/nanoTime) started) 1.0e6))})))
 
 (defn start!
   "Run `run!` on a daemon thread at minimum priority, after :delay-ms (2000)
-  so the rest of startup settles first. Returns a function that interrupts
-  it; the current tick finishes first."
+  so the rest of startup settles first. Returns a function that stops it
+  after the current tick. It never interrupts the thread, which could leave
+  a namespace half loaded."
   ([] (start! {}))
   ([{:keys [delay-ms] :or {delay-ms 2000} :as options}]
-   (let [stopped (atom false)
-         thread (doto (Thread. ^Runnable
+   (let [stopped (promise)
+         stopped? #(realized? stopped)
+         _ (doto (Thread. ^Runnable
                        (fn []
-                         (try (Thread/sleep (long delay-ms))
-                              (let [{:keys [ms]} (run! (dissoc options :delay-ms))]
-                                (timbre/debug "JIT warm-up finished in" ms "ms"))
+                         (try (when-not (deref stopped (long delay-ms) false)
+                                (let [{:keys [ms]} (run! (assoc (dissoc options :delay-ms) :stop? stopped?))]
+                                  (timbre/debug "JIT warm-up finished in" ms "ms")))
                               (catch Throwable error
-                                ;; A failed warm-up only costs the first frames;
-                                ;; an interrupted one is just stopped.
-                                (when-not @stopped (timbre/warn error "JIT warm-up failed")))))
+                                ;; A failed warm-up only costs the first frames.
+                                (when-not (stopped?) (timbre/warn error "JIT warm-up failed")))))
                        "tolglow-warm-up")
                   (.setDaemon true)
                   (.setPriority Thread/MIN_PRIORITY)
                   (.start))]
-     (fn [] (reset! stopped true) (.interrupt thread)))))
+     (fn [] (deliver stopped true) nil))))

@@ -150,7 +150,7 @@
 
 (defn- start-warm-up
   "Warm the JIT on throwaway runtimes in the background (`tolglow.warmup`), so
-  the operator's first launches don't run cold. Stopping interrupts it."
+  the operator's first launches don't run cold. Stopping ends it after the current tick."
   [_context options]
   {:value :started :stop! (warmup/start! (select-keys options [:frames :delay-ms]))})
 
