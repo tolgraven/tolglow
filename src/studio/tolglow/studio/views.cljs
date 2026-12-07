@@ -22,6 +22,7 @@
             [tolglow.studio.panel-layout :as panel-layout]
             [tolglow.studio.panel-tiles :as panel-tiles]
             [tolglow.studio.block-builder :as block-builder]
+            [tolglow.studio.ui.code-area :as code-area]
             [tolglow.studio.material-designer :as materials]
             [tolglow.studio.connections :as connections]
             [tolglow.studio.run-signals :as run-signals]
@@ -1312,11 +1313,11 @@
          (if (= :neovim (:engine definition))
            [interop/neovim definition]
            [:<> [:label.sr-only {:html-for "definition-source"} "Declarative EDN definition"]
-            [:textarea#definition-source {:spell-check false :value (:source definition "") :aria-describedby "source-help"
-                                           :on-change #(input! [:studio/definition-source (input-value %)])
-                                           :on-key-down (fn [event]
-                                                          (when (and (or (.-ctrlKey event) (.-metaKey event)) (= "Enter" (.-key event)))
-                                                            (.preventDefault event) (send! [:studio/definition-publish])))}]])
+            [code-area/<code-area> {:id "definition-source" :language "edn" :value (:source definition "") :aria-describedby "source-help"
+                                    :on-change #(input! [:studio/definition-source (input-value %)])
+                                    :on-key-down (fn [event]
+                                                   (when (and (or (.-ctrlKey event) (.-metaKey event)) (= "Enter" (.-key event)))
+                                                     (.preventDefault event) (send! [:studio/definition-publish])))}]])
          [:p#source-help.muted.small "EDN is data. Publishing validates the definition and compiles its effect expressions; arbitrary Clojure is not evaluated."]]
         (when (and (= :library (:view ui)) (= :source (:mode definition)) (= "effects" (:kind definition)))
           [block-builder/source-field (:source definition) #(input! [:studio/apply-block-source (:source definition) %])])

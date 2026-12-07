@@ -6,6 +6,7 @@
             [reagent.core :as r]
             [tolglow.studio.events :as events]
             [tolglow.studio.application-agents :as application-agents]
+            [tolglow.studio.ui.code-area :as code-area]
             [tolglow.studio.ui.inputs :as inputs]
             [tolglow.studio.terminal :as terminal]))
 
@@ -23,8 +24,9 @@
 
 (def keymaps
   "Neovim key profiles (neovim-engine.js). Easy starts in insert mode with the
-  Ctrl/Cmd keys other editors use; default is stock Neovim."
-  [["easy" "Easy"] ["default" "Neovim defaults"]])
+  Ctrl/Cmd keys other editors use; default is stock Neovim; custom runs the
+  operator's init.lua/init.vim up to its first error (plugins can't load)."
+  [["easy" "Easy"] ["default" "Neovim defaults"] ["custom" "My config"]])
 
 (defn- stored [k] (try (.getItem js/localStorage k) (catch :default _ nil)))
 
@@ -72,7 +74,7 @@
     ("clj" "cljs" "cljc" "edn") "clojure" ("js" "mjs" "cjs" "jsx") "javascript"
     ("ts" "tsx") "typescript" "css" "css" "html" "html" "json" "json"
     ("md" "markdown") "markdown" "py" "python" ("sh" "bash") "sh"
-    ("yaml" "yml") "yaml" "xml" "xml" "toml" "toml" "text"))
+    ("yaml" "yml") "yaml" "xml" "xml" "toml" "toml" ("glsl" "frag" "vert") "glsl" "text"))
 
 (defn relative-path [raw]
   (let [path (str/trim raw) parts (str/split path #"/" -1)]
@@ -355,9 +357,12 @@
                          (-> (js-invoke engine "start" (:source file ""))
                              (.then #(when (aget this "alive")
                                        (rf/dispatch [:workspace/editor-status t key
-                                                     (if (= "easy" profile)
+                                                     (cond
+                                                       (aget engine "configError") (str "Neovim is ready. " (aget engine "configError"))
+                                                       (= "custom" profile) "Neovim is ready with your init file. Save file reads the actual buffer."
+                                                       (= "easy" profile)
                                                        "Neovim is ready. Type to edit; Ctrl/Cmd-S saves, Z undoes, C, X and V copy, cut and paste, A selects all. Esc reaches normal mode."
-                                                       "Neovim is ready. Save file reads the actual buffer; :w writes only the browser filesystem.")
+                                                       :else "Neovim is ready. Save file reads the actual buffer; :w writes only the browser filesystem.")
                                                      true (:buffer-version file)])))
                              (.catch #(when (aget this "alive") (rf/dispatch [:workspace/editor-error t key (events/error-message %) (:buffer-version file)]))))))))
             (.catch #(when (aget this "alive") (rf/dispatch [:workspace/editor-error t key (events/error-message %) (:buffer-version file)]))))))
@@ -489,11 +494,12 @@
           [:p.workspace-binary "This is a binary file. The workspace can include it, but this text editor cannot change it."]
           (if nvim?
             ^{:key (pr-str [key (:buffer-version file) t profile])} [neovim key file t profile]
-            [:textarea#workspace-source {:value (:source file "") :spell-check false :auto-capitalize "off" :auto-correct "off"
-                                          :aria-label (str "Source for " (:path file))
-                                          :on-change #(rf/dispatch-sync [:workspace/edit t key (.. % -target -value)])
-                                          :on-key-down #(when (and (or (.-ctrlKey %) (.-metaKey %)) (= "s" (str/lower-case (.-key %))))
-                                                          (.preventDefault %) (rf/dispatch [:workspace/save]))}]))
+            [code-area/<code-area> {:id "workspace-source" :language (file-type (:path file))
+                                    :value (:source file "") :auto-capitalize "off" :auto-correct "off"
+                                    :aria-label (str "Source for " (:path file))
+                                    :on-change #(rf/dispatch-sync [:workspace/edit t key (.. % -target -value)])
+                                    :on-key-down #(when (and (or (.-ctrlKey %) (.-metaKey %)) (= "s" (str/lower-case (.-key %))))
+                                                    (.preventDefault %) (rf/dispatch [:workspace/save]))}]))
         (when nvim?
           [:<> [:div.workspace-nvim-keys
                 ;; Touch keyboards have no Tab or Ctrl/Cmd-Z.
