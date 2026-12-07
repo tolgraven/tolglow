@@ -359,7 +359,9 @@ Studio chat agent is an open operator decision, and it changes only there.
 - **Lost gesture ends.** When a device session disconnects
   (`show/disconnect-device!`), the gestures it left open are released into the
   grace (`:holds/release-session`), so a pulled cable or a crash does not hold a
-  control forever. An operator can clear holds at once: `{:op :holds/clear}`
+  control forever. A session whose CoreMIDI lease ends (endpoint removed,
+  helper exited) takes the same path on its own, even while feedback is idle,
+  and is counted under `:status :device-retirement :lease-lost` (#1124, #1130). An operator can clear holds at once: `{:op :holds/clear}`
   for all of them, or with `:destination` for one. The REPL helper is
   `show/clear-holds!`, and Studio's **Clear** sends the same command. Agents
   cannot clear holds.
@@ -815,9 +817,10 @@ a completion the destination refuses is recorded as `:commit-refused`.
   collapsed under a count, in the Scheduled section while an agent works the
   show (this tab's chat, or an agent's event in the schedule), each with
   **Clear**.
-- Releasing a session's gestures relies on `show/disconnect-device!` running.
-  A device that vanishes without that call keeps its gesture holds until an
-  operator clears them.
+- Releasing a session's gestures relies on `show/disconnect-device!` running,
+  or on a transport that reports its own loss (`:observe-connection!`, today
+  only the CoreMIDI helper). A device on the JVM MIDI transport that vanishes
+  without that call keeps its gesture holds until an operator clears them.
 - An agent's `auto` configuration is not checked against holds; auto already
   hands over an instance a performer touched (`:performer-took-over`).
 - A line whose due events exceed the 128-action cycle budget continues on the
