@@ -36,10 +36,14 @@
   [model sequence-id]
   (let [runs (filter (fn [[_ run]] (and (:spec run) (= (:epoch run) (:epoch model))))
                      (:composition-runs model))
-        id (or sequence-id (some-> (last (sort-by (fn [[id run]] [(:started-at-ms run) (pr-str id)]) runs)) key))
+        ;; Only a saved sequence: the owner's step edit needs one, so a run
+        ;; whose ID was deleted or replaced by a macro is not offered.
+        saved? (fn [id] (= :sequence (get-in model [:compositions id :mode])))
+        id (or sequence-id (some-> (last (sort-by (fn [[id run]] [(:started-at-ms run) (pr-str id)])
+                                                  (filter (comp saved? key) runs))) key))
         run (get (into {} runs) id)
         definition (or (:definition run) (get-in model [:compositions id]))]
-    (when (and (some? id) (= :sequence (:mode definition)))
+    (when (and (some? id) (saved? id) (= :sequence (:mode definition)))
       {:id id :slots (:slots definition) :run run})))
 
 (defn reading-order
@@ -113,7 +117,8 @@
       (and own-button? (= button control-id))
       {:state (cond-> state
                 ;; Pads already down when the overlay opens stay with the layers below.
-                (and pressed? (not (:open? steps))) (update ::steps assoc :open? true :foreign (set (:down steps)))
+                (and pressed? (not (:open? steps)))
+                (update ::steps assoc :open? true :foreign (set (remove (set (:own steps)) (:down steps))))
                 (and pressed? (:open? steps)) (update ::steps assoc :open? false))}
 
       (and own-button? (= mute-button control-id))
@@ -131,7 +136,8 @@
       ;; after the overlay closes.
       (and (#{:pad :poly-pressure} type) (contains? (:foreign steps) control-id))
       (let [result (or (underlying state event model envelope) {:state state})
-            steps (cond-> steps (and (= :pad type) (not pressed?)) (update :foreign disj control-id))]
+            steps (cond-> steps (and (= :pad type) (not pressed?)) (-> (update :foreign disj control-id)
+                                                                         (update :own disj control-id)))]
         (cond-> result (contains? result :state) (assoc-in [:state ::steps] steps)))
 
       (and (#{:pad :poly-pressure} type) (not (:open? steps)) (contains? (:own steps) control-id))
@@ -228,10 +234,19 @@
            :reset-model (fn [state] (reset-steps (if reset-model (reset-model state) state)))
            :stale-input (fn [state event envelope]
                           ;; A mute release lost while stale must not leave Mute held.
-                          (let [state (if (and (= :button (:type event)) (= (:mute-button options) (:control-id event))
-                                               (not (:pressed? event)))
+                          (let [{:keys [type control-id pressed?]} event
+                                state (cond
+                                        (and (= :button type) (= (:mute-button options) control-id) (not pressed?))
                                         (assoc-in state [::steps :mute-held?] false)
-                                        state)]
+                                        ;; Keep pad ownership exact through stale input too.
+                                        (= :pad type)
+                                        (update state ::steps
+                                                (fn [steps]
+                                                  (if pressed?
+                                                    (update steps :down (fnil conj #{}) control-id)
+                                                    (-> steps (update :down disj control-id) (update :own disj control-id)
+                                                        (update :foreign disj control-id)))))
+                                        :else state)]
                             (if stale-input (stale-input state event envelope) state)))
            :ack (fn [state command receipt]
                   (if (= :composition/step (:op command))
