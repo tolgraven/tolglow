@@ -283,7 +283,9 @@ transport beats, so a stop holds it and play resumes without catching up. With
 nothing published, or analyser features older than two seconds, the gate
 stays open. The projected source carries
 `:gate {:open? :gain :variable}`, and Studio's source trigger says when the
-gate is resting it. The translation signal plan's `stand-in:gated:audio/energy`
+gate is resting it. The Push encoder strip (and its Studio mirror) reads
+"Stand-in", or "Resting" while the gate is closed, with the replaced track in
+the title (`:source-stand-in`, `:source-resting?` on the display row). The translation signal plan's `stand-in:gated:audio/energy`
 binding is this gate.
 
 ```clojure
@@ -427,6 +429,6 @@ to recover the rows. [Executable archived checkpoint fixture](https://github.com
   feed them back yet.
 - Beat-only version 1 has no per-row segment or timing position for a
   stop or a return to an earlier beat.
-- The substitute strategy and the Push label for a stand-in (#886), and the
+- The substitute strategy (#886), and the
   per-grid summary's use there are later work. The warp's event envelopes
   replay the recorded samples; they do not use the route's own envelope.

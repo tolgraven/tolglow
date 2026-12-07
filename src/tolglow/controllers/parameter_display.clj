@@ -55,10 +55,15 @@
               sample (when target (runtime/observe instance [(:path block) (:id target)]))
               state (if (and block (nil? (:result sample))) :pending state)
               diagnostic (or error (some :error sources))
-              period (when (= :active state) (some #(when (driving? %) (:period-beats %)) sources))]
+              period (when (= :active state) (some #(when (driving? %) (:period-beats %)) sources))
+              ;; A generator standing in for a missing signal (#886) says so on the device too.
+              stand-in (when (= :active state) (some #(when (driving? %) (:stand-in %)) sources))
+              resting? (when (= :active state) (some #(and (driving? %) (:gate %) (not (:open? (:gate %)))) sources))]
           (cond-> {:source-state state
                    :source-types (mapv :type sources)
                    :effective-value (if block (:result sample) effective-value)}
             period (assoc :source-period-beats period)
+            stand-in (assoc :source-stand-in (select-keys stand-in [:track-id :signal]))
+            resting? (assoc :source-resting? true)
             diagnostic (assoc :source-error diagnostic)
             target (assoc :sample-fixture (select-keys target [:id :name]))))))))

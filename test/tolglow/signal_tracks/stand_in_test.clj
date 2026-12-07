@@ -2,6 +2,7 @@
   "A seeded stand-in fitted to a recorded kick (#886, strategy D)."
   (:require [clojure.edn]
             [clojure.test :refer [deftest is testing]]
+            [tolglow.controllers.parameter-display :as parameter-display]
             [tolglow.effects.parameter-sources :as sources]
             [tolglow.modulation-test :as fixture]
             [tolglow.recorded-signal-grid-test :as grid-test]
@@ -147,3 +148,19 @@
     (is (thrown? clojure.lang.ExceptionInfo (bind {:fade-beats 0})))
     (is (thrown? clojure.lang.ExceptionInfo (bind {:variable "audio/energy"})))
     (is (= {:open 0.4} (get-in (bind {:open 0.4}) [:instances "0:1" :parameter-bindings :level :binding :gate])))))
+
+(deftest the-push-encoder-reading-names-a-stand-in-and-its-rest
+  (let [fit (stand-in/fit @bundle {:track-id source :seed 7})
+        model (assoc (fixture/model) :waveforms (stand-in/publish (signals/new-registry) fit))
+        bound (sources/bind model {:instance-id "0:1" :param :level
+                                   :binding {:type :lfo :waveform (stand-in/waveform-id fit) :phase-reference :transport
+                                             :period {:beats (stand-in/cycle-beats fit)} :from 0.0 :to 1.0 :gate {}}})
+        reading (fn [energy]
+                  (let [m (assoc-in bound [:variables :audio/energy] energy)
+                        samples (sources/sample m {:time-ms 0 :beat 0.0} {})]
+                    ((parameter-display/readings (atom {}) {:model m :parameter-samples samples :modulation-view {}}
+                                                 (get-in m [:instances "0:1"]) {} (fn [_] {}))
+                     :level)))]
+    (is (= {:track-id source :signal :kick-rms} (:source-stand-in (reading 0.8))))
+    (is (nil? (:source-resting? (reading 0.8))))
+    (is (true? (:source-resting? (reading 0.05))))))
