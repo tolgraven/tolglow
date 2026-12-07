@@ -477,5 +477,11 @@
                                      "Detached. The tmux session keeps running."
                                      "Shell ended.")])
        (some? (:exit-code s)) [:p.studio-terminal__note "Process exited with code " (:exit-code s)])
+     ;; Before the first session the screen is blank; say what starts one.
+     (when (and (= "closed" (:status s)) (nil? (:session-id s)) (nil? (:exit-code s)) (nil? (:error s)))
+       [:p.studio-terminal__idle
+        (if (= "tmux" (:kind @(rf/subscribe [:terminal/launch key])))
+          "No session yet. Attach tmux connects to the session set in Options."
+          (str "No session yet. Open shell starts your login shell in the " (events/wire-id repo) " worktree."))])
      (let [engine-id @(rf/subscribe [:terminal/engine])]
        ^{:key (str key "/" engine-id)} [viewport key engine-id [workspace-id repo]])]))
