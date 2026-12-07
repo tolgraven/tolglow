@@ -48,7 +48,7 @@
   [cfg owner]
   (reduce (fn [cfg id] (assoc cfg id (assoc (modules/settings cfg id) :enabled false)))
           (assoc cfg :show (-> (modules/settings cfg :show)
-                               (dissoc :ola :artnet)
+                               (dissoc :ola :artnet :outputs) ; tolglow.output/output-keys
                                (assoc :preview-only (cond-> {:message (preview-only-message owner)}
                                                       (not (str/blank? owner)) (assoc :owner owner)))))
           device-modules))
