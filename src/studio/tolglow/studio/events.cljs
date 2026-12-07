@@ -265,6 +265,24 @@
   (filterv #(and (= cue-id (:cue-id %)) (not= "releasing" (:phase %)))
            (get-in db [:show :instances])))
 
+(defn source-poster
+  "Who issued a command or posted a scheduled event, from its committed
+  `:source` (#930), as the REPL reads it from `(show/schedule runtime)`:
+  {:kind \"web\"|\"agent\"|\"repl\"|<adapter> :label text}. This tab is named
+  as such; agent sessions keep their listener-assigned session ID, so an HTTP
+  agent shows as `http-agent/<session>`."
+  [session {:keys [adapter session-id]}]
+  (let [kind (when (some? adapter) (wire-id adapter))]
+    {:kind (or kind "show")
+     :label (case kind
+              "web" (if (and (some? session) (= session session-id)) "this tab" "another Studio tab")
+              "agent" (if (some? session-id) (str "agent " session-id) "agent")
+              "repl" "REPL"
+              "scheduler" "scheduler"
+              "event-subscriber" (if (some? session-id) (str "reaction " session-id) "reaction")
+              nil "show"
+              (if (some? session-id) (str kind " " session-id) kind))}))
+
 (defn owns-cue-launch? [db {:keys [source]}]
   (and (#{"web" :web} (:adapter source)) (= (:session db) (:session-id source))))
 

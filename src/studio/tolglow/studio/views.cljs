@@ -30,6 +30,7 @@
             [tolglow.studio.knob-candidates :as knob-candidates]
             [tolglow.studio.knobs :as knobs]
             [tolglow.studio.knob-presets :as knob-presets]
+            [tolglow.studio.agent-access :as agent-access]
             [tolglow.studio.agent-goals :as agent-goals]
             [tolglow.studio.reactive-editor :as reactive-editor]
             [tolglow.studio.expressive-mapping :as expressive]
@@ -380,23 +381,29 @@
                    :else "on the millisecond clock"))
         scheduled (filterv #(= "scheduled" (events/wire-id (:origin %))) upcoming)
         connected? (get-in db [:connection :connected?])
-        cancel! (fn [event-id] #(send! [:studio/command "schedule/cancel" {:event-ids [event-id]}]))]
+        cancel! (fn [event-id] #(send! [:studio/command "schedule/cancel" {:event-ids [event-id]}]))
+        ;; Who posted each entry (#930), from the same :source the REPL reads.
+        poster (fn [source]
+                 (let [{:keys [kind label]} (events/source-poster (:session db) source)]
+                   [:span.event-poster.small.muted {:data-poster kind} (str "by " label)]))]
     (when (or (seq scheduled) (seq ramps) (seq holds))
       [:section.queued-launches.scheduled-events {:aria-label "Scheduled events"}
        [:strong "Scheduled"]
        [:ul
-        (for [{:keys [event-id label op due-beat category]} scheduled
+        (for [{:keys [event-id label op due-beat category source]} scheduled
               :let [title (or label (events/wire-id op))]]
           ^{:key (str "event-" event-id)}
           [:li {:data-event-id event-id :data-category (events/wire-id category)}
            [:span (str title " · beat " (numeric/number-label due-beat))]
+           (poster source)
            [:button.text-button {:type "button" :aria-label (str "Cancel scheduled " title)
                                  :disabled (not connected?) :on-click (cancel! event-id)} "Cancel"]])
-        (for [{:keys [event-id label to destination] :as ramp} ramps
+        (for [{:keys [event-id label to destination source] :as ramp} ramps
               :let [title (or label event-id)]]
           ^{:key (str "ramp-" event-id "-" (pr-str destination))}
           [:li {:data-ramp-id event-id}
            [:span (str title " → " (ramp-target-label to) " " (ending ramp))]
+           (poster source)
            [:progress {:max 1 :value (progress ramp) :aria-label (str title " progress")}]
            [:button.text-button {:type "button" :aria-label (str "Stop ramp " title)
                                  :disabled (not connected?) :on-click (cancel! event-id)} "Stop"]])
@@ -1451,6 +1458,7 @@
       :library [db-slice/view-as as definition-paths definition-view]
       :assistant [db-slice/view-as as chat-paths chat/panel]
       :connections [:<> [db-slice/view connections-paths connections/panel]
+                    [agent-access/panel] ; HTTP agent credential (#930)
                     [db-slice/view [[:show]] expressive-panel]]
       :develop [with-db workspace/panel]
       :debug [debug/panel]
