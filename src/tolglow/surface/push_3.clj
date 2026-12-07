@@ -771,15 +771,16 @@
 
 (defn validate-step-editor!
   "Check :step-editor (#554) before any port opens: :button and
-  :mute-button, and the optional :page-buttons [previous next], are distinct
+  :mute-button, and the optional :page-buttons [previous next] and
+  :copy-button, are distinct
   captured, unbound User Mode buttons; captured pads in an aftertouch mode;
   and no cue grid or cue variation pads, which also own the pads."
   [{:keys [step-editor layout expression-mode cue-grid cue-variation-pads? capture-button vector-encoders period-buttons]
     :as options}]
   (when (some? step-editor)
-    (let [{:keys [button mute-button page-buttons sequence-id]} (when (map? step-editor) step-editor)
+    (let [{:keys [button mute-button page-buttons sequence-id copy-button]} (when (map? step-editor) step-editor)
           pages? (or (nil? page-buttons) (and (vector? page-buttons) (= 2 (count page-buttons))))
-          ids (into [button mute-button] (when pages? page-buttons))
+          ids (cond-> (into [button mute-button] (when pages? page-buttons)) (some? copy-button) (conj copy-button))
           ;; Buttons the other Push 3 parts already own.
           taken (set (remove nil? (concat [capture-button (history-button! options)]
                                           (vals (staging-options! options)) (:buttons vector-encoders)
@@ -794,13 +795,13 @@
                      (#{:poly-aftertouch :mono-aftertouch} expression-mode)
                      (nil? cue-grid) (not (true? cue-variation-pads?)))
         (throw (ex-info (str "A Push 3 step editor needs distinct captured, unbound :button and :mute-button "
-                             "(and optional :page-buttons [previous next]), captured pads in an aftertouch mode, "
+                             "(and optional :page-buttons [previous next] and :copy-button), captured pads in an aftertouch mode, "
                              "and no :cue-grid or :cue-variation-pads?")
                         {:push-3/error :invalid-step-editor :step-editor step-editor})))
       step-editor)))
 
-(defn- step-editor-buttons [{:keys [button mute-button page-buttons]}]
-  (remove nil? (into [button mute-button] page-buttons)))
+(defn- step-editor-buttons [{:keys [button mute-button page-buttons copy-button]}]
+  (remove nil? (into [button mute-button copy-button] page-buttons)))
 
 (defn validate-macro-editor!
   "Check :macro-editor (#546) before any port opens: :button, :save-button,

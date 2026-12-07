@@ -1346,6 +1346,14 @@
   (fn [_ [_ muted? reply]]
     {:dispatch [:studio/toast (cond (false? (:live? reply)) (str "Saved. Playback unchanged: " (:live-refusal reply "the sequence is no longer playing"))
                                     muted? "Step muted in playback." :else "Step unmuted in playback.")]}))
+(rf/reg-event-db :studio/composition-duplicate
+  ;; A copy after the step, without its ID: the save gives it a fresh one (#554).
+  (fn [db [_ index]]
+    (update-in db [:ui :composition :slots]
+               (fn [slots] (let [slots (vec slots)]
+                             (if (< -1 index (count slots))
+                               (vec (concat (subvec slots 0 (inc index)) [(dissoc (nth slots index) :id)] (subvec slots (inc index))))
+                               slots))))))
 (rf/reg-event-db :studio/composition-remove
   (fn [db [_ index]] (update-in db [:ui :composition :slots] #(vec (concat (subvec % 0 index) (subvec % (inc index)))))))
 (rf/reg-event-db :studio/composition-move

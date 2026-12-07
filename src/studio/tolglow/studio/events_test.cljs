@@ -1683,6 +1683,9 @@
     (is (nil? (:studio/http stopped)))
     (is (not (contains? (get-in unmuted [:db :ui :composition :slots 0]) :muted?)))
     (is (= {:kind "empty" :duration {:beats 1}} (peek (get-in added [:db :ui :composition :slots]))))
+    (is (= [{:id "a" :cue-id "ember"} {:cue-id "ember"} {:cue-id "ember"}]
+           (get-in (transition db [:studio/composition-duplicate 0]) [:db :ui :composition :slots]))
+        "A duplicate follows its step and gets a fresh ID on save")
     (is (nil? (:studio/http (transition (assoc-in db [:ui :composition :id] "renamed") [:studio/slot-muted 0 true])))
         "An unsaved Identifier edit never reaches another running sequence")
     (is (nil? (:studio/http (transition (assoc-in db [:ui :composition-saved-id] "other") [:studio/slot-muted 0 true]))))
