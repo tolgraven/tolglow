@@ -308,6 +308,48 @@ try {
   assert.equal((await invoke({id: 'palette/open'})).status, 403);
   assert.equal((await invoke({id: 'show/master-set', args: {value: 3}})).status, 422);
 
+  // Vim-style keys (#1424): Control plays, Escape goes to Normal where b does
+  // nothing, i comes back; the mode colour drives the accent.
+  const accent = () => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--accent').trim());
+  const plainAccent = await accent();
+  await page.keyboard.press('Control+k');
+  await palette.waitFor();
+  await page.keyboard.type('vim-style');
+  await waitFor(async () => (await palette.locator('[role=option]').first().locator('.palette-title').innerText()) === 'Use vim-style keys',
+                'vim-style query did not rank Use vim-style keys first');
+  await page.keyboard.press('Enter');
+  await palette.waitFor({state: 'detached'});
+  const modeLine = page.locator('#vim-mode');
+  await waitFor(async () => (await modeLine.count()) && (await modeLine.innerText()) === 'CONTROL', 'no CONTROL mode line');
+  await page.keyboard.press('Escape');
+  await waitFor(async () => (await modeLine.innerText()) === 'NORMAL', 'Escape did not enter Normal');
+  const normalAccent = await accent();
+  assert.notEqual(normalAccent, plainAccent, 'Normal mode did not change the accent');
+  await page.screenshot({path: join(directory, 'vim-normal.png')});
+  await page.keyboard.press('b');
+  await page.waitForTimeout(300);
+  assert.equal(await blackout(), false, 'b in Normal mode toggled blackout');
+  await page.keyboard.press('i');
+  await waitFor(async () => (await modeLine.innerText()) === 'CONTROL', 'i did not enter Control');
+  await page.keyboard.press('b');
+  await waitFor(blackout, 'b in Control mode did not toggle blackout');
+  await page.keyboard.press('b');
+  await waitFor(async () => !(await blackout()), 'blackout stuck in Control mode');
+  await page.reload();
+  await page.locator('#blackout').waitFor();
+  await waitFor(async () => (await modeLine.count()) && (await modeLine.innerText()) === 'CONTROL', 'vim-style keys did not survive a reload');
+  await modeLine.click();
+  await waitFor(async () => (await modeLine.innerText()) === 'NORMAL', 'the mode line did not switch to Normal');
+  await page.keyboard.press('Control+k');
+  await palette.waitFor();
+  await page.keyboard.type('vim-style');
+  await waitFor(async () => (await palette.locator('[role=option]').first().locator('.palette-title').innerText()) === 'Use vim-style keys',
+                'vim-style query did not rank Use vim-style keys first (off)');
+  await page.keyboard.press('Enter');
+  await palette.waitFor({state: 'detached'});
+  await modeLine.waitFor({state: 'detached'});
+  assert.equal(await accent(), plainAccent, 'turning vim-style keys off kept the mode accent');
+
   // A phone with no keyboard shows no key hints.
   const phone = await browser.newPage({viewport: {width: 390, height: 844}, hasTouch: true, isMobile: true});
   phone.on('pageerror', error => errors.push(String(error)));

@@ -325,3 +325,21 @@
     (testing "3@@ after a macro passes the count on"
       (let [db (assoc-in db [:actions :last] {:id :action-macro/a :surface :keyboard})]
         (is (= [:actions/invoke :action-macro/a :keyboard {:count 3}] (:dispatch (transition db [:actions/repeat-last {:count 3}]))))))))
+
+(deftest vim-style-keys-toggle-and-switch-modes
+  (let [fx (transition connected [:vim/set-style])
+        db (:db fx)]
+    (is (= [true :vim/control] [(get-in db [:actions :vim?]) (get-in db [:actions :vim-mode])]))
+    (is (= :vim/control (:actions/vim-mode fx)))
+    (is (true? (:actions/store-vim-style fx)))
+    (testing "Normal drops the show keys from the hints"
+      (let [db (:db (transition db [:vim/set-mode :vim/normal]))]
+        (is (= :vim/normal (get-in db [:actions :vim-mode])))
+        (is (nil? (get (palette/key-bindings db) "b")))))
+    (testing "modes need vim-style keys on"
+      (is (nil? (transition connected [:vim/set-mode :vim/normal]))))
+    (testing "toggling again turns it off"
+      (let [fx (transition db [:vim/set-style])]
+        (is (nil? (get-in fx [:db :actions :vim-mode])))
+        (is (nil? (:actions/vim-mode fx)))))))
+

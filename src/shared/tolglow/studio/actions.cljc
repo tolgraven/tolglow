@@ -77,6 +77,15 @@
     {:id :repl/toggle :title "Toggle REPL console" :category :develop
      ;; Opening the console is how you reach the REPL; what you evaluate is the step.
      :keywords ["console" "clojure" "eval" "quake"] :run [:repl/toggle] :repeatable? false :recordable? false}
+    {:id :vim/style :title "Use vim-style keys" :category :studio
+     :keywords ["vim" "modal" "normal" "control" "leader" "setting"] :run [:vim/set-style]
+     :recordable? false :repeatable? false}
+    {:id :vim/normal :title "Normal mode (edit)" :category :studio
+     :keywords ["vim" "mode" "edit" "escape"] :run [:vim/set-mode :vim/normal]
+     :recordable? false :repeatable? false :requires #{:vim}}
+    {:id :vim/control :title "Control mode (play the show)" :category :studio
+     :keywords ["vim" "mode" "insert" "play" "perform"] :run [:vim/set-mode :vim/control]
+     :recordable? false :repeatable? false :requires #{:vim}}
     {:id :tabs/next :title "Next view tab" :category :studio
      :keywords ["tab" "switch"] :run [:view-tabs/step 1 true]}
     {:id :tabs/previous :title "Previous view tab" :category :studio
@@ -254,9 +263,10 @@
 
 (defn available?
   "Whether action can run now, given context {:connected? bool}."
-  [action {:keys [connected? recording]}]
+  [action {:keys [connected? recording vim?]}]
   (every? (fn [requirement] (case requirement
                                :connected connected?
+                               :vim (boolean vim?)
                                :recording (some? recording)
                                :not-recording (nil? recording)
                                true))
@@ -274,7 +284,10 @@
    :push/cue-grid {:title "Push: cue grid (Select or Reorder)" :source :push}
    :push/step-editor {:title "Push: step editor" :source :push}
    :push/macro-draft {:title "Push: macro draft" :source :push}
-   :push/studio {:title "Push: Studio" :source :push}})
+   :push/studio {:title "Push: Studio" :source :push}
+   ;; Vim-style keys (#1424): Normal edits, Control plays the show.
+   :vim/normal {:title "Normal" :source :studio}
+   :vim/control {:title "Control" :source :studio}})
 
 ;; MIDI and controller bindings
 
@@ -416,6 +429,29 @@
         ;; Cmd/Ctrl+digit: a bare digit is a Vim count (3@a) (Joen, Dec 7).
         (map (fn [{:keys [shortcut route]}] [(str "mod+" shortcut) (keyword "view" (name route))]))
         pages/navigation))
+
+(def control-actions
+  "Client actions that play the show. With vim-style keys they fire only in
+  Control mode (#1424), so keys typed in Normal mode never change the
+  lights; owner-command actions count too."
+  #{:show/blackout-toggle :show/transport-toggle :show/end-all :perform/toggle-edit})
+
+(defn control-action?
+  "Whether action id plays the show (see `control-actions`)."
+  [id]
+  (or (contains? control-actions id) (some? (:command (by-id id)))))
+
+(defn vim-bindings
+  "base (keyboard bindings, binding -> target) for vim-style mode, or base
+  itself when vim-style keys are off (mode nil). Control mode keeps every
+  binding and adds Escape for Normal; Normal mode drops the bindings that
+  play the show and adds i for Control, as Insert in Vim (#1424)."
+  [mode base]
+  (case mode
+    :vim/control (assoc base "escape" :vim/normal)
+    :vim/normal (-> (into {} (remove (fn [[_ target]] (control-action? (first (binding-target target))))) base)
+                    (assoc "i" :vim/control))
+    base))
 
 (def global-actions
   "Actions whose Cmd/Ctrl chords also work while typing in a field (mod+k,

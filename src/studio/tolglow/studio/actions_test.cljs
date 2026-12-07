@@ -247,3 +247,26 @@
       (is (= ["q"] (actions/held-prefix {:pending ["q"] :at 0} actions/register-timeout-ms)))
       (is (nil? (actions/held-prefix {:pending ["q"] :at 0} (inc actions/register-timeout-ms))))
       (is (nil? (actions/held-prefix {:pending ["shift"] :at 0} (inc actions/sequence-timeout-ms)))))))
+
+(deftest vim-style-modes
+  (let [base (actions/effective-bindings nil)]
+    (testing "off: today's keys"
+      (is (= base (actions/vim-bindings nil base))))
+    (testing "Control keeps every key and adds Escape for Normal"
+      (let [control (actions/vim-bindings :vim/control base)]
+        (is (= :show/blackout-toggle (get control "b")))
+        (is (= :vim/normal (get control "escape")))))
+    (testing "Normal never plays the show; i goes to Control"
+      (let [normal (actions/vim-bindings :vim/normal base)]
+        (is (nil? (get normal "b")))
+        (is (nil? (get normal "space")))
+        (is (= :palette/open (get normal "mod+k")))
+        (is (= :view/rig (get normal "mod+3")))
+        (is (= :vim/control (get normal "i")))))
+    (testing "owner commands count as playing the show"
+      (is (actions/control-action? :show/master-set))
+      (is (not (actions/control-action? :view/rig))))
+    (testing "mode actions only with vim-style keys on"
+      (is (not (actions/available? (actions/by-id :vim/normal) {})))
+      (is (actions/available? (actions/by-id :vim/normal) {:vim? true})))))
+

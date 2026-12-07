@@ -602,6 +602,23 @@ Owner commands keep their own validation and authority rules; an action's
 surfaces only narrow where it is offered. Counts (`3@a`), agent tools and the scheduler follow in the
 later phases of #1326.
 
+### Vim-style keys
+
+"Use vim-style keys" in the palette (`:vim/style`, saved in this browser as
+`tolglow.vim-style`) turns on two modes (#1424). **Control** plays the show and
+keeps every key; Escape goes to **Normal**, where keys edit and never touch
+the lights: the bindings of `actions/control-actions` (blackout, transport,
+end all, cue grid editing) and every owner-command action are dropped, and `i`
+goes back to Control, as Insert in Vim. Views, the palette, counts and `q`/`@`
+macros work in both. Turning it on starts in Control, so nothing changes until
+you press Escape. Each mode has its own colour (Normal `--status-info`,
+Control `--status-active`), set as `--accent` from the root's
+`data-vim-mode`, so focus rings, accent borders, the header underline and the
+mode line in the bottom-right corner all follow the mode; pressing the mode
+line switches modes. `actions/vim-bindings` derives each mode's table from
+the user's bindings. Leader maps, Visual mode on the timeline, `.` and `:`
+follow in later slices.
+
 ### Controller bindings
 
 A Push 2 or Push 3 button can run a registry action. Pass `:action-bindings`
