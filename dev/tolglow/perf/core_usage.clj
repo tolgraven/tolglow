@@ -7,10 +7,10 @@
   frames, and an untimed pass first fills the program caches, so compile cost
   is measured warm. Each run reports the frame time and the CPU time of every
   thread group from `ThreadMXBean`: the owner (the ticking thread), the effect
-  workers (`afterglow-runtime-*`), the observer worker, JVM compiler and GC
-  threads and the rest. Ticks run back to back, so CPU over wall time is the
-  cores a saturated loop keeps busy, not what a paced 40 Hz show needs;
-  `:runtime-cores` leaves out the JVM's own threads.
+  workers (`afterglow-runtime-*`), the observer worker and the rest. JIT
+  compiler and GC threads are not visible to `ThreadMXBean` and are not
+  counted. Ticks run back to back, so CPU over wall time is the cores a
+  saturated loop keeps busy, not what a paced 40 Hz show needs.
 
       lein with-profile +benchmark run -m tolglow.perf.core-usage [workers ...]
 
@@ -35,9 +35,6 @@
   (cond
     (= thread-name owner-name) "owner"
     :else (str/replace thread-name #"[-\s#]*\d+$" "")))
-
-(defn- jvm-group? [group]
-  (boolean (re-find #"CompilerThread|^GC |G1 |VM |Signal|Reference|Finalizer|Common-Cleaner|Notification|Attach" group)))
 
 (defn- cpu-by-thread
   "CPU nanoseconds of every live thread, by thread ID, with its name."
@@ -91,12 +88,10 @@
   (let [wall (reduce + (map :wall-ms runs))
         cpu (apply merge-with + (map :cpu-ms runs))
         total (reduce + (vals cpu))
-        runtime-total (reduce + (keep (fn [[g ms]] (when-not (jvm-group? g) ms)) cpu))
         samples (mapcat :samples runs)
         cores #(/ (Math/round (* 100.0 (/ % wall))) 100.0)]
     {:wall-ms (Math/round (double wall))
      :busy-cores (cores total)
-     :runtime-cores (cores runtime-total)
      :threads-ended (reduce + (map :threads-ended runs))
      :cpu-share (into (sorted-map)
                       (for [[group ms] cpu :when (< 0.005 (/ ms total))]
