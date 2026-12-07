@@ -5374,6 +5374,34 @@
                (catch java.util.concurrent.RejectedExecutionException _
                  (swap! state dissoc :in-flight)))))))
 
+(defn- look-snapshot
+  "A frame as a Room snapshot on its own rig, values projected as the live
+  Room's are."
+  [model output optics]
+  (let [rig (:rig model)
+        fixtures (:fixtures rig)]
+    {:show-id (:show-id model) :epoch (:epoch model) :frame-number (:frame-number model) :time-ms (:time-ms model)
+     :rig rig
+     :output {:values (reflections/with-footprints optics
+                        (preview/values output fixtures (preview/brightness-gains fixtures)))}}))
+
+(defn translation-look
+  "The live show's committed frame and the newest frame of a translation
+  audition (#889), each as a Room snapshot on its own rig, for the
+  side-by-side fixed-camera look: {:review-id :source :target}. nil without
+  a rendered, current translation draft."
+  [runtime]
+  (let [{:keys [draft frame rendered error stale caches]} @(:scene-draft runtime)
+        {live :model live-output :output} @(:state runtime)]
+    (when (and (= :translation (get-in draft [:preview :kind])) (not error) (not stale)
+               (pos? (or rendered 0)) (:output frame) live-output)
+      {:review-id (get-in draft [:preview :review-id]) :draft-revision (:revision draft)
+       ;; The live side reuses the show's cached optics plan; the audition's
+       ;; private caches hold the target rig's.
+       :source (look-snapshot live live-output (reflections/plan-for (:optics-plan runtime) (:rig live)))
+       :target (look-snapshot (:model frame) (:output frame)
+                              (reflections/plan-for (:optics-plan caches) (get-in frame [:model :rig])))})))
+
 (defn scene-draft
   "Read the staged Room draft, its audition status and frame counts, any
   scheduled apply and the last apply outcome. Returns nil without a draft."
