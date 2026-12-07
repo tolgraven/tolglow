@@ -136,6 +136,28 @@
   ([source-model target] (record source-model target {}))
   ([source-model target opts] (:record (derive-record source-model target opts))))
 
+(defn valid-saved-state?
+  "Structure of a record saved in a show (the full check is the schema)."
+  [r]
+  (and (map? r) (= schema-id (get r "schema")) (string? (get r "id"))
+       (vector? (get r "decisions"))
+       (every? #(and (map? %) (string? (get % "id")) (string? (get % "inputs"))) (get r "decisions"))
+       (string? (get-in r ["result" "digest"]))))
+
+(defn translate-show
+  "The translated show with its record saved beside it, under
+  [:extensions translate/record-key], so it is in every save and full
+  backup. The record does not change the result digest."
+  ([source-model target] (translate-show source-model target {}))
+  ([source-model target opts]
+   (let [{:keys [model record]} (derive-record source-model target opts)]
+     (assoc-in model [:extensions translate/record-key] record))))
+
+(defn saved-record
+  "The translation record saved in a show, or nil."
+  [model]
+  (get-in model [:extensions translate/record-key]))
+
 (defn apply-record
   "Pure apply: the show record describes, from source-model and target alone.
   Calls no model and reads no clock. Returns {:model :digest}."

@@ -74,6 +74,11 @@
 
 (defn- by-label [a b] (compare (label a) (label b)))
 
+(def record-key
+  "Where tolglow.rig.xrig saves a show's translation record in its extensions.
+  A translation never carries its source's record over."
+  ::record)
+
 ;; Frames ---------------------------------------------------------------------
 
 (defn- frame
@@ -776,6 +781,7 @@
                    ;; Volume membership names source heads; the spatial owner recomputes it.
                    (cond-> (get-in source-model [:variables :spatial :members])
                      (update-in [:variables :spatial] dissoc :members))
+                   (update :extensions dissoc record-key)
                    (assoc-in [:extensions ::provenance]
                              {:rules (:id (:rules ctx)) :record digest :source-show-id (:show-id source-model)}))]
      {:model model :record (assoc record-body :digest digest)})))
