@@ -49,7 +49,7 @@ try {
   await photo('agent-completed');
 
   await pane('Terminal').click();
-  await page.getByRole('button', {name: 'Open shell', exact: true}).click();
+  // The pane opens a login shell on its first mount.
   const running = page.getByRole('button', {name: 'End shell', exact: true});
   await running.waitFor();
   const term = page.locator('.xterm-helper-textarea');
