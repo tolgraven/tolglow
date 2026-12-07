@@ -67,6 +67,11 @@ claim same-repository PRs and run `native/Packaging/qualify-compiled-mac` on
 the operator's Mac (`local-mac/native-image` status). Unclaimed runs fall back to
 the hosted package job. Apple native checks do not block merges.
 
+`studio-qa.yml` runs every nightly Studio browser QA entry (`bin/studio-qa`)
+on a hosted runner at 02:17 UTC, or chosen entries on workflow dispatch, and
+uploads logs, screenshots and `report.json`; its step summary tables the
+results. PRs only run `bin/studio-qa --check`, in `tests.yml`'s preview job.
+
 Cross-repository CI must check out the reviewed new
 Afterglow revision in every lane that consumes its APIs. A green old-master
 fixture baseline cannot validate the new application.
@@ -80,6 +85,26 @@ failure (timeouts, build or setup errors) are listed with their last log lines.
 `--days N`, `--branch master`, `--workflow <file>` and `--json` narrow or export
 the report. Before chasing a listed test, check that its last failure is newer
 than the latest change to it; a fixed flake stays in the window until it ages out.
+
+## Studio browser QA scripts
+
+`dev/studio/qa-manifest.mjs` lists every browser script under `dev/studio/`
+and `test/studio/` and how it runs: a `dev/tolglow/qa/*` driver that starts its
+own show and runs the script, a host that serves until stopped, or `manual`
+with the reason it cannot run unattended yet (#1290). Build the optimized
+Studio (`npm run studio:build`), then:
+
+    bin/studio-qa                # every nightly entry, ~25 s each
+    bin/studio-qa knobs timeline # chosen entries
+    bin/studio-qa --check        # every script has an entry
+    bin/studio-qa --list
+
+Each entry gets a fresh JVM on a free port (one cached `lein classpath`), a
+timeout and `target/studio-qa/<name>/log.txt`; the run writes
+`target/studio-qa/report.json`. `CHROMIUM_PATH` names the browser. A new
+browser script needs a manifest entry.
+
+CI runs them nightly; see CI lanes.
 
 ## Dependency and loading policy
 

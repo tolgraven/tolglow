@@ -721,7 +721,9 @@
                             :on-click #(rf/dispatch [::remove (:id knob)])} "Remove"]]
      [:input.knob-slider {:type "range" :min 0 :max 1 :step 0.001 :value value :disabled (not connected?)
                           :aria-label (str (:name knob) " knob")
-                          :on-change #(rf/dispatch [::set-value (:id knob) (js/parseFloat (input-value %)) (slider-owner db)])}]
+                          ;; Synchronous, so a render for an earlier owner receipt cannot put the
+                          ;; previous draft back under a fast drag.
+                          :on-change #(rf/dispatch-sync [::set-value (:id knob) (js/parseFloat (input-value %)) (slider-owner db)])}]
      (if (seq (:links knob))
        [:ul.knob-links (for [link (:links knob)] ^{:key (events/wire-id (:id link))} [link-row db knob link connected?])]
        [:p.small.muted "No destinations yet. Add one below."])

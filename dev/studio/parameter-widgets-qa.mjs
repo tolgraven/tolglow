@@ -100,33 +100,36 @@ async function inspectStudio() {
 
     await card.getByRole('button', {name: /^Expand /}).click();
     const row = param => card.locator('[data-param=' + param + ']');
-    await row('tint').locator('.parameter-visualizer').waitFor();
+    // Driven parameters plot in the row below the Detail grid (#1184).
+    const plot = param => card.locator('.detail-plot[data-plot=' + param + ']');
+    await plot('tint').locator('.parameter-visualizer').waitFor();
     await page.waitForTimeout(600);
-    await shot(row('tint'), 'tint');
+    await shot(plot('tint'), 'tint');
     await check(async () => {
-      assert.equal(await row('tint').locator('.parameter-space').count(), 0);
-      assert.equal(await row('tint').getByRole('button', {name: '3D'}).count(), 0);
-      assert.equal(await row('tint').locator('.parameter-color').count(), 1);
+      assert.equal(await plot('tint').locator('.parameter-space').count(), 0);
+      assert.equal(await plot('tint').getByRole('button', {name: '3D'}).count(), 0);
+      assert.equal(await plot('tint').locator('.parameter-color').count(), 1);
     });
-    await row('tint').getByRole('button', {name: 'History'}).click();
-    await page.waitForFunction(() => document.querySelector('[data-param=tint] .parameter-history path')?.getAttribute('d')?.includes('L'));
+    await plot('tint').getByRole('button', {name: 'History'}).click();
+    await page.waitForFunction(() => document.querySelector('.detail-plot[data-plot=tint] .parameter-history path')?.getAttribute('d')?.includes('L'));
     await page.waitForTimeout(2200);
-    await shot(row('tint'), 'tint-history');
-    await shot(row('position'), 'position');
+    await shot(plot('tint'), 'tint-history');
+    await shot(plot('position'), 'position');
     await check(async () => {
-      const labels = await row('position').locator('.space-axis-label').allTextContents();
+      const labels = await plot('position').locator('.space-axis-label').allTextContents();
       assert.deepEqual(labels.sort(), ['X', 'Y', 'Z']);
     });
 
     // One LFO, five periods: the grid units follow the period and the meter.
-    await row('level').getByRole('button', {name: 'History'}).click();
+    // A driven number's plot opens on its history.
+    assert.equal(await plot('level').getByRole('button', {name: 'History'}).getAttribute('aria-pressed'), 'true');
     for (const entry of periods) {
       await sourcePeriod(page, card, entry);
-      await row('level').getByLabel('Parameter history beat window').selectOption(entry.window);
+      await plot('level').getByLabel('Parameter history beat window').selectOption(entry.window);
       await page.waitForTimeout(Number(entry.window) * 500 + 1200);
-      await shot(row('level'), 'level-' + entry.name);
+      await shot(plot('level'), 'level-' + entry.name);
       await check(async () => {
-        const grid = row('level').locator('.parameter-history .musical-grid');
+        const grid = plot('level').locator('.parameter-history .musical-grid');
         assert.equal(await grid.getAttribute('data-minor'), entry.minor, entry.name + ' minor unit');
         assert.equal(await grid.getAttribute('data-major'), entry.major, entry.name + ' major unit');
         // A boundary of a coarser unit (a bar that starts a phrase) takes that unit's tint.

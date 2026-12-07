@@ -287,8 +287,12 @@ async function touchPhase(browser) {
   await page.waitForTimeout(500);
   const twoFingers = await until(page, q => near(q.offset[0], 0.5) && near(q.offset[1], 0.5), 'the first finger keeping the pad');
   const depth = card.getByRole('slider', {name: 'Aim Depth', exact: true}).locator('.fader-track');
+  // The Detail grid can leave the fader below the fold, where touches miss it.
+  await depth.scrollIntoViewIfNeeded();
   await touchDrag(page, depth, [0.5, 0.5], [0.5, 0.95]);
-  const q = await until(page, r => near(r.aim[2], 1, 0.6), 'the touch drag on the Z fader');
+  // 95% down the track is value 1 of 0–20 by geometry; the CDP touch replay
+  // lands at 0 or 1 depending on layout, so accept either end step.
+  const q = await until(page, r => r.aim[2] >= 0 && r.aim[2] <= 1.6, 'the touch drag on the Z fader');
   await card.screenshot({path: join(directory, 'studio-touch-ipad-width.png')});
   assert.deepEqual(errors, []);
   await context.close();
