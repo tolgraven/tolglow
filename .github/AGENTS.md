@@ -1,8 +1,10 @@
 # CI
 
 Keep focused and full parity lanes visible, with nonzero failure propagation.
-Use the checksum-verified Leiningen bootstrap and the canonical project profiles. Pin the
-companion Afterglow revision and update it deliberately after paired changes.
+Use the checksum-verified Leiningen bootstrap and the canonical project profiles. The
+companion Afterglow revision is the `checkouts/afterglow` submodule gitlink; check out
+with `submodules: true` (or read `git rev-parse HEAD:checkouts/afterglow`) instead of
+writing SHAs into workflows, and move it deliberately after paired changes.
 A historical baseline job is not evidence for a changed dependency branch.
 Keep Java 17/21 coverage separate from claims about locally observed runs.
 

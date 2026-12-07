@@ -2,10 +2,11 @@
 
 Both project manifests now pin Clojure **1.12.7**. CI is configured for Java
 17/21/25 and Leiningen **2.13.1**; local observed evidence below names the
-JVM actually used. Keep the modified repositories as siblings: new Tolglow code
-uses the companion Afterglow control/runtime/render modules in both lanes.
-`AFTERGLOW_ROOT` overrides the paired source/dependency path, whose default is
-`../afterglow`. The canonical dependency and build manifest is `project.clj`.
+JVM actually used. New Tolglow code uses the companion Afterglow
+control/runtime/render modules in both lanes. The pinned Afterglow is the
+`checkouts/afterglow` submodule; `AFTERGLOW_ROOT` overrides the paired
+source/dependency path, and `../afterglow` is the fallback for app-owned
+workspaces. The canonical dependency and build manifest is `project.clj`.
 
 JVM source is under `src/tolglow/`, with `src` and `resources` on the application
 classpath. Focused test commands add `test` and `dev`, not the repository root.
@@ -20,7 +21,7 @@ bounded caches/history and off-deadline Push refresh without a new model view.
 Actual browser fixture capture and physical-device checks remain separate.
 
 ```sh
-cd /path/to/afterglow
+cd /path/to/tolglow/checkouts/afterglow   # or an Afterglow worktree
 ./bin/test pure
 ./bin/test parity
 

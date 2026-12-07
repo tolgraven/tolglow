@@ -8,7 +8,7 @@
                  [com.google.zxing/core "3.5.4"]]
   :source-paths ["src" "../../src"]
   :repositories {"central" "https://repo.maven.apache.org/maven2/"}
-  :profiles {:paired {:source-paths [~(str (or (System/getenv "AFTERGLOW_ROOT") "../../../afterglow") "/src")]
+  :profiles {:paired {:source-paths [~(str (or (System/getenv "AFTERGLOW_ROOT") "../../checkouts/afterglow") "/src")]
                       :test-paths ["paired-test"]}}
   :main tolglow.linux.audience.main
   :jvm-opts ["-Djava.awt.headless=true"])

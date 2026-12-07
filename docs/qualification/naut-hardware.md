@@ -12,14 +12,14 @@ MIDI transport boundary, with the physical observations recorded below.
 
 Run from the root of this worktree on Naut, using `tolgraven-cpu` in host mode.
 Use the paired Afterglow revision printed by the workflow pin check. Set
-`AFTERGLOW_ROOT` to its checkout if it is outside `../afterglow`. Every check
+`AFTERGLOW_ROOT` to its checkout if it is not the `checkouts/afterglow` submodule. Every check
 prints its receipt path. Answer each `[y/n]` question in the terminal. Each
 JVM command takes about 15 s to start.
 
 ```sh
-export AFTERGLOW_ROOT="${AFTERGLOW_ROOT:-../afterglow}"
+export AFTERGLOW_ROOT="${AFTERGLOW_ROOT:-checkouts/afterglow}"
 export JVM_OPTS="${JVM_OPTS:--Xmx3g}"
-pin=$(sed -nE 's/^ +ref: ([a-f0-9]{40})$/\1/p' .github/workflows/tests.yml | sort -u)
+pin=$(git rev-parse HEAD:checkouts/afterglow)
 printf 'Afterglow pin: %s\n' "$pin"
 test "$pin" = "$(git -C "$AFTERGLOW_ROOT" rev-parse HEAD)"
 

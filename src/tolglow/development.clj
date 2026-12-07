@@ -21,8 +21,11 @@
   Docker process starts during discovery."
   []
   (let [root (.getCanonicalFile (io/file (System/getProperty "user.dir")))
-        afterglow (.getCanonicalFile (io/file root "../afterglow"))]
-    (when (and (.exists (io/file root ".git")) (.exists (io/file afterglow ".git"))
+        afterglow (->> ["checkouts/afterglow" "../afterglow"]
+                       (map #(.getCanonicalFile (io/file root %)))
+                       (filter #(.exists (io/file % ".git")))
+                       first)]
+    (when (and (.exists (io/file root ".git")) afterglow
                (.isFile (io/file root "src/tolglow/studio.clj")))
       {:repositories {:tolglow (str root) :afterglow (str afterglow)}
        :workspace-parent (str (.getParentFile root) "/tolglow-workspaces")})))
