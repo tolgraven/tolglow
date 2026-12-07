@@ -11,6 +11,7 @@ import * as THREE from 'three';
 import {SceneRenderer} from './scene-renderer.js';
 import {TIERS} from './render-quality.js';
 import {roomDimensions} from './math.js';
+import {diffusedPixel} from './pixel-frame.js';
 
 export const LOOK_RENDERER = 'room-look/1';
 export const LOOK_CAMERAS = Object.freeze(['foh', 'top', 'side']);
@@ -66,21 +67,41 @@ export class LookRenderer {
   constructor(options = {}) {
     this.options = {...LOOK_DEFAULTS, ...options};
     const [width, height] = this.options.size;
-    if (![width, height].every(n => Number.isInteger(n) && n > 0 && n <= 1024)) throw new RangeError('Invalid look size');
+    // Above the Low tier's pixel cap the scene raster would be scaled down.
+    if (![width, height].every(n => Number.isInteger(n) && n > 0) || width * height > TIERS.low.maxPixels)
+      throw new RangeError(`Look size must be whole pixels, at most ${TIERS.low.maxPixels} in all`);
     this.width = width; this.height = height;
     this.canvas = options.canvas || new OffscreenCanvas(width, height);
     // The tier scales its raster by `dpr`; renderScale undoes that, so the
     // scene raster is exactly the view size.
     this.engine = new SceneRenderer(this.canvas, null, {worker: true, autoStart: false, reducedMotion: true,
       coarsePointer: false, displayHz: 60, viewport: {width, height, pixelRatio: 1}});
-    if (this.engine.error) throw new Error(this.engine.error);
     const engine = this.engine;
-    engine.batch(() => {engine.setQuality('low'); engine.setLightBudget(0);});
-    engine.renderScale = 1 / TIERS.low.dpr; engine.resize();
-    engine.setLightingMode('hold'); engine.setWorkLight(this.options.workLight); engine.setFog(this.options.fog);
-    engine.setFilm({bloom: this.options.bloom, exposure: this.options.exposure, grain: 0});
+    try {
+      if (engine.error) throw new Error(engine.error);
+      engine.batch(() => {engine.setQuality('low'); engine.setLightBudget(0);});
+      engine.renderScale = 1 / TIERS.low.dpr; engine.resize();
+      engine.setLightingMode('hold'); engine.setWorkLight(this.options.workLight); engine.setFog(this.options.fog);
+      engine.setFilm({bloom: this.options.bloom, exposure: this.options.exposure, grain: 0});
+    } catch (error) {engine.dispose(); throw error;}
     this.pixels = new Uint8Array(width * height * 4);
     this.renders = 0;
+  }
+  check() {
+    const engine = this.engine;
+    if (engine.error) throw new Error(engine.error);
+    if (engine.lost || !engine.renderer || engine.disposed) throw new Error('Look renderer has no graphics context');
+  }
+  // The Room keeps mesh slots for the fixtures it showed last. Start every
+  // look from the rig-order assignment a rebuild makes, so which unlit heads
+  // have bodies depends on this frame only.
+  resetMeshSlots(rig) {
+    const engine = this.engine, fixtures = rig?.fixtures;
+    if (!fixtures || !engine.fixtures?.length) return;
+    const canonical = fixtures.filter(f => !diffusedPixel(f)).slice(0, engine.fixtures.length);
+    // No current fixture: the engine then reapplies identity, aperture and
+    // pose to every slot it assigns.
+    engine.fixtures.forEach((entry, i) => {entry.id = String(canonical[i]?.id); entry.fixture = null;});
   }
   get revision() {return `${LOOK_RENDERER} three r${THREE.REVISION}`;}
   // One uniform haze with a stopped clock: no bursts, no simulation.
@@ -99,8 +120,10 @@ export class LookRenderer {
   render(snapshot, cameras = null) {
     const engine = this.engine, gl = engine.renderer.getContext();
     const started = performance.now();
+    this.check();
+    this.resetMeshSlots(snapshot.rig);
     engine.update(lookSnapshot(snapshot), false, 0);
-    if (engine.error) throw new Error(engine.error);
+    this.check();
     this.pinFog();
     const set = cameras || lookCameras(engine.room, snapshot.rig?.fixtures);
     const views = {}, timing = {renderMs: 0, readbackMs: 0};
@@ -112,7 +135,7 @@ export class LookRenderer {
       engine.controls.target.fromArray(camera.target);
       engine.footprints.force = true;
       engine.draw(0);
-      if (engine.error) throw new Error(engine.error);
+      this.check();
       const t1 = performance.now();
       // The editor overlay restores the composer's target after drawing to the canvas.
       engine.renderer.setRenderTarget(null);

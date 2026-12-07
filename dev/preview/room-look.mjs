@@ -20,10 +20,18 @@ import {fileURLToPath} from 'node:url';
 import path from 'node:path';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const arg = (name, fallback) => {const i = process.argv.indexOf('--' + name); return i < 0 ? fallback : process.argv[i + 1];};
+const arg = (name, fallback) => {
+  const i = process.argv.indexOf('--' + name);
+  if (i < 0) return fallback;
+  const value = process.argv[i + 1];
+  if (value == null || value.startsWith('--')) throw new Error(`--${name} needs a value`);
+  return value;
+};
 const pairs = text => text.split(',').map(s => s.split('x').map(Number));
 const sizes = pairs(arg('sizes', '96x54,160x90')), fixtures = arg('fixtures', '16,64,128').split(',').map(Number);
 const samples = Number(arg('samples', 40)), [roomSize] = pairs(arg('room', '1920x1080')), every = Number(arg('every', 15));
+if (!(samples >= 1 && every >= 1) || ![...sizes, roomSize].flat().every(n => Number.isInteger(n) && n > 0) || !fixtures.every(n => Number.isInteger(n) && n > 0))
+  throw new Error('Use positive whole numbers: --sizes WxH,…, --fixtures N,…, --samples N, --room WxH, --every N');
 const angle = arg('angle', process.platform === 'darwin' ? 'metal' : 'swiftshader');
 const out = path.resolve(root, arg('out', 'target/room-look')), port = Number(arg('port', process.env.ROOM_LOOK_PORT || 19190));
 const executablePath = process.env.CHROMIUM_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';

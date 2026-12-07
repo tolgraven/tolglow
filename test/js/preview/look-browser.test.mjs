@@ -24,6 +24,12 @@ async function probe() {
     a.render(frame(30)); const later = a.render(frame(7));
     const fresh = new LookRenderer(); const other = fresh.render(frame(7)); fresh.dispose();
     const dark = a.render(frame(8, () => false));
+    // Sparse frames: fewer lit than the 32 mesh slots. Which unlit heads have
+    // bodies must not depend on the previous sparse frame.
+    const sparseA = frame(40, i => i < 10), sparseB = frame(41, i => i >= 30);
+    const sparseFirst = a.render(sparseA); a.render(sparseB); const sparseAgain = a.render(sparseA);
+    const sparseFresh = new LookRenderer(); const sparseOther = sparseFresh.render(sparseA); sparseFresh.dispose();
+    let oversize = null; try { new LookRenderer({size: [640, 360]}).dispose(); } catch (error) { oversize = error.name; }
     const sum = buffer => buffer.reduce((s, v, i) => (i & 3) === 3 ? s : s + v, 0);
     const samples = [9, 10, 11, 12].map(n => a.render(frame(n)));
     const summary = summarizeSamples(samples), sheet = contactSheet(summary);
@@ -36,6 +42,9 @@ async function probe() {
       again: await Promise.all(first.cameras.map(name => hex(again.views[name]))),
       later: await Promise.all(first.cameras.map(name => hex(later.views[name]))),
       fresh: await Promise.all(first.cameras.map(name => hex(other.views[name]))),
+      sparse: await Promise.all(first.cameras.map(name => hex(sparseFirst.views[name]))),
+      sparseAgain: await Promise.all(first.cameras.map(name => hex(sparseAgain.views[name]))),
+      sparseFresh: await Promise.all(first.cameras.map(name => hex(sparseOther.views[name]))), oversize,
       lit: first.cameras.map(name => sum(first.views[name])), dark: first.cameras.map(name => sum(dark.views[name])),
       motion: summary.cameras.map(name => sum(summary.views[name].difference)),
       stillMotion: still.cameras.map(name => sum(still.views[name].difference)),
@@ -69,8 +78,10 @@ test('room-look/1 renders three fixed cameras deterministically from committed f
     // Show atmosphere is ignored; the haze field never runs its clock.
     assert.deepEqual(r.fog, {mode: 'haze', time: 0, sources: 0, atmosphere: false});
     // Same frame, same bytes: repeated, after other frames, and in a new renderer.
-    assert.deepEqual(r.again, r.digests); assert.deepEqual(r.later, r.digests); assert.deepEqual(r.fresh, r.digests);
+    assert.deepEqual(r.again, r.digests, "again"); assert.deepEqual(r.later, r.digests, "later"); assert.deepEqual(r.fresh, r.digests, "fresh");
     assert.equal(new Set(r.digests).size, 3, 'cameras see different views');
+    assert.deepEqual(r.sparseAgain, r.sparse); assert.deepEqual(r.sparseFresh, r.sparse);
+    assert.equal(r.oversize, 'RangeError');
     r.lit.forEach((value, i) => assert.ok(value > r.dark[i] * 1.2, `camera ${i} shows the lit rig`));
     r.motion.forEach(value => assert.ok(value > 0, 'moving heads give a difference image'));
     assert.deepEqual(r.stillMotion, [0, 0, 0]);

@@ -287,8 +287,9 @@ with a full-light budget of 0, so every lit fixture (meshless ones included)
 is a faked beam and no cross-fade runs; a uniform haze field whose clock never
 advances (the show's atmosphere stream is ignored); held lighting; no grain;
 fixed exposure and bloom; the scene raster equals the view size (96×54
-default). The same committed frame gives the same bytes on one machine and
-build, whatever was drawn before. `summarizeSamples` turns the samples of one
+default, at most the Low tier's 180,000 pixels). Mesh slots restart from rig
+order each render, so the same committed frame gives the same bytes on one
+machine and build, whatever was drawn before. A lost context throws. `summarizeSamples` turns the samples of one
 beat into a mean and a mean-absolute-difference image per camera,
 `contactSheet` tiles them (a row per camera), and `lookDigest` addresses
 thumbnails as `sha256:`. It never evaluates an effect.
