@@ -3,4 +3,6 @@
 # See dev/studio/qa-runner.mjs for options.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+source bin/lib/env.sh
+ensure node
 exec node dev/studio/qa-runner.mjs "$@"

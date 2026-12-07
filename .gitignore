@@ -14,5 +14,5 @@ resources/studio/compute/runtime/
 
 # Repo-local toolchains (subsystems/<tool>/bin/download)
 subsystems/*/.download_cache/
-subsystems/*/current*
+subsystems/*/current/
 subsystems/*/.unpack.*

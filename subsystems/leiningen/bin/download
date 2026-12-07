@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Install the pinned Leiningen script and standalone jar into subsystems/leiningen/current.
+here="$(cd "$(dirname "$0")/.." && pwd)"
+source "$here/../../bin/lib/toolchain.sh"
+version=2.13.1
+jar_url="https://github.com/technomancy/leiningen/releases/download/$version/leiningen-$version-standalone.jar"
+jar_sha=2e4c36cbaef717d0fa589a1f95e4c526a1cb6c35b48dc92e6dbb30d6f8595b5c
+# The tag's bin/lein still says 2.12.1-SNAPSHOT; the release script lives on the stable branch.
+script_url="https://raw.githubusercontent.com/technomancy/leiningen/4fc95ade7adb189da26bd6d94395f7100266e86b/bin/lein"
+script_sha=7c126f5abfd3f72e1dec426f2a5b618b4a2aeb29fee12096df485024d22a29cb
+installed "$here" "$script_url" && { echo "Leiningen $version already installed"; exit 0; }
+jar="$(fetch "$here/.download_cache" "$jar_url" "$jar_sha")"
+script="$(fetch "$here/.download_cache" "$script_url" "$script_sha")"
+staging="$(mktemp -d "$here/.unpack.XXXXXX")"
+mkdir "$staging/bin" "$staging/libexec"
+cp "$jar" "$staging/libexec/leiningen-standalone.jar"
+install -m 755 "$script" "$staging/libexec/lein"
+cat > "$staging/bin/lein" <<'WRAP'
+#!/usr/bin/env bash
+dir="$(cd "$(dirname "$0")/../libexec" && pwd)"
+LEIN_JAR="$dir/leiningen-standalone.jar" exec "$dir/lein" "$@"
+WRAP
+chmod 755 "$staging/bin/lein"
+rm -rf "$here/current"
+mv "$staging" "$here/current"
+echo "$script_url" > "$here/current/.tolglow-pin"
+echo "Leiningen $version installed"

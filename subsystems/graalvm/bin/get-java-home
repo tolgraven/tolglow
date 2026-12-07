@@ -2,4 +2,4 @@
 # Print JAVA_HOME of the repo-local GraalVM (installed by ./download).
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
-if [[ "$(uname -s)" == Darwin ]]; then echo "$here/current-ce/Contents/Home"; else echo "$here/current-ce"; fi
+if [[ "$(uname -s)" == Darwin ]]; then echo "$here/current/Contents/Home"; else echo "$here/current"; fi

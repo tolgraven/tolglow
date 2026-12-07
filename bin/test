@@ -2,6 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source bin/lib/env.sh
+ensure lein
 suite="${1:-pure}"
 if (( $# > 1 )) || ! [[ "$suite" =~ ^(pure|parity|all|[0-9]+/[0-9]+)$ ]]; then
   echo 'Usage: bin/test [pure|parity|all|N/TOTAL]' >&2

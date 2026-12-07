@@ -58,11 +58,14 @@ musical Live patchbay, dual-host Link/AbleSet, rich device widgets and sharing.
 ## Development contract
 
 - Leave a blank line between adjacent top-level Clojure and ClojureScript definitions. Run `lein check-definition-spacing` to check tracked source.
-- `make init` (bin/init) does first-clone setup: submodules, the pinned GraalVM
-  JDK into `subsystems/graalvm/current-ce` (subsystems/graalvm/bin/download, one
-  pin and sha table; HASH_GEN=1 regenerates), npm ci. bin/test and bin/studio
-  use that JDK when installed (bin/lib/env.sh). Apple workflows and the Mac lane
-  install GraalVM only through that script.
+- `make init` (bin/init) does first-clone setup: submodules, pinned toolchains
+  (GraalVM JDK 25, Node, Leiningen, XcodeGen) into `subsystems/<tool>/current`
+  via `subsystems/<tool>/bin/download` (one pin + sha256 each, shared helpers in
+  bin/lib/toolchain.sh), npm ci, and an Xcode check. bin/ scripts source
+  bin/lib/env.sh, which puts those tools first on PATH, and call `ensure <cmd>` to
+  install anything missing (subsystem first, else brew/apt). Never install Xcode
+  without asking (Joen); bin/init only offers the Command Line Tools interactively.
+  Apple workflows and the Mac lane get GraalVM only through the graalvm script.
 - Java 25 is the only supported JVM (CI and the bundled app runtime); don't add
   compatibility code or CI lanes for other versions.
 - Run `lein test-pure` and applicable `lein test` against the paired

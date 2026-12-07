@@ -62,7 +62,7 @@ Foreground browser work follows the app's lifecycle. iOS and iPadOS may suspend 
 
 ## Build and verify
 
-The workflow builds release assets on Linux and opens them on an Apple Silicon runner with the Xcode SDK. For a Mac development build, install XcodeGen, the version of Leiningen specified in the project and Node. `make init` checks out the paired Afterglow submodule and installs the pinned GraalVM Community JDK in `subsystems/graalvm`. Then run the following from the Tolglow repository.
+The workflow builds release assets on Linux and opens them on an Apple Silicon runner with the Xcode SDK. For a Mac development build, install Xcode. `make init` checks out the paired Afterglow submodule and installs the pinned GraalVM Community JDK, Node, Leiningen and XcodeGen under `subsystems/`. Then run the following from the Tolglow repository.
 
 ```sh
 eval "$(bin/get-path)"

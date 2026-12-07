@@ -1,14 +1,35 @@
 #!/usr/bin/env bash
-# First-clone setup, idempotent: bin/init [all|submodules|graalvm|js] (make init TARGET=...).
+# First-clone setup, idempotent: bin/init [TARGET] (make init TARGET=...).
+#   all (default)  submodules, toolchains, js, then checks Xcode on macOS
+#   toolchains     graalvm node leiningen xcodegen (pinned, into subsystems/<tool>/current)
+#   submodules | graalvm | node | leiningen | xcodegen | js | xcode
 set -euo pipefail
 cd "$(dirname "$0")/.."
-target="${1:-all}"
+toolchains=(graalvm node leiningen xcodegen)
 submodules() { git submodule update --init --recursive; }
-graalvm() { subsystems/graalvm/bin/download; }
-js() { npm ci --no-audit --no-fund; }
+toolchain() { subsystems/"$1"/bin/download; }
+js() { source bin/lib/env.sh; ensure npm; npm ci --no-audit --no-fund; }
+# Xcode is several GB and needs an Apple ID, so it is never installed without asking.
+xcode() {
+  [[ "$(uname -s)" == Darwin ]] || return 0
+  if xcrun --find xcodebuild >/dev/null 2>&1 && [[ "$(xcode-select -p)" == *Xcode*.app* ]]; then
+    echo "Xcode: $(xcodebuild -version | head -1)"; return 0
+  fi
+  echo "Xcode is not installed or not selected. The Apple native builds need it; nothing else does."
+  echo "  Install from the App Store (or: brew install xcodes && xcodes install --latest),"
+  echo "  then: sudo xcode-select -s /Applications/Xcode.app && sudo xcodebuild -license accept"
+  if [[ -t 0 ]] && ! xcode-select -p >/dev/null 2>&1; then
+    read -r -p "Install just the Command Line Tools now (xcode-select --install, about 2 GB)? [y/N] " answer
+    [[ "$answer" == [yY]* ]] && xcode-select --install
+  fi
+  return 0
+}
+target="${1:-all}"
 case "$target" in
-  all) submodules; graalvm; js
-       echo "Done. eval \"\$(bin/get-path)\" puts the repo JDK on PATH in this shell." ;;
-  submodules|graalvm|js) "$target" ;;
-  *) echo 'Usage: bin/init [all|submodules|graalvm|js]' >&2; exit 2 ;;
+  all) submodules; for t in "${toolchains[@]}"; do toolchain "$t"; done; js; xcode
+       echo "Done. bin/ scripts use these tools; eval \"\$(bin/get-path)\" adds them to this shell." ;;
+  toolchains) for t in "${toolchains[@]}"; do toolchain "$t"; done ;;
+  graalvm|node|leiningen|xcodegen) toolchain "$target" ;;
+  submodules|js|xcode) "$target" ;;
+  *) sed -n '2,5p' "$0" >&2; exit 2 ;;
 esac

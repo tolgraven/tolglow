@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Print export lines for the repo-local JDK: eval "$(bin/get-path)".
+# Print export lines for the repo-local toolchains: eval "$(bin/get-path)".
 set -euo pipefail
-jdk="$("$(dirname "$0")/../subsystems/graalvm/bin/get-java-home")"
-[[ -x "$jdk/bin/java" ]] || { echo "No repo JDK yet; run make init TARGET=graalvm" >&2; exit 1; }
-printf 'export JAVA_HOME=%q\nexport PATH=%q:"$PATH"\n' "$jdk" "$jdk/bin"
+source "$(dirname "$0")/lib/env.sh"
+printf 'export JAVA_HOME=%q\nexport PATH=%q\n' "${JAVA_HOME:-}" "$PATH"
