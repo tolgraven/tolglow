@@ -1,2 +1,178 @@
-.studio-terminal{margin-top:1rem;border:1px solid var(--bruvbox-bg2);border-radius:12px;background:var(--bruvbox-bg);padding:12px;min-width:0}.studio-terminal-toolbar,.studio-terminal-toolbar>div{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.studio-terminal-toolbar{justify-content:space-between}.studio-terminal-screen{width:100%;height:clamp(240px,55vh,1200px);min-height:160px;min-width:0;overflow:hidden;resize:vertical}.studio-terminal .xterm{height:100%;padding:4px}.studio-terminal .xterm-viewport{border-radius:6px}.studio-terminal .form-error{white-space:pre-wrap;overflow-wrap:anywhere}.studio-terminal button{min-height:40px}@media(pointer:coarse){.studio-terminal button{min-height:44px}}@media(max-width:600px){.studio-terminal-screen{height:clamp(220px,45vh,900px)}.studio-terminal{padding:8px}.studio-terminal-toolbar{gap:8px}}
-.studio-terminal-launch{display:flex;gap:10px;flex-wrap:wrap;align-items:end;margin:8px 0}.studio-terminal-field{display:flex;flex-direction:column;gap:4px;font-size:.85rem}.studio-terminal-field input{width:9rem}
+/* Nerd Font glyphs (Powerline, prompt and tmux theme icons) without a local
+   install. The range is the font's symbol code points only, so plain text
+   never downloads it. See fonts/README.md. */
+@font-face {
+  font-display: swap;
+  font-family: "Tolglow Symbols Nerd Font Mono";
+  src: url("/studio/fonts/SymbolsNerdFontMono-Regular.woff2") format("woff2");
+  unicode-range: U+23FB-23FE, U+2630, U+2665, U+26A1, U+276C-2771, U+2B58, U+E000-F8FF, U+F0000-F1AF0;
+}
+
+.studio-terminal {
+  background: var(--bruvbox-bg);
+  border: var(--line-width-hair) solid var(--bruvbox-bg2);
+  border-radius: var(--radius-s);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+}
+
+/* The xterm theme background is --bruvbox-bg too, so the part of the box
+   that is not a whole cell blends in. */
+.studio-terminal__screen {
+  background: var(--bruvbox-bg);
+  block-size: clamp(17rem, 55vh, 86rem);
+  min-block-size: 11.5rem;
+  min-width: 0;
+  overflow: hidden;
+  resize: vertical;
+  width: 100%;
+}
+
+.studio-terminal .xterm {
+  background: var(--bruvbox-bg);
+  height: 100%;
+  padding: var(--space-xxs) 0 var(--space-xxs) var(--space-xs);
+}
+
+/* xterm.css paints the viewport black, which shows around the cell grid. */
+.studio-terminal .xterm .xterm-viewport {
+  background-color: var(--bruvbox-bg);
+}
+
+.studio-terminal__note {
+  background: var(--bruvbox-bg-hard2);
+  border-bottom: var(--line-width-hair) solid var(--line);
+  color: var(--muted);
+  font-size: var(--font-xs);
+  margin: 0;
+  overflow-wrap: anywhere;
+  padding: var(--space-xxs) var(--space-xs);
+  white-space: pre-wrap;
+}
+
+.studio-terminal__note.form-error {
+  color: var(--danger);
+}
+
+/* Session bar: title, state, detach hint, launch options and the action. */
+.studio-terminal__toolbar {
+  align-items: center;
+  display: flex;
+  gap: var(--space-xs);
+  margin-left: auto;
+  min-width: 0;
+  padding: var(--space-xxs) var(--space-xs);
+}
+
+.studio-terminal__title {
+  align-items: center;
+  display: flex;
+  font-size: var(--font-xs);
+  gap: var(--space-xs);
+  min-width: 0;
+}
+
+.studio-terminal__name {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-weight: 550;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.studio-terminal__status {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.studio-terminal__state {
+  background: var(--muted);
+  block-size: .5em;
+  border-radius: 50%;
+  flex: none;
+  inline-size: .5em;
+}
+
+.studio-terminal__state[data-status=running] {
+  background: var(--bruvbox-aqua);
+  box-shadow: 0 0 .45em color-mix(in srgb, var(--bruvbox-aqua) 50%, transparent);
+}
+
+.studio-terminal__state:is([data-status=opening], [data-status=closing]) {
+  background: var(--bruvbox-yellow);
+}
+
+.studio-terminal__hint {
+  color: var(--muted);
+  font-family: inherit;
+  font-size: var(--font-xxs);
+  opacity: .6;
+  white-space: nowrap;
+}
+
+.studio-terminal__toolbar .button {
+  align-items: center;
+  display: inline-flex;
+  min-height: var(--control-h);
+}
+
+.studio-terminal__options {
+  anchor-name: --studio-terminal-options;
+}
+
+/* Top-layer popover; anchored under its button where anchor positioning
+   exists, centred by the browser otherwise. */
+.studio-terminal__popover {
+  background: var(--bruvbox-bg-medium);
+  border: var(--line-width-hair) solid var(--line);
+  border-radius: var(--radius-m);
+  box-shadow: 0 .85rem 2.85rem rgb(0 0 0 / 65%);
+  color: var(--text);
+  gap: var(--space-xs);
+  inline-size: min(34rem, calc(100vw - 2 * var(--space-m)));
+  padding: var(--space-s);
+}
+
+.studio-terminal__popover:popover-open {
+  display: grid;
+}
+
+@supports (anchor-name: --a) {
+  .studio-terminal__popover {
+    inset: auto;
+    margin: var(--space-xxs) 0 0;
+    position-anchor: --studio-terminal-options;
+    position-try-fallbacks: flip-block;
+    right: anchor(right);
+    top: anchor(bottom);
+  }
+}
+
+.studio-terminal__about {
+  color: var(--muted);
+  font-size: var(--font-xs);
+  line-height: 1.6;
+  margin: 0;
+}
+
+.studio-terminal__popover > .button {
+  justify-self: start;
+}
+
+.studio-terminal__launch {
+  display: grid;
+  gap: var(--space-xs);
+  grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr));
+}
+
+@media (width <= 45rem) {
+  .studio-terminal__name {
+    max-width: 40vw;
+  }
+
+  .studio-terminal__hint {
+    display: none;
+  }
+}

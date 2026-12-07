@@ -7,6 +7,7 @@
             [tolglow.studio.chat :as chat]
             [tolglow.studio.checkbox :as checkbox]
             [tolglow.studio.checkpoints :as checkpoints]
+            [tolglow.studio.command-palette :as command-palette]
             [tolglow.studio.cue-pad-preview :as pad-preview]
             [tolglow.studio.cue-staging :as cue-staging]
             [tolglow.studio.pad-breath :as pad-breath]
@@ -619,7 +620,18 @@
   (when-let [{:keys [id revision operations status pending? connected? preview] :as control} (events/scene-draft-control db)]
     (let [busy? (or pending? (not connected?))
           scheduled? (= :scheduled status)]
-      (if preview
+      (cond
+        (= :translation (:kind preview))
+        ;; A cross-rig translation (#889) auditions on its own rig; the review panel ends it.
+        [:div.scene-draft-banner {:role "status" :aria-label "Room draft audition" :data-draft-id id}
+         [:div [:strong "Translation audition"]
+          [:span.small.muted (str " · onto " (some-> (:target preview) name) (events/scene-draft-note control))]
+          [:p.small.muted "Auditioning on the target rig. This Room draws the live rig, so it keeps the live show. Live output is unchanged."]]
+         [:div.button-row
+          [:button.text-button {:type "button" :disabled busy?
+                                :on-click #(send! [:studio/scene-draft-discard])} "Stop audition"]]]
+
+        preview
         ;; A generated knob candidate (#667) auditions here; it is kept or discarded from its panel.
         [:div.scene-draft-banner {:role "status" :aria-label "Room draft audition" :data-draft-id id}
          [:div [:strong "Knob candidate"]
@@ -629,6 +641,8 @@
          [:div.button-row
           [:button.text-button {:type "button" :disabled busy?
                                 :on-click #(send! [:studio/scene-draft-discard])} "Stop audition"]]]
+
+        :else
       [:div.scene-draft-banner {:role "status" :aria-label "Room draft audition" :data-draft-id id}
        [:div [:strong "Draft audition"]
         [:span.small.muted (str " · " id " · revision " revision " · " operations " staged"
@@ -1017,7 +1031,10 @@
      [heading "Macros & sequences"]
      [:div.compose-layout
       [:section.panel.composition-editor
-       [:div.panel-top [:span.section-label "Composition"] [button "new-composition" "New +" [:studio/composition-new] "text-button"]]
+       [:div.panel-top [:span.section-label "Composition"]
+        [:span.panel-actions
+         [button "capture-macro" "Capture running" [:studio/capture-macro] "text-button"]
+         [button "new-composition" "New +" [:studio/composition-new] "text-button"]]]
        [composition-catalog (:compositions show)]
        [:div.form-body
         [composition-settings composition macro?]
@@ -1403,7 +1420,7 @@
    [:span "TOLGLOW STUDIO " [:span.muted "/"] " "
     [:span#session-meta @(rf/subscribe [::session-meta])]]
    [:span.mobile-file-actions [file-actions true]]
-   [:span#shortcut-hint "B blackout · Space transport · 1–8 views"]])
+   [command-palette/footer-hint]])
 
 (defn- operator-history []
   (let [{:keys [open?] :as inspector} @(rf/subscribe [:operator-history/inspector])]
@@ -1521,6 +1538,6 @@
      [db-slice/view sidebar-paths sidebar]
      [:div.workspace [db-slice/view topbar-paths topbar] [db-slice/view view-tabs-paths view-tabs/strip]
       [db-slice/view main-paths main-area]]
-     [cue-actions-dialog] [prompt-dialog] [checkpoint-panel] [operator-history] [repl/console-view]
+     [cue-actions-dialog] [prompt-dialog] [checkpoint-panel] [operator-history] [repl/console-view] [command-palette/palette]
      (when toast
        [:div#toast.toast {:class (when (:error? toast) "error") :role "status" :aria-live "polite"} (:message toast)])]))

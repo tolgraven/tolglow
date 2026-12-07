@@ -112,7 +112,7 @@
   (fn [{:keys [db]} [_ section location]]
     (let [key [section location] ui (form db) draft (get-in ui [:drafts key])]
       (try (if (seq draft) (or (save-request db section (patch-values section location draft) key) {}) {})
-           (catch js/Error e {:db (assoc db :lighting-policy-ui (assoc ui :error (.-message e)))})))))
+           (catch js/Error e {:db (assoc db :lighting-policy-ui (assoc ui :error (.-message e) :error-section section))})))))
 
 (rf/reg-event-db ::saved
   (fn [db [_ token key submitted _]]
@@ -125,7 +125,19 @@
 (rf/reg-event-db ::failed
   (fn [db [_ token error]]
     (let [ui (form db)]
-      (if (= token (:pending ui)) (assoc db :lighting-policy-ui (-> ui (dissoc :pending :submitted) (assoc :error (str error)))) db))))
+      (if (= token (:pending ui)) (assoc db :lighting-policy-ui (-> ui (dissoc :pending :submitted)
+                                                                (assoc :error (str error) :error-section (get-in ui [:submitted :section]))))
+        db))))
+
+(defn error-for
+  "The refusal to show in the panel that edits sections: each settings panel
+  shows only refusals of its own saves. Without sections, those of every
+  section the energy panels do not own."
+  [ui & sections]
+  (when-let [error (:error ui)]
+    (let [section (:error-section ui)]
+      (when (if (seq sections) (some #{section} sections) (not (#{:autopilot :hdr} section)))
+        error))))
 
 (defn- percent [n] (if (number? n) (str (js/Math.round (* n 100)) "%") "—"))
 
@@ -295,4 +307,4 @@
          ^{:key (pr-str entry)} [:option {:value (pr-str entry)}
                                  (if (= entry [:global]) "Entire rig" (events/wire-id (second entry)))])]]
      [budget location disabled?] [response location disabled?]
-     (when-let [error (:error ui)] [:p.performance-error {:role "alert"} error])]))
+     (when-let [error (error-for ui)] [:p.performance-error {:role "alert"} error])]))

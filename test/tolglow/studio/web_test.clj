@@ -218,3 +218,40 @@
     (is (= "no-store" (get-in current [:headers "Cache-Control"])))
     (with-open [image (:body current)]
       (is (= [1 2 3] (vec (.readAllBytes image)))))))
+
+(deftest actions-catalog-and-invoke-use-the-command-path
+  (let [submitted (atom [])
+        app (web/app {:heartbeat! (constantly nil)
+                      :submit! (fn [type payload]
+                                 (swap! submitted conj [type payload])
+                                 (doto (promise) (deliver {:status :accepted})))})
+        catalog (json/read-str (:body (app {:request-method :get :uri "/api/actions"
+                                            :headers {"accept" "application/json"}})))
+        ids (set (map #(get % "id") (get catalog "actions")))
+        invoke #(app (request :post "/api/actions/invoke" %))]
+    (testing "the catalog lists API actions with their params, not Studio-only ones"
+      (is (contains? ids "show/master-set"))
+      (is (not (contains? ids "palette/open")))
+      (is (= {"value" {"type" "number" "minimum" 0 "maximum" 1}}
+             (get (first (filter #(= "show/master-set" (get % "id")) (get catalog "actions"))) "params"))))
+    (testing "invoke submits the owner command with the listener's source"
+      (is (= 200 (:status (invoke {:id "show/master-set" :args {:value 0.5} :epoch 3
+                                   :source {:adapter "repl" :session-id "tab"}}))))
+      (let [[type payload] (last @submitted)]
+        (is (= :command type))
+        (is (= :master/set (:op payload)))
+        (is (= 0.5 (:value payload)))
+        (is (= 3 (:epoch payload)))
+        (is (= :web (get-in payload [:source :adapter])) "a client cannot claim the REPL")))
+    (testing "fields the action doesn't declare never reach the owner"
+      (is (= 200 (:status (invoke {:id "show/clear-holds" :destination {:target "x"} :op "blackout/set"}))))
+      (let [[_ payload] (last @submitted)]
+        (is (= :holds/clear (:op payload)))
+        (is (not (contains? payload :destination)))))
+    (testing "refusals"
+      (is (= 404 (:status (invoke {:id "show/nothing"}))))
+      (is (= 403 (:status (invoke {:id "palette/open"}))))
+      (is (= 422 (:status (invoke {:id "show/master-set" :args {:value 7}}))))
+      (is (= 422 (:status (invoke {:id "show/pause" :args {:op "blackout/set"}}))))
+      (is (= 422 (:status (invoke {:id "show/master-set" :args "0.5"}))))
+      (is (= 2 (count @submitted)) "refused invocations submit nothing"))))

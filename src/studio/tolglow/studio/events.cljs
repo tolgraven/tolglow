@@ -143,7 +143,7 @@
 (defn- dispatch-result [event result] (when event (rf/dispatch (conj event result))))
 
 (def guarded-paths
-  #{"/api/definition" "/api/materials" "/api/rig" "/api/composition" "/api/composition/append" "/api/composition/cards" "/api/composition/run"
+  #{"/api/definition" "/api/materials" "/api/rig" "/api/composition" "/api/composition/append" "/api/composition/cards" "/api/composition/run" "/api/composition/capture"
     "/api/composition/stop" "/api/import" "/api/auto" "/api/response"
     "/api/response/release" "/api/response/delete" "/api/page/generate" "/api/settings"
     "/api/fixtures/publish" "/api/fixtures/patch"
@@ -1259,8 +1259,20 @@
   (fn [{:keys [db unique]} _]
     (let [title (str/trim (get-in db [:ui :prompt :value] "")) id (str (slug title) "-" (subs unique 0 8))]
       (when (seq title)
-        {:db (-> db (assoc-in [:ui :prompt] nil) (assoc-in [:ui :page-id] id))
-         :fx [(command db "page/put" {:page {:id id :name title :cells []}} [:studio/page-created id])]}))))
+        (case (get-in db [:ui :prompt :action])
+          ;; The same owner command the REPL submits (#546); nothing running changes.
+          :capture-macro
+          {:db (assoc-in db [:ui :prompt] nil)
+           :studio/http {:path "/api/composition/capture" :body {:id id :name title}
+                         :on-success [:studio/macro-captured]}}
+          {:db (-> db (assoc-in [:ui :prompt] nil) (assoc-in [:ui :page-id] id))
+           :fx [(command db "page/put" {:page {:id id :name title :cells []}} [:studio/page-created id])]})))))
+(rf/reg-event-db :studio/capture-macro
+  (fn [db _] (assoc-in db [:ui :prompt] {:title "Capture the running cues" :label "Macro name" :value "" :action :capture-macro})))
+(rf/reg-event-fx :studio/macro-captured
+  (fn [_ [_ reply]]
+    {:dispatch [:studio/toast (str "Saved " (:slot-count reply) " running cues as a macro."
+                                   (when (seq (:skipped reply)) (str " Skipped " (count (:skipped reply)) " without a saved cue.")))]}))
 (rf/reg-event-fx :studio/page-created
   (fn [{:keys [db]} [_ id _]]
     {:db (update db :ui assoc :page-id id :recent-page? false) :dispatch [:studio/persist-ui]}))

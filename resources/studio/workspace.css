@@ -55,3 +55,145 @@
   .workspace-form-row { grid-template-columns:repeat(2,minmax(0,1fr)) }
   .workspace-form-row>label:first-child { grid-column:1/-1 }
 }
+
+/* Tab strip fused to its pane: square where they meet, one shared border, the
+   strip a shade darker. The workspace choice sits at the strip's right end. */
+.workspace-tabs {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.workspace-tabs__bar {
+  align-items: center;
+  background: var(--bruvbox-bg-hard);
+  border: var(--line-width-hair) solid var(--line);
+  border-bottom: 0;
+  border-radius: var(--radius-s) var(--radius-s) 0 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xxs) var(--space-xs);
+  justify-content: space-between;
+  padding: var(--space-xxs);
+}
+
+.workspace-tabs__bar > .workspace-panes {
+  background: none;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+}
+
+.workspace-panes > button {
+  min-height: var(--control-h);
+}
+
+.workspace-tabs__bar .workspace-selection {
+  align-items: center;
+  flex: 0 1 auto;
+  flex-wrap: nowrap;
+  gap: var(--space-xxs);
+}
+
+.workspace-tabs__bar .workspace-selection > .field {
+  flex: 0 1 15rem;
+}
+
+.workspace-tabs__bar :is(.workspace-selection select, .button) {
+  min-height: var(--control-h);
+}
+
+/* The select already says what it is in the strip; only the inside
+   placement keeps a visible title there. */
+:root:not([data-field-label=inside]) .workspace-tabs__bar .field__title {
+  clip: rect(0, 0, 0, 0);
+  height: var(--line-width-hair);
+  overflow: hidden;
+  position: absolute;
+  width: var(--line-width-hair);
+}
+
+.workspace-tabs__body {
+  background: var(--bruvbox-bg);
+  border: var(--line-width-hair) solid var(--line);
+  border-radius: 0 0 var(--radius-s) var(--radius-s);
+  min-width: 0;
+  overflow: hidden;
+}
+
+.workspace-tabs__body > #workspace-create > .workspace-create-fields {
+  border: 0;
+  border-bottom: var(--line-width-hair) solid var(--line);
+  border-radius: 0;
+}
+
+.workspace-tabs__body :is(.application-agent-composer, .application-agent-progress) {
+  border-radius: 0;
+}
+
+/* Repository sub-tabs; the active pane's own controls share the bar. */
+.workspace-main__bar {
+  align-items: stretch;
+  border-bottom: var(--line-width-hair) solid var(--line);
+  display: flex;
+  gap: var(--space-xs);
+  min-width: 0;
+}
+
+.workspace-main__bar > .workspace-repositories {
+  border-bottom: 0;
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.workspace-main__bar > .workspace-repositories > button,
+.workspace-main__bar > .workspace-repositories > button:last-child {
+  border-right: var(--line-width-hair) solid var(--line);
+  flex: 1 1 0;
+  max-width: 22rem;
+  min-height: var(--control-h);
+  padding: var(--space-xxs) var(--space-s);
+}
+
+/* Terminal: the pane is the terminal, down to the viewport bottom. */
+.workspace-view[data-pane=terminal] .workspace-terminal-slot {
+  padding: 0;
+}
+
+.workspace-terminal-slot > .studio-terminal {
+  border: 0;
+  border-radius: 0;
+}
+
+.workspace-view[data-pane=terminal] .studio-terminal__screen {
+  /* --terminal-top is the screen's measured page offset (terminal.cljs). */
+  block-size: max(17rem, calc(100vh - var(--terminal-top, 18rem) - var(--space-xxs)));
+  block-size: max(17rem, calc(100dvh - var(--terminal-top, 18rem) - var(--space-xxs)));
+  resize: none;
+}
+
+@media (width <= 45rem) {
+  .workspace-tabs__bar .workspace-selection {
+    flex: 1 1 100%;
+  }
+
+  .workspace-tabs__bar .workspace-selection > .field {
+    flex: 1 1 auto;
+  }
+
+  .workspace-main__bar {
+    flex-wrap: wrap;
+    gap: 0;
+  }
+
+  .workspace-main__bar > .workspace-repositories > button {
+    max-width: none;
+    padding-inline: var(--space-xs);
+  }
+
+  .workspace-main__bar > .studio-terminal__toolbar {
+    border-top: var(--line-width-hair) solid var(--line);
+    flex: 1 1 100%;
+  }
+}

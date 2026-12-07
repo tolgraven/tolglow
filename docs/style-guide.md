@@ -177,7 +177,7 @@ desktop-only density).
 | Token | Value | Use |
 | --- | --- | --- |
 | `--control-h` | `2.75rem` | default buttons, inputs, selects |
-| `--control-h` under `(any-pointer: coarse)` | `3.125rem` | ~44px, the touch minimum |
+| `--control-h` under `(any-pointer: coarse)` | `3.15rem` | 44px, the touch minimum (3.125rem is 43.75px at the 14px root) |
 | `--control-h-dense` | `1.8rem` | dev surfaces (REPL, workspace, debug) under `(pointer: fine) and (not (any-pointer: coarse))` only |
 
 - On coarse pointers every interactive element has at least a `--control-h`
