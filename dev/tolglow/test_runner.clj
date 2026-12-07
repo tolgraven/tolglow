@@ -9,7 +9,7 @@
   '[tolglow.visualization.cue-pads-test tolglow.visualization.parameter-views-test tolglow.visualization.musical-grid-test
     tolglow.visualization.vector-space-test tolglow.visualization.control-geometry-test tolglow.visualization.parameter-frames-test
     tolglow.visualization.waveform-shapes-test
-    tolglow.effects.sampling-quality-test tolglow.effects.selection-test tolglow.compute-test tolglow.fixtures.patch-test tolglow.application-test tolglow.desktop-test tolglow.native.resources-test tolglow.build-manifest-test tolglow.utils.iters-test tolglow.registry-test tolglow.effects-test tolglow.generator-test tolglow.signals-test tolglow.modulation-test tolglow.parameter-sources-test
+    tolglow.effects.sampling-quality-test tolglow.effects.selection-test tolglow.compute-test tolglow.fixtures.patch-test tolglow.application-test tolglow.desktop-test tolglow.native.resources-test tolglow.build-manifest-test tolglow.docs-links-test tolglow.utils.iters-test tolglow.registry-test tolglow.effects-test tolglow.generator-test tolglow.signals-test tolglow.modulation-test tolglow.parameter-sources-test
     tolglow.clock-test tolglow.transport-pause-test tolglow.observations-test tolglow.system-controls-test tolglow.aim-paths-test tolglow.studio.aim-paths-host-test tolglow.position-hold-test
     tolglow.studio.http-transit-test tolglow.transit-test tolglow.studio.state-stream-test tolglow.studio.debug-stream-test
     tolglow.studio.output-isolation-test tolglow.studio.access-test tolglow.studio.origin-test
@@ -42,6 +42,7 @@
     tolglow.integrations.fixtures-test tolglow.integrations.ableton-test
     tolglow.integrations.audio-test tolglow.studio.audio-return-test tolglow.integrations.providers-test
     tolglow.integrations.agent-test tolglow.integrations.agent-wire-test tolglow.integrations.agent-wire-host-test
+    tolglow.integrations.proposer-test tolglow.automation.arbitration-test tolglow.agent-event-limits-test tolglow.agent-decision-test
     tolglow.agent-log-test
     tolglow.lighting-capacity-test tolglow.lighting-scenes-test tolglow.atmosphere.control-test
     tolglow.lighting-budget-test tolglow.mixed-stage-test tolglow.lighting-activity-test tolglow.output-response-test

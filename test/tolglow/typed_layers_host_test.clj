@@ -134,6 +134,8 @@
                 (is (pixels/packets-equal? general-packets typed-packets))
                 (is (= {::typed-layers/typed true} (composition typed)))
                 (is (= {} (composition general)))
+                (is (= :typed (get-in @(:state typed) [:status :composition])))
+                (is (= :none (get-in @(:state general) [:status :composition])))
                 (when-not batch?
                   (let [general-output (:output @(:state general))
                         typed-output (:output @(:state typed))]
@@ -157,6 +159,7 @@
             (is (pixels/packets-equal? (tick-capture general 0 cues 204)
                                        (tick-capture typed 0 cues 204)))
             (is (= {::typed-layers/fallback :member-writes} (composition typed)))
+            (is (= :member-writes (get-in @(:state typed) [:status :composition])))
             (is (= {} (composition general)))
             (finally (run! show/stop! [typed general]))))))))
 

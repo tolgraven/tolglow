@@ -194,7 +194,7 @@
   [args]
   (when (odd? (count args))
     (throw (ex-info "Studio options require flag/value pairs" {})))
-  (let [allowed #{"--config" "--headless" "--host" "--port" "--trust-event-callbacks" "--output" "--artnet-host" "--artnet-port" "--ola-host" "--ola-port"}
+  (let [allowed #{"--config" "--headless" "--host" "--port" "--trust-event-callbacks" "--output" "--artnet-host" "--artnet-port" "--ola-host" "--ola-port" "--sacn-host" "--sacn-port"}
         options (reduce (fn [result [flag value]]
                           (when-not (allowed flag)
                             (throw (ex-info "Unknown Studio option" {:option flag})))
@@ -203,7 +203,8 @@
                           (assoc result flag value)) {} (partition 2 args))
         ola? (or (contains? options "--ola-host") (contains? options "--ola-port"))
         artnet? (or (contains? options "--artnet-host") (contains? options "--artnet-port"))
-        output (get options "--output" (cond ola? "ola" artnet? "artnet" :else "preview"))
+        sacn? (or (contains? options "--sacn-host") (contains? options "--sacn-port"))
+        output (get options "--output" (cond ola? "ola" artnet? "artnet" sacn? "sacn" :else "preview"))
         port-number (fn [flag default minimum]
                       (let [value (try (Long/parseLong (get options flag default))
                                        (catch NumberFormatException _
@@ -215,10 +216,12 @@
       (throw (ex-info "--headless requires true or false" {})))
     (when-not (#{"true" "false"} (get options "--trust-event-callbacks" "false"))
       (throw (ex-info "--trust-event-callbacks must be true or false" {})))
-    (when-not (#{"preview" "ola" "artnet"} output)
-      (throw (ex-info "--output must be preview, ola or artnet" {})))
-    (when (or (and ola? (not= output "ola")) (and artnet? (not= output "artnet")))
-      (throw (ex-info "Choose either OLA or direct Art-Net output" {})))
+    (when-not (#{"preview" "ola" "artnet" "sacn"} output)
+      (throw (ex-info "--output must be preview, ola, artnet or sacn" {})))
+    (when (or (and ola? (not= output "ola")) (and artnet? (not= output "artnet")) (and sacn? (not= output "sacn")))
+      (throw (ex-info "Choose one of OLA, direct Art-Net or sACN output" {})))
+    (when (and (contains? options "--sacn-host") (not (seq (get options "--sacn-host"))))
+      (throw (ex-info "--sacn-host needs a host; leave it out for multicast" {})))
     (when (and (= output "artnet") (not (seq (get options "--artnet-host"))))
       (throw (ex-info "Direct Art-Net requires --artnet-host" {})))
     (cond-> {:host (get options "--host" "127.0.0.1") :port (port-number "--port" "8500" 0)}
@@ -229,7 +232,10 @@
       (= output "ola") (assoc :ola {:host (get options "--ola-host" "127.0.0.1")
                                      :port (port-number "--ola-port" "9010" 1)})
       (= output "artnet") (assoc :artnet {:host (get options "--artnet-host")
-                                           :port (port-number "--artnet-port" "6454" 1)}))))
+                                           :port (port-number "--artnet-port" "6454" 1)})
+      (= output "sacn") (assoc :sacn (cond-> {}
+                                       (contains? options "--sacn-host") (assoc :host (get options "--sacn-host"))
+                                       (contains? options "--sacn-port") (assoc :port (port-number "--sacn-port" "5568" 1)))))))
 
 
 (defn launch!
@@ -244,8 +250,12 @@
               (contains? opts :headless?) (assoc-in [:web-server :enabled] (not (:headless? opts)))
               (flags "--port") (assoc-in [:web-server :port] (:port opts))
               (flags "--host") (assoc-in [:web-server :host] (:host opts)))
-        output-options (select-keys opts [:ola :artnet :event-callback-options])
-        explicit-output? (some flags ["--output" "--ola-host" "--artnet-host" "--ola-port" "--artnet-port"])]
+        configured-sacn (let [show (:show cfg)] (when (map? show) (when (map? (:sacn show)) (:sacn show))))
+        ;; The CLI chooses sACN and its address; the config keeps its CID,
+        ;; priority and interface so the source identity survives restarts.
+        output-options (cond-> (select-keys opts [:ola :artnet :sacn :event-callback-options])
+                         (and (:sacn opts) configured-sacn) (update :sacn #(merge configured-sacn %)))
+        explicit-output? (some flags ["--output" "--ola-host" "--artnet-host" "--ola-port" "--artnet-port" "--sacn-host" "--sacn-port"])]
     (start! (update cfg :show #(merge (cond-> (if (map? %) % {}) explicit-output? output/without-output)
                                      output-options)))))
 

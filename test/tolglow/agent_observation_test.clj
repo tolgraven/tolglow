@@ -561,6 +561,8 @@
 
 (defn- large-rig-runtime []
   (let [{:keys [model definitions]} (mixed/corpus {:dimmers 48 :pars 48 :movers 16 :layers 16} 2048)
+        ;; A full 240-event agent schedule, past the default #831 pending ceiling.
+        model (assoc-in model [:settings :agent-event-limits] {:pending-events 256})
         rt (show/create-runtime {:model model :workspace-options nil :sink {:send! (fn [_ _])}})]
     [rt (:id (first definitions))]))
 

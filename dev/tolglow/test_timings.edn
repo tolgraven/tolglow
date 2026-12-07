@@ -43,6 +43,7 @@
  tolglow.beat-scheduler-test 12.0
  tolglow.block-bindings-test 0.2
  tolglow.build-manifest-test 0.0
+ tolglow.docs-links-test 0.3
  tolglow.calibration-test 0.5
  tolglow.clock-test 0.1
  tolglow.compiler-test 0.0

@@ -1,6 +1,6 @@
 (defproject tolgraven/linux-audience "0.1.0-SNAPSHOT"
   :description "Headless Bluetooth LE dance-floor sensor gateway"
-  :dependencies [[org.clojure/clojure "1.12.7"]
+  :dependencies [[org.clojure/clojure "1.12.8"]
                  [org.clojure/data.json "2.5.2"]
                  [com.github.hypfvieh/bluez-dbus "0.3.5"]
                  [com.github.hypfvieh/dbus-java-core "5.2.2"]

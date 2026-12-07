@@ -319,7 +319,7 @@
                             :ramp [ramp-button item selected? choose!]
                             [event-button item selected? choose!])
                  {:key (:key item)})))
-       (when (empty? items) [:p.timeline-empty "Nothing scheduled in this window"])])))
+       (when (empty? items) [:p.timeline-empty [:span "Nothing scheduled in this window"]])])))
 
 (defn audio-lane [store]
   (r/with-let [ref (fn [el] (reset! (:canvas store) el) (reset! (:drawn store) nil))]
@@ -333,9 +333,9 @@
        (when (and @(:match-visible? store) (number? confidence))
          [:span.timeline-match.timeline-wave-match (str "Match " (js/Math.round (* 100 confidence)) "%")])
        (cond
-         (not available?) [:p.timeline-empty "No captured audio"]
-         (false? timing-valid?) [:p.timeline-empty "Capture timing is not valid"]
-         (and empty? (false? (:playing? (part store :clock)))) [:p.timeline-empty "Transport stopped"])])))
+         (not available?) [:p.timeline-empty [:span "No captured audio"]]
+         (false? timing-valid?) [:p.timeline-empty [:span "Capture timing is not valid"]]
+         (and empty? (false? (:playing? (part store :clock)))) [:p.timeline-empty [:span "Transport stopped"]])])))
 
 (defn- confidence-text [confidence]
   (when (number? confidence) (str (js/Math.round (* 100 confidence)) "%")))
@@ -362,7 +362,7 @@
        (when match
          [:span.timeline-match {:data-status status}
           (if (= "locked" status) "Matched recording" (str "No match" (when-let [reason (:reason match)] (str " · " (wire reason)))))])
-       (when (and (empty? items) (nil? match)) [:p.timeline-empty "No section analysis"])])))
+       (when (and (empty? items) (nil? match)) [:p.timeline-empty [:span "No section analysis"]])])))
 
 (defn grid-lane [store]
   (when-let [{:keys [scale origin]} (geometry store)]

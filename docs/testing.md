@@ -1,6 +1,6 @@
 # Testing and compatibility gates
 
-Both project manifests now pin Clojure **1.12.7**. Java 25 is the one
+Both project manifests now pin Clojure **1.12.8**. Java 25 is the one
 supported JVM, the same major version the macOS app bundles; CI uses it with
 Leiningen **2.13.1**. New Tolglow code uses the companion Afterglow
 control/runtime/render modules in both lanes. The pinned Afterglow is the
@@ -58,6 +58,14 @@ slowest namespaces and tests; each shard uploads a `test-timings-*`
 artifacts. To refresh the balance, merge those EDN maps into the timings file.
 Each shard should finish in about five minutes; on 2026-12-07 the whole
 workflow took 13 minutes against 18–23 before sharding (#1249).
+
+`apple-native.yml` builds one embedded-host Studio jar for the compiled macOS
+show host and the embedded iOS host. The macOS link takes about an hour on a
+7 GB hosted runner. With the `LOCAL_MAC_NATIVE_IMAGE` repository variable set
+to `enabled`, its `choose-mac` job lets tolgraven/tolglow-ci's host watcher
+claim same-repository PRs and run `native/Packaging/qualify-compiled-mac` on
+the operator's Mac (`local-mac/native-image` status). Unclaimed runs fall back to
+the hosted package job. Apple native checks do not block merges.
 
 Cross-repository CI must check out the reviewed new
 Afterglow revision in every lane that consumes its APIs. A green old-master
