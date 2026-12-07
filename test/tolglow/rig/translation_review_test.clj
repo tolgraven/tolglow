@@ -56,7 +56,7 @@
         (is (= :accepted (:status reply)))
         (is (= human (:actor edited)))
         (is (= {:choice :pin} (:edit edited)))
-        (is (= {:class (:class target) :choice (:choice target) :by "rule"} (:replaced edited)))
+        (is (= {:class (:class target) :reason (:reason target) :choice (:choice target) :by "rule"} (:replaced edited)))
         (is (= [{:replaces (:key target) :edit {:choice :pin} :actor human :at-ms 1234}]
                (:log after) (:feedback edited)))
         (is (= 1 (get-in after [:counts :edited])))
@@ -96,7 +96,8 @@
       (let [release (promise)
             derive! xrig/derive-record]
         (with-redefs [xrig/derive-record (fn [& args] @release (apply derive! args))]
-          (let [id (:review-id (review/operate! runtime {:op :translation/plan :target :movers-pars}))
+          (try
+           (let [id (:review-id (review/operate! runtime {:op :translation/plan :target :movers-pars}))
                 durations (vec (for [i (range 20)]
                                  (let [start (System/nanoTime)]
                                    (show/tick! runtime (* 25.0 (inc i)))
@@ -106,7 +107,9 @@
             (is (= :planning (:status planning)) "the plan was still running through every frame")
             (is (= 500.0 (double (get-in @(:state runtime) [:model :time-ms]))) "every frame committed")
             (is (< (apply max durations) 1000.0) (str "frame durations " durations))
-            (is (= :ready (:status (review/await-ready runtime id 20000))))))))))
+            (is (= :ready (:status (review/await-ready runtime id 20000)))))
+           ;; A failed assertion must not leave the shared worker blocked.
+           (finally (deliver release true))))))))
 
 (deftest stretched-moves-unreachable-aims-and-stand-ins-are-flagged
   (let [flags #'review/flags]

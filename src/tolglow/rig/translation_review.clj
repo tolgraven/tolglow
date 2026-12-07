@@ -29,14 +29,30 @@
     (review/await-ready runtime (:review-id reply) 5000)
     (review/projection runtime (:review-id reply))"
   (:require [tolglow.rig.xrig :as xrig])
-  (:import (java.util UUID)
-           (java.util.concurrent ExecutorService Executors ThreadFactory)))
+  (:import (java.util Collections Map UUID WeakHashMap)
+           (java.util.concurrent ExecutorService Executors Future ThreadFactory TimeUnit TimeoutException)))
 
 (def max-reviews 4)
 
 (def edit-choices #{:pin :lost :confirm :candidate})
 
-(defonce ^:private reviews (atom {}))
+(def decide-timeout-ms
+  "How long a decide waits for the review worker before replying :queued."
+  10000)
+
+(defonce ^:private ^Map stores
+  ;; Keyed by the runtime's state atom, held weakly: a stopped and dropped
+  ;; runtime's reviews go with it.
+  (Collections/synchronizedMap (WeakHashMap.)))
+
+(defonce ^:private order (atom 0))
+
+(defn- held
+  "The atom of runtime's reviews."
+  [runtime]
+  (locking stores
+    (or (.get stores (:state runtime))
+        (let [a (atom {})] (.put stores (:state runtime) a) a))))
 
 (defonce ^:private ^ExecutorService worker
   (Executors/newSingleThreadExecutor
@@ -58,10 +74,8 @@
     (and (= "XR13" rule) (= "solved-on-target" reason)) (conj :stretched)
     (#{"aim-path-refused" "unreachable"} reason) (conj :unreachable)))
 
-(defn- group-of [{:strs [kind subject detail]}]
-  (if (= "take" kind)
-    ["cue" (get detail "cue-id")]
-    (vec (take 2 subject))))
+(defn- group-of [{:strs [subject]}]
+  (vec (take 2 subject)))
 
 (defn- item [edits log decision]
   (let [id (get decision "id")
@@ -72,9 +86,10 @@
                     :else {:type (keyword (get decision "by"))})]
     (cond-> {:key id :group (group-of decision)
              :kind (get decision "kind") :subject (get decision "subject") :rule (get decision "rule")
-             :class (get decision "class") :choice (get decision "chosen" (get decision "reason"))
+             :class (get decision "class") :reason (get decision "reason") :choice (get decision "chosen")
              :actor actor
-             :alternatives (mapv #(get % "id") (get decision "candidates"))
+             :alternatives (into [] (comp (map #(get % "id")) (remove #{(get decision "chosen")}))
+                                 (get decision "candidates"))
              :flags (flags decision)
              :stale? (true? (get decision "stale"))}
       edit (assoc :edit (:edit edit) :replaced (:replaced edit))
@@ -86,7 +101,7 @@
   or subject, everything lost, counts of what must stay visible, and the
   edit log. nil for an unknown review."
   [runtime review-id]
-  (when-let [{:keys [status record edits log error] :as review} (get-in @reviews [(:id runtime) review-id])]
+  (when-let [{:keys [status record edits log error] :as review} (get @(held runtime) review-id)]
     (let [items (mapv #(item edits log %) (get record "decisions"))
           lost (vec (get-in record ["report" "lost"]))]
       (cond-> (merge (select-keys review [:review-id :target :source :requested-at-ms :planned-at-ms])
@@ -97,8 +112,9 @@
                       :items items
                       :lost lost
                       :groups (vec (distinct (map :group items)))
-                      :counts {:open (count (filter #(= "judgement" (:class %)) items))
-                               :blocked (count (filter #(= "operator" (:class %)) items))
+                      ;; An item an operator has edited is no longer open or blocked.
+                      :counts {:open (count (filter #(and (= "judgement" (:class %)) (not (:edit %))) items))
+                               :blocked (count (filter #(and (= "operator" (:class %)) (not (:edit %))) items))
                                :lost (count lost)
                                :stand-in (count (filter #(contains? (:flags %) :stand-in) items))
                                :stretched (count (filter #(contains? (:flags %) :stretched) items))
@@ -108,47 +124,53 @@
 (defn reviews-of
   "Review IDs held for runtime, oldest first."
   [runtime]
-  (mapv key (sort-by (comp :requested-at-ms val) (get @reviews (:id runtime)))))
+  (mapv key (sort-by (comp :order val) @(held runtime))))
 
-(defn- store! [runtime review]
-  (swap! reviews update (:id runtime)
-         (fn [held]
-           (let [held (assoc held (:review-id review) review)]
-             (if (> (count held) max-reviews)
-               (into {} (drop (- (count held) max-reviews) (sort-by (comp :requested-at-ms val) held)))
-               held)))))
+(defn- store!
+  "Hold review, evicting the oldest past max-reviews and cancelling any
+  planning still queued for it."
+  [runtime review]
+  (let [[before after] (swap-vals! (held runtime)
+                                   (fn [reviews]
+                                     (let [reviews (assoc reviews (:review-id review) review)]
+                                       (into {} (take-last max-reviews (sort-by (comp :order val) reviews))))))]
+    (doseq [[id gone] before :when (not (contains? after id))]
+      (some-> ^Future (:future gone) (.cancel true)))))
 
 (defn- finish! [runtime review-id f]
-  (swap! reviews (fn [all]
-                   (if (get-in all [(:id runtime) review-id])
-                     (update-in all [(:id runtime) review-id] f)
-                     all))))
+  (swap! (held runtime) (fn [reviews] (if (contains? reviews review-id) (update reviews review-id f) reviews))))
 
 (defn- plan! [runtime {:keys [target]} now-ms]
   (if-not (or (keyword? target) (map? target))
     (rejected :invalid-target "A translation needs a reference rig ID or a target show model")
     (let [model (:model @(:state runtime))
           review-id (str (UUID/randomUUID))
-          review {:review-id review-id :status :planning :requested-at-ms now-ms
+          review {:review-id review-id :status :planning :requested-at-ms now-ms :order (swap! order inc)
                   :target (if (keyword? target) target {:show-id (:show-id target)})
                   :source (select-keys model [:show-id :epoch :revision])
                   :edits {} :log []}]
       (store! runtime review)
       ;; The committed model is an immutable snapshot: the worker reads it
       ;; while the owner keeps committing frames.
-      (.submit worker ^Runnable
+      (let [future
+            (.submit worker ^Runnable
                (fn []
                  (let [outcome (try {:result (xrig/derive-record model target {})}
-                                    (catch Exception error {:error (or (ex-message error) (str (class error)))}))]
+                                    (catch Throwable error {:error (or (ex-message error) (str (class error)))}))]
                    (finish! runtime review-id
                             #(if-let [result (:result outcome)]
                                (assoc % :status :ready :record (:record result) :source-model model
                                       :target-spec target :planned-at-ms (System/currentTimeMillis))
-                               (assoc % :status :failed :error (:error outcome)))))))
+                               (assoc % :status :failed :error (:error outcome)))))))]
+        (finish! runtime review-id #(assoc % :future future)))
       {:status :accepted :review-id review-id :review-status :planning})))
 
-(defn- decide! [runtime {:keys [review-id decision edit actor]} now-ms]
-  (let [review (get-in @reviews [(:id runtime) review-id])
+(defn- decide-now
+  "Validate and apply one edit against the review as it stands. Runs on the
+  review worker, so edits to one review never overlap and a candidate's
+  re-derivation stays off the caller's thread."
+  [runtime {:keys [review-id decision edit actor]} now-ms]
+  (let [review (get @(held runtime) review-id)
         {:strs [decisions]} (:record review)
         current (first (filter #(= decision (get % "id")) decisions))]
     (cond
@@ -165,19 +187,31 @@
                 {:candidates (mapv #(get % "id") (get current "candidates"))})
       :else
       (let [actor (merge {:type :human} actor)
-            replaced {:class (get current "class") :choice (get current "chosen" (get current "reason"))
+            replaced {:class (get current "class") :reason (get current "reason") :choice (get current "chosen")
                       :by (get current "by")}
             entry {:replaces decision :edit edit :actor actor :at-ms now-ms}
             record (when (= :candidate (:choice edit))
                      ;; The choice re-derives its dependants and the result.
-                     (-> (:record review)
-                         (xrig/choose decision (:value edit))
-                         (xrig/refresh (:source-model review) (:target-spec review))))]
-        (finish! runtime review-id #(cond-> (-> %
-                                                (assoc-in [:edits decision] (assoc entry :replaced replaced))
-                                                (update :log conj entry))
-                                      record (assoc :record record)))
-        {:status :accepted :review-id review-id :decision decision}))))
+                     (try (-> (:record review)
+                              (xrig/choose decision (:value edit))
+                              (xrig/refresh (:source-model review) (:target-spec review)))
+                          (catch Throwable error error)))]
+        (if (instance? Throwable record)
+          (rejected :refresh-failed (or (ex-message record) (str (class record))))
+          (let [after (finish! runtime review-id
+                               #(cond-> (-> %
+                                            (assoc-in [:edits decision] (assoc entry :replaced replaced))
+                                            (update :log conj entry))
+                                  record (assoc :record record)))]
+            (if (contains? after review-id)
+              {:status :accepted :review-id review-id :decision decision}
+              (rejected :unknown-review "The review was replaced by a newer one"))))))))
+
+(defn- decide! [runtime operation now-ms]
+  (let [^Future future (.submit worker ^java.util.concurrent.Callable #(decide-now runtime operation now-ms))]
+    (try (.get future decide-timeout-ms TimeUnit/MILLISECONDS)
+         (catch TimeoutException _
+           {:status :queued :review-id (:review-id operation) :decision (:decision operation)}))))
 
 (defn operate!
   "Run one shared review operation. The same map comes from the REPL or a

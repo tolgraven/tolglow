@@ -2139,7 +2139,8 @@ The translation record (#887) is the same pass as reviewable data,
 ```
 
 A review (#889) runs that pass on a worker beside the running show and keeps
-operator edits as human decisions. Studio will send the same operation maps:
+operator edits as human decisions. These operation maps are what Studio's
+review will send (not wired yet, see the gap below):
 
 ```clojure
 (require '[tolglow.rig.translation-review :as review])
