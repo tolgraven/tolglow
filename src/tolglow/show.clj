@@ -2590,6 +2590,12 @@
               _ (when (= scope event-limits/settings-scope)
                   (when (human-holds/agent-source? (:source payload))
                     (throw (ex-info "Agent rate limits are operator settings" {:code :operator-required})))
+                  ;; A Studio edit names the values it was made against (#831).
+                  (when-let [expected (:expected-event-limits payload)]
+                    (let [current (event-limits/settings model)]
+                      (when-not (and (map? expected) (= expected (select-keys current (keys expected))))
+                        (throw (ex-info "Another operator changed this limit. Review the current value before applying."
+                                        {:code :stale-agent-event-limits :current current})))))
                   (event-limits/validate-settings! settings))
               _ (when (= scope :audio-returns) (audio-return/validate-config model settings))
               settings (if (= scope :expressive) (expressive-mapping/normalize-config settings) settings)

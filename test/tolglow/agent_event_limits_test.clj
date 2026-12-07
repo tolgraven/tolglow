@@ -125,6 +125,15 @@
       (testing "agents cannot change the limits"
         (is (= :rejected (:status (submit-at! rt 8020 :settings {:scope :agent-event-limits :source (agent-src "a")
                                                                  :values {:events-per-bar 64}})))))
+      (testing "an edit made against a value another operator has since changed is refused"
+        (let [stale (submit-at! rt 8025 :settings {:scope :agent-event-limits :source repl
+                                                   :values {:looks-per-bar 2} :expected-event-limits {:looks-per-bar 5}})]
+          (is (= :rejected (:status stale)) (pr-str stale)))
+        (is (= :accepted (:status (submit-at! rt 8026 :settings {:scope :agent-event-limits :source repl
+                                                                 :values {:looks-per-bar 2}
+                                                                 :expected-event-limits {:looks-per-bar 4}}))))
+        (is (= 2 (get-in (limits rt) [:next-limits :looks-per-bar])))
+        (is (= 3 (get-in (limits rt) [:next-limits :cancels-per-phrase])) "other limits keep their values"))
       (testing "invalid settings are refused"
         (is (= :rejected (:status (submit-at! rt 8030 :settings {:scope :agent-event-limits :source repl
                                                                  :values {:pending-events 999}})))))
