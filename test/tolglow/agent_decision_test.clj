@@ -145,3 +145,35 @@
             (is (= :stale-basis (:code stale)) (pr-str stale))
             (is (not (some #{"z"} (upcoming rt)))))))
       (finally (show/stop! rt)))))
+
+(defn- gpu-runtime [playing?]
+  (show/create-runtime
+   {:model (control/new-show
+            {:show-id :gpu-admission-test
+             :transport {:beat 0.0 :bpm 120.0 :playing? playing? :meter {:beats-per-bar 4 :bars-per-phrase 4}}
+             :rig {:fixtures (vec (for [i (range 8)] {:id (keyword (str "p" i)) :universe 1 :address (inc i)
+                                                      :channels {:dimmer 1} :position [(double i) 0.0 0.0]}))}})
+    :sink {:send! (fn [_ _])} :workspace-options nil :serial-effects? true :batch? true :compute-backend :distributed}))
+
+(defn- publish! [rt source]
+  (let [reply (show/submit! rt :definition {:kind :effects :source source
+                                            :definition {:id :sweep :version 1 :category :light
+                                                         :outputs {:dimmer {:op :position :axis :x}}}})]
+    (doseq [t (range 0 400 20)] (show/tick! rt t))
+    (deref reply 2000 ::missing-reply)))
+
+(deftest an-agent-gpu-definition-waits-for-a-stopped-transport
+  ;; #830: an agent definition that compiles to expression groups would
+  ;; compile on the owner of a GPU show, inside the frame budget.
+  (let [agent {:adapter :agent :session-id "gpu"}
+        repl {:adapter :repl :session-id "repl"}]
+    (let [rt (gpu-runtime true)]
+      (try
+        (let [ack (publish! rt agent)]
+          (is (= [:rejected :gpu-compile-while-playing] [(:status ack) (get-in ack [:details :code])]) (pr-str ack)))
+        (is (= :accepted (:status (publish! rt repl))) "an operator publishes whenever")
+        (finally (show/stop! rt))))
+    (let [rt (gpu-runtime false)]
+      (try
+        (is (= :accepted (:status (publish! rt agent))) "stopped, an agent may publish it")
+        (finally (show/stop! rt))))))

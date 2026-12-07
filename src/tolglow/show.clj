@@ -2353,6 +2353,15 @@
                 (let [message (str "This shader renders " rate " pixels per second; the show's budget is " budget)]
                   (throw (ex-info message {:code :shader/over-budget :rate rate :budget budget
                                            :errors [{:path [:shader :size] :message message}]}))))))
+          ;; An agent's definition that a GPU show would compile on the owner
+          ;; waits for a stopped transport (#830): a compile in the frame budget
+          ;; while playing is a visible stall. Operators publish whenever.
+          (when (and (= :effects kind) runtime (human-holds/agent-source? (requester payload))
+                     (get-in model [:transport :playing?])
+                     (compute/expressions-enabled? (:compute runtime))
+                     (batch/expression-groups? definition (get-in model [:rig :fixtures])))
+            (let [message "This effect compiles to GPU expression groups; an agent may publish it while the transport is stopped"]
+              (throw (ex-info message {:code :gpu-compile-while-playing :errors [{:path [:outputs] :message message}]}))))
           ;; A Studio or REPL shader edit (#673) carries its undo history step.
           (when-let [edit (:video/shader-edit payload)]
             (when-not (and (= :effects kind) (= (:effect-id edit) (:id definition)))

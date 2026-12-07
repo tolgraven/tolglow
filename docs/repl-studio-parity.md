@@ -157,6 +157,12 @@ projection, and no gap. [Effect fault isolation](effect-fault-isolation.md)
 ;; => {:status :accepted :kind :effects :id ... :version n ...}
 ```
 
+In a show that runs GPU expression groups (`:compute-backend :native-gpu` or
+`:distributed`), those groups prepare on the frame owner. An agent's effect
+that would compile to them is therefore refused while the transport plays
+(`:gpu-compile-while-playing`, #830) and accepted while it is stopped. An
+operator (Studio, REPL) publishes it at any time.
+
 Aim paths and modulation cues (`submit! :aim-path`, `:modulation-cue`) are
 checked the same way (#811).
 

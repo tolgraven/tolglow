@@ -470,6 +470,21 @@
                           (and (= :deferred backend) (keyframes/predictable? compiled))))
          (vary-meta assoc ::pure-bindings program))))))
 
+(defn expression-groups?
+  "Whether definition, compiled against fixtures, would evaluate through
+  expression groups: what a show with native expression groups prepares on
+  its compute session, so compiles on the owner. The selection
+  `build-effect` makes, without building anything."
+  [definition fixtures]
+  (let [definition (or (when (matching/active? definition)
+                         (matching/static-definition definition fixtures (registry/output-entries (:outputs definition))))
+                       definition)
+        {:keys [outputs selected] :as plan} (compiler/compile-plan definition)
+        selected-outputs (into [] (keep (partial select-targets fixtures selected)) outputs)
+        numeric (numeric-contract selected-outputs false)]
+    (boolean (and (seq selected-outputs) (empty? (:reasons numeric)) (not (matching/active? definition))
+                  (not-any? :frame-only? outputs) (not-any? :video outputs) (not (:shader plan))))))
+
 (defn compiler-for-rig
   "Return definition -> step, suitable for engine/advance and a shell-owned cache.
   The factory starts no threads and owns no mutable cache. Recreate it whenever
