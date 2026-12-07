@@ -87,7 +87,7 @@
 #view-perform .effect-selection-action[aria-pressed=mixed] { border-style:dashed; }
 #view-perform .live-effect-header-actions>.effect-selection-action:is(:hover,:focus-visible) { color:var(--text); }
 .live-selection-state { color:var(--accent); font-size:.7858rem; line-height:1rem; }
-.live-selection-state[data-suppressed-by=mute] { color:#e4bd96; }
+.live-selection-state[data-suppressed-by=mute] { color:var(--status-warning); }
 .effect-selection-layers { margin:0 0 .4286rem; }
 .effect-selection-layers>summary {
   line-height:3.1429rem; padding-inline:.2143rem; cursor:pointer; color:var(--muted); font-size:.7858rem;

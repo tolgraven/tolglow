@@ -90,8 +90,8 @@
 .conduct .policy-stage > .conduct-duration { grid-column: 1/-1; }
 
 /* Active cue inspection uses the studio controls' existing type and accents. */
-.live-effect-card.has-fault{border-color:#e67670;box-shadow:inset .2143rem 0 #e67670}
-.live-effect-card.has-fault .live-effect-phase,.cue-fault>summary{color:#ffaaa1}
+.live-effect-card.has-fault{border-color:var(--status-error);box-shadow:inset .2143rem 0 var(--status-error)}
+.live-effect-card.has-fault .live-effect-phase,.cue-fault>summary{color:var(--status-error)}
 .cue-inspector,.cue-inspected-effect,.cue-patch-row{display:grid;gap:.5rem;min-width:0}
 .cue-inspector h4{margin:0}.cue-inspected-effect{border-top:var(--line-width-hair) solid var(--line,#404640);padding-top:.55rem}
 .cue-inspected-effect header,.axis-popover header{display:flex;align-items:center;justify-content:space-between;gap:.5rem}

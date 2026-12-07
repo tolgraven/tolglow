@@ -203,11 +203,11 @@
   line-height:1.5;
 }
 .expressive-error {
-  border:var(--line-width-hair) solid #8c594b;
-  background:#3b2722;
+  border:var(--line-width-hair) solid var(--status-error-line);
+  background:var(--status-error-bg-hover);
   border-radius:.5715rem;
   padding:.8572rem;
-  color:#f0c8b9;
+  color:var(--status-error);
   font-size:.9286rem;
 }
 .expressive-panel button:focus-visible,.expressive-panel input:focus-visible,.expressive-panel select:focus-visible,.expressive-panel summary:focus-visible {
