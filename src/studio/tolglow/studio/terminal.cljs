@@ -478,7 +478,7 @@
                                      "Shell ended.")])
        (some? (:exit-code s)) [:p.studio-terminal__note "Process exited with code " (:exit-code s)])
      ;; Before the first session the screen is blank; say what starts one.
-     (when (and (= "closed" (:status s)) (nil? (:session-id s)) (nil? (:exit-code s)))
+     (when (and (= "closed" (:status s)) (nil? (:session-id s)) (nil? (:exit-code s)) (nil? (:error s)))
        [:p.studio-terminal__idle
         (if (= "tmux" (:kind @(rf/subscribe [:terminal/launch key])))
           "No session yet. Attach tmux connects to the session set in Options."
