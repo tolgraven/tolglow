@@ -54,12 +54,36 @@ export function lookCameras(roomSpec, fixtures = []) {
 
 // Committed output without the show's atmosphere stream (its field has its
 // own clock) or editor state (selection outlines are an operator overlay).
-function lookSnapshot(snapshot) {
+// Shared with clip.js.
+export function lookSnapshot(snapshot) {
   const output = snapshot.output ? {...snapshot.output} : {};
   delete output.atmosphere;
   const copy = {...snapshot, output};
   delete copy.editor;
   return copy;
+}
+
+/**
+ * Mesh slots in the rig-order assignment a rebuild makes. The Room keeps
+ * slots for the fixtures it showed last; starting from this makes which
+ * unlit heads have bodies depend on the frame only. Shared with clip.js.
+ */
+export function canonicalMeshSlots(engine, rig) {
+  const fixtures = rig?.fixtures;
+  if (!fixtures || !engine.fixtures?.length) return;
+  const canonical = fixtures.filter(f => !diffusedPixel(f)).slice(0, engine.fixtures.length);
+  // No current fixture: the engine then reapplies identity, aperture and
+  // pose to every slot it assigns.
+  engine.fixtures.forEach((entry, i) => {entry.id = String(canonical[i]?.id); entry.fixture = null;});
+}
+
+/** One uniform haze with a stopped field clock: no bursts, no simulation. Shared with clip.js. */
+export function pinHaze(engine, haze) {
+  const fog = engine.fog, field = fog.field;
+  if (field.sources.length || field.time || field.steps || field.data[0] !== Math.fround(haze) ||
+      field.data[field.data.length - 1] !== Math.fround(haze)) {
+    field.clear(haze); fog.upload();
+  }
 }
 
 /** Renders the look cameras for one committed frame into RGBA bytes. */
@@ -95,23 +119,9 @@ export class LookRenderer {
   // The Room keeps mesh slots for the fixtures it showed last. Start every
   // look from the rig-order assignment a rebuild makes, so which unlit heads
   // have bodies depends on this frame only.
-  resetMeshSlots(rig) {
-    const engine = this.engine, fixtures = rig?.fixtures;
-    if (!fixtures || !engine.fixtures?.length) return;
-    const canonical = fixtures.filter(f => !diffusedPixel(f)).slice(0, engine.fixtures.length);
-    // No current fixture: the engine then reapplies identity, aperture and
-    // pose to every slot it assigns.
-    engine.fixtures.forEach((entry, i) => {entry.id = String(canonical[i]?.id); entry.fixture = null;});
-  }
+  resetMeshSlots(rig) {canonicalMeshSlots(this.engine, rig);}
   get revision() {return `${LOOK_RENDERER} three r${THREE.REVISION}`;}
-  // One uniform haze with a stopped clock: no bursts, no simulation.
-  pinFog() {
-    const fog = this.engine.fog, field = fog.field, haze = this.options.haze;
-    if (field.sources.length || field.time || field.steps || field.data[0] !== Math.fround(haze) ||
-        field.data[field.data.length - 1] !== Math.fround(haze)) {
-      field.clear(haze); fog.upload();
-    }
-  }
+  pinFog() {pinHaze(this.engine, this.options.haze);}
   /**
    * Draw every camera for one committed frame. Returns copies of the RGBA
    * rows (top row first) and wall-clock times. `renderMs` is command

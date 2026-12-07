@@ -328,6 +328,32 @@ cost with and without a look sample every N frames. Room frames there end in a
 one-pixel readback, because `gl.finish()` returned early with a second context
 and let the look's readback absorb the Room's work. Results go on #851.
 
+### Clips (`clip.js`, #840)
+
+`ClipRenderer` renders a replayed passage for blind comparison of agent takes
+(`room-clip/1`; "Clips for the reward model" in
+`docs/research/native-agent/interface.md`). Input is the passage's committed
+frames as `{beat, snapshot, meters?}` in beat order and a window of two to
+eight whole bars. `clipSchedule` samples beat subdivisions (eight a beat by
+default), each showing the latest committed frame at or before that beat, so a
+clip is tempo-invariant. One declared camera (a `lookCameras` name or an
+explicit pose), a fixed tier (desktop by default, so full lights, shadows and
+raymarched fog), one uniform haze with a stopped field clock, held lighting
+and no grain. Light-detail fades and glass motion read the renderer's virtual
+clock (`platform.now`), which advances `secondsPerBeat` (0.5 s) per beat
+whatever the passage tempo. Each clip starts from a fresh renderer's state
+(camera placed first, canonical mesh slots, `resetLightDetail`, shadow maps
+redrawn), so one renderer reused across clips gives the same bytes as a new
+one. The manifest records renderer revision, tier, haze, fog, camera, size,
+the window, each frame's beat, committed frame and digest, and `clipMeters`:
+the L0 flashing and strobe values of every committed frame in the window,
+because a sampled frame can miss a strobe. A clip is never mixed with
+`room-look/1` views.
+
+`dev/preview/room-clip.mjs` writes one clip's PNG frames and manifest from a
+passage file or the synthetic dense rig. Seeded replay of decision logs (#670),
+audio and the rating tool are outside the renderer.
+
 ### Calibrated fog material
 
 The ray march, incident beams and reflected-light samples use Afterglow's

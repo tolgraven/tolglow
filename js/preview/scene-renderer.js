@@ -58,6 +58,8 @@ export class SceneRenderer {
   constructor(canvas, status, platform = {}) {
     this.displayHz = platform.displayHz ?? (platform.worker ? null : 60);
     this.platform = platform; this.displayClock = new DisplayClock(); this.lighting = new LightingSamples();
+    // Light-detail fades and glass motion read this clock; clips (clip.js) pass a virtual one.
+    this.now = platform.now || (() => performance.now());
     this.canvas = canvas; canvas.tolglowPreview = this; this.status = status; this.ready = false; this.disposed = false;
     this.room = [12, 5, 10]; this.snapshot = null; this.key = null; this.fixtures = [];
     this.filmSettings = {bloom: .28, exposure: .85, grain: .0015};
@@ -270,7 +272,7 @@ export class SceneRenderer {
     if (this.opticalShow !== opticalShow) this.glass?.dispose();
     this.opticalShow = opticalShow;
     if (this.glass) {
-      this.glass.update(snapshot['glass-meshes'], snapshot['glass-volumes']);
+      this.glass.update(snapshot['glass-meshes'], snapshot['glass-volumes'], this.now?.() ?? performance.now());
       // Composer swaps HDR images. Depth storage is only needed while surfaces
       // can overlap. Recreate the attachments before the next input pass.
       for (const target of [this.composer.readBuffer, this.composer.writeBuffer]) {
@@ -331,12 +333,18 @@ export class SceneRenderer {
     this.lightingFixtures = (pixels ? this.fixtures : this.fixtureSamples).concat(this.beamOnly);
     this.applyLighting(this.lighting.values(this.lightingFixtures, receivedAt), castersChanged, pixels);
   }
+  // Forget light ranking, slot fades and emission envelopes: the next frame
+  // assigns lights as if it were the first.
+  resetLightDetail() {
+    this.lodState = null; this.desiredSlots = null; this.slotStates = null; this.fakedIds = new Set(); this.lodTime = null; this.emission = null;
+    for (const entry of this.fixtures || []) {entry.light = null; entry.fullWeight = 0; entry.lastBeam = null;}
+  }
   // Rank emitting fixtures by prominence from the current camera and map the
   // most prominent onto the persistent SpotLight slots (#782). Slot handovers
   // cross-fade: `entry.fullWeight` scales the real light, 1 - weight the faked
   // beam and footprint, so a tier change never pops in one frame.
   assignLights(lit) {
-    const now = performance.now() / 1000;
+    const now = (this.now?.() ?? performance.now()) / 1000;
     // A long idle gap (hidden view, first update) advances a fade by at most one slow frame.
     const elapsed = this.lodTime == null ? 0 : Math.max(0, Math.min(.1, now - this.lodTime));
     this.lodTime = now;
@@ -549,7 +557,7 @@ export class SceneRenderer {
       this.spots.push(light); this.lightIds.push(null);
       this.content.add(light, light.target);
     }
-    this.lodState = null; this.desiredSlots = null; this.slotStates = null; this.fakedIds = new Set(); this.lodTime = null; this.emission = null;
+    this.resetLightDetail();
     this.lightBudgetPending = false; this.lightPoolBuilds = (this.lightPoolBuilds || 0) + 1;
     if (this.builtLightBudget !== this.lightBudget) {
       this.builtLightBudget = this.lightBudget;
