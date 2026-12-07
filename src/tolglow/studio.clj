@@ -311,6 +311,7 @@
             :provider-put! #(agents/configure! (show/agent-manager runtime) %)
             :chat-history! #(agents/history (show/agent-manager runtime))
             :chat-select! #(agents/select-conversation! (show/agent-manager runtime) %)
+            :macro-title! #(agents/macro-title! (show/agent-manager runtime) %)
             :fixture! #(show/fixture-action! runtime %1 %2)
             :rdm! #(show/rdm-action! runtime %1 %2)
             :sync! #(show/sync-action! runtime %1 %2)

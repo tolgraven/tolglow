@@ -519,7 +519,10 @@ running in its session until interrupted there). Opening and closing the
 console is not recorded, and the popped-out REPL window records nothing. REPL
 steps always count as per-user: their source isn't read for show IDs.
 Macros appear in the palette titled from their steps ("Toggle blackout, then Go
-to Rig & space"); F2 or the pencil renames one inline, × deletes it. Per Joen's
+to Rig & space"). When an AI provider is configured (Assistant), stopping a
+recording also asks it for a short title (`POST /api/actions/title {"steps":
+[step titles]}`, one non-streamed request without tools, 20 s bound) and uses
+it unless you have typed one; without a provider the step title stays; F2 or the pencil renames one inline, × deletes it. Per Joen's
 decision, a macro whose steps name a show ID would be saved with the show;
 no registry action takes a show ID yet, so today every macro is a per-user
 macro saved as EDN in this browser's local storage. Toggles (B, Space) flip from their
@@ -528,8 +531,7 @@ before the committed state streams back; a refused toggle keeps that intent
 for the same 1.5 s.
 
 Owner commands keep their own validation and authority rules; an action's
-surfaces only narrow where it is offered. Counts (`3@a`), generated
-macro titles, MIDI/Push bindings, agent tools and the scheduler follow in the
+surfaces only narrow where it is offered. Counts (`3@a`), MIDI/Push bindings, agent tools and the scheduler follow in the
 later phases of #1326.
 
 ## Windows and tabs

@@ -153,7 +153,23 @@
           (let [db (assoc-in db [:actions :macros (keyword register)] {:steps steps})]
             {:db db :actions/key-mode :normal
              :fx [(store-fx db)
-                  [:dispatch [:studio/toast (str "@" register ": " (actions/macro-title steps))]]]}))))))
+                  [:dispatch [:studio/toast (str "@" register ": " (actions/macro-title steps))]]
+                  ;; Ask the configured AI provider for a better title; without one
+                  ;; the step-derived title stays.
+                  [:studio/http {:path "/api/actions/title" :body {:steps (mapv :title steps)}
+                                 :on-success [:action-macro/titled register steps]
+                                 :on-failure [:action-macro/title-unavailable]}]]}))))))
+
+(rf/reg-event-fx :action-macro/titled
+  (fn [{:keys [db]} [_ register steps {:keys [status title]}]]
+    (let [macro (get (macros db) (keyword register))]
+      ;; Only for the same recording, and never over a title you typed.
+      (when (and (#{"accepted" :accepted} status) (string? title) (not (str/blank? title))
+                 (= steps (:steps macro)) (nil? (:title macro)))
+        (let [db (update-in db [:actions :macros (keyword register)] assoc :title title :generated-title? true)]
+          {:db db :fx [(store-fx db)]})))))
+
+(rf/reg-event-fx :action-macro/title-unavailable (fn [_ _] {}))
 
 (defn- inline-steps
   "Replace steps that run another macro by its steps, so nested macros run

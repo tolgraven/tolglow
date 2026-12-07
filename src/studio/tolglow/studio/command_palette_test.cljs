@@ -172,3 +172,20 @@
   (testing "the REPL step is only a macro step, not a palette row or an API action"
     (is (not (tolglow.studio.actions/allowed? (tolglow.studio.actions/by-id :repl/eval) :palette)))
     (is (not (tolglow.studio.actions/allowed? (tolglow.studio.actions/by-id :repl/eval) :api)))))
+
+(deftest generated-titles
+  (let [steps [{:id :show/blackout-toggle :title "Toggle blackout"}]
+        stopped (transition (assoc-in connected [:actions :recording] {:register "a" :steps steps}) [:action-macro/stop])
+        request (some (fn [[k v]] (when (= :studio/http k) v)) (:fx stopped))
+        db (:db stopped)]
+    (testing "stopping asks for a title from the step titles"
+      (is (= "/api/actions/title" (:path request)))
+      (is (= {:steps ["Toggle blackout"]} (:body request))))
+    (testing "an accepted title is used"
+      (is (= "Kill the lights" (get-in (transition db [:action-macro/titled "a" steps {:status "accepted" :title "Kill the lights"}])
+                                       [:db :actions :macros :a :title]))))
+    (testing "never over a typed title, a re-recorded macro or a refusal"
+      (let [renamed (assoc-in db [:actions :macros :a :title] "Mine")]
+        (is (nil? (transition renamed [:action-macro/titled "a" steps {:status "accepted" :title "Theirs"}]))))
+      (is (nil? (transition db [:action-macro/titled "a" [{:id :tabs/next}] {:status "accepted" :title "Old"}])))
+      (is (nil? (transition db [:action-macro/titled "a" steps {:status "unavailable" :message "No AI provider"}]))))))
