@@ -44,6 +44,7 @@
       (input! "modes" [0xb0 87 127]) (input! "modes" [0xb0 87 0]) (tick!)
       (is (false? (blackout? runtime)) "Outside the cue grid the button is unbound")
       (is (= {"modes" :push/live} (get-in (show/snapshot runtime) [:status :push-modes])))
+      (is (= {"modes" :push-2} (get-in (show/snapshot runtime) [:status :controller-sessions])))
       (input! "modes" [0xb0 48 127]) (input! "modes" [0xb0 48 0]) (tick!)
       (is (= :push/cue-grid (push-2/mode (:local (session/snapshot device)))))
       (is (= {"modes" :push/cue-grid} (get-in (show/snapshot runtime) [:status :push-modes]))
@@ -192,6 +193,8 @@
       (show/connect-device! runtime :midi {:session-id "pads" :transport (transport "pads") :schedule! nil
                                            :bindings [{:event {:type :note-on :channel 0 :note 40} :cue-id "nope"}]})
       (tick!)
+      (is (= {"pads" :midi} (get-in (show/snapshot runtime) [:status :controller-sessions]))
+          "Studio sees a generic MIDI session it can learn from")
       (is (= :accepted (store! {"midi" {"ch1-cc-20" ["show/blackout-set" {:value true}]
                                         "ch1-note-36" ["show/blackout-set" {:value false}]
                                         "ch1-note-40" ["show/blackout-set" {:value true}]}})))

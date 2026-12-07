@@ -46,7 +46,7 @@
   (testing "single keys fire at once, as the old shortcuts did"
     (is (= [:show/blackout-toggle] (press [["b" 0]])))
     (is (= [:show/transport-toggle] (press [["space" 0]])))
-    (is (= [(keyword "view" (name (:route (first pages/navigation))))] (press [["1" 0]])))
+    (is (= [(keyword "view" (name (:route (first pages/navigation))))] (press [["mod+1" 0]])))
     (is (= [:repl/toggle] (press [["mod+`" 0]])))
     (is (= [:palette/open] (press [["mod+k" 0]]))))
   (testing "Shift Shift opens the palette only within the timeout"
@@ -74,7 +74,7 @@
 
 (deftest footer
   (is (= [["⌘K" "actions"] ["B" "blackout"] ["Space" "transport"]
-          [(str "1–" (count pages/navigation)) "views"]]
+          [(str "⌘1–" (count pages/navigation)) "views"]]
          (actions/footer-hints actions/default-bindings true))))
 
 (deftest search
@@ -227,3 +227,23 @@
          (actions/preference-toast "Disliked" {:bound {:op :auto/configure :bar 0} :weight 0})))
   (is (= "Kept with no recent agent change to credit." (actions/preference-toast "Kept" {:weight 1.0})))
   (is (= [:preference/confirmed "Liked"] (:on-ack (actions/by-id :agent/like)))))
+
+(deftest vim-counts
+  (let [normal (actions/compile-bindings (actions/mode-bindings :normal))]
+    (testing "1-9 start a count, 0 continues it, and it expires"
+      (is (= 3 (:n (actions/count-digit normal nil "3" 0))))
+      (is (nil? (actions/count-digit normal nil "0" 0)))
+      (is (= 30 (:n (actions/count-digit normal {:n 3 :at 0} "0" 10))))
+      (is (= 100 (:n (actions/count-digit normal {:n 99 :at 0} "9" 10))))
+      (is (= 7 (:n (actions/count-digit normal {:n 3 :at 0} "7" (inc actions/register-timeout-ms))))))
+    (testing "a digit the user bound stays a binding"
+      (is (nil? (actions/count-digit (actions/compile-bindings {"3" :show/blackout-toggle}) nil "3" 0))))
+    (testing "letters aren't counts; only macros and @@ take one"
+      (is (nil? (actions/count-digit normal nil "b" 0)))
+      (is (actions/count-applies? :action-macro/a))
+      (is (actions/count-applies? :action/repeat-last))
+      (is (not (actions/count-applies? :show/blackout-toggle))))
+    (testing "an abandoned prefix stops being held after its timeout"
+      (is (= ["q"] (actions/held-prefix {:pending ["q"] :at 0} actions/register-timeout-ms)))
+      (is (nil? (actions/held-prefix {:pending ["q"] :at 0} (inc actions/register-timeout-ms))))
+      (is (nil? (actions/held-prefix {:pending ["shift"] :at 0} (inc actions/sequence-timeout-ms)))))))
