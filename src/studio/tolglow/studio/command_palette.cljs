@@ -75,8 +75,12 @@
         (when-let [macro (get (macros db) (keyword (name id)))]
           (actions/macro-action (name id) macro)))))
 
-(defn- context [db]
+(defn context
+  "The registry context for db: view, connection, recording, the replaying
+  macro's register (:running), recent actions, bindings and recorded macros."
+  [db]
   {:view (get-in db [:ui :view])
+   :running (get-in db [:actions :running :register])
    :connected? (some? (:show db))
    :recording (get-in db [:actions :recording])
    :recent (get-in db [:actions :recent])

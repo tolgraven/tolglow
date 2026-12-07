@@ -725,7 +725,7 @@
    :register register
    :keywords ["macro" (str "@" register) (str "register " register)]
    :run [:action-macro/run {:register register}]
-   :surfaces #{:palette :keyboard :macro}})
+   :surfaces #{:palette :keyboard :macro :push}})
 
 (defn record-step
   "Append an invocation to a recording. A step keeps the action id, its args
@@ -749,16 +749,17 @@
     :show :user))
 
 (defn search
-  "Actions offered on surface, ranked for query. context: {:view :connected?
+  "Actions offered on (:surface context, default :palette), ranked for query.
+  context: {:view :connected?
   :recent [ids] :bound-only? bool :bindings map :extra [actions]}. :extra
   adds actions that live in app state (recorded macros). The current view's
   actions rank first, then recently used ones; unavailable actions stay
   listed, marked, so the palette shows why they can't run."
-  [query {:keys [view recent bound-only? bindings extra] :as context}]
+  [query {:keys [view recent bound-only? bindings extra surface] :or {surface :palette} :as context}]
   (let [recent-rank (into {} (map-indexed (fn [i id] [id (- 20 i)])) (take 20 recent))
         bound (when bound-only? (set (map #(if (vector? %) (first %) %) (vals bindings))))]
     (->> (concat actions extra)
-         (filter #(allowed? % :palette))
+         (filter #(allowed? % surface))
          (filter #(or (not bound-only?) (contains? bound (:id %)) (:register %)))
          (keep (fn [action]
                  (when-let [score (match-score query action)]
@@ -771,3 +772,27 @@
                                     (if (= (:id action) (keyword "view" (name (or view :none)))) -30 0))))))
          (sort-by (juxt (comp - :score) :title))
          vec)))
+
+(def studio-report-limit
+  "Most actions a Studio report lists for the Push display (#1415)."
+  64)
+
+(defn studio-report
+  "The actions a Push in Studio mode shows (#1415): those offered on :push,
+  ranked as the palette ranks them (the current view's first), each with
+  whether it can run now, whether it is running (a macro replaying, or
+  recording for Record/Stop), and whether the owner runs it (:command?)
+  rather than a Studio tab. context is the palette's, plus :running (the
+  replaying macro's register)."
+  [{:keys [recording running] :as context}]
+  (into []
+        ;; Actions needing arguments the display can't give (Run macro) stay off it.
+        (comp (remove #(false? (:palette? %)))
+              (take studio-report-limit)
+              (map (fn [{:keys [id title category available? command register]}]
+                     {:id id :title title :category category :available? (boolean available?)
+                      :running? (boolean (or (and running (= register running))
+                                             (and recording (#{:action-macro/record :action-macro/stop} id))
+                                             (and recording register (= register (:register recording)))))
+                      :command? (some? command)})))
+        (search "" (assoc context :surface :push))))
