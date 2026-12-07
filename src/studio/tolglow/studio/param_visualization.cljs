@@ -447,18 +447,23 @@
   "The view choice and beat window of a plot: local to the plot, or, with a
   `view-key`, kept in app-db under that key, so a plot that unmounts while
   its source briefly stops driving comes back with the operator's choice."
-  [view-key local-choice local-window]
+  [view-key local-choice local-window default-choice]
   (if view-key
     (let [{:keys [choice window]} @(rf/subscribe [::view-state view-key])]
-      {:choice (or choice :auto) :window (or window 4)
+      {:choice (or choice default-choice :auto) :window (or window 4)
        :set-choice! #(rf/dispatch-sync [::view-state-set view-key :choice %])
        :set-window! #(rf/dispatch-sync [::view-state-set view-key :window %])})
     {:choice @local-choice :window @local-window
      :set-choice! #(reset! local-choice %) :set-window! #(reset! local-window %)}))
 
-(defn studio [schema value & [options]]
-  (r/with-let [local-choice (r/atom :auto) local-window (r/atom 4)]
-    (let [{:keys [choice window set-choice! set-window!]} (view-state (:view-key options) local-choice local-window)
+(defn studio
+  "The Perform visual for one parameter with its view buttons. `options` may
+  name a `:default-choice`, the view before the operator picks one (the
+  schema's own `:auto` otherwise)."
+  [schema value & [options]]
+  (r/with-let [local-choice (r/atom (:default-choice options :auto)) local-window (r/atom 4)]
+    (let [{:keys [choice window set-choice! set-window!]}
+          (view-state (:view-key options) local-choice local-window (:default-choice options))
           mode (views/studio-view schema choice)]
       [:div.parameter-visualizer
        [:div.parameter-views
