@@ -34,6 +34,12 @@
     the path is published again on the target (tolglow.aim-paths), so a
     :sync-arrival? move is solved against the target heads' mounts and motor
     rates and stretches at launch instead of being limited.
+  - XJ2 a source role the target lacks stays dark unless a choice puts it on
+    a target role no source role uses. XJ3 an effect whose explicit target
+    heads lack an attribute it writes would be refused at launch, so it
+    keeps the rest of its look without that attribute on those heads
+    (\"static\" or \"skip\") or, when nothing would be left, is dropped; the
+    substitution table's transforms (#884) join as candidates in #1314.
   - XR15 identity: a new show ID and epoch, no running instance carried (each
     is listed), no source fixture ID or position left in the result, and a
     provenance entry under [:extensions ::provenance].
@@ -57,6 +63,7 @@
             [clojure.string :as str]
             [tolglow.aim-paths :as aim-paths]
             [tolglow.compiler :as compiler]
+            [tolglow.compiler.capability :as capability]
             [tolglow.registry :as registry]
             [tolglow.rig.geometry :as geometry]
             [tolglow.rig.reference :as reference]
@@ -295,7 +302,7 @@
                       ::reads {:source (s-reads source-heads) :target (t-reads target-heads)}})
                    (for [[r free] absent
                          :let [{:keys [target-role mapping]} (get matched r)]]
-                     {:kind :role :id r :rule :XR3 :resolution :open
+                     {:kind :role :id r :rule :XJ2 :resolution :open
                       ;; Two absent roles can ask for the same target role; the first in role order has it.
                       :reason (if (and (choice r) (not target-role)) :target-role-taken :role-absent)
                       :default "dark" :candidates candidates
@@ -410,7 +417,7 @@
     (into {} (map (fn [[k v]] [k (translate-value ctx (get schemas k) v)])) values)
     values))
 
-(declare translate-plain-effect)
+(declare translate-plain-effect capability-decisions)
 
 (def ^:private aim-path-types #{:aim-path :synchronized-aim-path})
 
@@ -555,16 +562,68 @@
                                                 ::reads {:outputs (:outputs effect)}})))]
     (if (and (sequential? targets) (seq targets) (empty? mapped))
       {:lost (merge subject {:reason :no-target-heads :source-heads (count targets)}) :decisions decisions}
-      {:effect (cond-> effect
-                 (sequential? targets) (assoc :targets mapped)
-                 params (assoc :params params)
-                 (:outputs effect) (update :outputs #(map-literal-aims ctx %))
-                 volume? (update-in [:spatial-volume :volume] #(translate-volume ctx %))
-                 (and volume? (map? (:params effect)))
-                 (update :params #(into {} (map (fn [[k sch]] [k (translate-volume-schema ctx k sch)])) %)))
-       :decisions (cond-> decisions
-                    volume? (conj (merge subject {:rule :XR5 :facet :volume :resolution :resolved :reason :volume-geometry
-                                                  ::reads {:volume (:spatial-volume effect) :frames (frames ctx)}})))})))
+      (let [translated (cond-> effect
+                         (sequential? targets) (assoc :targets mapped)
+                         params (assoc :params params)
+                         (:outputs effect) (update :outputs #(map-literal-aims ctx %))
+                         volume? (update-in [:spatial-volume :volume] #(translate-volume ctx %))
+                         (and volume? (map? (:params effect)))
+                         (update :params #(into {} (map (fn [[k sch]] [k (translate-volume-schema ctx k sch)])) %)))
+            capable (capability-decisions ctx subject targets translated)
+            decisions (cond-> (into decisions (:decisions capable))
+                        volume? (conj (merge subject {:rule :XR5 :facet :volume :resolution :resolved :reason :volume-geometry
+                                                      ::reads {:volume (:spatial-volume effect) :frames (frames ctx)}})))]
+        (if-let [e (:effect capable)]
+          {:effect e :decisions decisions}
+          {:lost (merge subject {:reason :capability-dropped}) :decisions decisions})))))
+
+;; Capabilities -------------------------------------------------------------------
+
+(def ^:private moving-attributes #{:aim :direction})
+
+(defn- without-attribute
+  "effect writing attribute only on heads that take it; outputs left with no
+  head are removed. nil when no output is left."
+  [effect attribute lacking]
+  (let [lacking (set lacking)
+        entries (keep (fn [entry]
+                        (if (not= attribute (:attribute entry))
+                          entry
+                          (let [heads (vec (remove lacking (or (:targets entry) (:targets effect))))]
+                            (when (seq heads) (assoc entry :targets heads)))))
+                      (registry/output-entries (:outputs effect)))]
+    (when (seq entries) (assoc effect :outputs (vec entries)))))
+
+(defn- capability-decisions
+  "XJ3: each attribute the translated effect writes on explicit target heads
+  that cannot take it (an :incapable-target refusal at launch). Candidates,
+  in default order: keep the rest of the look and skip the attribute on those
+  heads (\"static\" for motion, \"skip\" otherwise), or drop the effect.
+  The substitution table's transforms (#884) join in front as they are wired
+  in (#1314). Returns {:effect e-or-nil :decisions […]}."
+  [ctx subject source-targets effect]
+  (if-not (sequential? (:targets effect))
+    {:effect effect :decisions []}
+    (let [by-id (into {} (map (juxt :id identity)) (get-in ctx [:target-rig :fixtures]))
+          gaps (sort-by (comp label :attribute)
+                        (capability/skipped effect (vec (keep by-id (:targets effect)))))]
+      (reduce (fn [{:keys [effect decisions]} {:keys [attribute heads requires]}]
+                (let [keep-name (if (moving-attributes attribute) "static" "skip")
+                      kept (when effect (without-attribute effect attribute heads))
+                      candidates (cond-> [] kept (conj keep-name) true (conj "drop"))
+                      d (merge subject {:facet (keyword (str "capability-" (label attribute)))
+                                        :rule :XJ3 :default (first candidates) :candidates candidates})
+                      choice (chosen (:choices ctx) d)
+                      d (assoc d :resolution :open :reason :target-lacks-attribute :chosen choice
+                               :attribute attribute :lacking heads :requires requires
+                               ::heads source-targets
+                               ::reads {:attribute attribute :outputs (:outputs effect)
+                                        :heads (mapv (fn [id] {:id id :channels (into (sorted-set) (map label)
+                                                                                      (keys (:channels (by-id id))))})
+                                                     (:targets effect))})]
+                  {:effect (when (and effect (not= "drop" choice)) kept) :decisions (conj decisions d)}))
+              {:effect effect :decisions []}
+              gaps))))
 
 (defn- role-of
   "The target role whose heads are exactly ids, or nil."
