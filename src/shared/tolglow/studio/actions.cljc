@@ -155,6 +155,11 @@
     :command {:op :push/mode-set :fields {:mode :push/macro-draft}} :requires #{:connected}
     :params {:session-id {:type "string"}}
     :surfaces #{:palette :keyboard :midi :push :api :macro}}
+   {:id :push/open-studio :title "Open Studio on the Push" :category :push
+    :keywords ["navigate" "views" "actions" "pads" "mode"]
+    :command {:op :push/mode-set :fields {:mode :push/studio}} :requires #{:connected}
+    :params {:session-id {:type "string"}}
+    :surfaces #{:palette :keyboard :midi :push :api :macro}}
    {:id :push/close-overlay :title "Close the Push overlay" :category :push
     :keywords ["close" "overlay" "exit" "mode"]
     :command {:op :push/mode-set :fields {:mode :push/live}} :requires #{:connected}
@@ -268,7 +273,8 @@
    :push/live {:title "Push: live" :source :push}
    :push/cue-grid {:title "Push: cue grid (Select or Reorder)" :source :push}
    :push/step-editor {:title "Push: step editor" :source :push}
-   :push/macro-draft {:title "Push: macro draft" :source :push}})
+   :push/macro-draft {:title "Push: macro draft" :source :push}
+   :push/studio {:title "Push: Studio" :source :push}})
 
 ;; MIDI and controller bindings
 
