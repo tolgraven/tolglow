@@ -59,6 +59,14 @@ artifacts. To refresh the balance, merge those EDN maps into the timings file.
 Each shard should finish in about five minutes; on 2026-12-07 the whole
 workflow took 13 minutes against 18–23 before sharding (#1249).
 
+`apple-native.yml` builds one embedded-host Studio jar for the compiled macOS
+show host and the embedded iOS host. The macOS link takes about an hour on a
+7 GB hosted runner. With the `LOCAL_MAC_NATIVE_IMAGE` repository variable set
+to `enabled`, its `choose-mac` job lets tolgraven/tolglow-ci's host watcher
+claim same-repository PRs and run `native/Packaging/qualify-compiled-mac` on
+the operator's Mac (`local-mac/native-image` status). Unclaimed runs fall back to
+the hosted package job. Apple native checks do not block merges.
+
 Cross-repository CI must check out the reviewed new
 Afterglow revision in every lane that consumes its APIs. A green old-master
 fixture baseline cannot validate the new application.
