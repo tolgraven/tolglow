@@ -37,7 +37,7 @@ const BLINK = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.3
 const WEBKIT = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15';
 
 function worker({hz = 60, work = 0, software = false, quality = software ? 'auto' : 'mobile', width = 640, lightBudget = null,
-  yieldMs, readyAfterYields = Infinity, userAgent = BLINK, animationFrames = true} = {}) {
+  yieldMs, readyAfterYields = Infinity, userAgent = BLINK, animationFrames = true, workerWebGL2 = true} = {}) {
   let now = 0, nextId = 0, stateId = 0, readyThrough = Infinity, serial = 0, closed = false, yields = 0;
   const fences = new Set(), bitmaps = [], listeners = new Map(), resizes = [], tiers = [];
   const observationCopies = [];
@@ -74,6 +74,8 @@ function worker({hz = 60, work = 0, software = false, quality = software ? 'auto
     OffscreenCanvas: class {
       constructor(width, height) {this.width = width; this.height = height;}
       getContext(kind) {
+        // The worker asks once whether WebGL2 exists before building its engine (#1444).
+        if (kind === 'webgl2') return workerWebGL2 ? {getExtension: () => null} : null;
         assert.equal(kind, '2d');
         return {drawImage: (bitmap, ...region) => {
           assert.equal(bitmap.closed, false, 'copy before closing the original');
@@ -120,7 +122,7 @@ function worker({hz = 60, work = 0, software = false, quality = software ? 'auto
     }
     now = Math.max(now, time);
   }
-  send({type: 'activity', active: true, generation: 1}); update(); healthy();
+  send({type: 'activity', active: true, generation: 1}); update(); if (workerWebGL2) healthy();
   return {draws, messages, frames, healthy, update, advance, state, bitmaps, resizes, tiers, fences, send, observationCopies,
     get engine() {return graphics.engine;},
     get closed() {return closed;},
@@ -152,6 +154,13 @@ function worker({hz = 60, work = 0, software = false, quality = software ? 'auto
     }
   };
 }
+
+test('a worker without WebGL2 reports it before building an engine, so the page thread takes over', () => {
+  const w = worker({workerWebGL2: false});
+  assert.equal(w.engine, undefined);
+  assert.deepEqual(w.messages.filter(message => message.type === 'error').map(message => message.message),
+    ['WebGL2 is unavailable in workers']);
+});
 
 test('actual worker keeps 60/120 Hz phase with late callbacks and completed frames', async t => {
   for (const [hz, work] of [[60, 12], [120, 6]]) {
