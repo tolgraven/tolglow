@@ -50,7 +50,6 @@
 
 .block-editor > .text-button {min-height:3rem}
 .block-stage-order .text-button {min-width:3.1429rem;min-height:3.1429rem;font-size:var(--font-m)}
-.block-stage-order .text-button:disabled {opacity:.38}
 .block-stage-editor {display:grid;gap:.6rem}
 .block-stage-add {justify-content:flex-end}
 .block-stage .button,.block-builder .button {min-height:3rem}

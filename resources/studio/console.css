@@ -235,7 +235,7 @@
 .source-period-picker button:hover { border-color:var(--accent); }
 .source-period-picker td[aria-selected="true"]>button { border-color:var(--accent); background:var(--accent); color:var(--bg); }
 .source-period-picker button:focus-visible { outline:var(--line-width) solid var(--accent); outline-offset:.0715rem; }
-.source-period-picker button:disabled { opacity:.55; cursor:default; }
+.source-period-picker button:disabled {cursor:default}
 .source-period-picker .source-period-modes { display:flex; flex-wrap:wrap; gap:.2858rem; margin-block-end:.5715rem; }
 .source-period-picker .source-period-modes button { width:auto; min-width:4.5715rem; padding-inline:.5715rem; }
 .source-period-picker .source-period-modes button[aria-pressed="true"] { border-color:var(--accent); color:var(--accent); }
