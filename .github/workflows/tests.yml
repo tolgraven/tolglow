@@ -238,20 +238,12 @@ jobs:
           npm run studio:test
           npm run studio:build
           git diff --exit-code --stat HEAD -- resources/studio/airplay.js resources/studio/preview.js resources/studio/preview-worker.js
-      - name: Compare two browser GPU peers with CPU output across two Art-Net universes
-        working-directory: tolglow
-        timeout-minutes: 5
-        # Timing-sensitive, so it runs alone before the parallel checks.
-        run: |
-          export TOLGLOW_COMPUTE_TOKEN="$(openssl rand -hex 32)"
-          lein run -m tolglow.qa.distributed-render "$RUNNER_TEMP/worker-output" "$CHROMIUM_PATH" 5 170
-      - name: Check cue cards, Studio navigation, energy autopilot and HDR, and package the uberjar
+      - name: Check compact cue controls and Studio navigation across viewports
         id: layouts
         working-directory: tolglow
-        # Side by side: each check owns its show on an ephemeral port, and the
-        # three-minute card run covers the rest. The test matrix runs every
-        # namespace test-parity selects; this only packages the uberjar.
-        run: .github/scripts/studio-browser-checks "$RUNNER_TEMP/studio-layouts"
+        run: |
+          STUDIO_CARD_LAYOUT_ONLY=1 lein run -m tolglow.qa.performance-layout "$RUNNER_TEMP/studio-layouts/cards"
+          lein run -m tolglow.qa.performance-layout "$RUNNER_TEMP/studio-layouts/shell" shell-alignment
       - name: Save Studio layout screenshots and measurements
         if: ${{ !cancelled() && steps.layouts.outcome != 'skipped' }}
         uses: actions/upload-artifact@v7.0.2
@@ -260,6 +252,20 @@ jobs:
           path: ${{ runner.temp }}/studio-layouts
           if-no-files-found: warn
           retention-days: 7
+      - name: Compare two browser GPU peers with CPU output across two Art-Net universes
+        working-directory: tolglow
+        timeout-minutes: 5
+        run: |
+          export TOLGLOW_COMPUTE_TOKEN="$(openssl rand -hex 32)"
+          lein run -m tolglow.qa.distributed-render "$RUNNER_TEMP/worker-output" "$CHROMIUM_PATH" 5 170
+      - name: Verify energy autopilot and HDR in tablet and phone Studio
+        working-directory: tolglow
+        timeout-minutes: 5
+        run: lein run -m tolglow.qa.autopilot-browser
+      - name: Package the complete Leiningen project
+        # The test matrix runs every namespace test-parity selects.
+        working-directory: tolglow
+        run: lein uberjar
       - name: Save verified Maven dependencies
         # Saved even when a check above failed, so the next run still finds
         # the native GPU and ClojureScript jars this job resolved.

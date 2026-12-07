@@ -59,11 +59,10 @@ artifacts. To refresh the balance, merge those EDN maps into the timings file.
 Each shard should finish in about five minutes; on 2026-12-07 the whole
 workflow took 13 minutes against 18–23 before sharding (#1249).
 
-The `studio` job runs the re-frame tests and release build (with a cached
-`.shadow-cljs`), then the GPU-peer comparison on its own because it measures
-timing. `.github/scripts/studio-browser-checks` then runs the card layout,
-shell alignment and autopilot browser checks and `lein uberjar` side by side,
-each on its own ephemeral show, and prints each log in order.
+The `studio` job is CI's longest (about 8.5 minutes). Its browser checks are
+CPU-bound on the 4-core runner: running the card layout, shell, autopilot and
+uberjar steps side by side took as long as running them in turn (#1320), so
+they stay sequential. It caches `.shadow-cljs` for the re-frame test compile.
 
 `apple-native.yml` builds one embedded-host Studio jar for the compiled macOS
 show host and the embedded iOS host. The macOS link takes about an hour on a
