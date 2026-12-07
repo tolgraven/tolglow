@@ -8,6 +8,8 @@
             [clojure.test :refer [deftest is testing]]
             [tolglow.agent-log.writer :as writer]
             [tolglow.preference :as preference]
+            [tolglow.rehearsal :as rehearsal]
+            [tolglow.rehearsal.passage :as passage]
             [tolglow.show :as show])
   (:import [java.nio.file Files]
            [java.nio.file.attribute FileAttribute]))
@@ -216,3 +218,42 @@
     (is (= 0.0 (:weight event)))
     (is (false? (get-in event [:signal :derived?])))
     (is (= 1 (get-in event [:signal :polarity])))))
+
+(defn- scripted-presses
+  "An :observe-frame that sends the operator's Push presses at fixed beats:
+  a like, an end of the first look auto launched for the agent (an undo),
+  and a level write on the next one (a demonstration on an agent's look)."
+  []
+  (let [sent (atom #{})
+        send-once! (fn [rt k payload]
+                     (when-not (@sent k)
+                       (swap! sent conj k)
+                       (show/submit! rt :command (assoc payload :command-id (name k) :source push))))]
+    (fn [rt {:keys [beat]}]
+      (let [looks (->> (vals (get-in @(:state rt) [:model :instances]))
+                       (filter #(and (= :auto (get-in % [:source :adapter])) (= :running (:phase %))))
+                       (sort-by (comp str :id)))]
+        (when (and (>= beat 6.0) (seq looks)) (send-once! rt :press-like {:op :preference/signal :signal :like}))
+        (when (and (>= beat 10.0) (first looks))
+          (send-once! rt :end-look {:op :instance/end :instance-id (:id (first looks))}))
+        (when (and (>= beat 14.0) (first looks))
+          (send-once! rt :set-level {:op :param/set :instance-id (:id (first looks)) :param :level :value 0.2})))
+      nil)))
+
+(deftest a-replayed-passage-with-scripted-presses-writes-the-same-ledger
+  (let [passage (passage/club 670 {:bpm 120 :sections [{:id :groove :kind :groove :bars 6}]})
+        run! (fn []
+               (let [ledger (temp-ledger)]
+                 (rehearsal/run-take passage {:observe-frame (scripted-presses) :preference-ledger ledger})
+                 (writer/read-records ledger)))
+        records (run!)
+        types (mapv #(get-in % [:signal :type]) records)]
+    (is (= ["like" "undo" "demonstration"] types) (pr-str records))
+    (testing "each binds to an agent decision: auto launching for the agent that configured it"
+      (is (every? #(some? (get-in % [:decision :command-id])) records) (pr-str (map :decision records)))
+      (is (= "cue/launch" (get-in records [1 :decision :op]))))
+    (testing "the position is musical, and the press binds within its credit window"
+      (let [{:keys [position decision]} (first records)]
+        (is (<= (dec (:bar position)) (:bar decision) (:bar position)))))
+    (testing "the same seeds and presses write the same ledger"
+      (is (= records (run!))))))

@@ -137,7 +137,7 @@
    :keep {:polarity 1 :comparison :decision-over-unseen}
    :veto {:polarity -1 :comparison :rejected-over-what-ran}})
 
-(declare event)
+(declare event agent-command?)
 
 (defn- contradicts?
   "Whether the operator's value goes against the agent's change: back the
@@ -178,7 +178,7 @@
   [before after {:keys [command]}]
   (let [{:keys [op instance-id source command-id]} command
         beat (double (get-in after [:transport :beat] 0))
-        agent-instance? (budget-policy/agent-source? (get-in before [:instances instance-id :source]))
+        agent-instance? (agent-command? before {:source (get-in before [:instances instance-id :source])})
         base {:command-id command-id :source source :derived? true}]
     (cond
       (and (ending-ops op) agent-instance?)
@@ -208,6 +208,21 @@
                             :bound {:op :knob-candidate/generate :candidate-id (:id candidate) :seed (:seed candidate)
                                     :beat beat :generator :knob-candidate}))))))
 
+(defn- add-changes [model changes]
+  (update-in model [:extensions recent-key]
+             (fn [recent]
+               (update (or recent {:changes []}) :changes
+                       #(let [v (into (vec %) changes)] (subvec v (max 0 (- (count v) change-limit))))))))
+
+(defn- agent-command?
+  "An agent's command, or one auto sends for the agent that configured it."
+  [model {:keys [source]}]
+  (or (budget-policy/agent-source? source)
+      (and (contains? #{:auto "auto"} (:adapter source))
+           (budget-policy/agent-source? (get-in model [:auto :configured-by])))))
+
+(declare observe-history)
+
 (defn observe
   "Note the commands the shared reducer accepted between before and after:
   an agent's as a recent change at after's beat and, with :attention?, an
@@ -215,8 +230,22 @@
   any event its action implies (derive-event). The owner passes :attention?
   only for messages a surface sent, never for its own writes on a
   performer's behalf. A transport that moved backwards (a seek or loop)
-  clears what came before it. Cheap when nothing was accepted."
-  [before after {:keys [attention?]}]
+  clears what came before it. Cheap when nothing was accepted.
+
+  Auto that an agent configured ([:auto :configured-by], #901) acts for that
+  agent: its launches are the agent's changes, and so is the :auto request
+  :message (the owner message just applied) that configured it."
+  [before after {:keys [attention? message]}]
+  (let [after (observe-history before after attention?)]
+    (if (and (= :auto (:type message))
+             (budget-policy/agent-source? (get-in message [:payload :source]))
+             (not (identical? (:auto before) (:auto after))))
+      (add-changes after [{:op :auto/configure :command-id (get-in message [:payload :command-id])
+                           :beat (double (get-in after [:transport :beat] 0))
+                           :session-id (get-in message [:payload :source :session-id])}])
+      after)))
+
+(defn- observe-history [before after attention?]
   (let [after (if (and (contains? (:extensions after) recent-key)
                        (< (double (get-in after [:transport :beat] 0)) (double (get-in before [:transport :beat] 0))))
                 (update after :extensions dissoc recent-key)
@@ -236,7 +265,7 @@
                           (reverse (take-while #(not (contains? known %)) (rseq (vec new-order)))))
             accepted (filter #(= :accepted (get-in % [:ack :status])) entries)
             beat (double (get-in after [:transport :beat] 0))
-            agent (filter #(budget-policy/agent-source? (get-in % [:command :source])) accepted)
+            agent (filter #(agent-command? after (:command %)) accepted)
             human (when attention?
                     (filter #(and (subscribers/human-source? (get-in % [:command :source]))
                                   (not (operations (get-in % [:command :op]))))

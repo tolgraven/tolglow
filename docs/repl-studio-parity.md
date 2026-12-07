@@ -1175,6 +1175,12 @@ look. A knob candidate reroll, keep or discard rates that candidate. These
 events come from the same commands Studio, Push and the REPL already send, so
 the surfaces need nothing new.
 
+Auto an agent configured acts for that agent, so its launches and the agent's
+`configure_auto` request count as the agent's changes. A rehearsal take can
+write its own ledger (`rehearsal/run-take` with `:preference-ledger`), and
+`:observe-frame` can script operator presses. Replaying the same seeds and
+presses writes the same ledger.
+
 A quantised launch is credited from the beat it starts. A seek or loop back
 clears the earlier changes. While the transport is stopped the beat stands
 still, so the last change and the last input stay current until it plays.

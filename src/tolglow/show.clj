@@ -5781,7 +5781,7 @@
                             (vswap! video-admissions assoc id (get-in (:model result) [:settings :video :sources id]))))
                         (when-let [[key handler] (:inline-registration result)]
                           (when (fn? handler) (vswap! inline-registrations assoc key handler)))
-                        [(cond-> (preference/observe model (:model result) {:attention? true})
+                        [(cond-> (preference/observe model (:model result) {:attention? true :message message})
                            (or (not (identical? (:transport model) (get-in result [:model :transport])))
                                (not= (:epoch model) (get-in result [:model :epoch]))
                                (:restore? result))
