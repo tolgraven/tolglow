@@ -1998,8 +1998,23 @@ document and a record of every decision; it does not touch the running show.
 (translate/translate-run-record (show/model runtime) :pars-strip run-record)
 ```
 
-**Tracked gap.** Studio cannot run, audition or review a translation; that is
-#889. Volumes, literal aim points and aim paths (including `:sync-arrival?`
+The translation record (#887) is the same pass as reviewable data,
+`tolglow-xrig/1`. Applying it needs no model:
+
+```clojure
+(require '[tolglow.rig.xrig :as xrig])
+(def source (show/model runtime))
+(def r (xrig/record source :movers-pars-pixels))
+(println (xrig/summary r))                       ; judgement and operator decisions
+(def r (xrig/choose r "d-role-overhead.beam" "to:back.beam"))  ; a hand choice
+(xrig/stale r source :movers-pars-pixels)        ; what that invalidated
+(def r (xrig/refresh r source :movers-pars-pixels))
+(:model (xrig/apply-record source :movers-pars-pixels r))       ; the show, from the record alone
+```
+
+**Tracked gap.** Studio cannot run, audition or review a translation or make
+a hand choice on its record; that is #889. The record is not yet saved beside
+the translated show or in backups (#887). Volumes, literal aim points and aim paths (including `:sync-arrival?`
 moves, published again on the target) are translated; an aim computed from
 anything else is reported as open (#883).
 

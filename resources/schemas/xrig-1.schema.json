@@ -1,0 +1,128 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:tolglow:xrig:1",
+  "title": "tolglow-xrig/1",
+  "description": "One cross-rig translation record (#887, docs/research/native-agent/cross-rig.md section 3). Applying it to the source show and the target rig (tolglow.rig.xrig/apply-record) gives the show whose digest is result.digest, with no model call. Digests are tolglow's canonical EDN SHA-256 (afterglow.runtime.replay/digest), 64 lowercase hex characters. Written in the JSON Schema subset test/tolglow/json_schema.clj checks.",
+  "type": "object",
+  "required": ["schema", "id", "source", "target", "translator", "policy", "roles", "decisions", "signals", "report", "result"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {"const": "tolglow-xrig/1"},
+    "id": {"type": "string", "pattern": "^xr-[0-9a-f]{12}$"},
+    "source": {
+      "type": "object",
+      "required": ["artifact", "digest", "rig"],
+      "additionalProperties": false,
+      "properties": {
+        "artifact": {"enum": ["show", "cue-set", "recording"]},
+        "show_id": {"type": ["string", "null"]},
+        "digest": {"$ref": "#/$defs/digest"},
+        "rig": {"$ref": "#/$defs/rig"}
+      }
+    },
+    "target": {
+      "type": "object",
+      "required": ["rig"],
+      "additionalProperties": false,
+      "properties": {
+        "rig": {"$ref": "#/$defs/rig"},
+        "signals": {"description": "Digest of the target's signal inventory; null until #886.", "type": ["string", "null"]}
+      }
+    },
+    "translator": {
+      "type": "object",
+      "required": ["rules"],
+      "additionalProperties": false,
+      "properties": {
+        "rules": {"type": "string", "pattern": "^xrig-rules/"},
+        "look": {"description": "Look measure version; null until #890.", "type": ["integer", "null"]},
+        "build": {"type": "string"}
+      }
+    },
+    "policy": {
+      "type": "object",
+      "required": ["seed", "weights", "pins"],
+      "additionalProperties": false,
+      "properties": {
+        "seed": {"type": "integer"},
+        "weights": {"type": "object", "additionalProperties": {"type": "number", "minimum": 0}},
+        "pins": {"type": "array", "items": {"type": "object"}}
+      }
+    },
+    "roles": {
+      "description": "Source role -> the target role its heads follow, or null when it stays dark.",
+      "type": "object",
+      "additionalProperties": {"type": ["string", "null"]}
+    },
+    "decisions": {"type": "array", "items": {"$ref": "#/$defs/decision"}},
+    "signals": {"description": "The signal plan; empty until #886.", "type": "array", "items": {"type": "object"}},
+    "report": {
+      "type": "object",
+      "required": ["lost", "stretched", "skipped", "stand_ins"],
+      "additionalProperties": false,
+      "properties": {
+        "lost": {"type": "array", "items": {"type": "object", "required": ["kind", "id", "reason"]}},
+        "stretched": {"type": "array", "items": {"type": "object"}},
+        "skipped": {"type": "array", "items": {"type": "object"}},
+        "stand_ins": {"type": "array", "items": {"type": "object"}},
+        "unfollowed_source_heads": {"type": "integer", "minimum": 0},
+        "unused_target_heads": {"type": "integer", "minimum": 0}
+      }
+    },
+    "result": {
+      "type": "object",
+      "required": ["digest"],
+      "additionalProperties": false,
+      "properties": {
+        "digest": {"$ref": "#/$defs/digest"},
+        "stale": {"description": "Set when a hand choice changed the plan and the record has not been refreshed.", "const": true}
+      }
+    }
+  },
+  "$defs": {
+    "digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "rig": {
+      "type": "object",
+      "required": ["digest"],
+      "additionalProperties": false,
+      "properties": {
+        "digest": {"description": "tolglow.rig.translate/fingerprint: geometry, channels, groups and roles, not DMX addresses.", "$ref": "#/$defs/digest"},
+        "class": {"description": "The reference rig ID when the rig is one.", "type": ["string", "null"]}
+      }
+    },
+    "decision": {
+      "type": "object",
+      "required": ["id", "kind", "subject", "rule", "class", "resolution", "reason", "inputs", "depends", "by"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"description": "Derived from kind and subject only.", "type": "string", "pattern": "^d-"},
+        "kind": {"type": "string", "minLength": 1},
+        "subject": {"type": "array", "minItems": 2, "items": {"type": ["string", "integer"]}},
+        "rule": {"type": "string", "minLength": 1},
+        "class": {"enum": ["deterministic", "judgement", "operator"]},
+        "resolution": {"enum": ["resolved", "open", "blocked"]},
+        "reason": {"type": "string"},
+        "inputs": {"description": "Digest of exactly what the decision read, with the rule table version.", "$ref": "#/$defs/digest"},
+        "depends": {"type": "array", "items": {"type": "string", "pattern": "^d-"}},
+        "by": {"enum": ["rule", "model", "human"]},
+        "default": {"type": "string"},
+        "candidates": {
+          "type": "array", "minItems": 1,
+          "items": {
+            "type": "object", "required": ["id"], "additionalProperties": false,
+            "properties": {"id": {"type": "string"}, "distance": {"type": "number", "minimum": 0}}
+          }
+        },
+        "chosen": {"type": "string"},
+        "log": {"description": "The tolglow-agent-log/1 record of a model decision (#856).", "type": "string"},
+        "at": {"type": "string"},
+        "stale": {"const": true},
+        "detail": {"type": "object"}
+      },
+      "allOf": [
+        {"if": {"required": ["candidates"]}, "then": {"required": ["default", "chosen"]}},
+        {"if": {"properties": {"by": {"const": "model"}}, "required": ["by"]}, "then": {"required": ["log"]}}
+      ]
+    }
+  }
+}

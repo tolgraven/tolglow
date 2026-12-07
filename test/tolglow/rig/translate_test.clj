@@ -162,7 +162,9 @@
     (testing "IDs are shared with the target rig here, so only positions are a leak"
       (is (= source-ids target-ids)))
     (is (not-any? (tokens definitions) source-positions))
-    (is (not-any? (tokens record) source-ids))
+    ;; The record names heads on purpose: each role decision keeps its
+    ;; assignment so review and staleness (#887) can read it. Positions stay
+    ;; out; a decision keeps only the digest of what it read.
     (is (not-any? (tokens record) source-positions))))
 
 (deftest translating-twice-gives-the-same-digest
