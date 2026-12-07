@@ -2041,11 +2041,14 @@ document and a record of every decision; it does not touch the running show.
 (def result (translate/translate (show/model runtime) :pars-strip)) ; or a target show model
 (println (translate/summary result))   ; open, blocked and lost items
 (get-in result [:record :digest])      ; same inputs, same digest
+;; A run record made on the source rig, for the translated show, on the same beats:
+(translate/translate-run-record (show/model runtime) :pars-strip run-record)
 ```
 
 **Tracked gap.** Studio cannot run, audition or review a translation; that is
-#889. Volumes, literal aim points and `:sync-arrival?` republication are still
-reported rather than translated (#883).
+#889. Volumes, literal aim points and aim paths (including `:sync-arrival?`
+moves, published again on the target) are translated; an aim computed from
+anything else is reported as open (#883).
 
 ## Inspect a saved cue on another rig
 

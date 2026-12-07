@@ -6,12 +6,18 @@
   (:require [afterglow.render.frame :as render]
             [clojure.edn :as edn]
             [clojure.test :refer [deftest is testing]]
+            [tolglow.aim-paths :as aim-paths]
+            [tolglow.integrations.live-runs :as live-runs]
             [tolglow.persistence :as persistence]
             [tolglow.automation.prediction :as prediction]
             [tolglow.registry :as registry]
             [tolglow.rig.reference :as reference]
             [tolglow.rig.roles :as roles]
-            [tolglow.rig.translate :as translate]))
+            [tolglow.rig.translate :as translate]
+            [tolglow.show :as show]
+            [tolglow.spatial :as spatial]
+            [tolglow.spatial.cues :as spatial-cues]
+            [tolglow.transport-pause-test :as pause]))
 
 (defn- scale-rig
   "rig with every position and pixel layout point multiplied by k per axis."
@@ -165,3 +171,165 @@
     (is (= (get-in a [:record :digest]) (get-in b [:record :digest])))
     (is (= (:model a) (:model b)))
     (is (not= (get-in a [:record :digest]) (get-in (translate/translate @source :pars) [:record :digest])))))
+
+;; Slice 2: synchronized arrivals and run records ------------------------------------
+
+(defn- with-motor-rates [model pan tilt]
+  (update-in model [:rig :fixtures]
+             (fn [fs] (mapv #(if (and (get-in % [:channels :pan]) (get-in % [:channels :tilt]))
+                               (assoc-in % [:calibration :motor-rate-deg-per-sec] {:pan pan :tilt tilt})
+                               %)
+                            fs))))
+
+(defn- movers [model] (roles/members (:rig model) :back.beam))
+
+(defn- sweep-show
+  "movers-pars with a synchronized two-point sweep across the movers."
+  [model]
+  (let [path (aim-paths/definition model {:id :sweep :points [[-2.0 0.0 1.0] [2.0 0.0 1.0]]
+                                          :targets (movers model) :sync-arrival? true
+                                          :duration {:beats 3}})]
+    (-> model
+        (update :registry registry/publish :effects path)
+        (update :registry registry/publish :cues {:id :sweep :effect-id :sweep}))))
+
+(deftest a-synchronized-arrival-is-solved-again-on-the-target
+  (let [source (sweep-show (with-motor-rates (reference/model :movers-pars) 180 120))
+        target (-> (reference/model :movers-pars) (update :rig scale-rig [1.5 1.0 1.5]) (with-motor-rates 60 40))
+        {:keys [model record]} (translate/translate source target)
+        effect (get-in model [:registry :effects :sweep])
+        launch {:op :cue/launch :cue-id :sweep}
+        at-bpm (fn [bpm] (assoc-in model [:transport :bpm] bpm))]
+    (is (= :synchronized-aim-path (get-in effect [:editor :type])))
+    (is (= (get-in source [:registry :effects :sweep :version]) (:version effect)) "cue pins keep resolving")
+    (testing "the path's points keep their rig-box place"
+      (is (= [[-3.0 0.0 1.5] [3.0 0.0 1.5]]
+             (mapv (fn [p] (mapv #(/ (Math/round (* 1000.0 (double %))) 1000.0) p)) (get-in effect [:editor :points])))))
+    (testing "solved against the target heads: their fingerprints, slower rates, longer travel"
+      (is (= (set (map name (movers model))) (set (map name (keys (get-in effect [:editor :rig-fingerprint]))))))
+      (is (< (get-in source [:registry :effects :sweep :editor :minimum-travel-ms])
+             (get-in effect [:editor :minimum-travel-ms]))))
+    (testing "launches at 70 and 180 BPM are admitted; the faster one stretches instead of clamping"
+      (doseq [bpm [70 180]]
+        (is (nil? (aim-paths/launch-problem (at-bpm bpm) launch nil)) (str bpm " BPM")))
+      (let [slow (aim-paths/launch-stretch (at-bpm 70) launch)
+            fast (aim-paths/launch-stretch (at-bpm 180) launch)
+            travel (get-in effect [:editor :minimum-travel-ms])]
+        (is (or (nil? slow) (>= (:duration-ms slow) travel)))
+        (is (some? fast))
+        (is (= travel (:duration-ms fast)) "the move lasts its full travel time")
+        (is (pos? (:stretched-by-ms fast)))))
+    (is (some #(and (= :XR13 (:rule %)) (= :resolved (:resolution %))) (:decisions record)))))
+
+(def run-record
+  {:record-id "r" :serial 2 :take-order {1 "r.1" 2 "r.2"}
+   :takes {"r.1" {:take-id "r.1" :cue-id :pair :start-beat 4 :release-beat 8 :end-beat 17/2
+                  :launch {:mode :persistent :targets [:front-par-2] :params {:wavelength 4.0}}
+                  :params {:wavelength 4.0}
+                  :moves [{:beat 6 :param :centre :value [1.0 3.6 1.5]} {:beat 13/2 :param :level :value 0.5}]
+                  :effect-id :wave :effect-version 1}
+           "r.2" {:take-id "r.2" :cue-id :gone :start-beat 9 :release-beat 10 :end-beat 10
+                  :launch {} :params {} :moves [] :effect-id :gone}}})
+
+(deftest run-record-events-fall-on-the-same-beats
+  (let [{translated :run-record :keys [decisions lost]} (translate/translate-run-record @source @doubled run-record)
+        take (get-in translated [:takes "r.1"])
+        beats (fn [t] [(:start-beat t) (:release-beat t) (:end-beat t) (mapv :beat (:moves t))])]
+    (is (= (beats (get-in run-record [:takes "r.1"])) (beats take)))
+    (is (= [:front-par-2] (get-in take [:launch :targets])) "same role and count: the same head")
+    (is (= 8.0 (get-in take [:launch :params :wavelength])))
+    (is (= 8.0 (get-in take [:params :wavelength])))
+    (is (= [2.0 3.6 3.0] (mapv #(/ (Math/round (* 1000.0 (double %))) 1000.0) (get-in take [:moves 0 :value]))))
+    (is (= 0.5 (get-in take [:moves 1 :value])) "a level is not geometry")
+    (testing "a take of a cue the show does not have is removed and listed"
+      (is (nil? (get-in translated [:takes "r.2"])))
+      (is (= {1 "r.1"} (:take-order translated)))
+      (is (= [{:kind :take :id "r.2" :cue-id :gone :reason :cue-lost}] lost)))
+    (is (= 1 (count decisions)))
+    (testing "the translated take's replay launch renders on the target"
+      (let [launch (live-runs/replay-launch take)
+            frame (prediction/frame (:model (translate/translate @source @doubled))
+                                    (render/compile-patch (get-in @doubled [:rig :fixtures]))
+                                    [{:id :pair :effect-id :wave :prediction-launch launch}] 0.0)]
+        (is (not (::prediction/failed? frame)))))))
+
+(def swell
+  "A beat-clock attack on the front pars, so a stop has something to hold."
+  {:id :swell :version 1 :params {:level {:type :number :default 1.0 :bounds [0.0 1.0]}}
+   :envelope {:attack {:beats 8}}
+   :outputs {:dimmer {:op :param :key :level}}})
+
+(defn- capture-runtime
+  "A real show owner on model whose sink keeps the first front par's dimmer byte."
+  [model]
+  (let [dmx (atom nil)
+        model (assoc model :transport {:playing? true :beat 0.0 :bpm 120.0})
+        sink {:send! (fn [universes _] (reset! dmx (bit-and 255 (first (get universes 1)))))}]
+    (assoc (show/create-runtime {:model model :sink sink :workspace-options nil}) ::dmx dmx)))
+
+(deftest a-translated-recording-holds-on-transport-stop
+  (let [source (-> @source
+                   (update :registry registry/publish :effects swell)
+                   (update :registry registry/publish :cues {:id :swell :effect-id :swell
+                                                             :selector (roles/selector :front.wash)}))
+        record {:record-id "s" :serial 1 :take-order {1 "s.1"}
+                :takes {"s.1" {:take-id "s.1" :cue-id :swell :start-beat 0 :release-beat nil :end-beat nil
+                               :launch {:mode :persistent} :params {:level 1.0} :moves [] :effect-id :swell}}}
+        {:keys [model]} (translate/translate source @doubled)
+        take (get-in (translate/translate-run-record source @doubled record) [:run-record :takes "s.1"])
+        launch (live-runs/replay-launch take)
+        setup! (fn [rt] (show/tick! rt 0)
+                 (let [reply (show/submit! rt :command {:op :cue/launch :cue-id :swell :launch launch})]
+                   (show/tick! rt 0)
+                   (is (= :accepted (:status (deref reply 1000 ::missing))))))
+        scenario {:setup! setup! :sample #(deref (::dmx %))}
+        frames (pause/run-scenario (capture-runtime model) scenario)
+        twin (pause/run-continuous (capture-runtime model) scenario)]
+    (let [at (fn [t] (some (fn [[ft v]] (when (= ft t) v)) frames))]
+      (is (< 0 (at 1000) (at 2000) (second (last twin))) "the swell is still rising when the stop comes"))
+    (is (= :frozen (pause/classify frames)))
+    (is (pause/resumes-exactly? frames twin))))
+
+;; Volumes and literal aim points ------------------------------------------------------
+
+(defn- setup-command
+  "Apply one show command to model, as showcase setup does."
+  [model payload now]
+  (spatial/apply-command
+   model (merge {:command-id (str "translate-test/" (:revision model)) :show-id (:show-id model)
+                 :epoch (:epoch model) :source {:adapter :test :session-id "setup"} :time-ms now}
+                payload)))
+
+(deftest a-volume-moves-as-geometry
+  (let [spawned (:model (spatial-cues/spawn @source {:op :spawn :id :orb :page-id :main :cell [2 1]
+                                                     :volume {:shape :sphere :position [0.0 2.4 0.0] :radius 1.0
+                                                              :selection #{:position}
+                                                              :falloff {:inner-m 0.5 :outer-m 1.0 :curve :linear}}
+                                                     :paint {:red 1.0}}
+                                            0 setup-command))
+        {:keys [model record]} (translate/translate spawned @doubled)
+        volume (get-in model [:registry :effects :orb :spatial-volume :volume])
+        round3 (fn [v] (if (number? v) (/ (Math/round (* 1000.0 (double v))) 1000.0) (mapv #(/ (Math/round (* 1000.0 (double %))) 1000.0) v)))
+        uniform 2.0]
+    (is (some? (get-in spawned [:registry :effects :orb])))
+    (testing "centre keeps its rig-box place; radius and falloff scale uniformly"
+      (is (= [0.0 2.4 0.0] (round3 (:position volume))))
+      (is (= uniform (round3 (:radius volume))))
+      (is (= [1.0 2.0] (mapv round3 [(get-in volume [:falloff :inner-m]) (get-in volume [:falloff :outer-m])]))))
+    (testing "the volume's own parameters follow"
+      (is (= uniform (round3 (get-in model [:registry :effects :orb :params :radius :default])))))
+    (is (nil? (get-in model [:variables :spatial :members])) "membership is recomputed on the target")
+    (is (some #(and (= :XR5 (:rule %)) (= :volume-geometry (:reason %))) (:decisions record)))
+    (is (= {} (translate/definition-errors model)))))
+
+(deftest a-literal-aim-point-keeps-its-rig-box-place
+  (let [source (-> (reference/model :movers-pars)
+                   (update :registry registry/publish :effects
+                           {:id :point :version 1 :targets (movers (reference/model :movers-pars))
+                            :outputs {:aim {:op :vec3 :args [2.0 0.0 1.5]}}})
+                   (update :registry registry/publish :cues {:id :point :effect-id :point}))
+        target (update (reference/model :movers-pars) :rig scale-rig [2.0 1.0 2.0])
+        {:keys [model record]} (translate/translate source target)]
+    (is (= [4.0 0.0 3.0] (mapv #(/ (Math/round (* 1000.0 (double %))) 1000.0)
+                               (get-in model [:registry :effects :point :outputs :aim :args]))))
+    (is (not-any? #(= :computed-aim-point (:reason %)) (:decisions record)))))
