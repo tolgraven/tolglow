@@ -88,7 +88,7 @@
   [source target]
   (mapv (fn [s t] (if (or (< s 1e-9) (< t 1e-9)) 1.0 (/ t s))) (:extent source) (:extent target)))
 
-(defn- uniform-ratio [ratios]
+(defn- uniform-ratio [rules ratios]
   (let [hs (map #(nth ratios %) (:horizontal-axes rules))]
     (Math/pow (reduce * 1.0 hs) (/ 1.0 (count hs)))))
 
@@ -120,6 +120,29 @@
                  (:fixtures rig))
     :roles (:roles rig)}))
 
+;; Decisions --------------------------------------------------------------------
+
+(defn decision-id
+  "A decision's stable ID, derived from its kind and subject only (the
+  parameter or facet it decides for that subject), never from its outcome, so
+  two runs over the same inputs name every decision the same way (#887)."
+  [{:keys [kind id version param facet]}]
+  (str/join "-" (cons "d" (map label (remove nil? [kind id version (or param facet)])))))
+
+(defn- role-decision-id [role] (decision-id {:kind :role :id role}))
+
+(defn- chosen
+  "The candidate chosen for decision d: the caller's choice when it names one
+  of d's candidates, else d's default."
+  [choices d]
+  (let [c (:chosen (get choices (decision-id d)))]
+    (if (some #{c} (:candidates d)) c (:default d))))
+
+(defn- fixture-reads
+  "What a rule reads of a target fixture: everything but its DMX address."
+  [f]
+  (dissoc f :address :universe))
+
 ;; Assignment -------------------------------------------------------------------
 
 (defn- capabilities [fixture]
@@ -134,7 +157,7 @@
 
 (defn- head-cost
   "Normalised rig-box distance plus the capability mismatch penalty."
-  [{source-box :source target-box :target} s t]
+  [{source-box :source target-box :target rules :rules} s t]
   (let [ps (roles/npos source-box (or (geometry/fixture-position s) [0 0 0]))
         pt (roles/npos target-box (or (geometry/fixture-position t) [0 0 0]))
         distance (Math/sqrt (reduce + (map #(let [d (- (double %1) (double %2))] (* d d)) ps pt)))
@@ -195,7 +218,7 @@
   [boxes source-heads target-heads]
   (let [ns (count source-heads) nt (count target-heads)
         cost (fn [s t] (head-cost boxes s t))]
-    (if (and (= ns nt) (<= ns (:optimal-assignment-max-heads rules)))
+    (if (and (= ns nt) (<= ns (:optimal-assignment-max-heads (:rules boxes))))
       (let [matrix (mapv (fn [s] (mapv #(cost s %) target-heads)) source-heads)
             columns (hungarian matrix)]
         (into {} (map-indexed (fn [i j] [(:id (nth target-heads j)) (:id (nth source-heads i))])) columns))
@@ -209,33 +232,80 @@
   [groups]
   (sort-by (fn [[r]] [(if (:ordinal (roles/parse r)) 0 1) (label r)]) groups))
 
+(defn- head-reads
+  "What assignment reads of a head: its ID, rig-box place and capabilities."
+  [box f]
+  {:id (:id f)
+   :npos (mapv double (roles/npos box (or (geometry/fixture-position f) [0 0 0])))
+   :capabilities (into (sorted-set) (map label) (capabilities f))})
+
+(defn- role-choice
+  "The unused target role chosen for an absent source role, or nil (dark)."
+  [choices role candidates]
+  (let [c (chosen choices {:kind :role :id role :default "dark" :candidates candidates})]
+    (when (str/starts-with? c "to:") (keyword (subs c 3)))))
+
 (defn- assignment
-  "XR3 over every role both rigs declare or propose. Returns
-  {:target->source {tid sid} :source->targets {sid [tid …]} :roles {…}
-   :unassigned-source [sid …] :unassigned-target [tid …]}."
-  [source-rig target-rig boxes]
+  "XR3 over every role both rigs declare or propose. A source role the target
+  lacks stays dark unless a choice puts it onto a target role no source role
+  uses (#887). Returns {:target->source {tid sid} :source->targets {sid [tid …]}
+  :roles {…} :decisions [role decision …] :source-role-of {sid role}
+  :unassigned-source [sid …] :unassigned-target [tid …]}."
+  [source-rig target-rig boxes choices]
   (let [s-map (roles/role-map source-rig) t-map (roles/role-map target-rig)
         s-by-id (into {} (map (juxt :id identity)) (:fixtures source-rig))
         t-by-id (into {} (map (juxt :id identity)) (:fixtures target-rig))
         t-order (into {} (map-indexed (fn [i f] [(:id f) i])) (:fixtures target-rig))
         t-groups (:groups t-map)
-        [mapping done-s done-t matched]
-        (reduce (fn [[mapping done-s done-t matched] [r s-heads]]
-                  (let [t-heads (get t-groups r)
-                        s-free (vec (remove done-s s-heads))
-                        t-free (vec (remove done-t t-heads))]
-                    (if (or (empty? s-free) (empty? t-free))
-                      [mapping done-s done-t matched]
-                      (let [m (assign-role boxes (mapv s-by-id s-free) (mapv t-by-id t-free))]
-                        [(merge mapping m) (into done-s s-free) (into done-t t-free)
-                         (assoc matched r {:source (count s-free) :target (count t-free)})]))))
-                [{} #{} #{} (sorted-map-by by-label)]
-                (head-roles (:groups s-map)))
-        followed (set (vals mapping))]
+        ordered (head-roles (:groups s-map))
+        step (fn [[mapping done-s done-t matched] [r s-heads t-role]]
+               (let [s-free (vec (remove done-s s-heads))
+                     t-free (vec (remove done-t (get t-groups t-role)))]
+                 (if (or (empty? s-free) (empty? t-free))
+                   [mapping done-s done-t matched]
+                   (let [m (assign-role boxes (mapv s-by-id s-free) (mapv t-by-id t-free))]
+                     [(merge mapping m) (into done-s s-free) (into done-t t-free)
+                      (assoc matched r {:source (count s-free) :target (count t-free) :target-role t-role
+                                        :source-heads s-free :target-heads t-free :mapping m})]))))
+        by-name (reduce step [{} #{} #{} (sorted-map-by by-label)] (map (fn [[r hs]] [r hs r]) ordered))
+        [_ named-s named-t named] by-name
+        absent (first (reduce (fn [[acc seen] [r hs]]
+                                (let [free (vec (remove (into named-s seen) hs))]
+                                  (if (seq free) [(conj acc [r free]) (into seen free)] [acc seen])))
+                              [[] #{}] ordered))
+        unused (vec (for [[r hs] (head-roles t-groups)
+                          :when (and (seq hs) (not-any? named-t hs) (not (contains? (:groups s-map) r)))]
+                      r))
+        candidates (into ["dark"] (map #(str "to:" (label %))) unused)
+        choice (into {} (for [[r _] absent] [r (role-choice choices r candidates)]))
+        [mapping _ _ matched] (reduce step by-name (keep (fn [[r hs]] (when-let [t (choice r)] [r hs t])) absent))
+        followed (set (vals mapping))
+        sorted-mapping (fn [m] (into (sorted-map-by (fn [a b] (compare (t-order a) (t-order b)))) m))
+        s-reads (fn [ids] (mapv #(head-reads (:source boxes) (s-by-id %)) ids))
+        t-reads (fn [ids] (mapv #(head-reads (:target boxes) (t-by-id %)) ids))
+        decisions (concat
+                   (for [[r {:keys [source-heads target-heads mapping]}] named]
+                     {:kind :role :id r :rule :XR3 :resolution :resolved :reason :same-role :target-role r
+                      :mapping (sorted-mapping mapping)
+                      ::reads {:source (s-reads source-heads) :target (t-reads target-heads)}})
+                   (for [[r free] absent
+                         :let [{:keys [target-role mapping]} (get matched r)]]
+                     {:kind :role :id r :rule :XR3 :resolution :open
+                      ;; Two absent roles can ask for the same target role; the first in role order has it.
+                      :reason (if (and (choice r) (not target-role)) :target-role-taken :role-absent)
+                      :default "dark" :candidates candidates
+                      :chosen (if-let [t (choice r)] (str "to:" (label t)) "dark")
+                      :target-role target-role :mapping (sorted-mapping (or mapping {}))
+                      ::reads {:source (s-reads free)
+                               :candidates (into (sorted-map-by by-label)
+                                                 (for [u unused] [u (t-reads (get t-groups u))]))}}))]
     {:target->source mapping
      :source->targets (update-vals (group-by mapping (sort-by t-order (keys mapping)))
                                    (fn [ts] (vec (sort-by t-order ts))))
-     :roles matched
+     :roles (into (sorted-map-by by-label) (map (fn [[r m]] [r (select-keys m [:source :target :target-role])])) matched)
+     :decisions (vec decisions)
+     :source-role-of (merge (into {} (for [[r free] absent, h free] [h r]))
+                            (into {} (for [[r m] named, h (:source-heads m)] [h r])))
      :role-sources {:source (:source s-map) :target (:source t-map)}
      :role-groups {:source (:groups s-map) :target t-groups}
      :unassigned-source (vec (remove followed (map :id (:fixtures source-rig))))
@@ -258,7 +328,7 @@
            (and (= :m (:unit schema)) (vec3? (:default schema)) (#{:position :point} (:semantic/type schema))))))
 
 (defn- length-schema? [schema]
-  (and (map? schema) (= :m (:unit schema)) (not (position-schema? schema))))
+  (and (map? schema) (or (= :m (:unit schema)) (::scaled schema)) (not (position-schema? schema))))
 
 (defn- unitless-number? [schema]
   (and (map? schema) (#{:number :vector} (:type schema)) (nil? (:unit schema))
@@ -295,14 +365,38 @@
       (cond-> (assoc schema :default default)
         bounds (assoc :bounds bounds)))))
 
+(defn- frames [ctx] (select-keys ctx [:source-box :target-box]))
+
+(defn- scale-of [ctx schema]
+  (if (vec3? (:default schema)) (:ratios ctx) (:uniform ctx)))
+
+(defn- xj7 [subject k]
+  (merge subject {:param k :rule :XJ7 :default "kept" :candidates ["kept" "scaled"]}))
+
+(defn- param-schemas
+  "An effect's parameter schemas with every unitless parameter whose XJ7
+  decision chose \"scaled\" marked to scale as a length."
+  [ctx effect]
+  (let [subject {:kind :effect :id (:id effect) :version (:version effect)}]
+    (when (map? (:params effect))
+      (into {} (map (fn [[k schema]]
+                      [k (if (and (unitless-number? schema) (= "scaled" (chosen (:choices ctx) (xj7 subject k))))
+                           (assoc schema ::scaled true)
+                           schema)]))
+            (:params effect)))))
+
 (defn- params-decisions [ctx subject params]
   (for [[k schema] (sort-by (comp label key) params)
-        :let [decision (cond (position-schema? schema) {:rule :XR1 :resolution :resolved :reason :rig-box}
-                             (length-schema? schema) {:rule :XR2 :resolution :resolved :reason :extent-ratio}
-                             (unitless-number? schema) {:rule :XJ7 :resolution :open :reason :unit-unknown
-                                                        :default :kept})]
+        :let [reads {::reads {:schema schema :frames (frames ctx)}}
+              decision (cond (position-schema? schema) {:rule :XR1 :resolution :resolved :reason :rig-box}
+                             (length-schema? schema) {:rule :XR2 :resolution :resolved :reason :extent-ratio
+                                                      :scale (scale-of ctx schema)}
+                             (unitless-number? schema)
+                             (let [d (xj7 subject k) c (chosen (:choices ctx) d)]
+                               (cond-> (assoc d :resolution :open :reason :unit-unknown :chosen c)
+                                 (= "scaled" c) (assoc :scale (scale-of ctx schema)))))]
         :when decision]
-    (merge subject {:param k} decision)))
+    (merge subject {:param k} decision reads)))
 
 ;; Definitions -------------------------------------------------------------------
 
@@ -384,6 +478,16 @@
       (vector? outputs) (mapv #(if (= :aim (:attribute %)) (update % :value fix) %) outputs)
       :else outputs)))
 
+(defn- targets-decision
+  "XR4 for explicit source heads: what they map to and what that read."
+  [ctx heads mapped]
+  {:rule :XR4 :facet :targets :resolution (if (seq mapped) :resolved :blocked)
+   :reason (if (seq mapped) :assigned :no-target-heads)
+   :source-heads (count heads) :target-heads (count mapped) :mapped mapped
+   ::heads heads
+   ::reads {:heads heads :mapped (into (sorted-map-by by-label)
+                                       (select-keys (get-in ctx [:assignment :source->targets]) heads))}})
+
 (defn- republish-aim-path
   "XR1 + XR13: an aim path's editor points keep their rig-box place and the
   path is published again on the target, so a synchronized arrival is solved
@@ -400,24 +504,28 @@
                       :mode (:mode editor) :duration (:duration editor)}
                sync? (assoc :sync-arrival? true))
         ;; A fresh registry: the target show's own definitions are not this show's.
-        model (update (:target-model ctx) :registry assoc :effects {} :cues {} :versions {})]
+        model (update (:target-model ctx) :registry assoc :effects {} :cues {} :versions {})
+        t-by-id (into {} (map (juxt :id identity)) (get-in ctx [:target-rig :fixtures]))
+        path-reads {:editor editor :frames (frames ctx) :targets (mapv (comp fixture-reads t-by-id) targets)}
+        assigned (merge subject (targets-decision ctx (:targets effect) targets))]
     (if (empty? targets)
       {:lost (merge subject {:reason :no-target-heads :source-heads (count (:targets effect))})
-       :decisions [(merge subject {:rule :XR4 :resolution :blocked :reason :no-target-heads})]}
+       :decisions [assigned]}
       (try
         (let [published (aim-paths/definition model spec)]
           {:effect (merge (select-keys effect [:categories :category :priority])
                           (assoc published :version (:version effect)))
-           :decisions [(merge subject {:rule :XR4 :resolution :resolved :reason :assigned
-                                       :source-heads (count (:targets effect)) :target-heads (count targets)})
-                       (merge subject {:rule (if sync? :XR13 :XR1) :resolution :resolved
-                                       :reason (if sync? :solved-on-target :rig-box)}
+           :decisions [assigned
+                       (merge subject {:rule (if sync? :XR13 :XR1) :facet :path :resolution :resolved
+                                       :reason (if sync? :solved-on-target :rig-box)
+                                       ::heads (:targets effect) ::reads path-reads}
                               (when sync? {:arrival-duration (get-in published [:editor :arrival-duration])
                                            :minimum-travel-ms (get-in published [:editor :minimum-travel-ms])}))]})
         (catch clojure.lang.ExceptionInfo e
           {:lost (merge subject {:reason :aim-path-refused :message (ex-message e)})
-           :decisions [(merge subject {:rule (if sync? :XR13 :XR1) :resolution :blocked
-                                       :reason :aim-path-refused})]})))))
+           :decisions [assigned
+                       (merge subject {:rule (if sync? :XR13 :XR1) :facet :path :resolution :blocked
+                                       :reason :aim-path-refused ::heads (:targets effect) ::reads path-reads})]})))))
 
 (defn- translate-effect
   "{:effect e :decisions […]} or {:lost reason-map :decisions […]}."
@@ -431,15 +539,15 @@
   (let [subject {:kind :effect :id (:id effect) :version (:version effect)}
         targets (:targets effect)
         mapped (when (sequential? targets) (map-heads (:assignment ctx) targets))
-        params (when (map? (:params effect)) (update-vals (:params effect) #(translate-schema ctx %)))
+        params (when (map? (:params effect))
+                 (update-vals (param-schemas ctx effect) #(dissoc (translate-schema ctx %) ::scaled)))
         world (literal-world-space effect)
         volume? (map? (get-in effect [:spatial-volume :volume]))
         decisions (cond-> (vec (params-decisions ctx subject (:params effect)))
                     (sequential? targets)
-                    (conj (merge subject {:rule :XR4 :resolution (if (seq mapped) :resolved :blocked)
-                                          :reason (if (seq mapped) :assigned :no-target-heads)
-                                          :source-heads (count targets) :target-heads (count mapped)}))
-                    world (conj (merge subject {:rule :XR1 :resolution :open :reason world})))]
+                    (conj (merge subject (targets-decision ctx targets mapped)))
+                    world (conj (merge subject {:rule :XR1 :facet :aim :resolution :open :reason world
+                                                ::reads {:outputs (:outputs effect)}})))]
     (if (and (sequential? targets) (seq targets) (empty? mapped))
       {:lost (merge subject {:reason :no-target-heads :source-heads (count targets)}) :decisions decisions}
       {:effect (cond-> effect
@@ -450,7 +558,8 @@
                  (and volume? (map? (:params effect)))
                  (update :params #(into {} (map (fn [[k sch]] [k (translate-volume-schema ctx k sch)])) %)))
        :decisions (cond-> decisions
-                    volume? (conj (merge subject {:rule :XR5 :resolution :resolved :reason :volume-geometry})))})))
+                    volume? (conj (merge subject {:rule :XR5 :facet :volume :resolution :resolved :reason :volume-geometry
+                                                  ::reads {:volume (:spatial-volume effect) :frames (frames ctx)}})))})))
 
 (defn- role-of
   "The target role whose heads are exactly ids, or nil."
@@ -461,7 +570,7 @@
 
 (defn- translate-selector
   "[selector decision] for a cue selector."
-  [{:keys [assignment source-rig]} subject selector]
+  [{:keys [assignment source-rig] :as ctx} subject selector]
   (let [s-groups (get-in assignment [:role-groups :source])
         t-groups (get-in assignment [:role-groups :target])
         heads (cond (:fixture-ids selector) (vec (:fixture-ids selector))
@@ -474,26 +583,34 @@
     (cond
       (or (nil? selector) (keyword? selector)) [selector nil]
       (:volume-id selector)
-      [selector (merge subject {:rule :XR5 :resolution :resolved :reason :volume-membership-recomputed})]
+      [selector (merge subject {:rule :XR5 :resolution :resolved :reason :volume-membership-recomputed
+                                ::reads {:selector selector}})]
       (and role (roles/role? role) (contains? t-groups role))
-      [selector (merge subject {:rule :XR5 :resolution :resolved :reason :same-role :role role})]
+      [selector (merge subject {:rule :XR5 :resolution :resolved :reason :same-role :role role
+                                ::heads (get s-groups role)
+                                ::reads {:selector selector :target (get t-groups role)}})]
       (some? heads)
       (let [mapped (map-heads assignment heads)
-            as-role (role-of t-groups mapped)]
+            as-role (role-of t-groups mapped)
+            d (targets-decision ctx heads mapped)]
         (if (empty? mapped)
-          [nil (merge subject {:rule :XR4 :resolution :blocked :reason :no-target-heads :source-heads (count heads)})]
+          [nil (merge subject d {:rule (if (:group-id selector) :XR5 :XR4)
+                                 ::reads (assoc (::reads d) :selector selector)})]
           [(if as-role (roles/selector as-role) {:fixture-ids mapped})
-           (merge subject {:rule (if (:group-id selector) :XR5 :XR4) :resolution :resolved :reason :assigned
-                           :source-heads (count heads) :target-heads (count mapped)}
+           (merge subject d {:rule (if (:group-id selector) :XR5 :XR4)
+                             ::reads (assoc (::reads d) :selector selector :as-role as-role)}
                   (when as-role {:role as-role}))]))
-      :else [nil (merge subject {:rule :XR5 :resolution :blocked :reason :unknown-selector})])))
+      :else [nil (merge subject {:rule :XR5 :resolution :blocked :reason :unknown-selector
+                                 ::reads {:selector selector}})])))
 
 (defn- ms-durations
-  "XR12: explicit millisecond durations under x, as decisions."
+  "XR12: explicit millisecond durations under x, as one decision."
   [subject x]
-  (for [entry (tree-seq coll? seq x)
-        :when (and (map? entry) (number? (:ms entry)) (= 1 (count entry)))]
-    (merge subject {:rule :XR12 :resolution :resolved :reason :explicit-ms-kept :ms (:ms entry)})))
+  (let [ms (vec (for [entry (tree-seq coll? seq x)
+                      :when (and (map? entry) (number? (:ms entry)) (= 1 (count entry)))]
+                  (:ms entry)))]
+    (when (seq ms)
+      [(merge subject {:rule :XR12 :facet :timing :resolution :resolved :reason :explicit-ms-kept :ms ms ::reads {:ms ms}})])))
 
 (defn- translate-cue-params [ctx effect schemas values]
   (if (and (map? values) (contains? effect :spatial-volume))
@@ -516,10 +633,10 @@
 (defn- translate-cue [ctx effects cue]
   (let [subject {:kind :cue :id (:id cue)}
         effect (registry/cue-effect {:effects (:current effects) :versions (:versions effects)} cue)
-        schemas (:params effect)
+        schemas (param-schemas ctx effect)
         selector? (contains? cue :selector)
         [selector decision] (when selector? (translate-selector ctx subject (:selector cue)))
-        decisions (cond-> (vec (ms-durations subject cue)) decision (conj decision))]
+        decisions (cond-> (vec (ms-durations subject cue)) decision (conj (assoc decision :facet :selector)))]
     (cond
       (nil? effect)
       {:lost (merge subject {:reason :effect-lost :effect-id (:effect-id cue)}) :decisions decisions}
@@ -538,17 +655,21 @@
   (if (keyword? target) (reference/model target) target))
 
 (defn- context
-  "What every rule reads: both rigs, their frames, the extent ratios and the
-  role assignment. A pure function of the source model and the target."
-  [source-model target]
-  (let [target-model (target-model-of target)
+  "What every rule reads: both rigs, their frames, the extent ratios, the rule
+  table, the caller's choices and the role assignment. A pure function of the
+  source model, the target and the options."
+  [source-model target {:keys [choices] :as opts}]
+  (let [rules (:rules opts rules)
+        target-model (target-model-of target)
         source-rig (:rig source-model) target-rig (:rig target-model)
         source-box (frame (:fixtures source-rig)) target-box (frame (:fixtures target-rig))
         r (ratios source-box target-box)]
-    {:target-model target-model :source-rig source-rig :target-rig target-rig
+    {:rules rules :choices (or choices {})
+     :target-model target-model :source-rig source-rig :target-rig target-rig
      :same? (= (fingerprint source-rig) (fingerprint target-rig))
-     :source-box source-box :target-box target-box :ratios r :uniform (uniform-ratio r)
-     :assignment (assignment source-rig target-rig {:source source-box :target target-box})}))
+     :source-box source-box :target-box target-box :ratios r :uniform (uniform-ratio rules r)
+     :assignment (assignment source-rig target-rig {:source source-box :target target-box :rules rules}
+                             (or choices {}))}))
 
 (defn- new-show-id [source target]
   (keyword (str (label (:show-id source :show)) "-on-" (label (:show-id target :rig)))))
@@ -556,7 +677,22 @@
 (defn- running [model]
   (vec (for [[id instance] (sort-by (comp label key) (:instances model))]
          {:kind :instance :id id :cue-id (:cue-id instance) :rule :XR15 :resolution :resolved
-          :reason :running-instance-not-carried})))
+          :reason :running-instance-not-carried ::reads {:cue-id (:cue-id instance)}})))
+
+(defn- finish-decision
+  "A decision with its stable ID, the digest of exactly what it read, the role
+  decisions it depends on and who chose (#887)."
+  [ctx d]
+  (let [id (decision-id d)
+        role-of (get-in ctx [:assignment :source-role-of])
+        depends (->> (::heads d) (keep role-of) distinct (map role-decision-id)
+                     (remove #{id}) sort vec)
+        choice (get (:choices ctx) id)]
+    (-> (dissoc d ::reads ::heads)
+        (assoc :decision-id id
+               :inputs (replay/digest {:rules (:id (:rules ctx)) :reads (::reads d)})
+               :depends depends
+               :by (if (and choice (some #{(:chosen choice)} (:candidates d))) (:by choice :human) :rule)))))
 
 (defn- translate-registry [ctx source-registry]
   (let [effect-results (into {} (for [[id e] (:effects source-registry)] [id (translate-effect ctx e)]))
@@ -597,8 +733,8 @@
   decision with its rule and resolution, every lost cue or effect and every
   source head no target head follows. Same inputs, same :digest."
   ([source-model target] (translate source-model target {}))
-  ([source-model target {:keys [show-id]}]
-   (let [{:keys [target-model same? source-rig target-rig assignment] :as ctx} (context source-model target)
+  ([source-model target {:keys [show-id] :as opts}]
+   (let [{:keys [target-model same? source-rig target-rig assignment] :as ctx} (context source-model target opts)
          r (:ratios ctx)
          translated (if same?
                       (assoc (select-keys (:registry source-model) [:effects :cues :versions]) :decisions [] :lost [])
@@ -610,11 +746,17 @@
                                                  (:versions (:registry target-model)))
                                            (:versions translated))})
          show-id (or show-id (new-show-id source-model target-model))
-         decisions (sort-decisions
-                    (concat (when same? [{:kind :rig :id :target :rule :XR16 :resolution :resolved :reason :same-rig}])
-                            (:decisions translated)
-                            (running source-model)))
-         record-body {:rules (:id rules)
+         decisions (->> (concat (if same?
+                                  [{:kind :rig :id :target :rule :XR16 :resolution :resolved :reason :same-rig
+                                    ::reads {:source (fingerprint source-rig) :target (fingerprint target-rig)}}]
+                                  (:decisions assignment))
+                                (:decisions translated)
+                                (running source-model))
+                        (map #(finish-decision ctx %))
+                        (reduce (fn [acc d] (if (contains? acc (:decision-id d)) acc (assoc acc (:decision-id d) d))) {})
+                        vals
+                        sort-decisions)
+         record-body {:rules (:id (:rules ctx))
                       :source {:show-id (:show-id source-model) :rig (fingerprint source-rig)}
                       :target {:rig (fingerprint target-rig) :reference (when (keyword? target) target)}
                       :same-rig? same?
@@ -635,7 +777,7 @@
                    (cond-> (get-in source-model [:variables :spatial :members])
                      (update-in [:variables :spatial] dissoc :members))
                    (assoc-in [:extensions ::provenance]
-                             {:rules (:id rules) :record digest :source-show-id (:show-id source-model)}))]
+                             {:rules (:id (:rules ctx)) :record digest :source-show-id (:show-id source-model)}))]
      {:model model :record (assoc record-body :digest digest)})))
 
 (defn summary
@@ -660,16 +802,16 @@
 
 ;; Run records --------------------------------------------------------------------
 
-(defn- take-schemas
-  "Parameter schemas of the effect a take ran, from the source registry."
+(defn- take-effect
+  "The effect a take ran, from the source registry."
   [registry {:keys [cue-id effect-id effect-version]}]
-  (:params (or (when effect-version (get-in registry [:versions [:effects effect-id effect-version]]))
-               (get-in registry [:effects effect-id])
-               (registry/cue-effect registry (get-in registry [:cues cue-id])))))
+  (or (when effect-version (get-in registry [:versions [:effects effect-id effect-version]]))
+      (get-in registry [:effects effect-id])
+      (registry/cue-effect registry (get-in registry [:cues cue-id]))))
 
 (defn- translate-take [ctx source-registry carried-cues take]
   (let [subject {:kind :take :id (:take-id take) :cue-id (:cue-id take)}
-        schemas (take-schemas source-registry take)
+        schemas (param-schemas ctx (take-effect source-registry take))
         targets (get-in take [:launch :targets])
         mapped (when (sequential? targets) (map-heads (:assignment ctx) targets))]
     (cond
@@ -696,18 +838,19 @@
   moves keep theirs. Launch targets follow the role assignment and
   metre-typed values follow the frames. A take whose cue the translation lost
   is removed and listed. Returns {:run-record :decisions :lost}."
-  [source-model target run-record]
-  (let [ctx (context source-model target)
-        carried (if (:same? ctx)
-                  (set (keys (get-in source-model [:registry :cues])))
-                  (set (keys (:cues (translate-registry ctx (:registry source-model))))))
-        results (into (sorted-map) (for [[id take] (:takes run-record)]
-                                     [id (if (:same? ctx) {:take take}
-                                             (translate-take ctx (:registry source-model) carried take))]))
-        lost-ids (set (keep (fn [[id r]] (when (:lost r) id)) results))]
-    {:run-record (-> run-record
-                     (assoc :takes (into {} (keep (fn [[id r]] (when-let [t (:take r)] [id t]))) results))
-                     (cond-> (map? (:take-order run-record))
-                       (update :take-order #(into (empty %) (remove (comp lost-ids val)) %))))
-     :decisions (sort-decisions (keep :decision (vals results)))
-     :lost (sort-decisions (keep :lost (vals results)))}))
+  ([source-model target run-record] (translate-run-record source-model target run-record {}))
+  ([source-model target run-record opts]
+   (let [ctx (context source-model target opts)
+         carried (if (:same? ctx)
+                   (set (keys (get-in source-model [:registry :cues])))
+                   (set (keys (:cues (translate-registry ctx (:registry source-model))))))
+         results (into (sorted-map) (for [[id take] (:takes run-record)]
+                                      [id (if (:same? ctx) {:take take}
+                                              (translate-take ctx (:registry source-model) carried take))]))
+         lost-ids (set (keep (fn [[id r]] (when (:lost r) id)) results))]
+     {:run-record (-> run-record
+                      (assoc :takes (into {} (keep (fn [[id r]] (when-let [t (:take r)] [id t]))) results))
+                      (cond-> (map? (:take-order run-record))
+                        (update :take-order #(into (empty %) (remove (comp lost-ids val)) %))))
+      :decisions (sort-decisions (keep :decision (vals results)))
+      :lost (sort-decisions (keep :lost (vals results)))})))
