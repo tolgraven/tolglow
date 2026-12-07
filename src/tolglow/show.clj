@@ -6886,6 +6886,7 @@
 (defn controller-learn!
   "Turn learn on ({:on? true}) or off (#1326). While it is on, for
   controller-learn-ms, the next press of a free button on any connected Push
+  or free control of a generic MIDI session
   runs nothing; it is published at [:status :controller-learn :learned] as
   {:device-kind :control :session-id :at} for Studio to bind, and learn ends."
   [runtime {:keys [on?]}]
@@ -7148,7 +7149,7 @@
             open! (case kind :push-2 (if push-2-surface? push-2-surface/connect! devices/open-push-2!)
                          :push-3 (if (or push-3-surface? push-3-history?) push-3-surface/connect! devices/open-push-3!)
                          :push-3-midi devices/open-push-3-midi! :seaboard devices/open-seaboard! :x-touch x-touch/connect!
-                         :midi devices/open-midi! :osc devices/open-osc! :sensor devices/open-sensor!
+                         :midi action-bindings/connect-midi! :osc devices/open-osc! :sensor devices/open-sensor!
                          (throw (ex-info "Unknown device kind" {:kind kind})))
             push-3-variation-pads? (and (= kind :push-3) (true? (:cue-variation-pads? options)))
             ;; Validates the cue channel bindings before any port opens.
@@ -7170,7 +7171,7 @@
                       ;; A selection the Push picks itself is published without waiting on the owner.
                       surface-grid? (assoc :surface-id id :publish! #(surface-command! runtime epoch id %))
                       ;; Studio's learn (#1326): the next free button press names a control.
-                      (or push-2-surface? push-3-surface?)
+                      (or push-2-surface? push-3-surface? (= :midi kind))
                       (assoc action-bindings/learning-key (fn [time-ms] (controller-learning? runtime time-ms)))
                       ;; Capture runs outside the session lock, after the press (#671).
                       ;; Sending to Live from Push, (capture-action! runtime :send {:handoff? true}), is tracked in #706.

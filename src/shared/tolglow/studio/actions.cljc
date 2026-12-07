@@ -300,7 +300,7 @@
   (if-let [rows (device-rows binding)]
     (let [ids (map :mode rows)]
       (or (some (fn [{:keys [mode target]}]
-                  (cond (and (some? mode) (not= :push (get-in modes [mode :source])))
+                  (cond (and (some? mode) (or (not= :push surface) (not= :push (get-in modes [mode :source]))))
                         (str mode " is not a " (name surface) " mode")
                         :else (:error (device-command target surface))))
                 rows)
@@ -332,12 +332,28 @@
   [bindings device-kind action-id]
   (device-unbind bindings device-kind action-id))
 
+(defn midi-control
+  "{:channel :type :number} of a generic MIDI control keyword, :ch1-note-36 or
+  :ch16-cc-20 (channels count from 1), else nil."
+  [control]
+  (when-let [[_ ch type n] (and (keyword? control) (re-matches #"ch(\d{1,2})-(note|cc)-(\d{1,3})" (name control)))]
+    (let [ch (parse-long ch) n (parse-long n)]
+      (when (and (<= 1 ch 16) (<= 0 n 127))
+        {:channel (dec ch) :type (keyword type) :number n}))))
+
+(defn midi-control-id
+  "The control keyword of a generic MIDI control (channel counts from 0)."
+  [channel type number]
+  (keyword (str "ch" (inc channel) "-" (name type) "-" number)))
+
 (defn device-control-label
   "A controller binding's label: \"Push 3: Note\", \"Push 2: CC 90\",
-  \"MIDI: ch 1 CC 20\"."
+  \"MIDI: ch 1 CC 20\" (a map or midi-control keyword)."
   [{:keys [device-kind control]}]
   (str (get device-labels device-kind (some-> device-kind name)) ": "
-       (cond (keyword? control) (str/capitalize (str/replace (name control) "-" " "))
+       (cond (midi-control control) (let [{:keys [channel type number]} (midi-control control)]
+                                      (str "ch " (inc channel) (if (= :note type) " note " " CC ") number))
+             (keyword? control) (str/capitalize (str/replace (name control) "-" " "))
              (integer? control) (str "CC " control)
              (map? control) (str "ch " (inc (or (:channel control) 0))
                                  (if (contains? control :note) (str " note " (:note control)) (str " CC " (:controller control))))
