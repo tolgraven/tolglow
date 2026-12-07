@@ -71,7 +71,7 @@
 .debug-look-meta:empty { margin:0 }
 .debug-look-meta strong { color:var(--text); font-size:.9286rem; font-weight:600 }
 .debug-look-pages { justify-content:flex-end; margin-bottom:.5715rem; color:var(--muted); font-size:.8572rem; font-variant-numeric:tabular-nums }
-.debug-look-pages .button[aria-disabled=true] { opacity:.45; cursor:default; transform:none }
+.debug-look-pages .button[aria-disabled=true] { transform:none }
 .debug-look-table { border:var(--line-width-hair) solid var(--debug-line); border-radius:.5715rem; background:#171c18 }
 .debug-look-table table { width:100%; border-spacing:0; table-layout:fixed; text-align:left; font-size:.9286rem; line-height:1.35 }
 .debug-look-measurement { width:44% }

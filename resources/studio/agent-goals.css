@@ -66,7 +66,7 @@
 }
 .agent-goal-button:hover:not(:disabled){background:linear-gradient(180deg,rgb(70 75 80),rgb(42 45 50) 55%,rgb(33 36 40))}
 .agent-goal-button:active:not(:disabled){background:linear-gradient(180deg,rgb(30 32 36),rgb(42 45 50));box-shadow:inset 0 .0715rem .2143rem rgb(0 0 0/.45)}
-.agent-goal-button:disabled{opacity:.45;cursor:default}
+.agent-goal-button:disabled{cursor:default}
 .agent-goal-button:is([data-action=up],[data-action=down]){min-width:2.1429rem;padding:.1429rem .4286rem;font-size:var(--font-m);line-height:1}
 .agent-goal-button.primary{background:linear-gradient(180deg,rgb(178 84 70/.95),rgb(140 40 36/.9));border-color:rgb(80 20 18/.6)}
 .agent-goal-button:focus-visible{outline:var(--line-width) solid var(--accent);outline-offset:.1429rem}

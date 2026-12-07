@@ -80,7 +80,7 @@
   cursor: pointer;
 }
 .view-tab-action:hover:not(:disabled) { color: var(--text); background: #1d221c; }
-.view-tab-action:disabled { opacity: .35; cursor: default; }
+.view-tab-action:disabled {cursor: default}
 .view-tab-action.text-button { font-size: .7858rem; padding: 0 .5715rem; }
 
 @media (max-width: 37.5rem) {

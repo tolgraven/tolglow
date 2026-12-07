@@ -1,0 +1,23 @@
+/* Disabled buttons read as absent, not as a quieter secondary: the fill goes,
+   the hairline turns dashed and the label and icon fall to muted. Opacity
+   alone (still the rule for other buttons, styles.css) left a dimmed filled
+   button that looked like every secondary one.
+
+   Loaded last, and !important on purpose: disabled is a state that must win
+   over every view's fill, colour and pressed rule (bruvbox scopes, Perform
+   card actions, agent goal primaries…), whatever their specificity. */
+:is(.button, .agent-goal-button):is(:disabled, [aria-disabled="true"]) {
+  background: transparent !important;
+  border-color: color-mix(in srgb, var(--line-color) 85%, transparent) !important;
+  border-style: dashed !important;
+  box-shadow: none !important;
+  color: color-mix(in srgb, var(--muted) 80%, transparent) !important;
+  cursor: not-allowed !important;
+  opacity: 1 !important;
+}
+
+/* Inside a joined group the shared hairline stays solid, so the strip keeps
+   one outline. */
+:is([class].button-group, .segmented) > .button:is(:disabled, [aria-disabled="true"]) {
+  border-style: solid !important;
+}
