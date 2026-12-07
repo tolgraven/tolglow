@@ -101,6 +101,16 @@
       (fail! :invalid-duration {:step-id step-id} "Use a positive duration from this sequence's clock domain"))
     (edit-step definition step-id #(assoc (dissoc % :duration-ms :duration-beats) :duration duration))))
 
+(defn step-duration
+  "The step's normalized duration {:unit :beats|:ms :value}; bars and
+  phrases count in 4/4, as Save validates them."
+  [definition step-id]
+  (let [slots (slots! definition)
+        index (slot-index! slots step-id)
+        {:keys [timebase steps]} (sequence/normalize-spec (sequence-spec definition slots))
+        step (nth steps index)]
+    {:unit timebase :value (if (= :beats timebase) (:duration-beats step) (:duration-ms step))}))
+
 (defn extend-duration
   "Add a positive musical duration. Preserve matching units and combine
   different musical units in beats using the supplied transport meter."

@@ -478,7 +478,14 @@
     (is (str/includes? html "No step picked"))
     (is (not (str/includes? html "Copy + tap")) "No Copy hint without a copy button")
     (is (str/includes? picked-html "5 · Wash · 2 beats · muted"))
-    (is (str/includes? picked-html "Level"))))
+    (is (str/includes? picked-html "Level"))
+    (is (not (str/includes? picked-html "length encoder")) "No length hint without a duration encoder")
+    (let [full (renderToStaticMarkup
+                (r/as-element [display/display (display/normalize-view
+                                                {:pad-overlay (assoc overlay :delete? true :duration? true
+                                                                     :selected {:index 0 :name "Wash"})})]))]
+      (is (str/includes? full "Delete + tap deletes"))
+      (is (str/includes? full "length encoder")))))
 
 (deftest a-touched-knob-shows-its-value-while-knob-looks-are-open
   (let [view {:pad-overlay {:layout :knob-presets :title "Knob looks"
