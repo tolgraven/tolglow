@@ -1,0 +1,81 @@
+/* Rig fixtures as a table (#1449): one row per fixture under a header row,
+   after polytope's file tree, instead of a 134px card
+   per fixture. Narrow panels keep the cards. */
+.rig-layout .form-body:has(> .fixture-list) {
+  container: rig-fixtures / inline-size;
+}
+
+.fixture-list__head {
+  display: none;
+}
+
+@container rig-fixtures (width > 40rem) {
+  .rig-layout .fixture-list {
+    border: var(--line-width-hair) solid var(--line-color);
+    border-radius: var(--radius-xs);
+    column-gap: var(--space-xs);
+    /* Dense placement keeps each fixture's cells on one row: the remove
+       button comes before the fields in the DOM but sits in the last
+       column. */
+    grid-auto-flow: row dense;
+    grid-template-columns: minmax(8rem, 1.6fr) repeat(5, minmax(4rem, 1fr)) var(--control-h);
+    row-gap: 0;
+  }
+
+  .rig-layout :is(.fixture-list__head, .fixture-card, .fixture-card-head, .fixture-fields) {
+    display: contents;
+  }
+
+  .fixture-list__head>span {
+    color: var(--fg-4);
+    font-size: var(--font-xxs);
+    padding: var(--space-xs) var(--space-xs) var(--space-xxs);
+  }
+
+  .fixture-list__head>span:first-child {
+    padding-inline-start: var(--space-s);
+  }
+
+  .fixture-list__head::after {
+    content: "";
+  }
+
+  .rig-layout .fixture-card :is(input, .icon-button) {
+    margin-block: var(--space-xxs);
+  }
+
+  .rig-layout .fixture-card-head>input {
+    grid-column: 1;
+    margin-inline-start: var(--space-xxs);
+  }
+
+  .rig-layout .fixture-card-head>.fixture-id {
+    display: none;
+  }
+
+  .rig-layout .fixture-card-head>.icon-button {
+    grid-column: 7;
+    justify-self: center;
+  }
+
+  .rig-layout .fixture-fields>label {
+    display: block;
+  }
+
+  .rig-layout .fixture-fields>label:nth-child(1) { grid-column: 2; }
+  .rig-layout .fixture-fields>label:nth-child(2) { grid-column: 3; }
+  .rig-layout .fixture-fields>label:nth-child(3) { grid-column: 4; }
+  .rig-layout .fixture-fields>label:nth-child(4) { grid-column: 5; }
+  .rig-layout .fixture-fields>label:nth-child(5) { grid-column: 6; }
+
+  /* The column header names the field; the label text stays for screen
+     readers. */
+  .rig-layout .fixture-field-title {
+    block-size: 1px;
+    clip-path: inset(50%);
+    inline-size: 1px;
+    overflow: hidden;
+    position: absolute;
+    white-space: nowrap;
+  }
+}
