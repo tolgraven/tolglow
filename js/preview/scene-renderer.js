@@ -439,8 +439,11 @@ export class SceneRenderer {
     this.activeLights = lit.length + meshless.length;
     const litIds = [...lit, ...meshless].map(entry => entry.id);
     if (litIds.length !== this.litIds?.length || litIds.some((id, i) => id !== this.litIds[i])) this.litIds = litIds;
-    // On the haze path every beam is analytic; the spots keep lighting surfaces.
-    const haze = this.fog?.path === 'haze', faked = [], footprints = [];
+    // Every lit beam goes to the analytic pass, which draws what the march
+    // does not: all of it on the haze path and clear of a plume's box, a full
+    // light's fading share inside the box (`beams.js`). The spots keep lighting
+    // surfaces. Only a march of the whole room leaves a full light out.
+    const whole = this.fog && this.fog.path !== 'haze' && !(this.fog.evenPath && this.fog.localMarch), faked = [], footprints = [];
     for (const light of this.spots) if (!this.fixtures.some(entry => entry.light === light)) {
       if (light.intensity !== 0) { light.intensity = 0; light.color.setRGB(0, 0, 0); }
     }
@@ -451,14 +454,12 @@ export class SceneRenderer {
       const {angle, optics, rgb, brightness} = beam;
       const distance = Math.max(...this.room) * 2.5 + optics.apexDistance;
       const intensity = 145 * brightness, weight = light ? entry.fullWeight : 0;
-      const fakedWeight = haze ? 1 : 1 - weight;
-      if (fakedWeight > 0) {
+      if (!(whole && weight >= 1)) {
         faked.push({position: optics.optical.toArray(), direction: optics.axis.toArray(),
-          color: rgb.map(v => v * intensity * fakedWeight), penumbra: beam.penumbra, radius: optics.radius, tangent: Math.tan(angle),
+          color: rgb.map(v => v * intensity), penumbra: beam.penumbra, radius: optics.radius, tangent: Math.tan(angle),
           reach: roomReach(optics.optical.toArray(), optics.axis.toArray(), this.room), apexDistance: optics.apexDistance,
-          // The march draws the shadowed share of a fading light itself; on the
-          // haze path the whole beam is here and its shadow fades in with the slot.
-          shadow: haze && light?.castShadow && weight > 0 ? light.shadow : null, shadowWeight: weight});
+          // The pass shadows the share of a full light that it draws itself.
+          shadow: !whole && light?.castShadow && weight > 0 ? light.shadow : null, weight});
       }
       if (weight < 1) {
         footprints.push({virtualPosition: optics.virtual.toArray(), apexDistance: optics.apexDistance,
@@ -785,7 +786,7 @@ export class SceneRenderer {
     // upsampling, so their cost does not grow with the display.
     this.fog.render(this.sceneTarget, this.camera, fogged, target => this.beams.render(this.renderer, this.camera, target,
       this.sceneTarget, {room: this.room, amount: this.fog.visibleAmount, extinctionPerM: this.fog.extinctionPerM,
-        densityTexture: this.fog.density, evenDensity: this.fog.even ? this.fog.mixedDensity : null}));
+        densityTexture: this.fog.density, evenDensity: this.fog.even ? this.fog.mixedDensity : null, march: this.fog.marchBox()}));
     this.film.uniforms.phase.value = this.reducedMotion.matches ? 0 : Math.floor(this.clock * 24) % 1024;
     this.composer.render(dt); this.editorOverlay?.render(this.renderer, this.camera); this.lastCPU = performance.now() - started; this.draws++;
     this.canvas.tolglowCaptureVideo?.(this.canvas);

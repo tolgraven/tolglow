@@ -274,15 +274,17 @@ test('a light dark for longer than the hold releases its slot', () => {
   assert.equal(history.at(-1).slots.filter(Boolean).length, 8);
 });
 
-test('a beam shadow takes a slot within the limit and carries its light\'s slot weight', () => {
+test('a beam shadow takes a slot within the limit, and every beam carries its light\'s full-light weight', () => {
   const beams = new FakedBeams(8);
   try {
     const beam = {position: [0, 3, 0], direction: [0, -1, 0], color: [1, 1, 1], radius: .1, tangent: .2, reach: 3, apexDistance: .5};
     beams.shadowLimit = 2;
-    beams.update([{...beam, shadow: {}, shadowWeight: .4}, beam, {...beam, shadow: {}}, {...beam, shadow: {}, shadowWeight: 1}, {...beam, shadow: {}, shadowWeight: 3}]);
-    const pairs = Array.from({length: 5}, (_, i) => [beams.attributes.shadow.getX(i), beams.attributes.shadow.getY(i)]);
-    // Slot (or -1) and how much of the shadow applies: a fading light's shadow fades with it.
-    assert.deepEqual(pairs.map(([slot, weight]) => [slot, Math.round(weight * 100) / 100]), [[0, .4], [-1, 0], [1, 1], [-1, 0], [-1, 0]]);
-    assert.deepEqual(beams.stats(), {count: 5, capacity: 8, shadows: 2});
+    beams.update([{...beam, shadow: {}, weight: .4}, beam, {...beam, shadow: {}}, {...beam, shadow: {}, weight: 1}, {...beam, weight: 3}, {...beam, weight: .25}]);
+    const pairs = Array.from({length: 6}, (_, i) => [beams.attributes.shadow.getX(i), beams.attributes.shadow.getY(i)]);
+    // Slot (or -1) and the full-light weight: that share is shadowed in the
+    // pass, or drawn by the march inside a plume box. A light without a slot
+    // has none; one past the shadow limit keeps its weight without a shadow.
+    assert.deepEqual(pairs.map(([slot, weight]) => [slot, Math.round(weight * 100) / 100]), [[0, .4], [-1, 0], [1, 1], [-1, 1], [-1, 1], [-1, .25]]);
+    assert.deepEqual(beams.stats(), {count: 6, capacity: 8, shadows: 2});
   } finally { beams.dispose(); }
 });

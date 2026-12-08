@@ -30,24 +30,24 @@ export function fixedLoop(source) {
     if (source.split(from).length !== 2) throw new Error('Room loop probe shader no longer matches its exact source.');
     source = source.replace(from, to);
   };
-  replace(` float baseStep=(finish-start)/float(raySteps);
+  replace(` float baseStep=(finish-start)/float(steps);
  vec2 detailSpan=vec2(1.,0.);
  if(all(lessThan(detailMin,detailMax)))detailSpan=boxHit(eye,ray,detailMin,detailMax);
  // Desktop has fewer spare evaluations than dense base intervals can occupy.
  // Distribute those subdivisions along the whole plume instead of refining
  // only its near end. Integer differences keep the total at most 72.
  bool hasDetail=detailSpan.y>detailSpan.x;
- int detailFirst=hasDetail?int(clamp(floor((detailSpan.x-start)/baseStep),0.,float(raySteps))):0;
- int detailLast=hasDetail?int(clamp(ceil((detailSpan.y-start)/baseStep),0.,float(raySteps))):0;
+ int detailFirst=hasDetail?int(clamp(floor((detailSpan.x-start)/baseStep),0.,float(steps))):0;
+ int detailLast=hasDetail?int(clamp(ceil((detailSpan.y-start)/baseStep),0.,float(steps))):0;
  int detailCount=max(0,detailLast-detailFirst);
- int regularExtra=max(0,72/raySteps-1);
- int extraLimit=max(0,72-raySteps);
- int distribute=raySteps>36?min(extraLimit,detailCount):regularExtra*detailCount;`,
-  ' float stepSize=(finish-start)/float(raySteps);');
+ int regularExtra=max(0,72/steps-1);
+ int extraLimit=max(0,72-steps);
+ int distribute=steps>36?min(extraLimit,detailCount):regularExtra*detailCount;`,
+  ' float stepSize=(finish-start)/float(steps);');
   replace(` int baseIndex=0,subdivision=0,subdivisions=1;
  float stepSize=baseStep;
  for(int n=0;n<72;n++){
-  if(baseIndex>=raySteps||transmission<.002)break;
+  if(baseIndex>=steps||transmission<.002)break;
   float baseBegin=start+float(baseIndex)*baseStep;
   if(subdivision==0){
    int local=baseIndex-detailFirst;
@@ -59,7 +59,7 @@ export function fixedLoop(source) {
   }
   float begin=baseBegin+float(subdivision)*stepSize;`,
   ` for(int n=0;n<72;n++){
-  if(n>=raySteps||transmission<.002)break;
+  if(n>=steps||transmission<.002)break;
   float begin=start+float(n)*stepSize;`);
   replace(`  subdivision++;
   if(subdivision>=subdivisions){baseIndex++;subdivision=0;}\n`, '');

@@ -81,15 +81,14 @@ model.
 
 The work light also lights the haze. Turn it down for the dark-venue look.
 
-Even air is drawn directly: each beam is computed as a cone of lit haze, and
-the cloud renderer runs only while a plume is in the room (from **Fog** here,
-or from a fog machine with venue fog). The two look the same, so nothing
-changes on screen when the room evens out. It only gets cheaper to draw.
-A fog machine's puff counts as part of the even room again once it is too thin
-to see: about half a minute after a short burst, about fifty seconds after the
-Fog cue. The built-in show's fog hold works in trains, about a minute and a
-half of bursts and then a rest of a minute and three quarters, so that room is
-even for roughly the last minute of each rest: a third of the time.
+Even air is drawn directly: each beam is computed as a cone of lit haze. The
+cloud renderer lights only the part of the picture that looks through a dense
+plume (from **Fog** here, or from a fog machine with venue fog), and the rest
+of the room is drawn the direct way at the same time. The two look the same, so
+nothing changes on screen as a plume spreads and thins. It only gets cheaper to
+draw. The built-in show's fog hold puffs every six and a half seconds for
+about a minute and a half, then rests a minute and three quarters: during the
+puffs only the plume at the machine is drawn by the cloud renderer.
 
 Once the rig has a fogger with **Model fog output** on, that room is replaced by
 the venue model. Fog then comes from delivered fog DMX: a fog cue, or

@@ -148,7 +148,7 @@ window.fogTest = () => {
   const material = fog.volumeMaterial, originalShader = material.fragmentShader;
   const counted = originalShader.replace('float transmission=1.;','float transmission=1.;float samples=0.;')
     .replace('transmission*=segment;','transmission*=segment;samples+=1.;')
-    .replace('volumeOutput=vec4(radiance,transmission);','volumeOutput=vec4(samples,float(baseIndex),0.,1.);');
+    .replace('volumeOutput=vec4(radiance+share*lit,transmission);','volumeOutput=vec4(samples,float(baseIndex),0.,1.);');
   const countIntervals = shader => {
     material.fragmentShader = shader; material.needsUpdate = true;
     render([]);
@@ -163,10 +163,10 @@ window.fogTest = () => {
   // Exercise touching plume endpoints that round on either side of a base
   // interval. The 72-step cap must still leave enough work to finish every ray.
   result.boundaryIntervals = countIntervals(counted
-    .replace('float baseStep=(finish-start)/float(raySteps);',
+    .replace('float baseStep=(finish-start)/float(steps);',
       `float rayId=floor(gl_FragCoord.x)+floor(gl_FragCoord.y)*${fog.target.width}.;
        start=.03+mod(rayId,127.)*.071;finish=start+3.1+mod(rayId,71.)*.103;
-       float baseStep=(finish-start)/float(raySteps);`)
+       float baseStep=(finish-start)/float(steps);`)
     .replace('if(all(lessThan(detailMin,detailMax)))detailSpan=boxHit(eye,ray,detailMin,detailMax);',
       'detailSpan=start+vec2(mod(rayId,24.),mod(rayId,24.)+24.)*baseStep;'));
   material.fragmentShader = originalShader;

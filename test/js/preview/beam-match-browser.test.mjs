@@ -33,7 +33,8 @@ async function probe() {
     const shot = (scene, path, shadows = true) => {
       engine.camera.position.fromArray(scene.eye); engine.controls.target.fromArray(scene.target); engine.controls.update();
       engine.setFog(path ? 1 : 0);
-      fog.evenPath = path === 'haze'; fog.budget = shadows ? budget : {...budget, shadows: 0};
+      // `local` is production in a plume: the march lights only the rays through the plume's box.
+      fog.evenPath = path !== 'raymarch'; fog.budget = shadows ? budget : {...budget, shadows: 0};
       let stats = null;
       const frames = [true, false].map(on => {
         engine.update(snapshot(scene, on));
@@ -42,15 +43,16 @@ async function probe() {
         stats ||= {shadows: engine.beams.stats().shadows, marched: fog.lights.length};
         return read();
       });
-      if (path && fog.path !== path) throw Error(`drew ${fog.path}, wanted ${path}`);
+      if (path && fog.path !== (path === 'local' ? 'raymarch' : path)) throw Error(`drew ${fog.path}, wanted ${path}`);
+      stats.march = fog.stats().march;
       const [lit, dark] = frames, light = new Float64Array(lit.length / 4);
       for (let i = 0; i < light.length; i++) light[i] = Math.max(0, linear(lit[i * 4 + 1]) - linear(dark[i * 4 + 1]));
       return {light, ...stats};
     };
     // Compare the light in the air: pixels where the beam lands on a surface
     // hold the same surface light on both paths and would hide a difference.
-    const compare = scene => {
-      const surface = shot(scene, null).light, march = shot(scene, 'raymarch'), analytic = shot(scene, 'haze');
+    const compare = (scene, path = 'haze') => {
+      const surface = shot(scene, null).light, march = shot(scene, 'raymarch'), analytic = shot(scene, path);
       let apart = 0, air = 0, marched = 0, drawn = 0, holes = 0, peak = 0;
       for (let i = 0; i < surface.length; i++) if (surface[i] <= .002) peak = Math.max(peak, march.light[i]);
       for (let i = 0; i < surface.length; i++) {
@@ -62,7 +64,8 @@ async function probe() {
         air++; marched += march.light[i]; drawn += analytic.light[i];
       }
       return {march: marched, analytic: drawn, ratio: drawn / marched, apart: apart / surface.length, holes, air: air / surface.length,
-        marched: [march.marched, analytic.marched], shadows: analytic.shadows, light: analytic.light, marchLight: march.light, surface};
+        marched: [march.marched, analytic.marched], shadows: analytic.shadows, box: analytic.march, whole: march.march,
+        light: analytic.light, marchLight: march.light, surface};
     };
     even(engine);
     const down = {position: [0, 3.5, 0], direction: [0, -1, 0]};
@@ -88,6 +91,15 @@ async function probe() {
       shaft += removed; leak += Math.max(0, shadowed.light[i] - shadowed.marchLight[i]);
     }
     fog.budget = budget;
+    // A plume two seconds old at the upstage machine, and a beam that starts
+    // well clear of it and ends in it. Production marches only the plume's
+    // box with lights; the rest of the beam is analytic.
+    // (A calm field evens a plume out on its first step; the frames below take none.)
+    fog.burst({duration: .6}); fog.field.calm = false;
+    for (let i = 0; i < 40; i++) fog.field.advance(.05);
+    fog.upload();
+    const local = compare({position: [0, 3.5, 0], direction: [-4.08, -3.2, -2.4], eye: [-1, 1.8, 3.4], target: [-2.6, 1.5, -1.4]}, 'local');
+    even(engine);
     // The path follows the fog: even air is analytic, a plume is marched.
     engine.setFog(1); fog.evenPath = true;
     engine.update(snapshot(down, true)); engine.draw(0);
@@ -115,7 +127,7 @@ async function probe() {
       programs.push([fresh.fog.path, fresh.fog.even, count()]);
     } finally { fresh.dispose(); }
     const strip = ({light, marchLight, surface, ...rest}) => rest;
-    return {side: strip(side), along: strip(along), inside: strip(inside), flood: strip(flood), shadowed: strip(shadowed),
+    return {side: strip(side), along: strip(along), inside: strip(inside), flood: strip(flood), shadowed: strip(shadowed), local: strip(local),
       shaft, leak, unshadowedShadows: unshadowed.shadows, paths, low, programs};
   } finally { engine.dispose(); }
 }
@@ -142,6 +154,14 @@ test('analytic beams match the raymarch from outside and inside the cone, shadow
       assert.ok(view.holes <= 10, `${name}: ${view.holes} pixels of the beam are missing`);
       assert.deepEqual(view.marched, [1, 0], 'the march lights the beam on its path only');
     }
+    // The plume: the local march against a march of the whole room.
+    assert.ok(r.local.march > 1 && r.local.air > .05, 'the beam and the plume are visible');
+    assert.ok(Math.abs(r.local.ratio - 1) < .05, `local / whole march ${r.local.ratio}`);
+    assert.ok(r.local.apart < .0005 && r.local.holes <= 10, `local march differs: ${r.local.apart}, ${r.local.holes} holes`);
+    assert.deepEqual([r.local.marched, r.local.whole], [[1, 1], 'room']);
+    const size = [0, 1, 2].map(axis => r.local.box.max[axis] - r.local.box.min[axis]);
+    assert.ok(size.every(v => v > .5) && size[0] * size[1] * size[2] < .25 * 12 * 5 * 10, `the plume's box is ${size} m`);
+    for (const view of [r.side, r.along, r.inside, r.flood, r.shadowed]) assert.deepEqual([view.box, view.whole], ['none', 'room']);
     assert.equal(r.shadowed.shadows, 1); assert.equal(r.unshadowedShadows, 0);
     assert.ok(r.shaft > .005 * r.shadowed.march, `without its shadow map the beam passes through the stack (${r.shaft})`);
     assert.ok(r.leak < .25 * r.shaft, `the analytic shadow stops the beam where the march does (${r.leak} of ${r.shaft})`);

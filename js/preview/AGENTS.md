@@ -38,10 +38,12 @@ owns controls; committed JVM emitted output is authoritative.
   and fixture rotation. Never invent light output when emitted-color is absent.
 - `fog*` owns the fog field/pass. `room_renderer_fog_fixture_optics` is the sole
   renderer/fog owner; coordinate before starting any graphics edits.
-- While a plume is in the air, full lights (the prominence-ranked `fullLights`
-  budget) keep the volumetric path: fog uses a spatial density field, opaque
-  depth, light visibility, phase scattering and extinction. Zero fog leaves
-  surfaces.
+- Through a plume, full lights (the prominence-ranked `fullLights` budget)
+  keep the volumetric path: fog uses a spatial density field, opaque depth,
+  light visibility, phase scattering and extinction. Zero fog leaves surfaces.
+  "Through a plume" is every view ray that crosses the plume box
+  (`VolumetricFog.marchBox()`): the cells more than `PLUME_DENSITY` above the
+  room's even level, padded, with a `PLUME_FEATHER_M` cross-fade.
 - Beam geometry (`beams.js`) is only ever a bounding volume: each covered pixel
   integrates the raymarch's own light model over its view ray's interval in
   the cone (#1531). It draws lights outside the full-light budget and every lit
@@ -56,8 +58,11 @@ owns controls; committed JVM emitted output is authoritative.
   replacing a full light's volumetric beam with a cone that only resembled it.
   The condition that replaces it: `beam-match-browser.test.mjs` must hold the
   analytic beam to the march (air light within 8%, no visibly different
-  pixels, shadows included). Never replace a full light's marched beam while a
-  plume is in the air, and never with anything that test does not cover.
+  pixels, shadows included). The same holds clear of a plume's box while one
+  is in the room: those rays take a short march without lights and the same
+  analytic beams, and the test holds that frame to a march of the whole room.
+  Never replace a full light's marched beam on a ray through the plume box,
+  and never with anything that test does not cover.
 - Work light is an explicit preview-only setting. Display transforms are not lux
   calibration. Procedural venue decoration is not a controlled fixture.
 - Rebuild static geometry only for structural rig changes. Bound light/shadow,
