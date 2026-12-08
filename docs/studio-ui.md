@@ -1483,7 +1483,14 @@ After `npm ci` and `npm run studio:build`, install WebKit with `npx --no-install
 ## Build, verification and remaining evidence
 
 Install pinned npm dependencies with `npm ci`, then run `npm run studio:build`
-for the production Shadow CLJS bundle or `npm run studio:dev` for live compilation.
+for the production Shadow CLJS bundle or `npm run studio:dev` for live compilation
+(`bin/studio --dev` starts it with the server). `studio:dev` runs
+`dev/studio/dev-watch.mjs`: shadow-cljs watch for the studio and compute-worker
+builds, which hot reloads open pages (the client connects to the page's own
+host on port 9630, so LAN devices work when that port is reachable), plus
+esbuild watches for the Three.js preview and the compute dispatcher, which
+rebuild for the next refresh. A production build (`studio:build`) overwrites
+the watch output until the next save. Server Clojure is not watched.
 The `:cljs` Clojure CLI alias supplies Reagent/re-frame/Shadow dependencies. The
 compiled bundle is served at `/studio/js/main.js`; generated files are not source.
 

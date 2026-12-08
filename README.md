@@ -47,7 +47,11 @@ npm run studio:build
 ./bin/studio --port 8500
 ```
 
-Open `http://127.0.0.1:8500`. The `checkouts/afterglow` submodule supplies the
+Open `http://127.0.0.1:8500`. While working on the frontend, start it with
+`./bin/studio --dev --port 8500` instead: ClojureScript saves then hot reload
+open pages (including LAN devices, which reach shadow-cljs on port 9630), and
+preview or compute bundle saves rebuild for the next refresh. The
+`checkouts/afterglow` submodule supplies the
 fork's source directly; `AFTERGLOW_ROOT` selects another paired checkout (for
 example an Afterglow worktree). In an existing clone run
 `git submodule update --init`. The Leiningen
