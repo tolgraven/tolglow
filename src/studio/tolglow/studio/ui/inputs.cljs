@@ -9,9 +9,9 @@
   to CSS so the value never runs under it. Options: `:title`, `:for`,
   `:class` (added classes) and `:props` (label attributes, merged last)."
   [{:keys [title class props] :as options} control]
-  [:label.field (merge (cond-> (select-keys options [:for])
-                         class (assoc :class class)
-                         true (assoc :style {"--field-title-ch" (count (str title))}))
-                       props)
+  [:label.field (-> (cond-> (select-keys options [:for]) class (assoc :class class))
+                    (merge (dissoc props :style))
+                    ;; A caller's :style adds to the title length, never replaces it.
+                    (assoc :style (merge (:style props) {"--field-title-ch" (if (string? title) (count title) 0)})))
    [:span.field__title title]
    control])

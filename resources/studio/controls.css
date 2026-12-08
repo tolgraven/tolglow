@@ -23,8 +23,11 @@ select:not([multiple]):not([size]) {
    title, sized from the title's length (--field-title-ch, set by <field>). */
 .field {
   --field-title-size: var(--font-3xs);
-  --field-title-inset: .45rem;
-  --field-title-room: calc(var(--field-title-ch, 0) * var(--field-title-size) * .62);
+  --field-title-inset: .4rem;
+  --field-title-max: 45%;
+  /* Never more than the title's own cap: a long title ellipsises instead of
+     eating the value. Padding percentages resolve against the field width. */
+  --field-title-room: min(calc(var(--field-title-ch, 0) * var(--field-title-size) * .62), var(--field-title-max));
   color: var(--muted);
   display: grid;
   font-size: var(--font-xs);
@@ -51,7 +54,7 @@ select:not([multiple]):not([size]) {
   font-size: var(--field-title-size);
   letter-spacing: .02em;
   line-height: 1;
-  max-width: 55%;
+  max-width: var(--field-title-max);
   overflow: hidden;
   pointer-events: none;
   position: absolute;

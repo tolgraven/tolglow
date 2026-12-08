@@ -451,7 +451,7 @@
        [:button.button.workspace-more {:data-icon "folder-open" :type "button" :disabled busy? :on-click #(rf/dispatch [:workspace/tree offset])} "Load more files"])
      [:details.workspace-new-file
       [:summary "New file"]
-      [inputs/<field> {:title "Path in an existing directory"}
+      [inputs/<field> {:title "Path"}
        [:input {:type "text" :value (:new-path s) :placeholder "tolglow/new_effect.clj" :on-change #(set-field! [:new-path] %)}]]
       [error-box s :new-file]
       [:button.button {:data-icon "external-link" :type "button" :on-click #(navigate! [:workspace/new-file])} "Open new buffer"]]]))
