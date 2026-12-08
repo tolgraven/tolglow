@@ -37,8 +37,8 @@ async function open() {
   return {page, panel};
 }
 
-// The row of the saved material `id`; its peek names the identifier.
-const saved = (page, id) => page.locator('[data-row-group="library/materials"] .row').filter({hasText: id});
+// The row of the saved material `id`: the identifier is one of the words its row gives the filter.
+const saved = (page, id) => page.locator(`[data-row-group="library/materials"] .row[data-row-keywords~="${id}"]`);
 const choose = (page, id) => saved(page, id).locator(".row__head").tap();
 
 async function waitForName(page, panel, expected) {

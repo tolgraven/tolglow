@@ -23,7 +23,7 @@ async function geometry(page) {
 async function open(name,width,height) {
   const page=await browser.newPage({viewport:{width,height},hasTouch:name!=='desktop'});
   await page.goto(origin+'/library');
-  await page.locator('#definition-list .row').first().waitFor();
+  await page.locator('#definition-list .row[data-row^="library/effect/"]').first().waitFor();
   return page;
 }
 async function checkSize(name,width,height) {
@@ -44,7 +44,7 @@ async function checkSize(name,width,height) {
     await page.locator('#view-library .view-filter__count').filter({hasText:/^0 of /}).waitFor();
     await filter.fill('Ember');
     await page.locator('#definition-list .row:visible .row__head').first().click();
-    await page.locator('#definition-list .row[data-current] .row__head[aria-current="true"]').waitFor();
+    await page.locator('#row-library-effect-ember[data-current] .row__head[aria-current="true"]').waitFor();
     assert.match(await page.locator('#definition-source').inputValue(),/:ember/);
     await page.screenshot({path:join(output,name+'-selected.png')});
   } finally {await page.close();}

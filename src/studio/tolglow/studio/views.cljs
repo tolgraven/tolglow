@@ -1439,22 +1439,46 @@
   [kind id]
   (str "library/" (if (= "cues" kind) "cue" "effect") "/" (row/id-part (events/wire-id id))))
 
+(defn- safely
+  "`(f)`, or nil when it throws. The show validates what it runs, not
+  everything a summary reads (an effect's :tags, outputs given as a list):
+  one definition shaped another way must cost its own summary, not the
+  page."
+  [f]
+  (try (f) (catch :default _ nil)))
+
 (defn- length-text
   "A definition's length as text (\"2 bars\"), nil when it declares none."
   [duration]
-  (when (seq duration) (slot-length {:duration duration})))
+  (safely #(when (and (map? duration) (seq duration)) (slot-length {:duration duration}))))
 
 (defn- version-text
   "\"v3\" for a definition published more than once; a first version says
   nothing, so a list of them is not a column of v1."
   [item]
-  (when (< 1 (:version item 1)) (str "v" (:version item))))
+  (when (and (number? (:version item)) (< 1 (:version item))) (str "v" (:version item))))
 
 (defn- value-text [value]
   (cond (keyword? value) (name value)
         (and (number? value) (not (integer? value))) (str (/ (js/Math.round (* 1000 value)) 1000))
         (sequential? value) (str/join " " (map value-text value))
         :else (str value)))
+
+(defn- names-text [values]
+  (not-empty (str/join ", " (map value-text values))))
+
+(defn- output-names
+  "The attributes an effect writes: the keys of an outputs map, or the
+  :attribute of each entry of an outputs list (the registry takes both)."
+  [effect]
+  (let [outputs (:outputs effect)]
+    (cond (map? outputs) (keys outputs)
+          (sequential? outputs) (distinct (keep #(when (map? %) (:attribute %)) outputs)))))
+
+(defn- tag-names [item]
+  (let [tags (:tags item)]
+    (cond (coll? tags) (seq tags)
+          (some? tags) [tags])))
 
 (defn- facts
   "Label and value pairs as a description list; pairs without a value are
@@ -1467,109 +1491,157 @@
 (defn- effect-summary
   "What an effect holds, read only: the peek of its row."
   [effect cues]
-  (let [launchers (filter #(= (events/wire-id (:id effect)) (events/wire-id (:effect-id %))) cues)
-        release (length-text (or (:release-duration effect) (get-in effect [:envelope :release])))]
-    [facts
-     "Identifier" [:code (events/wire-id (:id effect))]
-     "Outputs" (not-empty (str/join ", " (map name (keys (:outputs effect)))))
-     "Parameters" (not-empty (str/join ", " (for [[k spec] (:params effect)]
-                                             (str (name k) (when (some? (:default spec)) (str " " (value-text (:default spec))))))))
-     "Length" (some-> (length-text (:duration effect)) (str (when release (str ", release " release))))
-     "Launched by" (if (seq launchers) (str/join ", " (map display-name launchers)) "no cue yet")
-     "Tags" (not-empty (str/join ", " (map value-text (:tags effect))))
-     "Version" (str (:version effect 1))]))
+  (or (safely
+        #(let [launchers (filter (fn [cue] (= (events/wire-id (:id effect)) (events/wire-id (:effect-id cue)))) cues)
+               release (length-text (or (:release-duration effect) (get-in effect [:envelope :release])))
+               params (:params effect)]
+           (facts
+             "Identifier" [:code (events/wire-id (:id effect))]
+             "Outputs" (names-text (output-names effect))
+             "Parameters" (when (map? params)
+                            (not-empty (str/join ", " (for [[k spec] params]
+                                                        (str (value-text k)
+                                                             (when (and (map? spec) (some? (:default spec)))
+                                                               (str " " (value-text (:default spec)))))))))
+             "Length" (some-> (length-text (:duration effect)) (str (when release (str ", release " release))))
+             "Launched by" (if (seq launchers) (str/join ", " (map (comp str display-name) launchers)) "no cue yet")
+             "Tags" (names-text (tag-names effect))
+             "Version" (str (:version effect 1)))))
+      (facts "Identifier" [:code (events/wire-id (:id effect))])))
 
 (defn- cue-summary
   "What a cue holds, read only: the peek of its row."
   [cue effects]
-  (let [effect (some #(when (= (events/wire-id (:id %)) (events/wire-id (:effect-id cue))) %) effects)]
-    [facts
-     "Identifier" [:code (events/wire-id (:id cue))]
-     "Launches" (if effect (display-name effect) (str (events/wire-id (:effect-id cue)) ", which is not published"))
-     "Parameters" (not-empty (str/join ", " (for [[k v] (:params cue)] (str (name k) " " (value-text v)))))
-     "Length" (length-text (:duration cue))
-     "Priority" (when-not (contains? #{nil 0} (:priority cue)) (str (:priority cue)))
-     "On reload" (some-> (:reload-policy cue) value-text (str/replace "-" " "))
-     "Version" (str (:version cue 1))]))
+  (or (safely
+        #(let [effect (some (fn [effect] (when (= (events/wire-id (:id effect)) (events/wire-id (:effect-id cue))) effect)) effects)
+               params (:params cue)]
+           (facts
+             "Identifier" [:code (events/wire-id (:id cue))]
+             "Launches" (if effect (str (display-name effect)) (str (events/wire-id (:effect-id cue)) ", which is not published"))
+             "Parameters" (when (map? params)
+                            (not-empty (str/join ", " (for [[k v] params] (str (value-text k) " " (value-text v))))))
+             "Length" (length-text (:duration cue))
+             "Priority" (when-not (contains? #{nil 0} (:priority cue)) (str (:priority cue)))
+             "On reload" (some-> (:reload-policy cue) value-text (str/replace "-" " "))
+             "Version" (str (:version cue 1)))))
+      (facts "Identifier" [:code (events/wire-id (:id cue))])))
 
-(defn- definition-row [kind item current? facts-line summary]
-  [row/row {:id (definition-row-id kind (:id item)) :title (display-name item) :swatch (swatch item)
-            :values facts-line :current? current?
-            :on-select #(send! [:studio/definition-load kind (:id item)])}
+(defn- editing
+  "What the definition editor holds, for its title and for the list: its
+  kind, the published definition it is an edit of (nil for one the show
+  does not have), and the name to show for it. The visual builder holds
+  its own effect, whatever was loaded as source before."
+  [show definition builder]
+  (let [form? (= :form (:mode definition))
+        kind (if form? "effects" (:kind definition "effects"))
+        id (if form? (:id builder) (:loaded-id definition))
+        item (when id
+               (some #(when (= (events/wire-id id) (events/wire-id (:id %))) %) (get show (if (= "cues" kind) :cues :effects))))]
+    {:kind kind :item item
+     :title (cond (and form? (not-empty (:name builder))) (:name builder)
+                  item (str (display-name item))
+                  (= "cues" kind) "New cue"
+                  :else "New effect")}))
+
+(defn- definition-row
+  "A published effect or cue as a selecting row. `held?` says the editor
+  already holds it: with the editor out of view (`away?`, a material is
+  showing), choosing it shows the editor as it was left; otherwise it is
+  read from the show again."
+  [kind item {:keys [held? away? peek-up?]} facts-line keywords summary]
+  [row/row {:id (definition-row-id kind (:id item)) :title (str (display-name item)) :swatch (safely #(swatch item))
+            :values facts-line :current? (and held? (not away?)) :lazy? true :peek-up? peek-up?
+            :keywords (safely #(str/join " " (map value-text keywords)))
+            :on-select #(if (and held? away?)
+                          (rf/dispatch [:studio/definition-pane :definition])
+                          (send! [:studio/definition-load kind (:id item)]))}
    summary])
+
+(defn- draft-row
+  "The editor's definition while the show does not have it: the row that
+  is current then, and the way back to it from a material."
+  [title current?]
+  [row/row {:id "library/draft" :title title :status :faint :values [["" "not published"]]
+            :current? current? :keywords "new draft"
+            :on-select #(rf/dispatch [:studio/definition-pane :definition])}])
 
 (defn- definition-list
   "Every definition as a one-line row: effects, cues, materials. A row
   loads its definition into the editor; the pointer resting on it peeks at
-  what it holds."
-  [show definition]
-  (let [material? (= :material (:pane definition))
-        current? (fn [kind item]
-                   (and (not material?) (= kind (:kind definition)) (= (:id item) (:loaded-id definition))))
-        by-name #(sort-by (juxt (comp str/lower-case str display-name) (comp events/wire-id :id)) %)
+  what it holds. `held` is what the editor holds ({:kind :id :title
+  :draft?}, see `editing`), `material?` that the designer is showing in
+  its place."
+  [show {:keys [kind id title draft?]} material?]
+  (let [by-name #(sort-by (juxt (comp str/lower-case str display-name) (comp events/wire-id :id)) %)
         effects (by-name (:effects show)) cues (by-name (:cues show))
-        effect-names (into {} (map (juxt (comp events/wire-id :id) display-name)) effects)]
+        materials @(rf/subscribe [::materials/count])
+        effect-names (into {} (map (juxt (comp events/wire-id :id) (comp str display-name))) effects)
+        draft (fn [of] (when (and draft? (= of kind)) [^{:key "draft"} [draft-row title (not material?)]]))
+        state (fn [of item before after]
+                {:held? (and (not draft?) (= of kind) (some? id) (= (events/wire-id id) (events/wire-id (:id item))))
+                 :away? material?
+                 :peek-up? (row/peek-up? before after)})
+        show-material! #(rf/dispatch [:studio/definition-pane :material])]
     [:div#definition-list.definitions__list
      (into [row/group {:id "library/effects" :title "Effects" :meta "what the light does"
                        ;; Replace the source before the next input event, which would otherwise be overwritten.
                        :action [:button#new-definition.text-button {:data-icon "plus" :aria-label "New effect"
                                                                     :on-click #(input! [:studio/definition-new "effects"])}
                                 "New"]}]
-           (if (seq effects)
-             (for [effect effects]
-               ^{:key (definition-row-id "effects" (:id effect))}
-               [definition-row "effects" effect (current? "effects" effect)
-                [["" (length-text (:duration effect))] ["" (version-text effect)]]
-                [effect-summary effect cues]])
-             [[:p.row-group__empty "No effects yet. New starts one."]]))
+           (concat
+             (draft "effects")
+             (if (seq effects)
+               (for [[index effect] (map-indexed vector effects)]
+                 ^{:key (definition-row-id "effects" (:id effect))}
+                 [definition-row "effects" effect
+                  (state "effects" effect index (+ (- (count effects) index 1) (count cues) materials))
+                  [["" (length-text (:duration effect))] ["" (version-text effect)]]
+                  (concat ["effect" (:id effect)] (safely #(doall (output-names effect))) (tag-names effect))
+                  [effect-summary effect cues]])
+               (when-not (draft "effects") [[:p.row-group__empty "No effects yet. New starts one."]]))))
      (into [row/group {:id "library/cues" :title "Cues" :meta "ready to launch"
                        :action [:<>
                                 [button "generate-registry-page" "Build page" [:studio/generate-page] "text-button"]
                                 [:button#new-cue.text-button {:data-icon "plus" :aria-label "New cue"
                                                               :on-click #(input! [:studio/definition-new "cues"])}
                                  "New"]]}]
-           (if (seq cues)
-             (for [cue cues]
-               (let [effect (get effect-names (events/wire-id (:effect-id cue)))]
-                 ^{:key (definition-row-id "cues" (:id cue))}
-                 [definition-row "cues" cue (current? "cues" cue)
-                  ;; A cue named after its effect says so by its name alone.
-                  [["" (when (not= effect (display-name cue)) (or effect (events/wire-id (:effect-id cue))))]
-                   ["" (length-text (:duration cue))] ["" (version-text cue)]]
-                  [cue-summary cue effects]]))
-             [[:p.row-group__empty "No cues yet. New starts one for the first effect."]]))
+           (concat
+             (draft "cues")
+             (if (seq cues)
+               (for [[index cue] (map-indexed vector cues)]
+                 (let [effect (get effect-names (events/wire-id (:effect-id cue)))]
+                   ^{:key (definition-row-id "cues" (:id cue))}
+                   [definition-row "cues" cue
+                    (state "cues" cue (+ (count effects) index) (+ (- (count cues) index 1) materials))
+                    ;; A cue named after its effect says so by its name alone.
+                    [["" (when (not= effect (str (display-name cue))) (or effect (events/wire-id (:effect-id cue))))]
+                     ["" (length-text (:duration cue))] ["" (version-text cue)]]
+                    ["cue" (:id cue) (:effect-id cue)]
+                    [cue-summary cue effects]]))
+               (when-not (draft "cues") [[:p.row-group__empty "No cues yet. New starts one for the first effect."]]))))
      [row/group {:id "library/materials" :title "Materials" :meta "optics for effect blocks"
                  :action [:button#new-material.text-button
                           {:data-icon "plus" :aria-label "New material"
-                           :on-click #(do (rf/dispatch-sync [::materials/new])
-                                          (set-ui! [:definition :pane] :material)
-                                          (row/reveal-detail! "definition-editor" "definition-list"))}
+                           :on-click #(do (rf/dispatch-sync [::materials/new]) (show-material!))}
                           "New"]}
-      [materials/rows material? #(do (set-ui! [:definition :pane] :material)
-                                    (row/reveal-detail! "definition-editor" "definition-list"))]]]))
+      [materials/rows material? show-material! (+ (count effects) (count cues))]]]))
 
 (defn- definition-title
-  "What the editor holds: the definition's name and kind, or that it is new."
-  [show definition builder]
-  (let [kind (:kind definition "effects") cue? (= "cues" kind)
-        item (when-let [id (:loaded-id definition)]
-               (some #(when (= (events/wire-id id) (events/wire-id (:id %))) %) (get show (if cue? :cues :effects))))
-        form? (= :form (:mode definition))]
-    [:h2.definition-title
-     (when item [:span.row__square {:style {"--row-swatch" (swatch item)} :aria-hidden true}])
-     (cond item (display-name item)
-           form? (or (not-empty (:name builder)) "New effect")
-           cue? "New cue"
-           :else "New effect")
-     [:small (if item
-               (if cue? "Cue" "Effect")
-               "not published")]]))
+  "What the editor holds: the definition's name and kind, or that the show
+  does not have it yet."
+  [{:keys [kind item title]}]
+  [:h2.definition-title
+   (when item [:span.row__square {:style {"--row-swatch" (safely #(swatch item))} :aria-hidden true}])
+   title
+   [:small (cond (nil? item) "not published"
+                 (= "cues" kind) "Cue"
+                 :else "Effect")]])
 
 (defn- definition-editor [db]
   (let [show (:show db) ui (:ui db) definition (:definition ui)]
     [:section.definition-editor {:aria-label "Definition editor"}
      [:div.definition-toolbar
-      [definition-title show definition (:builder ui)]
+      [definition-title (editing show definition (:builder ui))]
       [:div#editor-modes.segmented {:role "group" :aria-label "Editing mode"}
        (for [[mode title] [[:source "EDN source"] [:form "Visual builder"]]]
          (let [selected? (= mode (:mode definition))]
@@ -1606,22 +1678,30 @@
 
 (defn- definition-view [db]
   (let [show (:show db) ui (:ui db) definition (:definition ui)
-        library? (= :library (:view ui))]
+        library? (= :library (:view ui))
+        ;; The designer shows in the editor's place only while it has a
+        ;; material: another show empties it, and the editor is back.
+        material? (and (= :material (:pane definition)) @(rf/subscribe [::materials/designing?]))
+        {:keys [kind item title]} (editing show definition (:builder ui))
+        ;; A definition the show does not have is a row of its own while it
+        ;; shows, and for as long as it holds something to come back to.
+        draft? (and (nil? item)
+                    (or (not material?) (= :form (:mode definition)) (events/definition-unsaved? definition)))]
     [:section#view-library.view {:hidden (not library?)}
      [:div.view-heading
       [:h1 "Definitions"]
       [row/view-filter {:placeholder "Filter effects, cues and materials…"}]]
-     ;; The list's material rows and the designer read one library, open
-     ;; while Definitions is in front.
-     (when library?
+     ;; The list's material rows read the library each time Definitions
+     ;; comes to the front, once there is a show to read it from.
+     (when (and library? show)
        ^{:key [(:runtime-id show) (:show-id show) (:epoch show)]} [materials/library])
      [:div.definitions
-      [definition-list (select-keys show [:effects :cues]) (select-keys definition [:kind :loaded-id :pane])]
+      [definition-list (select-keys show [:effects :cues]) {:kind kind :id (:id item) :title title :draft? draft?} material?]
       [:div#definition-editor.definitions__detail
        ;; Both stay mounted: the definition editor keeps its text and its
        ;; Neovim while a material is designed.
-       [:div {:hidden (= :material (:pane definition))} [definition-editor db]]
-       (when (and library? (= :material (:pane definition))) [materials/designer])]]]))
+       [:div {:hidden material?} [definition-editor db]]
+       (when (and library? material?) [materials/designer])]]]))
 
 (defn- dialog [attrs & children]
   (into [:dialog (assoc attrs :ref (fn [node] (when (and node (not (.-open node))) (.showModal node))))] children))

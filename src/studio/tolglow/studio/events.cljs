@@ -130,7 +130,7 @@
         :preview-settings default-preview-settings :preview-expanded? false :preview-controls? false
         :assign-cue "" :toast nil :action-cell nil :clipboard nil :prompt nil
         :composition {:id "evening-drift" :name "Evening drift" :mode "sequence" :loop "once" :slots []}
-        :definition {:kind "effects" :source initial-source :version 1 :engine :textarea :mode :source
+        :definition {:kind "effects" :source initial-source :fresh initial-source :version 1 :engine :textarea :mode :source
                      :auto? false :status "Ready to create" :result "" :error? false}
         :builder default-builder
         :response-form {:id "performance-envelope" :params "level" :scope "all"
@@ -1687,22 +1687,59 @@
   (str "{:id :after-hours\n :version 1\n :name \"After hours\"\n :effect-id :" (wire-id (or (:id effect) "after-hours"))
        "\n :swatch \"" (or (:swatch effect) "#b981a3") "\"\n :params {}\n :duration {:beats 4}\n :reload-policy :preserve-state}"))
 
+(defn- definition-form
+  "`source` read as the map it defines, nil while it does not read as one."
+  [source]
+  (let [form (try (reader/read-string (str source)) (catch :default _ nil))]
+    (when (map? form) form)))
+
 (defn definition-kind
   "\"cues\" or \"effects\": what `source` defines. A cue names the effect it
   launches (:effect-id); an effect does not. `fallback` when the text does
   not read as a map yet."
   [source fallback]
-  (let [form (try (reader/read-string (str source)) (catch :default _ nil))]
-    (cond (not (map? form)) fallback
+  (let [form (definition-form source)]
+    (cond (nil? form) fallback
           (contains? form :effect-id) "cues"
           :else "effects")))
+
+(defn publication-target
+  "What publishing `source` from the editor `definition` writes:
+  {:kind .. :replaces? ..}. A new definition is what its text reads as. A
+  loaded one keeps its kind, and replaces the version it was loaded at,
+  while the text still reads as that kind or still carries its identifier:
+  an effect that gains an :effect-id key stays an effect, and a cue with
+  that key misspelled is refused as a cue, by name. Text of the other kind
+  under another identifier (a cue pasted over a loaded effect) is a new
+  definition, so it replaces nothing."
+  [{:keys [kind loaded-id]} source]
+  (let [form (definition-form source)
+        reads-as (definition-kind source kind)]
+    (cond (nil? loaded-id) {:kind reads-as :replaces? false}
+          (or (= reads-as kind) (nil? form) (= (wire-id loaded-id) (some-> (:id form) wire-id))) {:kind kind :replaces? true}
+          :else {:kind reads-as :replaces? false})))
+
+(defn definition-unsaved?
+  "True while the editor's text is neither what the show runs (the text
+  last loaded or published) nor the untouched start of a new definition."
+  [definition]
+  (not= (:source definition) (or (get-in definition [:baseline :source]) (:fresh definition))))
+
+(rf/reg-event-fx :studio/definition-pane
+  ;; The editor and the material designer share one place. Showing the
+  ;; designer withdraws a definition still on its way, which would take
+  ;; the place back when it arrived; each keeps what it holds meanwhile.
+  (fn [{:keys [db]} [_ pane]]
+    {:db (cond-> (assoc-in db [:ui :definition :pane] pane)
+           (= :material pane) (assoc-in [:ui :definition :load-token] nil))
+     :row/reveal-detail definition-detail}))
 
 (rf/reg-event-fx :studio/definition-new
   (fn [{:keys [db]} [_ kind]]
     (let [kind (or kind "effects")
           source (if (= "cues" kind) (initial-cue-source (first (get-in db [:show :effects]))) initial-source)]
       {:db (cond-> (update-in db [:ui :definition] merge {:kind kind :source source :loaded-id nil :version 1
-                                                         :pane :definition
+                                                         :pane :definition :fresh source
                                                          :loaded-owner nil
                                                          :auto? false :status (if (= "cues" kind) "New cue" "New effect")
                                                          :result "" :error? false
@@ -1807,7 +1844,7 @@
         version (get-in db [:ui :definition :version] 1)
         baseline (get-in builder [:reactive :base :version])]
     (when (and baseline (not= baseline version))
-      (throw (js/Error. "The definition changed. Reload it from the registry.")))
+      (throw (js/Error. "The definition changed. Choose it in the list to load it again.")))
     (let [definition (builder-definition builder version)
           fixtures (into #{} (map :id) (get-in db [:server-projection :view :rig :fixtures]))]
       (when (and (:reactive definition) (not (every? fixtures (:targets definition))))
@@ -1882,7 +1919,7 @@
         (let [definition (get-in db [:ui :definition]) built? (= :form (:mode definition))
               owner (definition-owner db)
               _ (when (and (:loaded-owner definition) (not= owner (:loaded-owner definition)))
-                  (throw (js/Error. "The show changed. Reload the definition from the registry.")))
+                  (throw (js/Error. "The show changed. Choose the definition in the list to load it again.")))
               token (assoc owner :id (str (random-uuid)))
               pending (update-in db [:ui :definition] merge {:publication token :publishing? true})
               source (if built? (builder-source db) (:source definition))]
@@ -1895,18 +1932,19 @@
 (rf/reg-event-fx :studio/publish-source
   (fn [{:keys [db]} [_ token automatic? built source]]
     (when (publication-current? db token)
-      (let [{:keys [kind loaded-id version]} (get-in db [:ui :definition])
+      (let [{:keys [loaded-id version] :as definition} (get-in db [:ui :definition])
             ;; What the text defines, not what the editor was opened for: a
             ;; cue pasted over a new effect publishes as a cue.
-            kind (if built "effects" (definition-kind source kind))
+            {:keys [kind replaces?]} (if built {:kind "effects" :replaces? true} (publication-target definition source))
             existing (when built (effect db (:id built)))
             baseline (get-in built [:reactive :base :version])
             expected (cond
                        baseline baseline
                        (and (get-in built [:reactive :enabled?]) (= loaded-id (:id built))) version
                        built (:version existing)
-                       loaded-id version)]
-        {:db (update-in db [:ui :definition] merge {:publishing? true :source source :kind kind})
+                       (and loaded-id replaces?) version)]
+        ;; The editor is of that kind once the show has accepted it as one.
+        {:db (update-in db [:ui :definition] merge {:publishing? true :source source})
          :studio/http {:path "/api/definition"
                        :body (cond-> {:kind kind :source source :expected-epoch (:epoch token) :runtime-id (:runtime-id token)}
                                expected (assoc :expected-version expected))
@@ -1927,7 +1965,7 @@
           cue-source (when built (pr-str {:id (keyword (:id built)) :version 1 :name (:name built)
                                          :effect-id (keyword (:id built)) :swatch (:color built)
                                          :params {} :duration (musical-duration (:duration-value built) (:duration-unit built)) :reload-policy :preserve-state}))]
-      {:db (cond-> (update-in db [:ui :definition] merge {:publishing? false :loaded-id id :version version
+      {:db (cond-> (update-in db [:ui :definition] merge {:publishing? false :loaded-id id :version version :kind kind
                                                         :loaded-owner (dissoc token :id) :error? false
                                                         :baseline {:source sent :status "Published"}}
                                  (if current?

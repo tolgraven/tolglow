@@ -155,10 +155,20 @@
   content: none;
 }
 
+.row--selects:not(.row--has-body) .row__head {
+  padding-inline-start: 0;
+}
+
 /* Its peek only tells, so the pointer goes through it: moving down the
    list reaches the next row, and that row's peek takes over. */
 .row--selects > .row__body {
   pointer-events: none;
+}
+
+/* One of a list's last rows, at the page's end: the peek opens over the
+   rows above, where one below would hang off the window. */
+.row--peek-up > .row__body {
+  inset-block: auto 100%;
 }
 
 .row[data-current] {

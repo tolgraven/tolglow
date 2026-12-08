@@ -48,7 +48,7 @@ async function open(width, height, hasTouch) {
   const page = await browser.newPage({viewport: {width, height}, hasTouch});
   page.on('pageerror', error => errors.push(error.message));
   await page.goto(origin + '/library');
-  await page.locator('#definition-list .row').first().waitFor();
+  await page.locator('#definition-list .row[data-row^="library/effect/"]').first().waitFor();
   return page;
 }
 
@@ -172,7 +172,7 @@ try {
   const countStalePost = request => { if (definitionPost(request)) stalePosts++; };
   desktop.on('request', countStalePost);
   await desktop.getByRole('button', {name: 'Validate & publish'}).click();
-  assert.match(await validationError(desktop), /The show changed\. Reload/);
+  assert.match(await validationError(desktop), /The show changed\. Choose the definition in the list/);
   desktop.off('request', countStalePost);
   assert.equal(stalePosts, 0);
   assert.equal(await registrySource(), restoredSource);

@@ -27,25 +27,52 @@
     (and (= (:owner form) (owner db)) (= token (get form field)))))
 
 (defn- editing [form id material]
-  (assoc form :id (if id (slug id) "") :expected (when id material) :draft material
+  (assoc form :id (if id (slug id) "") :expected (when id material) :draft material :origin material :new? false
          :beat 0.0 :dry 1.0 :error nil :notice nil :confirm-delete? false :preview nil :sample-token nil :preview-note nil :preview-error nil))
 
 (rf/reg-sub ::state (fn [db _] (get-in db path)))
-(rf/reg-event-db ::close (fn [db _] (update db :ui dissoc ::designer)))
+(defn- unsaved?
+  "True while the designer holds a material that differs from what it
+  started as: the saved one, or the template of a new one."
+  [{:keys [draft origin expected id]}]
+  (boolean (and draft (or (not= draft origin) (and (nil? expected) (not= "" id))))))
+
+(rf/reg-sub ::count (fn [db _] (count (get-in db (conj path :materials)))))
+
+(rf/reg-sub ::designing?
+  ;; The designer has something to show: a material, or a new one on its way.
+  (fn [db _] (let [form (get-in db path)] (boolean (or (:draft form) (:new? form))))))
+
+;; Read the library. The list of Definitions asks whenever it comes to the
+;; front (`fresh?` false): what the designer holds stays as it is, edits
+;; included, and only another show empties it. Reload library asks for the
+;; show's copy (`fresh?` true): a saved material in the designer is read
+;; again, which is the way out of a write another operator won.
 (rf/reg-event-fx ::open
-  (fn [{:keys [db]} _]
-    (let [token (random-uuid)]
-      {:db (assoc-in db path {:owner (owner db) :load-token token})
+  (fn [{:keys [db]} [_ fresh?]]
+    (let [token (random-uuid)
+          form (get-in db path)
+          kept (when (= (:owner form) (owner db)) (cond-> (dissoc form :error) fresh? (dissoc :write-token)))]
+      {:db (assoc-in db path (assoc kept :owner (owner db) :load-token token :fresh? (boolean fresh?)))
        :studio/http {:path "/api/materials" :typed? true :raw-response? true
                      :on-success [::loaded token] :on-failure [::failed token :load-token]}})))
 
 (rf/reg-event-fx ::loaded
   (fn [{:keys [db]} [_ token {:keys [materials presets]}]]
     (when (current? db token :load-token)
-      (let [form (assoc (get-in db path) :materials materials :presets (assoc presets :shader/custom custom-material))
-            [id saved] (first (sort-by (comp str key) materials))]
-        {:db (assoc-in db path (editing form id (or saved (get presets initial-preset))))
-         :dispatch [::schedule]}))))
+      (let [form (assoc (get-in db path) :materials materials :presets (assoc presets :shader/custom custom-material)
+                        :load-token nil :loaded? true :load-failed? false)
+            id (some-> (:id form) material-id)
+            saved (when (:expected form) (get materials id))]
+        (cond
+          ;; New was asked before the library had arrived.
+          (:new? form) {:db (assoc-in db path (editing form nil (get presets initial-preset))) :dispatch [::schedule]}
+          ;; The show's copy of the material in the designer, when asked
+          ;; for, or when nothing was changed here.
+          (and saved (or (:fresh? form) (not (unsaved? form)))
+               (not= saved (:draft form)))
+          {:db (assoc-in db path (editing form id saved)) :dispatch [::schedule]}
+          :else {:db (assoc-in db path form)})))))
 
 (rf/reg-event-fx ::choose
   (fn [{:keys [db]} [_ kind id]]
@@ -108,7 +135,7 @@
     (if (current? db token field)
       (update-in db path #(if (= field :sample-token)
                             (assoc % :sampling? false :preview-error message)
-                            (assoc % :error message field nil)))
+                            (cond-> (assoc % :error message field nil) (= field :load-token) (assoc :load-failed? true))))
       db)))
 
 (rf/reg-event-fx ::write
@@ -245,20 +272,17 @@
           [:<> [:button.button.danger {:data-icon "check" :on-click #(rf/dispatch [::write true])} "Confirm removal"]
            [:button.text-button {:data-icon "check" :on-click #(set-field! [:confirm-delete?] false)} "Keep material"]]
           [:button.text-button {:data-icon "trash-2" :on-click #(set-field! [:confirm-delete?] true)} "Remove material"]))
-      [:button.text-button {:data-icon "refresh-cw" :on-click #(rf/dispatch [::open])} "Reload library"]
+      [:button.text-button {:data-icon "refresh-cw" :on-click #(rf/dispatch [::open true])} "Reload library"]
       (when (or error notice) [:output {:role "status" :class (when error "danger")} (or error notice)])]]))
 
 (defn library
-  "Keeps the material library open while mounted: the list needs the saved
-  materials, the designer its draft. Renders nothing."
+  "Reads the material library each time it mounts (Definitions coming to
+  the front, another show): the list needs the saved materials. What the
+  designer holds outlives it. Renders nothing."
   []
-  ;; Mount and unmount, not with-let: its `finally` runs after the next
-  ;; mount when the key changes (a new show), which closed the library the
-  ;; new mount had just opened.
   (r/create-class
     {:display-name "material-library"
-     :component-did-mount (fn [_] (rf/dispatch [::open]))
-     :component-will-unmount (fn [_] (rf/dispatch [::close]))
+     :component-did-mount (fn [_] (rf/dispatch [::open false]))
      :reagent-render (fn [] nil)}))
 
 (defn row-id
@@ -284,34 +308,50 @@
    (when (:glsl material) [:<> [:dt "GLSL"] [:dd [:code (:glsl material)]]])])
 
 (defn rows
-  "One selecting row per saved material. `showing?` says the designer is
-  the pane in view, so the material in it is the current row; `on-select`
-  runs once a row's material is in the designer."
-  [showing? on-select]
-  (let [{:keys [materials id expected error] :as form} @(rf/subscribe [::state])]
-    (cond
-      (seq materials)
-      (into [:<>]
-            (for [[k material] (sort-by (comp str/lower-case str :name val) materials)]
+  "One selecting row per saved material, under one for a new material that
+  is not saved yet. `showing?` says the designer is the pane in view, so
+  the material in it is the current row; `on-select` shows the designer.
+  The row of the material already in the designer only shows it: what was
+  changed there stays. `before` is how many rows the list has above these
+  (ui/row `peek-up?`)."
+  [showing? on-select before]
+  (let [{:keys [materials id expected draft error loaded? load-failed?] :as form} @(rf/subscribe [::state])
+        held? (fn [k] (boolean (and expected (= (slug k) id))))
+        sorted (sort-by (comp str/lower-case str :name val) materials)
+        total (count sorted)]
+    (into [:<>
+           ;; In the list while it shows or holds changes, so there is a way
+           ;; back to it from a definition.
+           (when (and draft (nil? expected) (or showing? (unsaved? form)))
+             ^{:key "new"}
+             [row/row {:id "library/material-new" :title (or (not-empty (:name draft)) "New material") :status :faint
+                       :values [["" "not saved"]] :current? showing? :keywords "material new" :on-select on-select}])]
+          (cond
+            (seq sorted)
+            (for [[index [k material]] (map-indexed vector sorted)]
               (let [n (count (:inputs material))]
                 ^{:key (str k)}
-                [row/row {:id (row-id k) :title (:name material) :status :faint
+                [row/row {:id (row-id k) :title (:name material) :status :faint :lazy? true
+                          :keywords (str "material " (slug k) " " (name (:mode material :multiply)))
                           :values [["" (name (:mode material :multiply))]
                                    ["" (str n " input" (when (not= 1 n) "s"))]]
-                          :current? (boolean (and showing? expected (= (slug k) id)))
-                          :on-select #(do (rf/dispatch-sync [::choose :materials k]) (on-select))}
-                 [material-summary k material]])))
-      (and error (nil? (:draft form))) [:p.row-group__note {:role "alert"} error]
-      (nil? (:draft form)) [:p.row-group__empty "Reading the material library…"]
-      :else [:p.row-group__empty "No materials yet. New starts one from a template."])))
+                          :current? (and showing? (held? k))
+                          :peek-up? (row/peek-up? (+ before index) (- total index 1))
+                          :on-select #(do (when-not (held? k) (rf/dispatch-sync [::choose :materials k])) (on-select))}
+                 [material-summary k material]]))
+            (and error load-failed?) [[:p.row-group__note {:role "alert"} error]]
+            (not loaded?) [[:p.row-group__empty "Reading the material library…"]]
+            draft nil
+            :else [[:p.row-group__empty "No materials yet. New starts one from a template."]]))))
 
-;; A new material, from the starting template, in the designer. Nothing
-;; before the library has arrived: its first reply fills the designer.
+;; A new material, from the starting template, in the designer. Asked
+;; before the library has arrived, it is made when it does.
 (rf/reg-event-fx ::new
   (fn [{:keys [db]} _]
-    (when-let [template (get-in db (into path [:presets initial-preset]))]
+    (if-let [template (get-in db (into path [:presets initial-preset]))]
       {:db (update-in db path editing nil template)
-       :dispatch [::schedule]})))
+       :dispatch [::schedule]}
+      {:db (assoc-in db (conj path :new?) true)})))
 
 (defn designer
   "The designer of the material chosen from the list, or of a new one."
@@ -320,5 +360,5 @@
     [:section.material-designer {:aria-label "Material designer"}
      (cond (:draft form) [editor form]
            (:error form) [:div.material-actions [:output.danger (:error form)]
-                          [:button.text-button {:data-icon "refresh-cw" :on-click #(rf/dispatch [::open])} "Retry"]]
+                          [:button.text-button {:data-icon "refresh-cw" :on-click #(rf/dispatch [::open true])} "Retry"]]
            :else [:p.muted "Opening material library…"])]))

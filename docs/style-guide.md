@@ -600,7 +600,14 @@ variant to the primitive.
     list is rows that select: `:on-select` makes a click or tap load the
     item into a detail pane instead of pinning, `:current? true` marks the
     row whose detail is showing (accent on its leading edge,
-    `aria-current`), and the body is a read-only peek. Definitions is
+    `aria-current`), and the body is a read-only peek that lets the
+    pointer through to the rows it covers. Such rows are `:lazy?` (the
+    peek is built on hover, from data the show does not fully validate,
+    so build it defensively) and give the filter their words with
+    `:keywords`; the last rows of a list that ends the page take
+    `:peek-up?` (`row/peek-up?`). What the detail holds without being an
+    item yet (a new definition) is a row of its own, so there is always a
+    current row and a way back to unsaved work. Definitions is
     built this way: `.definitions` puts the pane beside the list from
     45rem, sticky under the top bar (`--topbar-h`), and below the list on
     a phone, where the list scrolls inside a few rows' height (so the

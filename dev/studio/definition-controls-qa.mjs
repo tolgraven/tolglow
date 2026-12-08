@@ -35,7 +35,7 @@ try {
   const page = await browser.newPage({viewport: {width: 1440, height: 900}});
   page.on('pageerror', error => errors.push(error.message));
   await page.goto(origin + '/library');
-  await page.locator('#definition-list .row').first().waitFor();
+  await page.locator('#definition-list .row[data-row^="library/effect/"]').first().waitFor();
 
   // check() clicks, then requires the new state; a controlled box that shows
   // its old state for a frame makes it throw "did not change its state".

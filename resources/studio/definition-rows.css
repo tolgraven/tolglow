@@ -13,13 +13,18 @@
 
 /* On a phone the list is above the editor, and every row is a finger
    tall: the whole list would put the code two screens down. It shows a
-   group's heading and three rows and a part of the next, and scrolls
-   there, so the code and Publish are on the first screen. The filter
-   shares the title's line for the same reason. */
+   group's heading, two rows and a part of the next, and scrolls there,
+   so the code and Publish are on the first screen. The filter shares the
+   title's line for the same reason. A peek has no room in that box (a
+   narrow window with a mouse): the editor right below shows the row. */
 @media (width < 45rem) {
   .definitions__list {
     max-block-size: 11.75rem;
     overflow-y: auto;
+  }
+
+  .definitions__list .row.row--selects > .row__body {
+    display: none;
   }
 
   #view-library .view-heading > .view-filter {
@@ -62,6 +67,12 @@
 
 .definitions__list .row-group__meta {
   white-space: nowrap;
+}
+
+/* A group the filter leaves empty keeps its heading here: New and Build
+   page are the only way to add to it. */
+[data-filtering] .definitions__list .row-group[data-filtered] {
+  display: flex;
 }
 
 .definitions__detail {
@@ -130,6 +141,19 @@
   inline-size: auto;
   min-block-size: var(--control-h-dense);
   padding-block: 0;
+}
+
+@media (any-pointer: coarse) {
+  #view-library .definition-settings label {
+    min-block-size: var(--control-h);
+  }
+}
+
+/* iOS zooms the page into a control whose text is smaller than this. */
+@media (width < 45rem) {
+  #view-library .definition-settings select {
+    font-size: var(--font-l);
+  }
 }
 
 /* A row's peek: what the definition holds, as label and value. */
