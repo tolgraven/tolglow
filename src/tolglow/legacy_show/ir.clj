@@ -88,6 +88,11 @@
     (fx/add (floor shifted) -1.0
             (fx/clamp (fx/divide (fract shifted) (fx/add fade 1.0e-6))))))
 
+(defn wrap
+  "`value` modulo `n` for a positive constant `n`."
+  [value n]
+  (fx/multiply n (fract (fx/divide value n))))
+
 (defn stage-blend
   "Crossfade per-stage values across a looping chase of `steps` stages.
   `f` takes a stage index expression and returns that stage's value; the
@@ -104,11 +109,6 @@
   one unit away. With a step-fade index this crossfades neighbouring steps."
   [index target]
   (fx/clamp (fx/subtract 1.0 (absolute (fx/subtract index target)))))
-
-(defn wrap
-  "`value` modulo `n` for a positive constant `n`."
-  [value n]
-  (fx/multiply n (fract (fx/divide value n))))
 
 (defn lerp [low high amount] (fx/mix low high amount))
 
