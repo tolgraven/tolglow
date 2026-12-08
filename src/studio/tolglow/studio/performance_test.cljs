@@ -1,5 +1,6 @@
 (ns tolglow.studio.performance-test
-  (:require [cljs.test :refer-macros [deftest is]]
+  (:require [cljs.test :refer-macros [deftest is testing]]
+            [tolglow.transit :as transit]
             [re-frame.db :as rf-db]
             [tolglow.authoring.parameter-layout :as layout]
             [re-frame.interceptor :as interceptor]
@@ -367,3 +368,32 @@
   (is (performance/inline-fits? 1 200 168 6))
   (is (not (performance/inline-fits? 0 400 168 6)) "an empty strip has nothing to lay out")
   (is (not (performance/inline-fits? 2 0 168 6)) "an unmeasured strip keeps stacked slots"))
+
+(deftest run-row-sets-length-and-steps-on-the-instance
+  (let [target {:instance-id "a"}]
+    (is (= ["instance/set-duration" {:duration {:bars 8} :instance-id "a"}]
+           (performance/command-payload target "instance/set-duration" {:duration {:bars 8}})))
+    (is (= ["instance/steps-set" {:steps nil :instance-id "a"}]
+           (performance/command-payload target "instance/steps-set" {:steps nil}))))
+  (is (= [["Length" "Open"] ["Steps" "All"]] (performance/run-summary {:id "a"})))
+  (is (= [["Length" "8 bars"] ["Steps" "6/8"]]
+         (performance/run-summary {:duration {:bars 8}
+                                   :system {:steps {:pattern [true false true true] :step {:beats 0.5}}}}))
+      "A short pattern counts as the gate repeats it")
+  (is (= "1/8" (performance/step-length-label {:beats 0.5})))
+  (is (= "1 bar" (performance/step-length-label {:bars 1})))
+  (is (= "3 beats" (performance/step-length-label {:beats 3})))
+  (is (= [["Length" "1 bar"] ["Steps" "All"]] (performance/run-summary {:duration {:bars 1}})))
+  (is (= [["Length" "2.5 s"] ["Steps" "All"]] (performance/run-summary {:duration-ms 2500}))
+      "A launch timed in milliseconds still ends")
+  (testing "fractional steps go back as exact fractions"
+    (is (= {:beats (transit/->BeatFraction "1" "2")} (performance/exact-length {:beats 0.5})))
+    (is (= {:beats (transit/->BeatFraction "1" "3")} (performance/exact-length {:beats (/ 1 3)})))
+    (is (= {:beats 2} (performance/exact-length {:beats 2}))))
+  (testing "quick presses build on the gate last sent until the snapshot moves"
+    (let [old {:pattern [true true] :step {:beats 1}}
+          sent {:from old :gate {:pattern [false true] :step {:beats 1}} :at 1000}]
+      (is (= (:gate sent) (performance/edited-gate old sent 1500)))
+      (is (= old (performance/edited-gate old sent 4000)) "a lost command stops standing in")
+      (let [moved {:pattern [false true true true] :step {:beats 1}}]
+        (is (= moved (performance/edited-gate moved sent 1500)))))))
