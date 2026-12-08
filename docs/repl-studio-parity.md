@@ -1182,10 +1182,12 @@ parameter the agent wrote in the current phrase is an `override` when the
 value goes back against the agent's change, with the difference as its
 magnitude. Otherwise it is a `demonstration`, as is any write to an agent's
 look. A knob candidate reroll, keep or discard rates that candidate. An agent's
-look still running a phrase after it started, not ended by the operator, is a
-`survival` event, positioned at that phrase line. It weighs 1 when the operator
-gave any input after the launch (they were there and left it running) and 0
-otherwise. These
+look that plays for a phrase without the operator ending it is a `survival`
+event, positioned at the beat it got there. Only played beats count: a stopped
+transport, a seek or loop, a paused or faded-out look, or one not started yet
+adds nothing. It weighs 1 when the operator gave any input, a press included,
+between the launch and that beat, and 0 otherwise. A press on the launch rates
+it instead, so it gets no survival. These
 events come from the same commands Studio, Push and the REPL already send, so
 the surfaces need nothing new.
 

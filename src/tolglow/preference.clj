@@ -20,7 +20,10 @@
   goes against the agent's change (with its magnitude), otherwise a
   :demonstration, as is any write to an agent's look; a knob candidate reroll,
   keep or discard rates the generator's candidate. An agent's look still
-  running survival-phrases after it started is a :survival (survive).
+  playing survival-phrases is a :survival (survive).
+
+  Agent launches waiting to survive sit under [:extensions ::surviving]; it
+  is kept across a seek or loop, unlike the credit ring.
 
   The owner keeps its recent agent changes and the last operator input under
   [:extensions ::recent], read from the shared reducer's accepted-command
@@ -43,6 +46,12 @@
 (def schema-id "tolglow-preference/1")
 
 (def recent-key ::recent)
+
+(def surviving-key
+  "Agent launches waiting to be settled as survivals, by command ID."
+  ::surviving)
+
+(def ^:private survival-beat-key ::survival-beat)
 
 (def pending-key ::pending)
 
@@ -140,9 +149,11 @@
    :survival {:polarity 1 :comparison :decision-over-prior}})
 
 (def survival-phrases
-  "How long an agent's look must run, not ended by the operator, to count as
+  "How long an agent's look must play, not ended by the operator, to count as
   having survived. Proposed default on #838, not an operator decision."
   1)
+
+(def ^:private surviving-limit 256)
 
 (declare event agent-command?)
 
@@ -233,6 +244,27 @@
 
 (declare observe-history survive)
 
+(defn- track-survivals
+  "Start counting each new agent launch toward survival, and note the first
+  operator input (a press included) after each launch still counting."
+  [model launches input-beat]
+  (if (and (empty? launches) (nil? input-beat) (empty? (get-in model [:extensions surviving-key])))
+    model
+    (update-in model [:extensions surviving-key]
+               (fn [pending]
+                 (let [pending (cond->> (or pending {})
+                                 input-beat (reduce-kv (fn [m id entry]
+                                                         (assoc m id (cond-> entry (nil? (:input-beat entry))
+                                                                       (assoc :input-beat input-beat))))
+                                                       {}))
+                       pending (reduce (fn [m launch]
+                                         (assoc m (:command-id launch) {:launch launch :played 0.0
+                                                                        :order (count m)}))
+                                       pending launches)]
+                   (if (<= (count pending) surviving-limit)
+                     pending
+                     (into {} (take-last surviving-limit (sort-by (comp :order val) pending)))))))))
+
 (defn observe
   "Note the commands the shared reducer accepted between before and after:
   an agent's as a recent change at after's beat and, with :attention?, an
@@ -248,7 +280,7 @@
   [before after {:keys [attention? message]}]
   (let [after (cond-> (observe-history before after attention?)
                 ;; Once per cycle, on the end-of-cycle pass.
-                (not attention?) survive)]
+                (not attention?) (as-> m (survive before m)))]
     (if (and (= :auto (:type message))
              (budget-policy/agent-source? (get-in message [:payload :source]))
              (not (identical? (:auto before) (:auto after))))
@@ -258,43 +290,63 @@
       after)))
 
 (defn- survival-event
-  "The :survival event for an agent's launch that is still running at due,
-  the beat it has run survival-phrases from its start. Positioned at due, so
-  a replay writes the same event whatever the frame timing. An operator
-  input since the launch is attention evidence: they were there and left it
-  running; without one it is kept with weight 0."
-  [model {:keys [command-id beat] :as launch} due]
-  (let [last-input (get-in model [:extensions recent-key :attention-beat])
-        attended? (boolean (and last-input (<= beat last-input)))]
-    (-> (event model {:command-id command-id :signal :survival :derived? true :bound launch})
+  "The :survival event for an agent launch that has played span beats, at
+  due, the beat it got there. An operator input between the launch and due
+  is attention evidence: they were there and left it playing. Without one
+  it is kept with weight 0."
+  [model {:keys [launch input-beat]} due]
+  (let [attended? (boolean (and input-beat (<= input-beat due)))]
+    (-> (event model {:command-id (:command-id launch) :signal :survival :derived? true :bound launch})
         (assoc :position (position model due)
                :actor {:role :operator :surface nil}
-               :attention {:attended? attended? :evidence :left-running :last-input-beat last-input}
+               :attention {:attended? attended? :evidence :left-playing :last-input-beat input-beat}
                :weight (if attended? 1.0 0.0)))))
 
+(defn- audible?
+  "Whether a look is playing as launched: running, started, not paused and
+  not faded out."
+  [model instance-id beat]
+  (let [{:keys [phase started-at-beat system]} (get-in model [:instances instance-id])]
+    (and (= :running phase)
+         (or (not (number? started-at-beat)) (<= started-at-beat beat))
+         (not (:paused? system))
+         (not (and (number? (:opacity system)) (zero? (:opacity system)))))))
+
 (defn- survive
-  "Settle each recent agent launch once it has run survival-phrases: a
-  :survival event while its look still runs, nothing once it has ended (an
-  operator's end was already an :undo). Each launch is settled once."
-  [model]
-  (let [changes (get-in model [:extensions recent-key :changes])
-        {:keys [beats-per-bar bars-per-phrase]} (meter model)
-        span (* survival-phrases bars-per-phrase beats-per-bar)
-        now (double (get-in model [:transport :beat] 0))
-        due? (fn [{:keys [op beat survival]}]
-               (and (nil? survival) (#{:cue/launch :effect/launch} op) (<= (+ beat span) now)))]
-    (if-not (some due? changes)
-      model
-      (let [settled (mapv (fn [change]
-                            (if (due? change)
-                              (let [running? (= :running (get-in model [:instances (:instance-id change) :phase]))]
-                                (assoc change :survival (if running? :survived :ended)))
-                              change))
-                          changes)
-            events (for [[old new] (map vector changes settled)
-                         :when (and (not (identical? old new)) (= :survived (:survival new)))]
-                     (survival-event model old (+ (:beat old) span)))]
-        (cond-> (assoc-in model [:extensions recent-key :changes] settled)
+  "Settle agent launches as survivals. Each counts the beats its look plays
+  between before and after: transport advance of up to a bar per cycle, so a
+  stopped transport, a seek or a loop adds nothing and loses nothing, and a
+  paused, faded or not yet started look waits. Once it has played
+  survival-phrases it writes a :survival event at the beat it got there. An
+  ended look (an operator's end was already an :undo) or a press bound to the
+  launch settles it with no event."
+  [before after]
+  (let [pending (get-in after [:extensions surviving-key])]
+    (if (empty? pending)
+      (cond-> after (contains? (:extensions after) survival-beat-key) (update :extensions dissoc survival-beat-key))
+      (let [{:keys [beats-per-bar bars-per-phrase]} (meter after)
+            span (double (* survival-phrases bars-per-phrase beats-per-bar))
+            now (double (get-in after [:transport :beat] 0))
+            ;; The transport may advance before the owner's cycle starts, so
+            ;; count from the beat the previous pass saw.
+            from (double (get-in after [:extensions survival-beat-key] now))
+            delta (if (and (= (:epoch before) (:epoch after)) (< 0.0 (- now from) (inc beats-per-bar))) (- now from) 0.0)
+            step (fn [[kept events] [id {:keys [launch played] :as entry}]]
+                   (let [instance-id (:instance-id launch)]
+                     (cond
+                       (= :running (get-in after [:instances instance-id :phase]))
+                       (let [started (get-in after [:instances instance-id :started-at-beat])
+                             ;; Only the part of this cycle since the look started.
+                             d (if (number? started) (min delta (max 0.0 (- now (double started)))) delta)
+                             played' (cond-> played (audible? after instance-id now) (+ d))]
+                         (if (>= played' span)
+                           [kept (conj events (survival-event after entry (- now (- played' span))))]
+                           [(assoc kept id (assoc entry :played played')) events]))
+                       :else [kept events])))
+            [kept events] (reduce step [{} []] (sort-by (comp :order val) pending))]
+        (cond-> (if (empty? kept)
+                  (update after :extensions dissoc surviving-key survival-beat-key)
+                  (-> after (assoc-in [:extensions surviving-key] kept) (assoc-in [:extensions survival-beat-key] now)))
           (seq events) (update-in [:extensions pending-key] (fnil into []) events))))))
 
 (defn- observe-history [before after attention?]
@@ -307,7 +359,9 @@
     (cond
       (not= (:epoch before) (:epoch after))
       ;; A restart starts a new show session: earlier changes take no credit.
-      (cond-> after (contains? (:extensions after) recent-key) (update :extensions dissoc recent-key))
+      (cond-> after
+        (some #(contains? (:extensions after) %) [recent-key surviving-key survival-beat-key])
+        (update :extensions dissoc recent-key surviving-key survival-beat-key))
       (identical? old-order new-order) after
       :else
       (let [known (get-in before [:control :history] {})
@@ -330,6 +384,12 @@
                                                                    (subvec v (max 0 (- (count v) change-limit)))))
                                    (seq human) (assoc :attention-beat beat))))
                     after)
+            launches (keep #(let [c (change before after %)]
+                              (when (and (:instance-id c) (#{:cue/launch :effect/launch} (:op c))) c))
+                           agent)
+            ;; Any operator message counts as presence for survival, a press too.
+            input? (and attention? (some #(subscribers/human-source? (get-in % [:command :source])) accepted))
+            after (track-survivals after launches (when input? beat))
             implied (keep #(derive-event before after %) human)]
         (cond-> after
           (seq implied) (update-in [:extensions pending-key] (fnil into []) implied))))))
@@ -379,8 +439,7 @@
                reason (assoc :reason reason)
                (some? magnitude) (assoc :magnitude magnitude)
                (some? operator-value) (assoc :operator-value operator-value))
-     ;; :survival is the ring's own bookkeeping, not part of the decision.
-     :decision (when bound (merge (dissoc bound :survival) (select-keys (position model (:beat bound)) [:bar :phrase])))
+     :decision (when bound (merge bound (select-keys (position model (:beat bound)) [:bar :phrase])))
      :actor {:role :operator :surface (:adapter source)}
      :attention attention
      :weight (if (:attended? attention) 1.0 0.0)
@@ -401,7 +460,10 @@
       (refuse! "Only an operator surface can record a preference" :operator-only))
     ;; Only the press's own fields: a caller cannot pose as a derived event.
     (let [e (event model (assoc (select-keys command [:command-id :source :decision-id]) :signal signal :reason reason))]
-      {:model (update-in model [:extensions pending-key] (fnil conj []) e)
+      ;; A press rates the decision itself, so it no longer waits to survive.
+      {:model (cond-> (update-in model [:extensions pending-key] (fnil conj []) e)
+                (get-in model [:extensions surviving-key (get-in e [:decision :command-id])])
+                (update-in [:extensions surviving-key] dissoc (get-in e [:decision :command-id])))
        :events []
        :result {:event-id (:event-id e) :weight (:weight e)
                 :bound (when-let [d (:decision e)] (select-keys d [:decision-id :command-id :op :bar :beat]))}})))
@@ -430,5 +492,5 @@
   "The model as saved: no recent changes or unwritten events."
   [model]
   (cond-> model
-    (or (contains? (:extensions model) recent-key) (contains? (:extensions model) pending-key))
-    (update :extensions dissoc recent-key pending-key)))
+    (some #(contains? (:extensions model) %) [recent-key pending-key surviving-key survival-beat-key])
+    (update :extensions dissoc recent-key pending-key surviving-key survival-beat-key)))

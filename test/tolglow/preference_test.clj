@@ -218,14 +218,31 @@
           (let [[_ attended alone] records]
             (testing "the operator acted after the launch and left it running"
               (is (= 1.0 (:weight attended)))
-              (is (= "left-running" (get-in attended [:attention :evidence]))))
+              (is (= 1.0 (get-in attended [:weight]))))
             (testing "with no operator input since the launch it is kept at weight 0"
               (is (= 0.0 (:weight alone))))
-            (testing "each is positioned a phrase after its look started, not when a frame noticed"
-              (is (= (+ kept-beat phrase) (get-in attended [:position :beat])))
-              (is (= (+ unattended-beat phrase) (get-in alone [:position :beat]))))
+            (testing "each is positioned a phrase of play after its look started, not when a frame noticed"
+              (is (< (Math/abs (- (+ kept-beat phrase) (get-in attended [:position :beat]))) 1e-6))
+              (is (< (Math/abs (- (+ unattended-beat phrase) (get-in alone [:position :beat]))) 1e-6)))
             (is (= (str "pref/survival/" (:command-id kept)) (:event-id attended)))
+            (is (= "left-playing" (get-in attended [:attention :evidence])))
             (is (= 1 (get-in attended [:signal :polarity]))))))
+      (finally (show/stop! (:rt h))))))
+
+(deftest a-pressed-look-is-rated-not-survived
+  (let [ledger (temp-ledger)
+        h (harness ledger)]
+    (try
+      (let [launch (agent-launch! h :agent-cue)
+            phrase (let [{:keys [beats-per-bar bars-per-phrase]}
+                         (afterglow.time/normalize-meter (get-in (model h) [:transport :meter]))]
+                     (* beats-per-bar bars-per-phrase))]
+        (is (= :accepted (:status (press! h studio :dislike))))
+        (ticks! h (+ 40 (* phrase 20)))
+        (show/stop! (:rt h))
+        (is (= [["dislike" (:command-id launch)]]
+               (mapv (juxt #(get-in % [:signal :type]) #(get-in % [:decision :command-id])) (writer/read-records ledger)))
+            "a dislike without ending the look is not followed by a survival"))
       (finally (show/stop! (:rt h))))))
 
 (deftest a-reroll-rejects-the-candidate-it-replaces
