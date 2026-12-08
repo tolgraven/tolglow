@@ -28,6 +28,8 @@
   (let [closed (html [@#'views/fixture-row 0 head])
         markup (html [@#'views/fixture-row 0 head] "rig/fixture/head-1")]
     (is (str/includes? closed "-3.85, 3.5, -1.5 m"))
+    (is (str/includes? (html [@#'views/fixture-row 0 (assoc head :fixture-type-id "qa/venue-spot")]) "<span class=\"row__value\">venue spot</span>")
+        "a library fixture names its type")
     (is (not (str/includes? closed "aria-label=\"Beam 1 Address\"")) "a closed fixture keeps no fields in the page")
     (is (str/includes? markup "data-row=\"rig/fixture/head-1\""))
     (is (str/includes? markup "<span class=\"row__title\">Beam 1</span>"))

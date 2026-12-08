@@ -1174,7 +1174,9 @@
 (defn- fixture-row [index fixture]
   ;; Lazy: a big rig keeps only the open fixtures' fields in the page.
   [row/row {:id (str "rig/fixture/" (:id fixture)) :title (display-name fixture) :status :active :lazy? true
-            :values [[(str "U" (:universe fixture)) (address-range fixture)]
+            :values [;; A fixture patched from the library names its type.
+                     ["" (some-> (:fixture-type-id fixture) (#(if (keyword? %) (name %) (str %))) (str/split #"/") last label)]
+                     [(str "U" (:universe fixture)) (address-range fixture)]
                      ["" (str (str/join ", " (map metres (:position fixture [0 0 0]))) " m")]]}
    [:div.fixture-card
     [:div.fixture-card-head
