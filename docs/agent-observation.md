@@ -609,7 +609,7 @@ and effect launches. A first or random selection takes one slot. An explicit
 An `all` selection without explicit IDs cannot be admitted while the limit is
 enabled. The count is independent of fixture count and launch time estimates.
 
-In Studio, open **Perform → Live → Goals**. Enter **Launches per beat** or
+In Studio, open **Perform → Autonomy → Agent goals**. Enter **Launches per beat** or
 select **Unlimited**, then choose **Save limit**. The form shows the committed
 value. If another operator changed it during your edit, review the new value
 and edit again or choose **Use configured limit**.

@@ -1,5 +1,5 @@
 // Compact rows, hover peek, pinning and the view filter (ui/row.cljs), on
-// Connections.
+// Connections and on Perform below the board.
 //
 //   node dev/studio/rows-qa.mjs http://127.0.0.1:8773 target/qa/rows
 //
@@ -124,18 +124,18 @@ try {
   await page.keyboard.press('/');
   assert.equal(await page.evaluate(() => document.activeElement?.className), 'view-filter__input', '/ focuses the filter');
   await page.keyboard.type('carabiner');
-  await page.locator('.view-filter__count').waitFor();
-  assert.match(await page.locator('.view-filter__count').innerText(), /^1 of \d+ rows$/);
+  await page.locator('#view-connections .view-filter__count').waitFor();
+  assert.match(await page.locator('#view-connections .view-filter__count').innerText(), /^1 of \d+ rows$/);
   assert.equal(await visible(page, link), true, 'the row whose body mentions the query stays');
   assert.equal(await visible(page, midi), false, 'other rows hide');
   assert.equal(await visible(page, '[data-row-group="venue"]'), false, 'a group with no hit hides');
   await page.screenshot({path: join(directory, 'desktop-filter.png')});
   await page.keyboard.press('Escape');
-  await page.locator('.view-filter__count').waitFor({state: 'detached'});
+  await page.locator('#view-connections .view-filter__count').waitFor({state: 'detached'});
   assert.equal(await visible(page, midi), true, 'Escape clears the filter');
   // Typing "/" in a field types it.
   await page.locator(`${link} .row__head`).scrollIntoViewIfNeeded();
-  await page.locator('.view-filter__input').fill('');
+  await page.locator('#view-connections .view-filter__input').fill('');
   await page.locator('#link-port').focus();
   await page.keyboard.press('/');
   assert.notEqual(await page.evaluate(() => document.activeElement?.className), 'view-filter__input', '/ in a field stays there');
@@ -162,6 +162,102 @@ try {
   await phone.screenshot({path: join(directory, 'phone-pinned.png')});
   await phone.evaluate(() => localStorage.removeItem('tolglow.rows-open'));
   await phone.close();
+
+  // Perform below the board: every panel is a row; no card is left there.
+  const wander = '#row-perform-wander';
+  const perform = await browser.newPage({viewport: {width: 1440, height: 900}});
+  perform.on('pageerror', error => errors.push(String(error)));
+  await perform.goto(origin + '/perform');
+  await perform.locator(wander).waitFor();
+  const performRows = await perform.locator('#view-perform .row').evaluateAll(all => all.map(row => row.dataset.row));
+  for (const id of ['track-feel', 'group-mixer', 'wander', 'wander-plan', 'autopilot', 'agent-goals', 'group-lighting',
+                    'lighting-controls', 'hdr', 'motion', 'response', 'signal-recording', 'rehearsal'])
+    assert.ok(performRows.includes('perform/' + id), `Perform has the ${id} row`);
+  assert.equal(await perform.locator('#view-perform .row[data-open]').count(), 0, 'Perform rows start closed');
+  assert.equal(await perform.locator('#view-perform :is(.performance-live, .performance-tools) > :is(details, .panel:not(.knobs-panel))').count(), 0,
+               'no panel card or fold is left beside the rows');
+  const groups = await perform.locator('#view-perform .row-group').evaluateAll(all => all.map(g => Math.round(g.getBoundingClientRect().height)));
+  assert.ok(groups.every(h => h <= 220), `closed row groups stay compact (${groups})`);
+  // The enable switch sits on the row's line and works without opening it.
+  const enable = perform.locator('#row-perform-autopilot .row__control input[type=checkbox]');
+  assert.equal(await enable.getAttribute('aria-label'), 'Enable autopilot');
+  // Peek, then pin; the pinned body takes its place in the flow.
+  await perform.locator(`${wander} .row__head`).hover();
+  await perform.waitForFunction(sel => getComputedStyle(document.querySelector(sel)).visibility === 'visible', `${wander} .row__body`);
+  assert.equal(await perform.locator(`${wander} .row__body`).evaluate(el => getComputedStyle(el).position), 'absolute', 'a peek does not move the layout');
+  await perform.locator(`${wander} .row__head`).click();
+  await perform.locator(`${wander}[data-open] #auto-start`).waitFor();
+  await perform.locator(`${wander} .row__head`).click();
+  await perform.locator(`${wander}:not([data-open])`).waitFor();
+  await perform.mouse.move(2, 2);
+  // "/" reaches Perform's own filter; a word from a closed body finds its row.
+  await perform.evaluate(() => document.activeElement?.blur());
+  await perform.keyboard.press('/');
+  assert.equal(await perform.evaluate(() => document.activeElement?.closest('.view')?.id), 'view-perform', '/ focuses the filter of the view in front');
+  await perform.keyboard.type('emitter power');
+  await perform.locator('#view-perform .view-filter__count').waitFor();
+  assert.deepEqual(await perform.locator('#view-perform .row:not([data-filtered])').evaluateAll(all => all.map(row => row.dataset.row)),
+                   ['perform/lighting-controls']);
+  assert.equal(await perform.locator('#view-perform .row-group:not([data-filtered])').count(), 1, 'groups without a hit hide');
+  await perform.screenshot({path: join(directory, 'perform-filter.png'), fullPage: true});
+  await perform.keyboard.press('Escape');
+  await perform.locator('#view-perform .view-filter__count').waitFor({state: 'detached'});
+  await perform.screenshot({path: join(directory, 'perform-closed.png'), fullPage: true});
+  await perform.evaluate(() => localStorage.removeItem('tolglow.rows-open'));
+  await perform.close();
+
+  // Perform on a touch phone: the filter is an icon beside the section tabs
+  // until it is used, a tap pins a row, and nothing overflows sideways.
+  const livePhone = await browser.newPage({viewport: {width: 390, height: 844}, hasTouch: true, isMobile: true});
+  livePhone.on('pageerror', error => errors.push(String(error)));
+  await livePhone.goto(origin + '/perform');
+  await livePhone.getByRole('button', {name: /^Live ·/}).tap();
+  await livePhone.locator(wander).waitFor();
+  assert.equal(await livePhone.evaluate(() => document.documentElement.scrollWidth), 390, 'no sideways scroll on Perform on a phone');
+  const filterBox = () => livePhone.locator('#view-perform .view-filter').evaluate(el => Math.round(el.getBoundingClientRect().width));
+  const folded = await filterBox();
+  assert.ok(folded <= 56, `the filter folds to its icon beside the tabs (${folded}px)`);
+  const headTouch = await livePhone.locator(`${wander} .row__head`).evaluate(el => el.getBoundingClientRect().height);
+  assert.ok(headTouch >= 40, `a row is a touch target on a phone (${headTouch}px)`);
+  await livePhone.locator('#view-perform .view-filter__box').tap();
+  await livePhone.waitForFunction(() => document.querySelector('#view-perform .view-filter').getBoundingClientRect().width > 300);
+  await livePhone.locator('#view-perform .view-filter__input').fill('seed');
+  await livePhone.locator('#view-perform .view-filter__count').waitFor();
+  await livePhone.locator('#view-perform .view-filter__input').fill('');
+  await livePhone.locator(`${wander} .row__head`).tap();
+  await livePhone.locator(`${wander}[data-open] #auto-start`).waitFor();
+  assert.equal(await livePhone.evaluate(() => document.documentElement.scrollWidth), 390, 'an open row does not widen the page');
+  await livePhone.setViewportSize({width: 390, height: await livePhone.evaluate(() => document.documentElement.scrollHeight)});
+  await livePhone.screenshot({path: join(directory, 'perform-phone-pinned.png')});
+  await livePhone.evaluate(() => localStorage.removeItem('tolglow.rows-open'));
+  await livePhone.close();
+
+  // Perform on a tablet: one column, and the Tools group spans it.
+  const tablet = await browser.newPage({viewport: {width: 820, height: 1180}, hasTouch: true});
+  tablet.on('pageerror', error => errors.push(String(error)));
+  await tablet.goto(origin + '/perform');
+  await tablet.locator(wander).waitFor();
+  const tabletBoxes = await tablet.evaluate(() => {
+    const width = selector => Math.round(document.querySelector(selector).getBoundingClientRect().width);
+    return {columns: getComputedStyle(document.querySelector('#view-perform .performance-layout')).gridTemplateColumns.split(' ').length,
+            layout: width('#view-perform .performance-layout'),
+            tools: width('#view-perform .performance-tools .row-group'),
+            live: width('#view-perform .performance-live .row-group'),
+            scroll: document.documentElement.scrollWidth};
+  });
+  assert.equal(tabletBoxes.columns, 1, 'Perform is one column on a tablet');
+  assert.ok(tabletBoxes.tools >= tabletBoxes.layout - 2, `Tools spans the column (${tabletBoxes.tools} of ${tabletBoxes.layout}px)`);
+  assert.ok(tabletBoxes.live >= tabletBoxes.layout - 2, `Mix spans the column (${tabletBoxes.live} of ${tabletBoxes.layout}px)`);
+  assert.equal(tabletBoxes.scroll, 820, 'no sideways scroll on Perform on a tablet');
+  // A lazy row mounts its body only once it is pinned.
+  const motion = '#row-perform-motion';
+  assert.equal(await tablet.locator(`${motion} .modulation-body`).count(), 0, 'Parameter motion renders no form while closed');
+  await tablet.locator(`${motion} .row__head`).tap();
+  await tablet.locator(`${motion}[data-open] .modulation-body`).waitFor();
+  await tablet.setViewportSize({width: 820, height: await tablet.evaluate(() => document.documentElement.scrollHeight)});
+  await tablet.screenshot({path: join(directory, 'perform-tablet.png')});
+  await tablet.evaluate(() => localStorage.removeItem('tolglow.rows-open'));
+  await tablet.close();
 
   assert.deepEqual(errors, [], 'no page errors');
   console.log('rows-qa ok');

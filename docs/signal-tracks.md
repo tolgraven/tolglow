@@ -127,7 +127,7 @@ undelivered. The rehearsal must recreate the recorded instance IDs. `:signal-rep
 
 ## Record the next launch in Studio
 
-In **Perform**, open **Signal recording**, choose a cue and select the kinds
+In **Perform → Tools**, open the **Signal recording** row, choose a cue and select the kinds
 of signals to keep. Press **Arm next launch**, then launch that cue from its
 usual pad in the same window. Other cue launches leave the selection armed.
 With launch quantization enabled, the panel shows when the cue is queued.
@@ -139,7 +139,7 @@ value and Accent's restored value, even if several writes resolve in one frame.
 When the panel shows a completed take ID, choose **Save recording**. **Saved
 recordings** shows which take the signals belong to, row counts and a per-beat
 summary for each track. A cue that misses or is cancelled before launch reports
-the failure in the panel. You can cancel an armed or active capture there.
+the failure in the open panel; the closed row names the phase. You can cancel an armed or active capture there.
 
 A stored recording can be loaded by its displayed recording ID with
 `(tracks/bundle runtime recording-id)` for the capture-only rehearsal described

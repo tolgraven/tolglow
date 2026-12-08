@@ -8,7 +8,7 @@ Every show starts with seven built-ins: **Squares and rectangles** (`:squares`),
 
 ## Choose the feel
 
-In Studio, open **Perform** and find **Track feel** above **In the mix**. On a narrow screen select **Live** first. The closed row shows the active icon, name and palette. Open it to pick a personality by its icon, blend a second one in with **Blend with** and **Share**, draw new shapes with **Reshuffle shapes**, or return to the authored looks with **Clear feel**.
+In Studio, open **Perform** and find the **Track feel** row under **Mix**, below **In the mix**. On a narrow screen select **Live** first. The row shows the active icon, name and palette. Rest the pointer on it for a peek, or select it to keep it open, and pick a personality by its icon, blend a second one in with **Blend with** and **Share**, draw new shapes with **Reshuffle shapes**, or return to the authored looks with **Clear feel**.
 
 From a running REPL, submit the same operation to the show owner. Studio follows the committed result.
 

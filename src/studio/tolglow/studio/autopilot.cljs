@@ -1,6 +1,7 @@
 (ns tolglow.studio.autopilot
   "Operator and telemetry views of the headless closed-loop conductor."
-  (:require [clojure.string :as str]
+  (:require [tolglow.studio.ui.row :as row]
+            [clojure.string :as str]
             [re-frame.core :as rf]
             [tolglow.studio.autopilot-signal :as signal]
             [tolglow.studio.checkbox :as checkbox]
@@ -161,10 +162,13 @@
 (rf/reg-sub ::draft :<- [::policy/form] (fn [form [_ section]] (get-in form [:drafts (draft-key section)])))
 (rf/reg-sub ::busy :<- [::policy/form] :<- [::policy/online] (fn [[ui online?] _] (or (not online?) (some? (:pending ui)))))
 
-(defn- enable [section label on? disabled?]
-  [:label.policy-toggle
+(defn- enable
+  "The enable switch on a row's line: `label` names it for assistive
+  technology, the row's title names it on screen."
+  [section label on? disabled?]
+  [:label.checkbox-label
    [checkbox/input {:checked (boolean on?) :disabled disabled? :aria-label label
-                    :on-change #(rf/dispatch-sync [::enable section (.. % -target -checked)])}] label])
+                    :on-change #(rf/dispatch-sync [::enable section (.. % -target -checked)])}] "Enable"])
 
 (defn- scope-field [scope change!]
   (let [groups @(rf/subscribe [::policy/group-ids])
@@ -344,6 +348,15 @@
           [:span (str (:active-count decision 0) " active sources")]
           (when-let [action (action-label last-action)] [:span (str "Last action · " action)])])])))
 
+(defn- reading
+  "One measured value on the autopilot row: its rolling mean and target. It
+  subscribes here, so the row does not re-render with every report."
+  [k text]
+  (let [{:keys [statistics targets]} @(rf/subscribe [::report])]
+    (when (map? (k statistics))
+      [:span.conduct-reading [:span.row__value-label text]
+       (str (signal/percent (:mean (k statistics))) " → " (signal/percent (k targets)))])))
+
 (defn- target-stage-field [stage v]
   (let [title (str "Target " (name stage))
         write! #(edit! :autopilot [:target-response stage] %)
@@ -400,8 +413,10 @@
         busy? @(rf/subscribe [::busy])
         ui @(rf/subscribe [::policy/form])
         running? @(rf/subscribe [::effective-enabled])]
-    [:section.panel.scene-controls.conduct {:aria-label "Energy autopilot"}
-     [:header [:h2 "Energy autopilot"] [enable :autopilot "Enable autopilot" (:enabled? settings) busy?]]
+    [row/row {:id "perform/autopilot" :title "Energy autopilot" :body-class "scene-controls conduct"
+              :status (if running? :active :faint)
+              :values [["" [reading :brightness "brightness"]] ["" [reading :activity "activity"]]]
+              :control [enable :autopilot "Enable autopilot" (:enabled? settings) busy?]}
      (when (and running? (not (:enabled? settings)) (:enable-cue settings))
        [:p.conduct-action (str "Running with cue " (events/wire-id (:enable-cue settings)))])
      [telemetry]
@@ -412,8 +427,9 @@
   (let [settings @(rf/subscribe [::policy/settings :hdr]) draft @(rf/subscribe [::draft :hdr])
         controls (edited :hdr settings draft) signals (:signals @(rf/subscribe [::policy/settings :autopilot]))
         busy? @(rf/subscribe [::busy]) ui @(rf/subscribe [::policy/form])]
-    [:section.panel.scene-controls.conduct {:aria-label "HDR emission"}
-     [:header [:h2 "HDR emission"] [enable :hdr "Enable HDR emission" (:enabled? settings) busy?]]
+    [row/row {:id "perform/hdr" :title "HDR emission" :body-class "scene-controls conduct"
+              :status (if (:enabled? settings) :active :faint)
+              :control [enable :hdr "Enable HDR emission" (:enabled? settings) busy?]}
      [:fieldset {:disabled busy?}
       [scope-field (:scope controls) #(edit! :hdr [:scope] %)]
       [:details.source-readings [:summary "Gain and spatial spill"] [hdr-fields :hdr [] controls signals (:falloff settings)]]

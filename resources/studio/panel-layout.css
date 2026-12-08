@@ -84,7 +84,6 @@
 #view-perform [data-panel=live][data-tier=single] .live-effect-grid{grid-template-columns:1fr}
 #view-perform [data-panel=room]:is([data-tier=single],[data-tier=compact]) :is(.camera-navigation,.preview-settings){display:none}
 #view-perform [data-panel=room][data-tier=single] .fog-controls{display:none}
-#view-perform [data-panel=tools][data-tier=single] .performance-tools{grid-template-columns:1fr}
 
 /* A panel in its own window (tolglow.studio.panel-window). */
 body.panel-window{margin:0;min-height:100vh;background:var(--bg);color:var(--text)}

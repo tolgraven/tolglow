@@ -1,0 +1,105 @@
+/* Perform below the fold as rows (ui/row.cljs, rows.css). Every panel under
+   the board and the Multi-params panel is one row; its old card class sits
+   on the row body, so the feature's own sheet still lays out its controls.
+   This sheet takes the card away: its margin, padding and headings. */
+
+/* Row groups sit in Perform's columns with the gap the panels had. */
+#view-perform .performance-live > .row-group,
+#view-perform .performance-tools > .row-group {
+  margin-block-start: var(--space-m);
+  min-inline-size: 0;
+}
+
+#view-perform .performance-tools > .row-group:first-child {
+  margin-block-start: 0;
+}
+
+/* The body insets its content (rows.css); a card's own margin and padding
+   on top of that pushed each form away from its row. */
+#view-perform .row .row__body:is(.scene-controls, .agent-goals-panel, .modulation-panel, .knob-looks-panel, .effect-group-mixer, .auto-panel) {
+  margin: 0;
+  padding: var(--space-s) var(--space-s) var(--space-m) calc(1em + 2 * var(--space-s));
+}
+
+#view-perform .row__body > :is(.form-body, .modulation-body, .effect-group-mixer-body) {
+  padding: 0;
+}
+
+#view-perform .row__body > :first-child {
+  margin-block-start: 0;
+}
+
+#view-perform .row__body.modulation-panel .modulation-body > .small {
+  line-height: 1.5;
+  margin-block-end: var(--space-s);
+}
+
+/* Lighting controls: its first section follows the row line, which is
+   already a rule. */
+#view-perform .row__body.scene-controls > .output-policy:first-child {
+  border-block-start: 0;
+  padding-block-start: 0;
+}
+
+#view-perform .row__body.agent-goals-panel > .panel-top {
+  align-items: center;
+  block-size: auto;
+  border: 0;
+  min-block-size: 0;
+  padding: 0 0 var(--space-xs);
+}
+
+/* Track feel on the row line: icon, name and palette. */
+.row__value .personality-current .personality-icon {
+  block-size: 1.1429rem;
+  inline-size: 1.1429rem;
+}
+
+.conduct-reading {
+  font-variant-numeric: tabular-nums;
+}
+
+/* The filter sits in Perform's heading. On a phone the heading is sticky
+   and holds the section tabs, so the filter folds to its icon beside them
+   and takes a line of its own only while it is in use. Only the Live
+   section has rows to filter. */
+#view-perform .perform-heading > .view-filter {
+  flex: 0 1 28rem;
+}
+
+@media (max-width: 37.5rem) {
+  #view-perform .perform-heading {
+    flex-wrap: wrap;
+  }
+
+  #view-perform .perform-section-tabs {
+    flex: 1 1 0;
+    inline-size: auto;
+  }
+
+  #view-perform .perform-heading > .view-filter {
+    flex: none;
+  }
+
+  #view-perform .perform-heading > .view-filter .view-filter__box {
+    min-block-size: 3.1429rem;
+  }
+
+  #view-perform .perform-heading > .view-filter .view-filter__key {
+    display: none;
+  }
+
+  #view-perform .perform-heading > .view-filter:not(:focus-within, :has(.view-filter__input:not(:placeholder-shown))) .view-filter__input {
+    flex: none;
+    inline-size: 0;
+  }
+
+  #view-perform .perform-heading > .view-filter:is(:focus-within, :has(.view-filter__input:not(:placeholder-shown))) {
+    flex: 1 1 100%;
+    order: 1;
+  }
+
+  #view-perform:not([data-section=live]) .perform-heading > .view-filter {
+    display: none;
+  }
+}

@@ -1,6 +1,7 @@
 (ns tolglow.studio.lighting-policy
   "Live controls for independent output budgets, optical response and perceived activity."
-  (:require [clojure.string :as str]
+  (:require [tolglow.studio.ui.row :as row]
+            [clojure.string :as str]
             [re-frame.core :as rf]
             [tolglow.studio.checkbox :as checkbox]
             [tolglow.studio.clock]
@@ -176,6 +177,21 @@
        (when (pos? (:unrated-count reading 0))
          [:div [:dt "Unrated sources"] [:dd (:unrated-count reading)]])])))
 
+(defn- budget-summary
+  "The rig-wide budget on the Lighting controls row: watts allocated of the limit."
+  []
+  (let [reading (get-in @(rf/subscribe [::output :lighting-budget]) [:global])]
+    (if (and (:enabled? @(rf/subscribe [::settings :lighting-budget])) reading)
+      [:span [:span.row__value-label "budget"]
+       (str (watt-label (:used-watts reading)) " / " (watt-label (:limit-watts reading))
+            (when (pos? (:shed-count reading 0)) (str " · " (:shed-count reading) " shed")))]
+      [:span [:span.row__value-label "budget"] "off"])))
+
+(defn- activity-summary []
+  (let [{:keys [scene]} @(rf/subscribe [::output :lighting-activity])]
+    (when (and (:enabled? @(rf/subscribe [::settings :lighting-activity])) scene)
+      [:span [:span.row__value-label "activity"] (percent (:score scene))])))
+
 (defn- fixture-priority [location order edit]
   (let [query (:fixture-filter @(rf/subscribe [::form]) "")
         fixtures @(rf/subscribe [::scope-fixtures location])
@@ -293,8 +309,10 @@
         locations (into [[:global]] (map #(vector :groups %) ids))
         location (if (some #{(:location ui)} locations) (:location ui) [:global])
         disabled? (boolean (or (:pending ui) (not @(rf/subscribe [::online]))))]
-    [:section.scene-controls.panel {:aria-label "Lighting policies"}
-     [:header [:h2 "Lighting controls"]]
+    [row/row {:id "perform/lighting-controls" :title "Lighting controls" :body-class "scene-controls"
+              :status (if (some #(:enabled? @(rf/subscribe [::settings %])) [:lighting-budget :output-response :lighting-activity])
+                        :active :faint)
+              :values [["" [budget-summary]] ["" [activity-summary]]]}
      [activity disabled?]
      [:label.policy-scope "Budget and envelope scope"
       [:select {:value (pr-str location) :disabled disabled?

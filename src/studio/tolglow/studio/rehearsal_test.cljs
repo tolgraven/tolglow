@@ -32,9 +32,14 @@
       (let [after (run-event db [::rehearsal/acted :arm {:status "armed" :loaded? true}])]
         (is (= "armed" (get-in after [:db :rehearsal :status :status])))
         (is (false? (get-in after [:db :ui :rehearsal :form :replace?])))))
-    (testing "polling runs only while the panel is open"
+    (testing "polling runs only while the row is pinned or peeked"
       (is (nil? (:studio/http (run-event db [::rehearsal/poll]))))
-      (is (= "/api/rehearsal" (:path (:studio/http (run-event (assoc-in db [:ui :rehearsal :open?] true) [::rehearsal/poll]))))))))
+      (is (= "/api/rehearsal" (:path (:studio/http (run-event db [::rehearsal/poll true])))) "a hover peek reads once")
+      (let [pinned (assoc-in db [:ui :rows rehearsal/row-id] true)]
+        (is (= "/api/rehearsal" (:path (:studio/http (run-event pinned [::rehearsal/poll])))))
+        (is (nil? (:studio/http (run-event pinned [::rehearsal/poll true]))) "the timer already covers a pinned row")
+        (is (= "/api/rehearsal" (:path (:studio/http (run-event (assoc-in db [:ui :rows-stored] {"*" true}) [::rehearsal/poll]))))
+            "a pin stored in this browser counts")))))
 
 (def status
   {:status "finished" :choice {:mode "club" :seed 670} :beat 193.2 :before-rehearsal {:path "/tmp/before.transit" :show-id "gig-2023"} :bars 48 :playing? false :loaded? true
@@ -59,9 +64,8 @@
   (is (= "Finished · club · seed 670 · bar 48 beat 1.20 of 48 (transport stopped)" (rehearsal/status-line status)))
   (is (= "Nothing armed" (rehearsal/status-line nil)))
   (is (= "Arming · club · seed 670" (rehearsal/status-line {:status "arming" :choice {:mode "club" :seed 670}})))
-  (let [html (renderToStaticMarkup (r/as-element [rehearsal/panel {:rehearsal {:status status} :connection {:connected? true}
-                                                                   :ui {:rehearsal {:open? true}}}]))]
-    (is (str/includes? html "REHEARSE WITH THE AGENT"))
+  (let [html (renderToStaticMarkup (r/as-element [rehearsal/panel {:rehearsal {:status status} :connection {:connected? true}}]))]
+    (is (str/includes? html "Rehearse with the agent"))
     (is (str/includes? html "What the agent will set"))
     (is (str/includes? html "spot, sweep · every 1 bars · timed · at most 1 lit · darkness"))
     (is (str/includes? html "agent timed out") "the review's outcome")
@@ -77,8 +81,7 @@
 
 
 (deftest a-failed-arm-and-unsaved-edits-show-in-the-panel
-  (let [render (fn [status] (renderToStaticMarkup (r/as-element [rehearsal/panel {:rehearsal {:status status} :connection {:connected? true}
-                                                                                :ui {:rehearsal {:open? true}}}])))
+  (let [render (fn [status] (renderToStaticMarkup (r/as-element [rehearsal/panel {:rehearsal {:status status} :connection {:connected? true}}])))
         failed (render {:status "failed" :failure "The show stopped while the rehearsal was arming" :choice {:mode "club" :seed 670}})
         edited (render {:status "stopped" :loaded? true :edited? true :choice {:mode "club" :seed 670}
                         :before-rehearsal {:path "/tmp/b.transit" :show-id "gig-2023"}})

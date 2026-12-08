@@ -2,7 +2,8 @@
   "Knob looks strip (#547). Reads the shared :knob-presets projection and sends
   the same :knob-preset/* owner commands as the REPL and the Push top pad row.
   See docs/linked-knobs.md#knob-looks."
-  (:require [clojure.string :as str]
+  (:require [tolglow.studio.ui.row :as row]
+            [clojure.string :as str]
             [re-frame.core :as rf]
             [tolglow.studio.events :as events]))
 
@@ -65,8 +66,11 @@
         connected? (get-in db [:connection :connected?])
         error (get-in db (conj ui-path :error))]
     (when (or (seq (get-in db [:show :knobs :knobs])) (some #(not= :empty (slot-state %)) slots))
-      [:section.knob-looks-panel.panel {:aria-label "Knob looks"}
-       [:div.panel-top [:strong "Knob looks"] [:span.small.muted "Saved knob positions · Push top pad row"]]
-       [:ol.knob-looks
-        (for [slot slots] ^{:key (:slot slot)} [slot-card slot connected?])]
-       (when error [:p.knob-error {:role "alert"} error])])))
+      (let [saved (count (remove #(= :empty (slot-state %)) slots))]
+        [row/row {:id "perform/knob-looks" :title "Knob looks" :body-class "knob-looks-panel"
+                  :status (if (pos? saved) :active :faint)
+                  :values [["saved" (str saved " of " (count slots))]]}
+         [:p.small.muted "Saved knob positions · Push top pad row"]
+         [:ol.knob-looks
+          (for [slot slots] ^{:key (:slot slot)} [slot-card slot connected?])]
+         (when error [:p.knob-error {:role "alert"} error])]))))
