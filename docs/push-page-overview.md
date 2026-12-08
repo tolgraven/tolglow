@@ -42,6 +42,25 @@ all slots are full, append removes the oldest entry and shifts the others left.
 Incompatible states appear pink after a schema change and can be overwritten.
 The bank is part of the show file.
 
+### Recent states
+
+Every finished human edit of a running cue auto-saves the cue's whole authored
+parameter state (#1436). A finished edit is a released Push or X-Touch
+encoder gesture, a vector edit, or a run of Studio writes on one cue without
+a gap longer than 1.5 s. Each cue keeps its last eight states, newest first, as
+`:recent` next to the saved bank. A state equal to the defaults, or one that
+is already in the ring (which moves it to the front), never takes a second
+slot. Agent and automation writes never auto-save. Restoring a state is not
+an edit, so the slots keep their order. The ring is part of the show file.
+
+`(show/cue-recent-states runtime)` lists running cues first, then other cues
+that have states. Each slot carries a `:digest`. Submit
+`{:op :cue-variation/recall-recent :instance-id id :slot n :digest d}` to
+write that state in one command, or `:cue-variation/pin-recent` to append it
+to the saved bank. If the ring moved since the projection, the command is
+refused as `:stale-variation`. Running cue variation previews also return
+the selected cue's `:recent` slots.
+
 **Scales** toggles Preferred and Free beat ratios while the overlay is open.
 Preferred uses the integer components 1, 2, 3, 4, 6 and 8. Free permits other
 exact ratios inside the authored bounds and component limits. The encoder and

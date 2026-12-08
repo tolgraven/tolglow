@@ -11,7 +11,12 @@
 
 (def operations
   #{:cue-variation/apply :cue-variation/append :cue-variation/overwrite :cue-variation/ratio-mode
-    :cue-variation/ratio-set})
+    :cue-variation/ratio-set :cue-variation/recall-recent :cue-variation/pin-recent})
+
+(def recent-edit-window-ms
+  "Human parameter writes on one instance this close together are one edit,
+  so a Studio knob drag (a stream of :param/set) auto-saves once (#1436)."
+  1500)
 
 (defn- reject! [code message]
   (throw (ex-info message {:control/error code})))
@@ -26,18 +31,38 @@
 (defn- authoring-state [model instance-id]
   (let [{:keys [cue-id definition params] :as instance} (active-cue model instance-id)
         schemas (:params definition {})
-        {:keys [bank ratio-mode] :or {bank [] ratio-mode :preferred}} (get-in model [:extensions state-key cue-id])]
+        {:keys [bank recent ratio-mode] :or {bank [] recent [] ratio-mode :preferred}}
+        (get-in model [:extensions state-key cue-id])]
     {:instance instance :schemas schemas :params (select-keys params (keys schemas))
-     :bank bank :ratio-mode ratio-mode}))
+     :bank bank :recent recent :ratio-mode ratio-mode}))
+
+(defn- digest [data]
+  (let [bytes (.digest (MessageDigest/getInstance "SHA-256") (.getBytes (pr-str data) StandardCharsets/UTF_8))]
+    (.formatHex (HexFormat/of) bytes)))
+
+(defn state-digest
+  "Identify one saved parameter map, so a press on a projected recent slot
+  restores exactly the state it showed even after the ring has moved on."
+  [params]
+  (digest (into (sorted-map) params)))
 
 (defn- basis [{:keys [instance schemas params bank ratio-mode]}]
-  (let [data [(:id instance) (:cue-id instance) (:effect-version instance) schemas params bank ratio-mode]
-        digest (.digest (MessageDigest/getInstance "SHA-256") (.getBytes (pr-str data) StandardCharsets/UTF_8))]
-    (.formatHex (HexFormat/of) digest)))
+  (digest [(:id instance) (:cue-id instance) (:effect-version instance) schemas params bank ratio-mode]))
 
 (defn- saved-state [bank schemas slot]
   (try (variations/recall bank schemas slot)
        (catch clojure.lang.ExceptionInfo _ {:kind :saved :slot slot :stale? true})))
+
+(defn- recent-slots
+  "Project a recent ring's slots with digests. Without schemas (a cue that is
+  not running) nothing can be checked yet; recall revalidates on press."
+  [recent schemas]
+  (into [] (map-indexed (fn [slot saved]
+                          (cond-> {:slot slot :params saved :digest (state-digest saved)}
+                            (and schemas (nil? (try (variations/recall-recent recent schemas slot)
+                                                    (catch clojure.lang.ExceptionInfo _ nil))))
+                            (assoc :stale? true))))
+        recent))
 
 (defn project
   "Project eight columns, seven generated rows and a saved row at y=0. A receipt
@@ -64,6 +89,7 @@
     {:basis (basis state) :instance-id instance-id :cue-id (:cue-id instance) :layout layout
      :seed seed :row-page row-page :row-pages (max 1 (quot (+ 6 (count ordered)) 7)) :ratio-mode ratio-mode
      :rows (mapv #(dissoc % :variants) rows)
+     :recent (recent-slots (:recent state) schemas)
      :ratio-parameters (into [] (keep (fn [param]
                                        (when (variations/ratio-schema? (get schemas param))
                                          {:param param :value (get params param)}))) ordered)
@@ -93,6 +119,13 @@
       (reject! :unavailable-variation "This variation is empty or incompatible with the running cue"))
     (write-params model instance (or (:params choice) {(:param choice) (:value choice)}))))
 
+(defn- recent-choice [{:keys [schemas recent]} {:keys [slot] :as command}]
+  (let [choice (try (variations/recall-recent recent schemas slot)
+                    (catch clojure.lang.ExceptionInfo _ nil))]
+    (when-not (and choice (= (:digest command) (state-digest (get recent slot))))
+      (reject! :stale-variation "That recent state moved or no longer fits the running cue. Refresh the states"))
+    choice))
+
 (defn- operation [model {:keys [op instance-id position slot mode param numerator denominator] :as command}]
   (let [{:keys [instance schemas params bank ratio-mode] :as state} (authoring-state model instance-id)
         path [:extensions state-key (:cue-id instance)]
@@ -114,6 +147,14 @@
       :cue-variation/overwrite
       {:model (assoc-in model (conj path :bank) (variations/overwrite bank schemas slot params))
        :result (assoc result :slot slot)}
+
+      :cue-variation/recall-recent
+      (write-params model instance (:params (recent-choice state command)))
+
+      :cue-variation/pin-recent
+      (let [{saved :params} (recent-choice state command)]
+        {:model (assoc-in model (conj path :bank) (variations/append bank schemas saved))
+         :result (assoc result :slot (min (count bank) (dec variations/bank-capacity)))})
 
       :cue-variation/ratio-mode
       (do (when-not (#{:preferred :free} mode)
@@ -140,10 +181,69 @@
   individual slots are revalidated against the selected instance on recall."
   [cues]
   (and (map? cues)
-       (every? (fn [[id {:keys [bank ratio-mode] :or {bank [] ratio-mode :preferred} :as state}]]
+       (every? (fn [[id {:keys [bank recent ratio-mode] :or {bank [] recent [] ratio-mode :preferred} :as state}]]
                  (and (or (keyword? id) (and (string? id) (seq id))) (map? state)
-                      (every? #{:bank :ratio-mode} (keys state))
+                      (every? #{:bank :recent :recent-edit :ratio-mode} (keys state))
                       (#{:preferred :free} ratio-mode)
                       (vector? bank) (<= (count bank) variations/bank-capacity)
-                      (every? #(and (map? %) (every? keyword? (keys %))) bank)))
+                      (vector? recent) (<= (count recent) variations/recent-capacity)
+                      (every? #(and (map? %) (every? keyword? (keys %))) (concat bank recent))))
                cues)))
+
+(defn record-recent
+  "Auto-save the edited cue's authored state after an accepted human edit
+  (#1436). A completed gesture or vector edit is one tweak. Human :param/set
+  writes on the same instance within recent-edit-window-ms of each other are
+  one continuing tweak and update the newest entry. Automation and agent
+  writes never auto-save; the caller decides what counts as human. Driven by
+  commands and their :time-ms only, so replays remember the same states."
+  [model {:keys [op instance-id edit-target time-ms]}]
+  (let [{:keys [cue-id definition params phase]} (when (and (some? instance-id) (nil? edit-target))
+                                                   (get-in model [:instances instance-id]))
+        schemas (:params definition)
+        path [:extensions state-key cue-id]]
+    (if-not (and (#{:gesture/end :history/set-vector :param/set} op) (= :running phase) (some? cue-id) (seq schemas))
+      model
+      (let [{:keys [recent recent-edit]} (get-in model path)
+            continuing? (and (= :param/set op) (number? time-ms)
+                             (= instance-id (:instance-id recent-edit))
+                             (number? (:time-ms recent-edit))
+                             (<= 0 (- time-ms (:time-ms recent-edit)) recent-edit-window-ms)
+                             (= (:head recent-edit) (some-> (first recent) state-digest)))
+            next-recent (try (variations/remember-recent recent schemas (select-keys params (keys schemas))
+                                                         :replace-head? continuing?)
+                             (catch clojure.lang.ExceptionInfo _ recent))
+            ;; A write that saved nothing (back at the defaults) ends the edit, so
+            ;; the next write cannot replace the previous, completed tweak.
+            edit (when (and (= :param/set op) (number? time-ms) (not= next-recent recent))
+                   {:instance-id instance-id :time-ms time-ms :head (state-digest (first next-recent))})]
+        (-> model
+            (assoc-in (conj path :recent) (vec next-recent))
+            (as-> m (if edit (assoc-in m (conj path :recent-edit) edit)
+                        (update-in m path dissoc :recent-edit))))))))
+
+(defn recent-states
+  "Project every cue's auto-saved states for the Push States overlay and
+  Studio: running cues first (in launch order), then other cues with states.
+  Each slot carries its digest for :cue-variation/recall-recent; a state that
+  no longer fits the cue's current schema is marked :stale?."
+  [model]
+  (let [cues (get-in model [:registry :cues])
+        states (get-in model [:extensions state-key] {})
+        running (into [] (comp (filter #(= :running (:phase %))) (filter #(contains? cues (:cue-id %))))
+                      (sort-by (juxt #(or (:started-at-ms %) 0) (comp str :id)) (vals (:instances model))))
+        instance-of (reduce (fn [m i] (if (contains? m (:cue-id i)) m (assoc m (:cue-id i) i))) {} running)
+        order (distinct (concat (map :cue-id running)
+                                (sort-by str (keep (fn [[id s]] (when (and (contains? cues id) (seq (:recent s))) id))
+                                                   states))))]
+    (mapv (fn [cue-id]
+            (let [instance (get instance-of cue-id)
+                  schemas (get-in instance [:definition :params])
+                  recent (get-in states [cue-id :recent] [])]
+              (cond-> {:cue-id cue-id
+                       :name (or (get-in cues [cue-id :name]) (if (keyword? cue-id) (name cue-id) (str cue-id)))
+                       :running? (some? instance)
+                       :slots (recent-slots recent schemas)}
+                (get-in cues [cue-id :swatch]) (assoc :swatch (get-in cues [cue-id :swatch]))
+                instance (assoc :instance-id (:id instance)))))
+          order)))
