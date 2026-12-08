@@ -823,9 +823,27 @@
         (tween/interpolate (or (:origin ramp) (:from ramp)) (:to ramp) p))
       (second (sample-ramp model ramp beat now)))))
 
-(defn- remember [model entry]
-  (update-in model [:event-subscribers :recent]
-             #(vec (take-last recent-limit (conj (vec %) entry)))))
+;; Outcomes of a group member that end the group's plan (#645). A superseded
+;; ramp gave way to a newer plan; an expired or group-failed member is
+;; already the group's own settling.
+(def ^:private group-failures #{:rejected :missed :cancelled})
+
+(def ^:private settling-reasons #{:group-failed :expired :superseded})
+
+(declare settle-groups)
+
+(defn- group-owner
+  "Whose group a member belongs to: its adapter and session, as owner? counts
+  ownership across turns and subagents, without a ramp's :scheduled-event-id."
+  [source]
+  (select-keys source [:adapter :session-id]))
+
+(defn- remember [model {:keys [status reason group on-failure source] :as entry}]
+  (cond-> (update-in model [:event-subscribers :recent]
+                     #(vec (take-last recent-limit (conj (vec %) entry))))
+    ;; settle-groups cancels the rest once the current step finishes.
+    (and group (= :cancel-rest on-failure) (group-failures status) (not (settling-reasons reason)))
+    (update ::failed-groups (fnil conj #{}) [group (group-owner source)])))
 
 (defn- ramp-entry
   "An outcome for recent. now is the committing frame's (or command's) time:
@@ -836,7 +854,7 @@
                   :destination (:destination ramp) :at-beat (double (get-in model [:transport :beat] 0))
                   :time-ms now}
                  ;; The planned span and curve let the timeline draw a finished ramp (#646).
-                 (select-keys ramp [:label :intent :group :source :to :from :curve :handover :handover-decay :unit :over :start :end
+                 (select-keys ramp [:label :intent :group :on-failure :source :to :from :curve :handover :handover-decay :unit :over :start :end
                                     :started-ms :posting-id :decision-id])
                  extra)
     ;; An outcome's instance or schema may disappear before it is drawn. Keep
@@ -941,6 +959,7 @@
   [model destinations reason by now]
   (if (and (seq destinations) (seq (get-in model [:event-subscribers :ramps])))
     (let [keys (set (map destination-key destinations))]
+      ;; May run inside advance-runs: the group settles at the end of that advance.
       (remove-ramps model #(keys (destination-key (:destination %))) :cancelled {:reason reason :by by} now))
     model))
 
@@ -1101,6 +1120,7 @@
                                 (get-in run [:scheduled :label]) (assoc :label (get-in run [:scheduled :label]))
                                 (get-in run [:scheduled :intent]) (assoc :intent (get-in run [:scheduled :intent]))
                                 (get-in run [:scheduled :group]) (assoc :group (get-in run [:scheduled :group]))
+                                (get-in run [:scheduled :on-failure]) (assoc :on-failure (get-in run [:scheduled :on-failure]))
                                 (get-in run [:scheduled :decision-id]) (assoc :decision-id (get-in run [:scheduled :decision-id])))]
                      ;; A linear integer ramp plans its step crossings (#667), from the
                      ;; position the handover gave it (:origin).
@@ -1287,7 +1307,7 @@
   finished ramp commits its exact target through the shared reducer. Per-frame
   values are a frame overlay (frame-overlays), never committed."
   [model now]
-  (settle-ramps model now any? frame-finished? false))
+  (settle-groups (settle-ramps model now any? frame-finished? false) now))
 
 (defn frame-overlays
   "Sample every active ramp for the frozen frame: {:params {id {k v}}
@@ -1611,6 +1631,7 @@
              (:label scheduled) (assoc :label (:label scheduled))
              (:intent scheduled) (assoc :intent (:intent scheduled))
              (:group scheduled) (assoc :group (:group scheduled))
+             (:on-failure scheduled) (assoc :on-failure (:on-failure scheduled))
              ;; Joins the outcome to the agent decision that posted it (#853).
              (:decision-id scheduled) (assoc :decision-id (:decision-id scheduled))
              (:timing-revision scheduled) (assoc :timing-revision (:timing-revision scheduled))
@@ -1659,6 +1680,147 @@
         (and (= :fired (:status entry)) (mood-action? action))
         (event-limits/record-change (:source entry) (:due-beat entry) (palette-action? action))))
     model))
+
+(def ^:private guard-ops #{:lt :lte :gt :gte :eq :ne})
+
+(defn- guard-holds? [{:keys [op value]} observed]
+  (let [numbers? (and (number? observed) (number? value))]
+    (case op
+      :eq (if numbers? (== observed value) (= observed value))
+      :ne (if numbers? (not (== observed value)) (not= observed value))
+      :lt (and numbers? (< observed value))
+      :lte (and numbers? (<= observed value))
+      :gt (and numbers? (> observed value))
+      :gte (and numbers? (>= observed value))
+      ;; A restored guard with an unknown comparison fails rather than throws.
+      false)))
+
+(def ^:private stale-audio-ms
+  "Analyser energy older than this no longer stands for the music, as
+  parameter sources, the timeline and agent observations read it."
+  2000.0)
+
+(defn- guard-value [model var now]
+  (let [value (get-in model [:variables var])
+        features-ms (get-in model [:variables :audio :features :time-ms])]
+    (when-not (and (= :audio/energy var)
+                   (or (not (registry/finite-number? features-ms)) (> (- now features-ms) stale-audio-ms)))
+      value)))
+
+(def ^:private watched-events
+  "Event types a guard can require not to have committed since its post, with
+  the model history that records them, newest last."
+  {:audio/section-change [:variables :audio :sections]})
+
+(defn- mark-of [entry] (select-keys entry [:boundary-beat :confirmed-at-beat :sequence :time-ms :clock-source :clock-epoch]))
+
+(defn- event-mark
+  "The newest recorded event of type, to find later what committed after it.
+  The histories only append."
+  [model type]
+  (some-> (peek (get-in model (watched-events type))) mark-of))
+
+(defn- events-since
+  "Events of type recorded after mark, on the current transport clock (as the
+  timeline shows section changes). A mark that has left the bounded history
+  counts every entry as newer."
+  [model type mark]
+  (let [history (vec (get-in model (watched-events type)))
+        {:keys [source source-epoch]} (:transport model)
+        newer (subvec history (inc (.lastIndexOf ^java.util.List (mapv mark-of history) mark)))]
+    (filter #(and (= (:clock-source %) (or source :manual)) (= (:clock-epoch %) source-epoch)) newer)))
+
+(defn- guard-failure
+  "The first predicate of a run's guard that fails, as {:predicate index
+  :observed value}, or nil when all hold. {:var :op :value} compares a show
+  variable: a missing one, or analyser energy gone stale, fails every
+  comparison but :ne. {:no-event type} fails once an event of that type
+  committed after the post (scheduled :event-marks)."
+  [model now {:keys [guard event-marks]}]
+  (first (keep-indexed (fn [i {:keys [var no-event human-idle] :as predicate}]
+                         (cond
+                           human-idle
+                           (let [idle (holds/idle-for model human-idle)
+                                 needed (:for-beats predicate)]
+                             (when-not (and idle (>= idle needed))
+                               {:predicate i :observed (if idle {:idle-beats (if (Double/isInfinite idle) idle (double idle))} :touched)}))
+                           no-event
+                           (when-let [change (first (events-since model no-event (get event-marks no-event)))]
+                             {:predicate i :observed (select-keys change [:boundary-beat :confirmed-at-beat])})
+                           :else
+                           (let [observed (guard-value model var now)]
+                             (when-not (guard-holds? predicate observed)
+                               (cond-> {:predicate i} (registry/data? observed) (assoc :observed observed))))))
+                       guard)))
+
+(defn- idle-destination
+  "A human-idle guard's destination in the shape holds key on, from JSON or EDN."
+  [destination]
+  (when (map? destination)
+    (let [target (textual-keyword (:target destination))]
+      (case target
+        :variable {:target :variable :variable (textual-keyword (:variable destination))}
+        :opacity {:target :opacity :instance-id (:instance-id destination)}
+        :param {:target :param :instance-id (:instance-id destination) :param (textual-keyword (:param destination))}
+        nil))))
+
+(defn- idle-guard? [model meter {:keys [human-idle for] :as p}]
+  (let [d (idle-destination human-idle)]
+    (and (only-keys? p #{:human-idle :for})
+         (map? human-idle) (= (set (keys human-idle)) (set (keys d)))
+         (#{:param :opacity :variable} (:target d))
+         ;; A destination that names no running instance would read idle forever.
+         (or (= :variable (:target d)) (contains? (:instances model) (:instance-id d)))
+         (if (= :variable (:target d)) (keyword? (:variable d)) (some? (:instance-id d)))
+         (or (not= :param (:target d)) (keyword? (:param d)))
+         (map? for) (every? #{:beats :bars :phrases} (keys for)) (empty? (time/validate-duration for))
+         (<= (time/duration->beats for meter) (* (:beats-per-bar (time/normalize-meter meter)) holds/idle-window-bars)))))
+
+(defn- check-guards
+  "Cancel the due scheduled runs whose guard fails on this frame, recording
+  :cancelled with reason :guard, the failing predicate and the observed value.
+  A large selection's later chunks (:targets) already passed. Returns
+  [model runs]."
+  [model runs beat now]
+  (if-not (some #(get-in % [:scheduled :guard]) runs)
+    [model runs]
+    (reduce (fn [[model kept] run]
+              (if-let [failure (and (<= (:due-beat run) beat) (not (contains? run :targets))
+                                    (get-in run [:scheduled :guard]) (guard-failure model now (:scheduled run)))]
+                [(remember model (run-entry model run :cancelled (assoc failure :reason :guard) now)) kept]
+                [model (conj kept run)]))
+            [model []] runs)))
+
+(defn- failed-group? [model run]
+  (when-let [{:keys [group source]} (:scheduled run)]
+    (and group (contains? (::failed-groups model) [group (group-owner source)]))))
+
+(defn settle-groups
+  "Cancel the pending members of every group a member failed in since the
+  last settle (#645): a group posted with :on-failure :cancel-rest whose
+  member was rejected, missed or cancelled. Each records :cancelled with
+  reason :group-failed. Only the failed member's own source's events match,
+  so a group ID never reaches another session's plan. now is the step's time."
+  [model now]
+  (if-not (seq (::failed-groups model))
+    (dissoc model ::failed-groups)
+    (let [{gone true kept false} (group-by #(boolean (failed-group? model %)) (get-in model [:event-subscribers :runs] []))]
+      (dissoc (reduce #(remember %1 (run-entry %1 %2 :cancelled {:reason :group-failed} now))
+                      (assoc-in model [:event-subscribers :runs] (vec kept)) gone)
+              ::failed-groups))))
+
+(defn- expire-groups
+  "Cancel the scheduled events still pending at their group's :until
+  position (#645), recording :cancelled with reason :expired."
+  [model now]
+  (let [beat (get-in model [:transport :beat] 0)
+        expired? #(when-let [until (get-in % [:scheduled :until-beat])] (>= beat until))
+        runs (get-in model [:event-subscribers :runs])]
+    (if-not (some expired? runs)
+      model
+      (let [{gone true kept false} (group-by (comp boolean expired?) runs)]
+        (reduce #(remember %1 (run-entry %1 %2 :cancelled {:reason :expired} now))
+                (assoc-in model [:event-subscribers :runs] (vec kept)) gone)))))
 
 (defn- merge-yields [a b]
   (when (or a b)
@@ -1805,7 +1967,10 @@
   (if-not (seq (get-in model [:event-subscribers :runs])) model
     (let [meter (get-in model [:transport :meter]) beat (get-in model [:transport :beat])
           runs (ordered-runs model beat)
-          limit (when (<= (:due-beat (first runs)) beat) (launch-budget/configured-limit model))
+          ;; Guards read the frame after its commands, before anything due fires
+          ;; or takes a launch slot (#645).
+          [model runs] (check-guards model runs beat now)
+          limit (when (some-> (first runs) :due-beat (<= beat)) (launch-budget/configured-limit model))
           [model runs] (ready-launches model runs beat now limit)]
       (loop [model model pending (seq runs) keep-runs [] budget 128
              counts (get-in model [:event-subscribers :launch-lines])]
@@ -1816,6 +1981,10 @@
             (cond
               (zero? budget) (finish-agenda model (into keep-runs pending) counts beat)
               (> (:due-beat run) beat) (recur model (next pending) (conj keep-runs run) budget counts)
+              ;; A member of this group failed earlier in this cycle (#645).
+              (failed-group? model run)
+              (recur (remember model (run-entry model run :cancelled {:reason :group-failed} now))
+                     (next pending) keep-runs budget counts)
               (and callback? (nil? result))
               (recur model (next pending) (conj keep-runs (assoc run :waiting? true)) budget counts)
               :else
@@ -1852,7 +2021,8 @@
   owner's [model command] handler; without one such a step is rejected."
   ([model now results] (advance model now results nil))
   ([model now results host]
-   (-> (advance-runs model now results host) (advance-ramps now) holds/expire)))
+   (-> (advance-runs model now results host) (expire-groups now) (settle-groups now)
+       (advance-ramps now) holds/expire)))
 
 ;; Scheduling commands -----------------------------------------------------
 
@@ -1948,27 +2118,68 @@
           label (:label event)
           intent (let [i (:intent event)] (cond (and (sequential? i) (empty? i)) nil (sequential? i) (mapv tag-text i) (some? i) i))
           group (id-text (:group event))
+          on-failure (let [f (:on-failure event)] (cond (keyword? f) f (string? f) (keyword f) :else f))
+          until (:until event)
+          guard (:guard event)
           late (:late-beats event)
-          action (->> (validate-action (normalize-action (dissoc event :id :label :intent :group :late-beats)))
+          action (->> (validate-action (normalize-action (dissoc event :id :label :intent :group :on-failure :until :guard :late-beats)))
                       (resolve-references model))]
       (check (identifier? id) "Event ID must be a keyword or nonblank string" {})
       (check (or (nil? label) (and (string? label) (<= (count label) 128))) "Label must be text up to 128 characters" {})
       (check (or (nil? intent) (and (vector? intent) (<= 1 (count intent) 4) (every? intent-tag? intent)))
              "Intent is a list of one to four lowercase tags, such as build or section:c" {})
       (check (or (nil? group) (group-id? group)) "Group must be text up to 256 characters" {})
+      (check (contains? #{nil :continue :cancel-rest} on-failure) "On failure is continue or cancel-rest" {})
+      (check (or (not= :cancel-rest on-failure) group) "On failure cancel-rest needs a group to cancel the rest of" {})
+      (check (or (nil? until) (and (map? until) (seq until) (only-keys? until #{:beat :bar :phrase})
+                                   (every? #(and (registry/finite-number? %) (not (neg? %))) (vals until))))
+             "Until is a position such as {:bar 40}" {})
+      (check (or (nil? guard)
+                 (and (vector? guard) (<= 1 (count guard) 4)
+                      (every? (fn [{:keys [var op value no-event] :as p}]
+                                (cond
+                                  (and (map? p) (contains? p :human-idle)) (idle-guard? model meter p)
+                                  (and (map? p) (contains? p :no-event))
+                                  (and (only-keys? p #{:no-event})
+                                       (contains? watched-events (cond-> no-event (string? no-event) keyword)))
+                                  :else
+                                  (and (map? p) (only-keys? p #{:var :op :value})
+                                       (or (keyword? var) (and (string? var) (<= 1 (count var) 128)))
+                                       (guard-ops (cond-> op (string? op) keyword))
+                                       (or (number? value) (string? value) (boolean? value))
+                                       (or (#{:eq :ne "eq" "ne"} op) (registry/finite-number? value)))))
+                              guard)))
+             (str "A guard is one to four predicates: {:var :op :value} (lt, lte, gt and gte compare numbers), "
+                  "{:human-idle destination :for duration} (at most " holds/idle-window-bars " bars) or {:no-event type}, type one of "
+                  (str/join ", " (map #(subs (str %) 1) (keys watched-events))))
+             {})
       (check (not= :callback (:op action)) "Scheduled events use built-in actions; register middleware as a subscriber" {})
       (check (or (nil? late) (and (= :auto/configure (:op action)) (registry/finite-number? late) (pos? late)))
              "Only an auto configure that arrived after its line carries :late-beats" {})
       (check-authority (:source command) action)
       (check-protected model (:source command) action)
       (check-references model action)
-      (let [[due anchor] (step-due action beat beat meter)]
+      (let [[due anchor] (step-due action beat beat meter)
+            until-beat (some-> until (position-beat meter))]
         (check-held model (:source command) action due)
+        (check (or (nil? until-beat) (< due until-beat))
+               (str "Event is due at beat " (double due) ", at or after its group expires (until " (position-text until) ", beat " until-beat ")")
+               {:due-beat due :until-beat until-beat})
         (check (or (not (contains? action :at)) (>= due beat))
                (str "Position " (position-text (:at action)) " (beat " (double due) ") has already passed; the transport is at beat "
                     (double beat) ". Positions are zero-based: {:bar 0} is the first bar.")
                {:due-beat due :beat beat})
-        {:id id :label label :intent (some-> intent distinct vec) :group group :action action :due due :anchor anchor :late late}))
+        {:id id :label label :intent (some-> intent distinct vec) :group group
+         :on-failure (when (= :cancel-rest on-failure) on-failure) :until-beat until-beat
+         :guard (some->> guard (mapv (fn [{:keys [var op value no-event] :as p}]
+                                       (cond
+                                         (contains? p :human-idle) {:human-idle (idle-destination (:human-idle p))
+                                                                    :for-beats (double (time/duration->beats (:for p) meter))}
+                                         (and (map? p) (contains? p :no-event))
+                                         {:no-event (cond-> no-event (string? no-event) keyword)}
+                                         :else
+                                         {:var (if (string? var) (keyword var) var) :op (keyword op) :value value}))))
+         :action action :due due :anchor anchor :late late}))
     (catch clojure.lang.ExceptionInfo error
       (throw (ex-info (str "Event " index ": " (.getMessage error))
                       (cond-> {:index index :errors [(cond-> {:path [:events index] :message (.getMessage error)}
@@ -1986,7 +2197,7 @@
                 counts)))
           (select-keys (get-in model [:event-subscribers :launch-lines]) beats) runs))
 
-(defn- posted-run [serial source command-id beat {:keys [id label intent group action due anchor late]}]
+(defn- posted-run [model serial source command-id beat {:keys [id label intent group on-failure until-beat guard action due anchor late]}]
   {:id serial :steps [action] :index 0 :due-beat due :anchor anchor
    :event {:type :schedule/posted :category :control :data {:event-id id}}
    :scheduled (cond-> {:event-id id :source source :category (get categories (:op action))
@@ -1994,6 +2205,12 @@
                 label (assoc :label label)
                 intent (assoc :intent intent)
                 group (assoc :group group)
+                on-failure (assoc :on-failure on-failure)
+                until-beat (assoc :until-beat (double until-beat))
+                guard (assoc :guard guard)
+                ;; What each watched event history looked like at the post.
+                (some :no-event guard)
+                (assoc :event-marks (into {} (for [{t :no-event} guard :when t] [t (event-mark model t)])))
                 late (assoc :late-beats (double late)))})
 
 (defn- rate-limited! [refusal]
@@ -2078,7 +2295,7 @@
           _ (when rate-limit (rate-limited! rate-limit))
           posted (reduce (fn [{:keys [model counts] :as posted} event]
                            (let [serial (inc (get-in model [:event-subscribers :next-run]))
-                                 run (cond-> (posted-run serial source command-id beat event)
+                                 run (cond-> (posted-run model serial source command-id beat event)
                                        ;; Checked again against the session and window when it fires.
                                        (:suggestion command) (assoc-in [:scheduled :suggestion] (:suggestion command))
                                        (::decision-id command) (assoc-in [:scheduled :decision-id] (::decision-id command)))
@@ -2240,6 +2457,9 @@
       (check (or (not (contains? action :at)) (>= due beat))
              (str "Position " (position-text (:at action)) " (beat " (double due) ") has already passed") {})
       (check-held model (get-in run [:scheduled :source]) action due)
+      (when-let [until (get-in run [:scheduled :until-beat])]
+        (check (< due until) (str "Beat " (double due) " is at or after this event's group expires (beat " until ")")
+               {:due-beat due :until-beat until}))
       (let [moved (assoc run :steps [action] :due-beat due :anchor anchor)
             ;; A move into another bar is charged there (#831); the old charge stays.
             {limited :model rate-limit :refusal}
@@ -2313,6 +2533,9 @@
                                 (let [[model due] (move model (merge (select-keys edit [:event-id :at :in :grid]) base))]
                                   [model (conj done {:event-id (id-text (:event-id edit)) :due-beat due})]))))
                 [model []] (map-indexed vector moves))
+        ;; A group this decision cancelled settles before its replacement posts,
+        ;; so a replan under the same group ID keeps its new members.
+        model (settle-groups model (:time-ms command (:time-ms model 0)))
         posted (when (seq events)
                  (let [p (post model (assoc (select-keys command [:source :time-ms :command-id]) :events events
                                     ::decision-id (:decision-id command)))]
@@ -2326,62 +2549,70 @@
      :cancelled (vec (distinct cancelled)) :moved moved
      :event-ids (:event-ids posted []) :due-beats (:due-beats posted [])}))
 
+(defn- apply-operation*
+  [model {:keys [op] :as command}]
+  (case op
+    :schedule/post
+    (let [{:keys [model event-ids] :as posted} (post model command)]
+      {:model model :events (cond-> [] (seq event-ids) (conj {:type :schedule/posted :event-ids event-ids}))
+       :result (dissoc posted :model)})
+    :schedule/cancel
+    (let [{:keys [model event-ids]} (cancel model command)]
+      {:model model :events [{:type :schedule/cancelled :event-ids event-ids}] :result {:event-ids event-ids}})
+    :schedule/decide
+    (let [{:keys [model cancelled moved event-ids] :as decided} (decide model command)]
+      {:model model
+       :events (cond-> []
+                 (seq cancelled) (conj {:type :schedule/cancelled :event-ids cancelled})
+                 (seq moved) (conj {:type :schedule/moved :event-ids (mapv :event-id moved)})
+                 (seq event-ids) (conj {:type :schedule/posted :event-ids event-ids}))
+       :result (dissoc decided :model)})
+    :schedule/move
+    (let [[model due] (move model command)]
+      {:model model :events [{:type :schedule/moved :event-ids [(id-text (:event-id command))]}]
+       :result {:event-ids [(id-text (:event-id command))] :due-beats [due]}})
+    :variable/set
+    (let [{:keys [variable value]} command]
+      (check (not (reserved-variable? variable))
+             "That show variable is owned by the runtime; choose your own variable name" {:variable variable})
+      (check (and (some? value) (registry/data? value)) "A variable value must be portable data" {})
+      ;; A running cue's :variables no longer cover a variable set after it launched (#1523).
+      ;; A ramp stamps its variable when it starts, not again when it lands.
+      {:model (cond-> (assoc-in model [:variables variable] value)
+                (not (str/starts-with? (str (:command-id command)) "ramp/")) (cue-variables/written variable))
+       :events [{:type :variable/changed :variable variable :value value}]})
+    ;; An operator clears performer holds at once: all of them or one destination (#854).
+    :holds/clear
+    (do (check (human-source? (:source command)) "Only an operator can clear performer holds" {})
+        (let [destination (some-> (:destination command)
+                                  (update :target textual-keyword)
+                                  (cond-> (:param (:destination command)) (update :param textual-keyword)
+                                          (:variable (:destination command)) (update :variable textual-keyword)))]
+          {:model (holds/clear model destination) :events [{:type :holds/cleared :destination destination}]}))
+    ;; A surface session that detached releases the holds its open gestures kept.
+    :holds/release-session
+    (do (check (human-source? (:source command)) "Only the show releases a surface's holds" {})
+        (check (identifier? (:session-id command)) "Release needs the surface's session ID" {})
+        {:model (holds/release-session model (:session-id command))
+         :events [{:type :holds/released :session-id (:session-id command)}]})
+    (:macro/run :macro/stop)
+    (let [id (macro-key model (:macro-id command))]
+      (check id "Unknown macro" {:macro-id (:macro-id command)})
+      {:model (if (= :macro/run op)
+                (composition/start model id (:time-ms command (:time-ms model)) (:source command))
+                (composition/stop model id (:time-ms command (:time-ms model))))
+       :events [{:type (if (= :macro/run op) :macro/started :macro/stopped) :macro-id id}]})))
+
 (defn apply-operation
   "Pure [model command] operation for control/apply-domain-command: schedule
   edits, validated show-variable writes and macro start/stop."
-  [model {:keys [op] :as command}]
+  [model command]
   (try
-    (case op
-      :schedule/post
-      (let [{:keys [model event-ids] :as posted} (post model command)]
-        {:model model :events (cond-> [] (seq event-ids) (conj {:type :schedule/posted :event-ids event-ids}))
-         :result (dissoc posted :model)})
-      :schedule/cancel
-      (let [{:keys [model event-ids]} (cancel model command)]
-        {:model model :events [{:type :schedule/cancelled :event-ids event-ids}] :result {:event-ids event-ids}})
-      :schedule/decide
-      (let [{:keys [model cancelled moved event-ids] :as decided} (decide model command)]
-        {:model model
-         :events (cond-> []
-                   (seq cancelled) (conj {:type :schedule/cancelled :event-ids cancelled})
-                   (seq moved) (conj {:type :schedule/moved :event-ids (mapv :event-id moved)})
-                   (seq event-ids) (conj {:type :schedule/posted :event-ids event-ids}))
-         :result (dissoc decided :model)})
-      :schedule/move
-      (let [[model due] (move model command)]
-        {:model model :events [{:type :schedule/moved :event-ids [(id-text (:event-id command))]}]
-         :result {:event-ids [(id-text (:event-id command))] :due-beats [due]}})
-      :variable/set
-      (let [{:keys [variable value]} command]
-        (check (not (reserved-variable? variable))
-               "That show variable is owned by the runtime; choose your own variable name" {:variable variable})
-        (check (and (some? value) (registry/data? value)) "A variable value must be portable data" {})
-        ;; A running cue's :variables no longer cover a variable set after it launched (#1523).
-        ;; A ramp stamps its variable when it starts, not again when it lands.
-        {:model (cond-> (assoc-in model [:variables variable] value)
-                  (not (str/starts-with? (str (:command-id command)) "ramp/")) (cue-variables/written variable))
-         :events [{:type :variable/changed :variable variable :value value}]})
-      ;; An operator clears performer holds at once: all of them or one destination (#854).
-      :holds/clear
-      (do (check (human-source? (:source command)) "Only an operator can clear performer holds" {})
-          (let [destination (some-> (:destination command)
-                                    (update :target textual-keyword)
-                                    (cond-> (:param (:destination command)) (update :param textual-keyword)
-                                            (:variable (:destination command)) (update :variable textual-keyword)))]
-            {:model (holds/clear model destination) :events [{:type :holds/cleared :destination destination}]}))
-      ;; A surface session that detached releases the holds its open gestures kept.
-      :holds/release-session
-      (do (check (human-source? (:source command)) "Only the show releases a surface's holds" {})
-          (check (identifier? (:session-id command)) "Release needs the surface's session ID" {})
-          {:model (holds/release-session model (:session-id command))
-           :events [{:type :holds/released :session-id (:session-id command)}]})
-      (:macro/run :macro/stop)
-      (let [id (macro-key model (:macro-id command))]
-        (check id "Unknown macro" {:macro-id (:macro-id command)})
-        {:model (if (= :macro/run op)
-                  (composition/start model id (:time-ms command (:time-ms model)) (:source command))
-                  (composition/stop model id (:time-ms command (:time-ms model))))
-         :events [{:type (if (= :macro/run op) :macro/started :macro/stopped) :macro-id id}]}))
+    ;; Only schedule edits settle groups here: the variable and macro writes
+    ;; also run inside advance-runs, whose own settle follows its loop.
+    (cond-> (apply-operation* model command)
+      (#{:schedule/cancel :schedule/decide :schedule/move} (:op command))
+      (update :model settle-groups (:time-ms command (:time-ms model 0))))
     (catch clojure.lang.ExceptionInfo error
       (if (:control/error (ex-data error))
         (throw error)
@@ -2473,6 +2704,7 @@
                       model (filter missed? runs))]
     (-> model
         (assoc-in [:event-subscribers :runs] rebased-runs)
+        (settle-groups now)
         (update :event-subscribers
                 (fn [s] (cond-> (-> s (dissoc :line) (holds/rebase offset))
                           (not nudge?) (dissoc :launch-lines-evicted-through)
@@ -2540,6 +2772,9 @@
              (:label scheduled) (assoc :label (:label scheduled))
              (:intent scheduled) (assoc :intent (:intent scheduled))
              (:group scheduled) (assoc :group (:group scheduled))
+             (:on-failure scheduled) (assoc :on-failure (:on-failure scheduled))
+             (:until-beat scheduled) (assoc :until-beat (:until-beat scheduled))
+             (:guard scheduled) (assoc :guard (:guard scheduled))
              (:late-beats scheduled) (assoc :late-beats (:late-beats scheduled))
              (:posted-beat scheduled) (assoc :posted-beat (:posted-beat scheduled))
              (:timing-revision scheduled) (assoc :timing-revision (:timing-revision scheduled))

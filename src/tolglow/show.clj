@@ -6850,7 +6850,7 @@
   "List a decision whose IDs did not resolve, as agent-decision/record! lists
   every other outcome (agent-decision requires this namespace)."
   [runtime session act decision-id refusal]
-  (let [{:keys [decision]} ((requiring-resolve 'tolglow.agent-decision/lower-act) act)
+  (let [{:keys [decision]} ((requiring-resolve 'tolglow.agent-decision/lower-act) act decision-id)
         decision (cond-> decision (nil? (:id decision)) (assoc :id decision-id))]
     (when (and session (:id decision))
       ((requiring-resolve 'tolglow.agent-decision/record!) runtime session decision refusal))))

@@ -303,7 +303,8 @@
     (let [codes (fn [file] (set (map (juxt :path :code) (:errors (decision/lower-act (example file))))))]
       (is (= #{[[:author 0 :audition] :unsupported-part]} (codes "action.author-effect.json")))
       (is (not-any? #(= :intent (last (first %))) (codes "action.plan-phrase.json")) "intents lower (#645)")
-      (is (contains? (codes "action.plan-phrase.json") [[:post 0 :guard] :needs-scheduler-extension]))))
+      (is (contains? (codes "action.plan-phrase.json") [[:post 0 :guard 1 :no_event] :needs-scheduler-extension]))
+      (is (not-any? #(= [:post 0 :guard 0] (vec (take 4 (first %)))) (codes "action.plan-phrase.json")) "var guards lower (#645)")))
   (testing "parts map one to one"
     (is (= {:decision {:id "d1" :note "n"
                        :events [{:op "variable/set" :variable "mood" :value 1 :group "g" :intent ["build"]}
@@ -330,7 +331,38 @@
         (is (= #{[[:post 0 :events 0 :intent] :invalid-decision] [[:post 0 :events 0 :group] :invalid-decision]}
                (codes {:post [{:group "g" :intent ["build"] :events [(assoc e :intent ["accent"] :group "h")]}]})))
         (is (= ["build"] (get-in (decision/lower-act {:post [{:intent [:build] :events [e]}]}) [:decision :events 0 :intent])))
-        (is (empty? (codes {:post [{:intent [] :events [(assoc e :intent ["accent"])]}]})))))
+        (is (empty? (codes {:post [{:intent [] :events [(assoc e :intent ["accent"])]}]})))
+        (testing "until and on_failure lower onto each event; a cancel-rest group defaults its ID"
+          (let [{:keys [decision errors]} (decision/lower-act {"post" [{"on_failure" "cancel-rest" "until" {"bar" 12} "events" [e e]}]} "d-7")]
+            (is (empty? errors))
+            (is (= [["d-7/0" :cancel-rest {:bar 12}]] (distinct (map (juxt :group :on-failure :until) (:events decision)))))))
+        (is (= #{[[:post 0 :group] :invalid-decision]} (codes {:post [{:on_failure "cancel-rest" :events [e]}]})))
+        (is (= #{[[:post 0 :on_failure] :invalid-decision]} (codes {:post [{:group "g" :on_failure "retry" :events [e]}]})))
+        (is (= #{[[:post 0 :until] :invalid-decision]} (codes {:post [{:group "g" :until 40 :events [e]}]})))
+        (testing "var guards lower onto each event; other guard kinds and continuous checks are refused by name"
+          (is (= [{:var "audio/energy" :op "gt" :value 0.5}]
+                 (get-in (decision/lower-act {"post" [{"guard" [{"var" "audio/energy" "op" "gt" "value" 0.5}] "check" "due" "events" [e]}]})
+                         [:decision :events 0 :guard])))
+          (is (= #{[[:post 0 :guard 0 :section] :needs-scheduler-extension] [[:post 0 :check] :needs-scheduler-extension]}
+                 (codes {:post [{:guard [{:section "break"}] :check "continuous" :events [e]}]})))
+          (is (= #{[[:post 0 :guard 0] :invalid-decision]} (codes {:post [{:guard ["loud"] :events [e]}]})))
+          (is (= #{[[:post 0 :guard 0 :for_bars] :needs-scheduler-extension]}
+                 (codes {:post [{:guard [{:var "x" :op "gt" :value 1 :for_bars 2}] :events [e]}]})))
+          (is (= #{[[:post 0 :events 0 :guard] :invalid-decision]} (codes {:post [{:events [(assoc e :guard [{:var "x" :op "gt" :value 1}])]}]})))
+          (is (empty? (codes {:post [{:guard [] :check false :events [e]}]})))
+          (is (= [{:no-event "audio/section-change"}]
+                 (get-in (decision/lower-act {:post [{:guard [{:no_event "audio/section-change" :since "post"}] :events [e]}]})
+                         [:decision :events 0 :guard])))
+          (is (= #{[[:post 0 :guard 0] :invalid-decision]}
+                 (codes {:post [{:guard [{:no_event "audio/section-change" :var "audio/energy" :op "gt" :value 0.5}] :events [e]}]})))
+          (is (= #{[[:post 0 :guard 0 :since] :invalid-decision]} (codes {:post [{:guard [{:var "x" :op "gt" :value 1 :since "post"}] :events [e]}]})))
+          (is (= [{:human-idle {:target :param :instance-id "2:17" :param :level} :for {:bars 2}}
+                  {:human-idle {:target :variable :variable :mood} :for {:beats 4}}]
+                 (get-in (decision/lower-act {"post" [{"guard" [{"human_idle" {"dest" "2:17/level" "for" {"bars" 2}}}
+                                                                {"human_idle" {"dest" "var/mood" "for" {"beat" 4}}}]
+                                                       "events" [e]}]})
+                         [:decision :events 0 :guard])))
+          (is (= #{[[:post 0 :guard 0 :human_idle :dest] :invalid-decision]} (codes {:post [{:guard [{:human_idle {:dest "nowhere" :for {:bars 1}}}] :events [e]}]}))))))
     (testing "string keys reach the host checks as keywords"
       (let [{:keys [decision]} (decision/lower-act {"post" [{"events" [{"op" "cue/launch" "cue-id" "wash" "at" {"ms" 500}}]}]})]
         (is (= #{:milliseconds}

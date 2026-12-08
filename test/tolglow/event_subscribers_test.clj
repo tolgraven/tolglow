@@ -13,6 +13,7 @@
             [tolglow.demo :as demo]
             [tolglow.event-subscribers :as sub]
             [tolglow.events.callbacks :as callbacks]
+            [tolglow.human-holds :as holds]
             [tolglow.persistence :as files]
             [tolglow.transit :as wire])
   (:import [java.util.concurrent Callable CountDownLatch FutureTask ThreadPoolExecutor TimeUnit]))
@@ -891,3 +892,144 @@
             step (first (:actions registration))]
         (is (= [:data :audio/energy] (:event-path step) (get-in step [:gate :path]))))
       (finally (show/stop! runtime)))))
+
+(deftest group-policies-expire-pending-members-and-cancel-the-rest
+  ;; #645: :until expires what is still pending there; :on-failure :cancel-rest
+  ;; cancels a group's pending members once one fails, within its own source.
+  (let [agent {:adapter :agent :session-id "s"}
+        other {:adapter :agent :session-id "o"}
+        op (fn [m source command] (:model (sub/apply-operation m (assoc command :source source :time-ms 0))))
+        post (fn [m source id events] (op m source {:op :schedule/post :command-id id :events events}))
+        set-at (fn [id bar & {:as extra}] (merge {:op :variable/set :id id :variable :mood :value 1 :at {:bar bar}} extra))
+        model (assoc-in (demo/model) [:transport :beat] 0.0)
+        pending #(set (map :event-id (sub/upcoming % :variable/set)))
+        outcomes #(into {} (map (juxt :event-id (juxt :status :reason))) (get-in % [:event-subscribers :recent]))]
+    (testing "cancel-rest cancels the rest of its own group, not another source's or a continue group's"
+      (let [m (-> model
+                  (post agent "a" [(set-at "a1" 4 :group "g" :on-failure :cancel-rest)
+                                   (set-at "a2" 5 :group "g" :on-failure "cancel-rest")
+                                   (set-at "c1" 4 :group "h") (set-at "c2" 5 :group "h")])
+                  (post other "b" [(set-at "b1" 6 :group "g" :on-failure :cancel-rest)]))
+            m (op m agent {:op :schedule/cancel :event-ids ["a1" "c1"]})]
+        (is (= #{"c2" "b1"} (pending m)))
+        (is (= [:cancelled :group-failed] (get (outcomes m) "a2")))
+        (is (= [:cancelled :operator-cancel] (get (outcomes m) "a1")))
+        (is (not (contains? m ::sub/failed-groups)) "the marker never outlives the step")))
+    (testing "members posted in another turn of the session belong to the group"
+      (let [m (-> model
+                  (post (assoc agent :run-id "r1") "t1" [(set-at "t1" 4 :group "g" :on-failure :cancel-rest)])
+                  (post (assoc agent :run-id "r2") "t2" [(set-at "t2" 5 :group "g" :on-failure :cancel-rest)]))
+            m (op m agent {:op :schedule/cancel :event-ids ["t1"]})]
+        (is (empty? (pending m)))))
+    (testing "a decision that cancels a group and reposts it keeps the new members"
+      (let [m (post model agent "old" [(set-at "o1" 4 :group "g" :on-failure :cancel-rest)
+                                       (set-at "o2" 5 :group "g" :on-failure :cancel-rest)])
+            m (op m agent {:op :schedule/decide :command-id "d" :cancel [{:group "g"}]
+                           :events [(set-at "n1" 6 :group "g" :on-failure :cancel-rest)]})]
+        (is (= #{"n1"} (pending m)))))
+    (testing "a move may not push an event past its until"
+      (let [m (post model agent "m" [(set-at "m1" 4 :until {:bar 5})])]
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"group expires"
+                              (op m agent {:op :schedule/move :event-id "m1" :at {:bar 6}})))))
+    (testing "an event due just before its until fires when one tick crosses both"
+      (let [m (post model agent "f" [(set-at "f1" 4 :until {:bar 5} :at {:beat 19.5})])
+            m (sub/advance (assoc-in m [:transport :beat] 20.5) 0 {})]
+        (is (not= :expired (second (get (outcomes m) "f1"))) (pr-str (get (outcomes m) "f1")))))
+    (testing "cancel-rest needs a group"
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"needs a group"
+                            (post model agent "x" [(set-at "x1" 4 :on-failure :cancel-rest)]))))
+    (testing "an event due at or after its until is refused"
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"at or after its group expires"
+                            (post model agent "y" [(set-at "y1" 5 :until {:bar 5})]))))
+    (testing "a relative event pushed past its until by a seek expires there"
+      (let [m (post model agent "r" [{:op :variable/set :id "r1" :variable :mood :value 1 :in {:bars 4} :until {:bar 5}}])
+            m (sub/rebase-clock m 12.0 12.0)
+            m (sub/advance (assoc-in m [:transport :beat] 19.0) 0 {})
+            _ (is (= #{"r1"} (pending m)))
+            m (sub/advance (assoc-in m [:transport :beat] 20.0) 0 {})]
+        (is (empty? (pending m)))
+        (is (= [:cancelled :expired] (get (outcomes m) "r1")))
+        (is (= 20.0 (:until-beat (first (sub/upcoming (post model agent "r" [{:op :variable/set :id "r1" :variable :mood :value 1 :in {:bars 4} :until {:bar 5}}]) :variable/set)))))))))
+
+(deftest guards-are-checked-on-the-frame-that-would-fire
+  ;; #645: a failing guard cancels the member with the predicate and the value
+  ;; it saw; a cancel-rest group then cancels its other members.
+  (let [agent {:adapter :agent :session-id "s"}
+        post (fn [m events] (:model (sub/apply-operation m {:op :schedule/post :source agent :command-id "g" :events events :time-ms 0})))
+        set-at (fn [id bar & {:as extra}] (merge {:op :variable/set :id id :variable :mood :value id :at {:bar bar}} extra))
+        guard [{:var "energy" :op :gt :value 0.5}]
+        model (-> (demo/model) (assoc-in [:transport :beat] 0.0) (assoc-in [:variables :energy] 0.3))
+        outcomes #(into {} (map (juxt :event-id identity)) (get-in % [:event-subscribers :recent]))
+        m (post model [(set-at "quiet" 1 :guard guard :group "g" :on-failure :cancel-rest)
+                       (set-at "later" 2 :group "g" :on-failure :cancel-rest)
+                       (set-at "free" 1 :guard [{:var :energy :op :lte :value 0.5}])])
+        m (sub/advance (assoc-in m [:transport :beat] 4.0) 0 {})]
+    (is (= {:status :cancelled :reason :guard :predicate 0 :observed 0.3}
+           (select-keys (get (outcomes m) "quiet") [:status :reason :predicate :observed])))
+    (is (= [:cancelled :group-failed] ((juxt :status :reason) (get (outcomes m) "later"))))
+    (is (= :fired (:status (get (outcomes m) "free"))))
+    (is (empty? (sub/upcoming m :variable/set)))
+    (testing "stale analyser energy fails an energy guard"
+      (let [m (-> model (assoc-in [:variables :audio/energy] 0.9) (assoc-in [:variables :audio :features :time-ms] 0.0)
+                  (post [(set-at "e1" 1 :guard [{:var "audio/energy" :op :gt :value 0.5}])]))
+            fresh (sub/advance (assoc-in m [:transport :beat] 4.0) 1000 {})
+            stale (sub/advance (assoc-in m [:transport :beat] 4.0) 5000 {})]
+        (is (= :fired (:status (get (outcomes fresh) "e1"))))
+        (is (= [:cancelled :guard] ((juxt :status :reason) (get (outcomes stale) "e1"))))))
+    (testing "a malformed guard is refused when posted"
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"compare numbers"
+                            (post model [(set-at "bad" 1 :guard [{:var :energy :op :gt :value "loud"}])]))))))
+
+(deftest a-section-change-since-the-post-fails-a-no-event-guard
+  (let [agent {:adapter :agent :session-id "s"}
+        post (fn [m events] (:model (sub/apply-operation m {:op :schedule/post :source agent :command-id "n" :events events :time-ms 0})))
+        event (fn [id] {:op :variable/set :id id :variable :mood :value 1 :at {:bar 1} :guard [{:no-event "audio/section-change"}]})
+        model (-> (demo/model) (assoc-in [:transport :beat] 0.0))
+        clock {:clock-source (or (get-in model [:transport :source]) :manual) :clock-epoch (get-in model [:transport :source-epoch])}
+        section (merge clock {:boundary-beat 2.0 :confirmed-at-beat 3.0 :time-ms 1500})
+        model (assoc-in model [:variables :audio :sections] [(merge clock {:boundary-beat -8.0 :confirmed-at-beat -6.0 :time-ms 10})])
+        status #(get (into {} (map (juxt :event-id (juxt :status :reason))) (get-in %1 [:event-subscribers :recent])) %2)
+        m (post model [(event "steady")])
+        quiet (sub/advance (assoc-in m [:transport :beat] 4.0) 2000 {})
+        moved (sub/advance (-> m (assoc-in [:transport :beat] 4.0) (update-in [:variables :audio :sections] conj section)) 2000 {})]
+    (is (= :fired (first (status quiet "steady"))) "an earlier section change does not count")
+    (is (= [:cancelled :guard] (status moved "steady")))
+    (is (= :fired (first (status (sub/advance (-> m (assoc-in [:transport :beat] 4.0)
+                                                  (update-in [:variables :audio :sections] conj (assoc section :clock-epoch -1)))
+                                              2000 {})
+                                 "steady")))
+        "a change on another clock is not this show's section change")
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"no-event type"
+                          (post model [(assoc (event "x") :guard [{:no-event "audio/kick"}])])))))
+
+(deftest a-human-idle-guard-waits-for-the-performer-to-leave-a-destination
+  (let [agent {:adapter :agent :session-id "s"}
+        push {:adapter :push :session-id "p"}
+        mood {:target :variable :variable :mood}
+        post (fn [m id at] (:model (sub/apply-operation m {:op :schedule/post :source agent :command-id id :time-ms 0
+                                                           :events [{:op :variable/set :id id :variable :other :value 1 :at at
+                                                                     :guard [{:human-idle {:target "variable" :variable "mood"} :for {:bars 2}}]}]})))
+        status #(get (into {} (map (juxt :event-id (juxt :status :reason :observed))) (get-in %1 [:event-subscribers :recent])) %2)
+        written (-> (demo/model) (assoc-in [:transport :beat] 0.0) (holds/touch [mood] push nil))
+        early (sub/advance (assoc-in (post written "early" {:beat 4}) [:transport :beat] 4.0) 0 {})
+        after-grace (-> (post written "after" {:beat 6})
+                        (assoc-in [:transport :beat] 5.0) (sub/advance 0 {})
+                        (assoc-in [:transport :beat] 6.0) (sub/advance 0 {}))
+        late (sub/advance (assoc-in (post written "late" {:bar 3}) [:transport :beat] 12.0) 0 {})
+        untouched (sub/advance (assoc-in (post (assoc-in (demo/model) [:transport :beat] 0.0) "free" {:beat 4}) [:transport :beat] 4.0) 0 {})]
+    (is (= [:cancelled :guard {:idle-beats 4.0}] (status early "early")) "the grace has passed, but not two bars")
+    (is (= [:cancelled :guard {:idle-beats 6.0}] (status after-grace "after")) "the record outlives the one-bar grace")
+    (is (= :fired (first (status late "late"))))
+    (is (= :fired (first (status untouched "free"))))
+    (doseq [guard [{:human-idle mood :for {:bars 17}}
+                   {:human-idle {:target :param :instance-id "no-such-instance" :param :level} :for {:bars 1}}
+                   {:human-idle (assoc mood :instance-id "x") :for {:bars 1}}]]
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"human-idle"
+                            (sub/apply-operation written {:op :schedule/post :source agent :command-id "x" :time-ms 0
+                                                          :events [{:op :variable/set :variable :other :value 1 :at {:beat 4}
+                                                                    :guard [guard]}]}))
+          (pr-str guard)))
+    (testing "an operator clearing holds keeps the record of the write"
+      (let [m (-> (post written "cleared" {:beat 2}) (holds/clear nil) (assoc-in [:transport :beat] 2.0) (sub/advance 0 {}))]
+        (is (= [:cancelled :guard {:idle-beats 2.0}] (status m "cleared")))
+        (is (empty? (holds/projection m)) "nothing holds the destination")))))
