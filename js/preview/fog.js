@@ -313,18 +313,25 @@ uniform bool beamLayer;
 float viewDepth(float z){return (nearPlane*farPlane)/(farPlane-(farPlane-nearPlane)*z);}
 // Faked beams are drawn into the reduced raster; upsample them with the same
 // opaque-depth weights as the raymarch composite.
+// A thin foreground object can have no sample at its depth: every neighbour
+// sees past it. Each sample's alpha holds its light's mean view depth (times
+// its level, see beams.js), so such a pixel takes the neighbours' light that
+// lies in front of it and leaves what lies behind.
 vec3 beams(float depth){
  if(!beamLayer)return vec3(0.);
  float center=viewDepth(depth);
  vec2 p=vUv*volumeSize-.5,base=floor(p),fraction=fract(p);
- vec3 sum=vec3(0.);float total=0.;
+ vec3 sum=vec3(0.),front=vec3(0.);float total=0.;
  for(int y=0;y<2;y++)for(int x=0;x<2;x++){
   vec2 uv=(base+vec2(float(x),float(y))+.5)/volumeSize;
   float spatial=(x==0?1.-fraction.x:fraction.x)*(y==0?1.-fraction.y:fraction.y);
   float weight=spatial*exp(-abs(viewDepth(texture(sceneDepth,uv).r)-center)/max(.03,center*.012));
-  sum+=texture(volume,uv).rgb*weight;total+=weight;
+  vec4 beam=texture(volume,uv);
+  sum+=beam.rgb*weight;total+=weight;
+  float mean=beam.a/max(dot(beam.rgb,vec3(1./3.)),1e-7),width=max(.1,.08*mean);
+  front+=beam.rgb*spatial*smoothstep(mean-width,mean+width,center);
  }
- return total>.00001?sum/total:vec3(0.);
+ return total>.00001?sum/total:front;
 }
 void main(){
  vec4 color=texture(sceneColor,vUv);
@@ -602,7 +609,8 @@ export class VolumetricFog {
         c.beamLayer.value = false;
         if (visibleAmount > 0 && overlay) {
           const clear = renderer.getClearColor(new THREE.Color()), alpha = renderer.getClearAlpha();
-          renderer.setClearColor(0x000000, 1); renderer.setRenderTarget(this.target); renderer.clear(true, false, false);
+          // Alpha starts at zero: the beams sum their depth into it.
+          renderer.setClearColor(0x000000, 0); renderer.setRenderTarget(this.target); renderer.clear(true, false, false);
           renderer.setClearColor(clear, alpha);
           c.beamLayer.value = Boolean(overlay(this.target));
         }

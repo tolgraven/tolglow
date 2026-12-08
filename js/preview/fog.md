@@ -167,9 +167,18 @@ of it, a smoothstep over the chord through the box grown by `PLUME_FEATHER_M`
 - The composite's own integration, for a pixel that no reduced-raster sample
   stands for (a thin foreground object), lights its whole ray whatever the
   box: the beam pass's light is only in those samples. That keeps a full
-  light's beam in front of a thin object during a plume. The haze path has no
-  such integration, so in an even room that beam is still missing there
-  (#1531).
+  light's beam in front of a thin object during a plume.
+
+On the haze path there is no march to fall back on. There the beam pass also
+sums into the fog target's alpha each beam's level times the view depth of the
+middle of its lit interval (`render({depth: true})`, blended only on that
+path: the march's target keeps its transmission in alpha). A sample's alpha
+over its level is the mean depth of its beam light, and a pixel that no
+sample shares a depth with takes its neighbours' light where that mean lies
+in front of it, over a width of a tenth of a metre or 8% of the depth. A thin
+object behind a beam keeps the beam across it; in front of the beam it hides
+it. Several beams at different depths on one ray share one mean, so an
+object between them gets all or none of their light.
 
 So a full light's beam cross-fades from analytic to marched at the box, and a
 slot handover is continuous on both sides of it. A plume that has thinned below

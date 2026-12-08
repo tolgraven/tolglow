@@ -786,7 +786,8 @@ export class SceneRenderer {
     // upsampling, so their cost does not grow with the display.
     this.fog.render(this.sceneTarget, this.camera, fogged, target => this.beams.render(this.renderer, this.camera, target,
       this.sceneTarget, {room: this.room, amount: this.fog.visibleAmount, extinctionPerM: this.fog.extinctionPerM,
-        densityTexture: this.fog.density, evenDensity: this.fog.even ? this.fog.mixedDensity : null, march: this.fog.marchBox()}));
+        densityTexture: this.fog.density, evenDensity: this.fog.even ? this.fog.mixedDensity : null, march: this.fog.marchBox(),
+        depth: this.fog.path === 'haze'}));
     this.film.uniforms.phase.value = this.reducedMotion.matches ? 0 : Math.floor(this.clock * 24) % 1024;
     this.composer.render(dt); this.editorOverlay?.render(this.renderer, this.camera); this.lastCPU = performance.now() - started; this.draws++;
     this.canvas.tolglowCaptureVideo?.(this.canvas);
