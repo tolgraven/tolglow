@@ -333,6 +333,82 @@
 
 (declare device-reconnect-view push-mode-view push-button-view push-bindable-view controller-session-view controller-learn-view controller-learning? controller-learned! controller-learn-toggle! studio-intent-view studio-claimant push-save! save-show!)
 
+;; Studio streams the projection ~40 times a second. Most sections only change
+;; on an edit, but every frame rewrites each instance's engine clock fields, so
+;; nothing keeps its identity frame to frame (tolglow#298). Sections whose
+;; inputs are unchanged reuse the previous build. With the system property
+;; tolglow.verify-projection-memo=true (the test runner sets it) every reuse
+;; is checked against a fresh build.
+
+;; Written by the engine each frame and read by no memoized section: per-instance
+;; clock bookkeeping and an effect's own running state.
+(def ^:private frame-system-keys
+  #{:last-frame-number :transport-held-ms :clock-offset-ms :last-clock :last-delta-ms :last-input-state})
+
+(def ^:private frame-instance-keys #{:state})
+
+(defn- same-entries?
+  "Whether maps `a` and `b` hold identical values, comparing the entries that
+  `same?` returns a predicate for with that predicate instead of `identical?`.
+  No allocation per entry."
+  [a b same?]
+  (or (identical? a b)
+      (and (map? a) (map? b) (== (count a) (count b))
+           (reduce-kv (fn [_ k v]
+                        (let [w (get b k ::absent)]
+                          (if (if-let [compare (same? k)] (compare v w) (identical? v w))
+                            true
+                            (reduced false))))
+                      true a))))
+
+(defn- present? [_ w] (not (identical? ::absent w)))
+
+(defn- system-entry [k] (when (contains? frame-system-keys k) present?))
+
+(defn- same-system? [a b] (same-entries? a b system-entry))
+
+(defn- instance-entry [k]
+  (cond (contains? frame-instance-keys k) present?
+        (= :system k) same-system?))
+
+(defn- same-instance? [a b] (same-entries? a b instance-entry))
+
+(defn- any-instance [_] same-instance?)
+
+(defn- same-instances?
+  "Whether no instance changed apart from what the engine writes every frame."
+  [a b]
+  (same-entries? a b any-instance))
+
+(defn- memoized-section
+  "`build`'s value, or the one returned for the same `inputs` last time.
+  `inputs` is a vector compared element by element with `identical?`,
+  except the instances map at `instances-index`, compared by `same-instances?`."
+  ([runtime section inputs build] (memoized-section runtime section inputs nil build))
+  ([runtime section inputs instances-index build]
+   (if-let [memo (:projection-memo runtime)]
+     (let [[previous value] (get @memo section)
+           same? (and previous (== (count previous) (count inputs))
+                      (loop [i 0]
+                        (or (== i (count inputs))
+                            (and (if (= i instances-index)
+                                   (same-instances? (nth previous i) (nth inputs i))
+                                   (identical? (nth previous i) (nth inputs i)))
+                                 (recur (inc i))))))]
+       (if same?
+         (do (when (Boolean/getBoolean "tolglow.verify-projection-memo")
+               (let [fresh (build)]
+                 (when-not (= fresh value)
+                   ;; The state stream turns a projection failure into a closed socket.
+                   (timbre/error "Memoized projection section differs from a fresh build" section)
+                   (throw (ex-info "Memoized projection section differs from a fresh build"
+                                   {:section section})))))
+             value)
+         (let [value (build)]
+           (swap! memo assoc section [inputs value])
+           value)))
+     (build))))
+
 (defn project-snapshot [runtime {:keys [model output status modulation-view parameter-samples] :as snapshot}]
   (let [sources (parameter-sources/source-index model (assoc parameter-samples :diagnostics (:diagnostics modulation-view)))
         responses? (some #(not= false (:enabled? %)) (:responses model))
@@ -340,7 +416,10 @@
         optics (reflections/plan-for (:optics-plan runtime) (:rig model))
         fixtures (get-in model [:rig :fixtures])
         patch @(:patch runtime)
-        definitions (precision/model-definitions (:parameter-precision runtime) model)
+        instances (:instances model)
+        model-registry (:registry model)
+        definitions (memoized-section runtime :definitions [(:effects model-registry) fixtures instances] 2
+                                      #(precision/model-definitions (:parameter-precision runtime) model))
         gains (if (identical? fixtures (:fixtures patch))
                 (:brightness-gains patch)
                 (preview/brightness-gains fixtures))
@@ -374,13 +453,16 @@
             :event-subscribers (select-keys (:event-subscribers model {:subscribers []}) [:subscribers :last-error :dropped :agent-owners])
             :parameter-waveforms (parameter-sources/waveform-options model)
             :waveform-revision (get-in model [:waveforms :revision] 0)
-            :fixture-types (vec (sort-by (comp str :id) (vals (get-in model [:registry :fixtures]))))
+            :fixture-types (memoized-section runtime :fixture-types [(:fixtures model-registry)]
+                                             #(vec (sort-by (comp str :id) (vals (:fixtures model-registry)))))
             :category-colors registry/category-colors
-            :effects (mapv #(assoc (get definitions [% nil]) :categories (registry/definition-categories %))
-                            (sort-by (comp str :id) (vals (get-in model [:registry :effects]))))
-            :cues (vec (sort-by (comp str :id) (vals (get-in model [:registry :cues]))))
+            ;; Registry entries of `definitions` depend only on these two.
+            :effects (memoized-section runtime :effects [(:effects model-registry) fixtures]
+                                       #(mapv (fn [effect] (assoc (get definitions [effect nil]) :categories (registry/definition-categories effect)))
+                                              (sort-by (comp str :id) (vals (:effects model-registry)))))
+            :cues (memoized-section runtime :cues [(:cues model-registry)] #(vec (sort-by (comp str :id) (vals (:cues model-registry)))))
             :held-blackout-cue-ids (cue-staging/held-blackout-cue-ids model)
-            :groups (categories/group-view model)
+            :groups (memoized-section runtime :groups [instances] 0 #(categories/group-view model))
             :active-instance-order (mapv :id (instance-order/ordered model))
             :effective-instance-order (mapv :id (instance-order/ordered-with-priorities
                                                  model (:priority-overrides parameter-samples)))
@@ -420,9 +502,11 @@
             :staged-cues (cue-staging/projection model) ; staged cue launches (#477)
             :history-command-outcomes (:history-command-outcomes snapshot [])
             :parameter-source-outcomes (:parameter-source-outcomes snapshot [])
-            :pages (mapv (fn [page] (update page :cells
-                                           #(mapv (fn [[[x y] cue]] {:x x :y y :cue-id cue})
-                                                  (sort-by key %)))) (sort-by (comp str :id) (vals (:pages model))))
+            :pages (memoized-section runtime :pages [(:pages model)]
+                                     #(mapv (fn [page] (update page :cells
+                                                              (fn [cells] (mapv (fn [[[x y] cue]] {:x x :y y :cue-id cue})
+                                                                                (sort-by key cells)))))
+                                            (sort-by (comp str :id) (vals (:pages model)))))
             :recent-page (recent-page-snapshot model)
             :auto (let [{:keys [started-at duration]} (get-in model [:auto :state :section :timer])
                         pending (subscribers/upcoming model :auto/configure)]
@@ -435,7 +519,9 @@
                       (assoc :section-end-beat (double (+ started-at (:value duration))))
                       (seq pending) (assoc :pending (mapv #(select-keys % [:event-id :label :due-beat :enabled? :source]) pending))))
             :responses (vec (:responses model))
-            :effect-group-channels (group-channels/projection model)
+            :effect-group-channels (memoized-section runtime :effect-group-channels
+                                                     [instances (:settings model) (:rig model) (:pages model) model-registry] 0
+                                                     #(group-channels/projection model))
             :control-surfaces (surface/with-refusals (surface/projection model) ; surfaces, links, session boxes (#705)
                                                      (some-> (:surface-refusals runtime) deref (dissoc ::sequence)))
             :effect-events (get-in model [:variables :runtime] {:event-sequence 0 :events []})
@@ -1116,6 +1202,8 @@
       :typed-layers? (:typed-layers? options true)
       :state-migrations (atom {})
       :parameter-precision (atom nil)
+      ;; Studio projection sections rebuilt only when their inputs change (#298).
+      :projection-memo (atom {})
       :optics-plan (atom (reflections/plan (:rig model)))
       :patch (atom {:fixtures fixtures :compiled patch :retirement (retirement/plan nil nil patch)
                     :brightness-gains (preview/brightness-gains fixtures)})

@@ -54,6 +54,8 @@
                                    [com.cognitect/transit-cljs "0.8.280"]
                                    [re-frame "1.4.7"]
                                    [reagent "2.0.1"]]}
+             ;; `lein test`: check every reused Studio projection section (#298).
+             :test {:jvm-opts ["-Dtolglow.verify-projection-memo=true"]}
              :uberjar {:aot [tolglow.application]}}
   :test-selectors
   {:default (fn [metadata]
