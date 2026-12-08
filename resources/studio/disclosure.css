@@ -33,12 +33,20 @@ details[open]>summary:not(.button, [data-icon])::before {
   rotate: 90deg;
 }
 
-/* Perform's tool folds put their state at the far end, after the title,
-   instead of spreading chevron, title and state across the row. */
-.auto-panel>summary {
+/* Folds whose summary spread title and state across the row: keep the
+   chevron and title together and push the state to the far end. */
+:is(.auto-panel, .application-agent-command, .application-agent-reasoning)>summary {
   justify-content: flex-start;
 }
 
-.auto-panel>summary>:last-child:not(:first-child) {
+:is(.auto-panel, .application-agent-command, .application-agent-reasoning)>summary>:last-child:not(:first-child) {
   margin-inline-start: auto;
+}
+
+/* Flex summaries already space their items with gap. `details>` keeps
+   this level with the rule above so it wins by order. */
+details>summary:is(.auto-panel>*, .automation-panel>*, .application-agent-command>*,
+    .application-agent-reasoning>*, .personality-panel *, .stem-panel>*,
+    .chat-tool *, .effect-group-mixer-summary)::before {
+  margin-inline-end: 0;
 }
