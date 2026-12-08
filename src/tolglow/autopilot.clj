@@ -21,15 +21,20 @@
   [:extensions ::configured-by])
 
 (defn mark-configured
-  "Record who an :autopilot settings write came from. An agent's write marks
-  the autopilot as that agent's; an operator's write that switches it off
-  clears the mark, so the operator's next start is the operator's. Other
-  operator edits keep it: they tune the agent's run without taking it over."
-  [model source values]
-  (cond
-    (budget-policy/agent-source? source) (assoc-in model configured-by-path (select-keys source [:adapter :session-id]))
-    (false? (:enabled? values)) (update model :extensions dissoc ::configured-by)
-    :else model))
+  "Record who the autopilot in `after`, the model with an :autopilot settings
+  write applied to `before`, follows. A write that leaves it running marks it
+  as the agent's when an agent sent it. An operator's write keeps the mark
+  only while it tunes a run that was already going without naming
+  :enabled? true; a start or restart, or anything that leaves it off (an
+  enable cue can keep it on), clears it, so the operator's start is the
+  operator's."
+  [before after source values]
+  (let [unmark #(update % :extensions dissoc ::configured-by)]
+    (cond
+      (not (config/enabled? after)) (unmark after)
+      (budget-policy/agent-source? source) (assoc-in after configured-by-path (select-keys source [:adapter :session-id]))
+      (and (config/enabled? before) (not (true? (:enabled? values)))) after
+      :else (unmark after))))
 
 (defn guard-command
   "Wrap the show's command fn so an agent-configured autopilot's launches,

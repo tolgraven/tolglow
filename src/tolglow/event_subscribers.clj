@@ -1427,7 +1427,8 @@
       (update-in model [::yields :entries] (fnil conj []) yielded)
       (let [before (get-in model [:event-subscribers :last-error])
             performed (perform! model)
-            ended (when agent? (holds/ended-held-instance model performed (:due-beat run)))]
+            ;; A binding an agent saved stands down like the agent's own scheduled step (#901).
+            ended (when (or agent? (:owner run)) (holds/ended-held-instance model performed (:due-beat run)))]
         (cond
           ended (update-in model [::yields :entries] (fnil conj [])
                            (cond-> {:reason :human-held :destination (:destination ended)}
@@ -1557,12 +1558,15 @@
            (and event-path (not (registry/finite-number? target))) model
            (nil? gate) (apply!)
            (not (registry/finite-number? value)) model
-           ;; A refused crossing waits for the rearm like an applied one, so
-           ;; it reports once per crossing, not on every energy event.
+           ;; A budget refusal waits for the rearm like an applied crossing, so
+           ;; it reports once per crossing, not on every energy event. Other
+           ;; failures (a missing group mid-edit) retry on the next event.
            (and armed? (>= value above))
            (try (assoc-in (apply!) latch true)
                 (catch clojure.lang.ExceptionInfo error
-                  (assoc-in (report model run (.getMessage error) (error-details error)) latch true)))
+                  (if (= :agent-budget-loosening (:code (ex-data error)))
+                    (assoc-in (report model run (.getMessage error) (error-details error)) latch true)
+                    (throw error))))
            (<= value below) (assoc-in model latch false)
            :else model))
        (catch clojure.lang.ExceptionInfo error (report model run (.getMessage error) (error-details error))))

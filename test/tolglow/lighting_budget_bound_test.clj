@@ -557,11 +557,22 @@
         (is (empty? (autopilot-launches h)))
         (is (= :agent-budget-loosening (get-in (model h) [:extensions :tolglow.autopilot/run :last-action :code]))
             (pr-str (get-in (model h) [:extensions :tolglow.autopilot/run :last-action])))
-        (testing "an operator's edit keeps the mark; switching it off clears it"
+        (testing "an operator's edit keeps the mark; a restart or switching it off clears it"
           (is (= :accepted (:status (submit-as! h :settings studio {:scope :autopilot :values {:step 0.2}}))))
+          (is (= agent-source (get-in (model h) [:extensions :tolglow.autopilot/configured-by])))
+          (is (= :accepted (:status (submit-as! h :settings studio {:scope :autopilot :values {:enabled? true}}))))
+          (is (nil? (get-in (model h) [:extensions :tolglow.autopilot/configured-by])))
+          (is (= :accepted (:status (tool! h "configure_energy_autopilot" bright-autopilot))))
           (is (= agent-source (get-in (model h) [:extensions :tolglow.autopilot/configured-by])))
           (is (= :accepted (:status (submit-as! h :settings studio {:scope :autopilot :values {:enabled? false}}))))
           (is (nil? (get-in (model h) [:extensions :tolglow.autopilot/configured-by]))))
+        (testing "an agent stopping it leaves no mark for the operator's next start"
+          (is (= :accepted (:status (tool! h "configure_energy_autopilot" (assoc bright-autopilot :enabled? true)))))
+          (is (= :accepted (:status (tool! h "configure_energy_autopilot" {:enabled? false}))))
+          (is (nil? (get-in (model h) [:extensions :tolglow.autopilot/configured-by])))
+          (is (= :accepted (:status (submit-as! h :settings studio {:scope :autopilot :values {:enabled? true}}))))
+          (is (nil? (get-in (model h) [:extensions :tolglow.autopilot/configured-by])))
+          (is (< 0.3 (autopilot-peak h)) "the operator's own run may raise it"))
         (finally (show/stop! (:rt h))))))
   (testing "the same autopilot configured from Studio raises it"
     (let [h (autopilot-harness)]

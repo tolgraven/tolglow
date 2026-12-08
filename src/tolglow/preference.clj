@@ -215,11 +215,14 @@
                        #(let [v (into (vec %) changes)] (subvec v (max 0 (- (count v) change-limit))))))))
 
 (defn- agent-command?
-  "An agent's command, or one auto sends for the agent that configured it."
+  "An agent's command, or one auto or the energy autopilot sends for the
+  agent that configured it."
   [model {:keys [source]}]
   (or (budget-policy/agent-source? source)
       (and (contains? #{:auto "auto"} (:adapter source))
-           (budget-policy/agent-source? (get-in model [:auto :configured-by])))))
+           (budget-policy/agent-source? (get-in model [:auto :configured-by])))
+      (and (contains? #{:autopilot "autopilot"} (:adapter source))
+           (budget-policy/agent-source? (get-in model [:extensions :tolglow.autopilot/configured-by])))))
 
 (declare observe-history)
 
