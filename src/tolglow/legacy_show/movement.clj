@@ -276,31 +276,31 @@
   "Cells of `tolglow.page/movement` (page [4 1] of the legacy grid)."
   (let [prio (fn [n m] (assoc m :priority n))]
     [(cell [0 0] (sweep :saw :moving-mini)
-           {:name "Sweep (saw)" :color :red :tags [:intensity]}
+           {:name "Sweep (saw)" :color :red :tags [:intensity] :effect-key :moving-mini-sweep}
            "tolglow.cue/sweep-column :moving-mini, \"sawtooth\"")
      (cell [0 1] (sweep :triangle :moving-mini)
-           {:name "Sweep (triangle)" :color :red :tags [:intensity]}
+           {:name "Sweep (triangle)" :color :red :tags [:intensity] :effect-key :moving-mini-sweep}
            "tolglow.cue/sweep-column :moving-mini, \"triangle\"")
      (cell [0 2] (sweep :random :moving-mini)
-           {:name "Sweep (random)" :color :red :tags [:intensity]}
+           {:name "Sweep (random)" :color :red :tags [:intensity] :effect-key :moving-mini-sweep}
            "tolglow.cue/sweep-column :moving-mini, \"random\"")
-     (cell [1 2] moving-cross {:name "Moving Cross" :color :red :tags [:intensity]}
+     (cell [1 2] moving-cross {:name "Moving Cross" :color :red :tags [:intensity] :effect-key :moving-dimmers}
            "tolglow.page/movement :moving-dimmers chase")
-     (cell [3 1] aim-fan {:name "Aim fan" :color :blue :tags [:movement]}
+     (cell [3 1] aim-fan {:name "Aim fan" :color :blue :tags [:movement] :effect-key :movement :end-keys #{:move-moving}}
            "tolglow.fx/aim-fan via :movement cue")
-     (cell [3 2] twirl {:name "Twirl" :color :green :tags [:movement]}
+     (cell [3 2] twirl {:name "Twirl" :color :green :tags [:movement] :effect-key :movement :end-keys #{:move-moving}}
            "tolglow.fx/twirl via :movement cue")
-     (cell [3 3] can-can {:name "Can-can" :color :yellow :tags [:movement]}
+     (cell [3 3] can-can {:name "Can-can" :color :yellow :tags [:movement] :effect-key :move-all :end-keys #{:movement}}
            "tolglow.fx/can-can, :move-all cue")
-     (cell [4 3] can-can {:name "Can-can 2" :color :yellow :tags [:movement]}
+     (cell [4 3] can-can {:name "Can-can 2" :color :yellow :tags [:movement] :effect-key :move-all :end-keys #{:movement}}
            "tolglow.fx/can-can, second :move-all cue" {:cue-suffix "-2"})
-     (cell [3 4] circle-chain (prio 4 {:name "Moving Circles" :color :green :tags [:movement]})
+     (cell [3 4] circle-chain (prio 4 {:name "Moving Circles" :color :green :tags [:movement] :effect-key :moving-circles})
            "tolglow.fx/circle-chain, ceiling")
-     (cell [3 5] crossover (prio 5 {:name "Crossover" :color :cyan :tags [:movement]})
+     (cell [3 5] crossover (prio 5 {:name "Crossover" :color :cyan :tags [:movement] :effect-key :crossover})
            "tolglow.fx/crossover-chase")
-     (cell [4 0] can-can-direction {:name "Can Can" :color :white :tags [:movement]}
+     (cell [4 0] can-can-direction {:name "Can Can" :color :white :tags [:movement] :effect-key :movement}
            "tolglow.page/movement inline direction can-can")
-     (cell [4 1] can-can-pan-tilt {:name "P/T Can Can" :color :white :tags [:movement]}
+     (cell [4 1] can-can-pan-tilt {:name "P/T Can Can" :color :white :tags [:movement] :effect-key :movement}
            "tolglow.page/movement inline pan/tilt can-can")
      (skip [5 1] "afterglow function-cue :moving-speed :movement-speed"
            "The native runtime has no movement-speed attribute yet.")

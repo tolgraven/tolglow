@@ -214,3 +214,33 @@
         hi (max r g b) d (- hi (min r g b))
         hue (* 60.0 (cond (= hi r) (mod (/ (- g b) d) 6.0) (= hi g) (+ 2.0 (/ (- b r) d)) :else (+ 4.0 (/ (- r g) d))))]
     (is (< 285.0 hue 305.0) (str "hue " hue))))
+
+(def ^:private legacy-keys
+  "Every keyed legacy pad: its Afterglow effect key and end keys (tolglow.cue/group-parts)."
+  (merge (zipmap [:aim-fan :twirl] (repeat [:movement #{:move-moving}]))
+         (zipmap [:can-can :can-can-2] (repeat [:move-all #{:movement}]))
+         (zipmap [:can-can-direction :can-can-pan-tilt] (repeat [:movement nil]))
+         {:circle-chain [:moving-circles nil] :crossover [:crossover nil] :moving-cross [:moving-dimmers nil]
+          :fx-bloom-moving-mini [:moving-mini-bloom nil]}
+         (zipmap [:fx-bloom-black :fx-bloom-halo-mods :fx-bloom-held-halo :fx-bloom-keyhole-held
+                  :fx-bloom-keyhole-mods :fx-bloom-random-halo] (repeat [:bloom nil]))
+         (zipmap [:fx-confetti :fx-confetti-2 :fx-confetti-3 :fx-confetti-4] (repeat [:confetti nil]))
+         (zipmap [:fx-pinstripe-2 :fx-pinstripe-3 :fx-pinstripe-4] (repeat [:pinstripe nil]))
+         (zipmap [:fx-sparkle-blue :fx-sparkle-blue-2 :fx-sparkle-purple :fx-sparkle-red] (repeat [:sparkle nil]))
+         (zipmap [:fx-stripe-pan :fx-stripe-tilt] (repeat [:stripe nil]))
+         (zipmap [:sweep-random-moving-mini :sweep-saw-moving-mini :sweep-triangle-moving-mini]
+                 (repeat [:moving-mini-sweep nil]))))
+
+(defn- phases [snapshot] (into {} (map (juxt :cue-id :phase)) (:instances snapshot)))
+
+(deftest pads-sharing-a-legacy-effect-key-end-each-other
+  (is (= legacy-keys
+         (into {} (for [[id c] (:cues (:registry @model)) :when (or (:effect-key c) (:end-keys c))]
+                    [id [(:effect-key c) (:end-keys c)]]))))
+  (let [phases (phases (first (run [:fx-sparkle-red :fx-sparkle-purple :fx-confetti] [100])))]
+    (is (not= :running (phases :fx-sparkle-red)) "the second sparkle ended the first")
+    (is (= [:running :running] (map phases [:fx-sparkle-purple :fx-confetti]))))
+  (testing "a can-can ends aim fan, but twirl does not end a can-can"
+    (let [phases (phases (first (run [:aim-fan :can-can :twirl] [100])))]
+      (is (not= :running (phases :aim-fan)))
+      (is (= [:running :running] (map phases [:can-can :twirl]))))))
