@@ -61,6 +61,10 @@ artifacts. To refresh the balance, merge those EDN maps into the timings file.
 Each shard should finish in about five minutes; on 2026-12-07 the whole
 workflow took 13 minutes against 18–23 before sharding (#1249).
 
+A new push to a pull request cancels that PR's older run. Each PR merge to
+master finishes its own run, so a merge never shows red only because the next
+merge cancelled it.
+
 The `studio` job was CI's longest (about 8.5 minutes). Its browser checks are
 CPU-bound on the 4-core runner: running the card layout, shell, autopilot and
 uberjar steps side by side took as long as running them in turn (#1320), so
