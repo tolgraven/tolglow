@@ -5152,7 +5152,7 @@
                       (seq (:variables ramp-frame))
                       (update :resolved-variables #(merge (or % (:variables model)) (:variables ramp-frame)))
                       ;; Running cues' :variables cover the stored values (#1523).
-                      (seq (cue-variables/overlay model))
+                      (cue-variables/active? model)
                       (update :resolved-variables #(cue-variables/resolve-variables model (or % (:variables model))))
                       ;; Modulated layer priority is resolved once here and
                       ;; orders only this frame; the model keeps its own tiers.

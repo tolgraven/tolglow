@@ -10,14 +10,19 @@
    :instances (into {} (map (juxt :id identity)) instances)
    :extensions {::cue-variables/written-at written}})
 
-(deftest running-cues-cover-variables-written-before-they-started
+(deftest running-cues-cover-variables-written-before-they-launched
   (let [base {:mirror {:a {:x 1.0 :y 1.0}} :tint [0 1 0]}
         flip {:id "1" :cue-id :flip :phase :running :order 1 :started-at-ms 100}]
     (is (= {:mirror {:a {:x -1.0 :y 1.0}} :tint [1 0 0]}
            (cue-variables/resolve-variables (model [flip] {}) base)))
     (testing "a variable set after the cue launched keeps its value"
       (is (= {:mirror {:a {:x -1.0 :y 1.0}} :tint [0 1 0]}
-             (cue-variables/resolve-variables (model [flip] {:tint 150}) base))))
+             (cue-variables/resolve-variables (model [flip] {:tint 2}) base)))
+      (is (= [1 0 0] (:tint (cue-variables/resolve-variables (model [flip] {:tint 1}) base)))
+          "a write in the same cycle, before the launch, is covered"))
+    (testing "a path through a stored non-map value is skipped, not thrown"
+      (is (= {:mirror 5 :tint [1 0 0]}
+             (cue-variables/resolve-variables (model [flip] {}) (assoc base :mirror 5)))))
     (testing "later launches win"
       (is (= [0 0 1] (:tint (cue-variables/resolve-variables
                              (model [flip {:id "2" :cue-id :other :phase :running :order 2 :started-at-ms 120}] {}) base)))))
@@ -32,4 +37,10 @@
     (is (contains? (paths [:tint 1]) [:variables]))
     (is (contains? (paths {"tint" 1}) [:variables "tint"]))
     (is (contains? (paths {[:a "b"] 1}) [:variables [:a "b"]]))
-    (is (contains? (paths {:tint nil}) [:variables :tint]))))
+    (is (contains? (paths {:tint nil}) [:variables :tint]))
+    (is (contains? (paths {:audio/energy 1.0}) [:variables :audio/energy]) "runtime-owned")
+    (is (contains? (paths {[:spatial :members] 1}) [:variables [:spatial :members]]))))
+
+(deftest a-variable-set-records-the-launch-order
+  (let [m {:control {:next-order 7}}]
+    (is (= 7 (get-in (cue-variables/written m :tint) [:extensions ::cue-variables/written-at :tint])))))

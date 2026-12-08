@@ -7,8 +7,13 @@
   running, each frame reads those values instead of the stored ones; once it
   releases or ends, the stored values show again, so nothing has to be
   restored. A variable someone sets after the instance launched keeps their
-  value: `:variable/set` records when it wrote each top-level variable, and a
-  cue only covers variables written before it started. Later launches win.
+  value: `:variable/set`, a ramp's start and a callback edit record the launch
+  order at their write for each top-level variable, and a cue only covers
+  variables written before it launched. Later launches win. Effects (and
+  forecasts) and `show/variables` see the values; other readers of stored
+  variables (knobs, variable blocks, spatial sources, autopilot) do not. A
+  path that runs through a stored non-map value is skipped. Runtime-owned
+  variables are refused by the registry.
   The cue's current definition is read each frame (an edited cue's values
   apply at once). tolglow.registry validates the field.")
 
@@ -17,9 +22,16 @@
 (defn- variable-path [variable] (if (vector? variable) variable [variable]))
 
 (defn written
-  "Record that `:variable/set` wrote `variable` at `time-ms`."
-  [model variable time-ms]
-  (cond-> model (number? time-ms) (assoc-in (conj written-at-path variable) time-ms)))
+  "Record that `variable` was written now: instances launched from here on
+  cover it again."
+  [model variable]
+  (assoc-in model (conj written-at-path variable) (get-in model [:control :next-order] 0)))
+
+(defn- settable?
+  "Whether assoc-in can write `path`: every stored value along it is nil or a map."
+  [variables path]
+  (every? #(let [v (get-in variables %)] (or (nil? v) (map? v)))
+          (map #(subvec path 0 %) (range 1 (count path)))))
 
 (defn overlay
   "[path value] pairs running cues set this frame, in launch order."
@@ -33,8 +45,14 @@
           [variable value] (sort-by (comp str key) variables)
           :let [path (variable-path variable)
                 at (get written-at (first path))]
-          :when (or (nil? at) (> (double (:started-at-ms instance 0)) (double at)))]
+          :when (or (nil? at) (>= (long (:order instance 0)) (long at)))]
       [path value])))
+
+(defn active?
+  "Whether a running instance's cue carries :variables, without sorting."
+  [model]
+  (let [cues (get-in model [:registry :cues])]
+    (some #(and (= :running (:phase %)) (seq (get-in cues [(:cue-id %) :variables]))) (vals (:instances model)))))
 
 (defn resolve-variables
   "`variables` with every running cue's values in place, or `variables`
@@ -43,4 +61,5 @@
   (let [pairs (overlay model)]
     (if (empty? pairs)
       variables
-      (reduce (fn [vars [path value]] (assoc-in vars path value)) (or variables {}) pairs))))
+      (reduce (fn [vars [path value]] (if (settable? vars path) (assoc-in vars path value) vars))
+              (or variables {}) pairs))))
