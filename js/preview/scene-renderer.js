@@ -159,9 +159,6 @@ export class SceneRenderer {
     this.edges = new EdgePass(); this.composer.addPass(this.edges);
     this.film = new FilmPass(); this.composer.addPass(this.film); this.setFilm(this.filmSettings);
     this.rebuild({room: {width: 12, height: 5, depth: 10}, fixtures: [], trusses: []});
-    // Link the faked-beam program now so the first cue that needs it does not
-    // compile a shader mid-show.
-    this.renderer.compile(this.beams.scene, this.camera);
     this.resize();
   }
   refreshEnvironment() {
@@ -456,7 +453,9 @@ export class SceneRenderer {
         faked.push({position: optics.optical.toArray(), direction: optics.axis.toArray(),
           color: rgb.map(v => v * intensity * fakedWeight), penumbra: beam.penumbra, radius: optics.radius, tangent: Math.tan(angle),
           reach: roomReach(optics.optical.toArray(), optics.axis.toArray(), this.room), apexDistance: optics.apexDistance,
-          shadow: light?.castShadow && weight > 0 ? light.shadow : null});
+          // The march draws the shadowed share of a fading light itself; on the
+          // haze path the whole beam is here and its shadow fades in with the slot.
+          shadow: haze && light?.castShadow && weight > 0 ? light.shadow : null, shadowWeight: weight});
       }
       if (weight < 1) {
         footprints.push({virtualPosition: optics.virtual.toArray(), apexDistance: optics.apexDistance,
@@ -708,6 +707,8 @@ export class SceneRenderer {
     this.gpuTimer?.dispose();
     if (!this.platform.worker) this.gpuTimer = new GpuTimer(this.renderer.getContext());
     this.resize(); this.refreshEnvironment(); this.fog?.upload();
+    // A restored context has no programs: link both fog paths again before a frame needs them.
+    this.fog?.warm?.(); this.beams?.warm(this.renderer, this.camera);
     if (this.footprints) {this.footprints.dirty = this.footprints.force = true; this.footprints.tileLit.fill(true);}
     invalidateShadows(this.spots, this.reflections?.lights);
     this.lost = false; this.ready = false; this.lastFrame = 0; this.setStatus('Restoring venue shaders…');

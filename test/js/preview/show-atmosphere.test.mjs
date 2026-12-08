@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ShowAtmosphere } from '../../../js/preview/show-atmosphere.js';
+import { ShowAtmosphere, FAINT_DENSITY } from '../../../js/preview/show-atmosphere.js';
 import { FogField } from '../../../js/preview/fog-field.js';
 
 const fogger = (id, position, local, emitted, flow = 2) => ({
@@ -95,4 +95,47 @@ test('a second presentation at the same clock time may change the delivered DMX 
   assert.ok(model.accept('venue', sample(100, [], .6)));
   model.paint(volume, 0);
   near(volume.stats().massEstimate, .6);
+});
+
+test('what is left of a plume joins the even room once it is too thin to see', () => {
+  const model = new ShowAtmosphere(),
+    volume = new FogField({ room: [12, 5, 10], grid: [32, 16, 28] });
+  // A 3.5 m³ burst that stopped at zero seconds. The host mixes it into the
+  // room with an eight-second time constant, so its local volume never
+  // reaches zero.
+  const at = (seconds, mixed = 60) =>
+    sample(1000 * seconds, [fogger('a', [-4, 0.3, -2], 3.5 * Math.exp(-seconds / 8), 3.5, 0)], mixed, 600);
+  let even = null;
+  for (let seconds = 0; seconds <= 90; seconds += 0.25) {
+    model.accept('venue', at(seconds));
+    model.paint(volume, 0);
+    if (!model.plume) even ??= seconds;
+    else assert.equal(even, null, 'a decaying plume never comes back');
+  }
+  assert.ok(even > 10 && even < 60, `even after ${even} s`);
+  assert.ok(model.stats().localVolumeM3 > 0);
+  assert.equal(model.stats().plume, false);
+  const { maximumDensity, meanDensity } = volume.stats();
+  near(maximumDensity, 0.1);
+  near(meanDensity, 0.1);
+  // The cells already hold this level: nothing to paint or upload.
+  model.accept('venue', at(90.25));
+  assert.equal(model.paint(volume, 0), false);
+  model.accept('venue', at(90.5, 66));
+  assert.equal(model.paint(volume, 0), true);
+  near(volume.stats().maximumDensity, 0.11);
+  // Just before it joined, the densest cell stood less than the threshold above the room.
+  const late = new ShowAtmosphere();
+  let peak = 0;
+  for (let seconds = 0; seconds < even; seconds += 0.25) {
+    late.accept('venue', at(seconds));
+    late.paint(volume, 0);
+    peak = volume.stats().maximumDensity - 0.1;
+  }
+  assert.ok(peak > 0 && peak <= 2 * FAINT_DENSITY, `${peak} above the room`);
+  // New output is a plume again.
+  model.accept('venue', sample(91000, [fogger('a', [-4, 0.3, -2], 3.5, 7, 0)], 66, 600));
+  model.paint(volume, 0);
+  assert.equal(model.plume, true);
+  assert.ok(volume.stats().maximumDensity > 1);
 });

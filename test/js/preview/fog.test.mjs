@@ -318,8 +318,39 @@ test('an even room takes the haze path once its owner draws the beams; a plume i
     assert.deepEqual([fog.even, fog.choosePath()], [false, 'raymarch']);
     fog.setAtmosphere('venue', {...host(.1, 0), 'sample-time-ms': 2000});
     assert.equal(fog.choosePath(), 'haze');
+    // What is left of a plume most of a minute later is too thin to see. The
+    // host still reports local fog (it decays and never reaches zero).
+    fog.setAtmosphere('venue', {...host(.1, 3), 'sample-time-ms': 2500}); fog.update(0, lights);
+    assert.equal(fog.choosePath(), 'raymarch');
+    for (let ms = 3000; ms <= 62500; ms += 500) {
+      const sample = {...host(.1, 3 * Math.exp(-(ms - 2500) / 8000)), 'sample-time-ms': ms};
+      sample.sources[0]['emitted-m3'] = 3;
+      fog.setAtmosphere('venue', sample); fog.update(0, lights);
+    }
+    assert.ok(fog.stats().atmosphere.localVolumeM3 > 0);
+    assert.deepEqual([fog.even, fog.choosePath(), fog.stats().atmosphere.plume], [true, 'haze', false]);
     // The low tier never marches.
     fog.setAtmosphere(null, null); fog.evenPath = false; fog.setQuality('phone');
     assert.deepEqual([fog.even, fog.choosePath()], [false, 'haze']);
   } finally {fog.dispose();}
 });
+
+test('a settled field stays settled on another grid, so a tier change keeps the even path', () => {
+  const source = new FogField({grid: [12, 8, 12], initialHaze: .1});
+  source.burst(); source.evenOut(); source.advance(.3);
+  assert.ok(source.settled && source.floor > .1);
+  const target = new FogField({grid: [24, 16, 24], initialHaze: 0});
+  target.copyFrom(source);
+  assert.deepEqual([target.settled, target.floor, target.idle], [true, source.floor, source.idle]);
+  assert.ok(target.data.every(v => v === Math.fround(source.floor)));
+  const fog = new VolumetricFog({}, {quality: 'desktop'});
+  try {
+    fog.evenPath = true; fog.field.clear(STANDING_HAZE); fog.field.evenOut();
+    assert.equal(fog.choosePath(), 'haze');
+    for (const quality of ['high', 'mobile', 'desktop']) {
+      fog.setQuality(quality);
+      assert.deepEqual([fog.even, fog.choosePath()], [true, 'haze'], quality);
+    }
+  } finally {fog.dispose();}
+});
+

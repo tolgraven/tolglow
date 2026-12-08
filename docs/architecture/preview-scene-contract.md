@@ -121,8 +121,12 @@ scattering and light visibility. Geometry occludes beams. At zero density there
 is no illuminated volume in free space, while lit surfaces still receive light.
 No solid transparent cone is an acceptable substitute for the density field
 for a full light. Lights outside the prominence-ranked full-light budget, and
-all lights in the low tier, are drawn as faked cones that read the same density
-field and opaque depth (operator decision on #782; see `js/preview/fog.md`).
+all lights in the low tier, are drawn as analytic beams: the same
+single-scattering integral over the view ray's interval in the cone, reading the
+same density field and opaque depth (operator decision on #782; see
+`js/preview/fog.md`). A room whose fog is even has no density structure to
+march, so there every beam is that integral, with the light's shadow map, and it
+must match the march (#1531, `beam-match-browser.test.mjs`).
 
 ### Live spatial volumes
 

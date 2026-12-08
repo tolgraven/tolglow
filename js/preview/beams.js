@@ -22,13 +22,14 @@ in vec3 position;
 in vec3 beamPosition, beamDirection;
 in vec4 beamColor; // linear rgb × intensity × faked weight, penumbra
 in vec4 beamShape; // aperture radius, tan(half-angle), reach, apex distance
-in float beamShadow; // shadow slot, or -1
+in vec2 beamShadow; // shadow slot (or -1), how much of the shadow applies
 uniform mat4 viewMatrix, projectionMatrix;
 uniform vec3 room;
 out vec3 vWorld;
 flat out vec3 vApex, vAxis, vColor;
 flat out vec4 vCone; // outer cosine, inner cosine, optical tangent, lens distance from the apex
 flat out vec4 vHalo; // halo cosine, halo tangent increment, range, shadow slot
+flat out float vShade;
 void main(){
   float along=clamp(.5-position.y,0.,1.);
   vec3 axis=normalize(beamDirection);
@@ -42,8 +43,11 @@ void main(){
   vec3 world=beamPosition+axis*s+(u*position.x+v*position.z)*radius;
   vWorld=world; vAxis=axis; vApex=beamPosition-axis*beamShape.w; vColor=beamColor.rgb;
   vCone=vec4(cos(angle),cos(angle*(1.-clamp(beamColor.w,0.,1.))),beamShape.y,beamShape.w);
-  vHalo=vec4(cos(haloAngle),haloTangent,max(room.x,max(room.y,room.z))*2.5+beamShape.w,beamShadow);
+  vHalo=vec4(cos(haloAngle),haloTangent,max(room.x,max(room.y,room.z))*2.5+beamShape.w,beamShadow.x); vShade=beamShadow.y;
   gl_Position=projectionMatrix*viewMatrix*vec4(world,1.);
+  // The frustum is a bounding volume, not a surface: a wide flood's far cap
+  // can lie beyond the camera's far plane and must still cover its pixels.
+  gl_Position.z=0.;
 }`;
 
 // CORE is the samples per ray inside the optical cone. Uneven fog (EVEN
@@ -55,6 +59,7 @@ ${fogTransmissionGLSL}
 in vec3 vWorld;
 flat in vec3 vApex, vAxis, vColor;
 flat in vec4 vCone, vHalo;
+flat in float vShade;
 uniform vec3 cameraPosition, room;
 uniform sampler2D sceneDepth;
 uniform sampler3D densityTexture;
@@ -86,7 +91,7 @@ float visibility(int slot,vec3 position){
   if(slot<0)return 1.;
   vec4 coordinate=shadowMatrix[slot]*vec4(position,1.);coordinate.xyz/=coordinate.w;
   if(coordinate.w<=0.||coordinate.z<0.||coordinate.z>1.||any(lessThan(coordinate.xy,vec2(0.)))||any(greaterThan(coordinate.xy,vec2(1.))))return 1.;
-  return shadowCompare(slot,vec3(coordinate.xy,coordinate.z+shadowBias[slot]));
+  return mix(1.,shadowCompare(slot,vec3(coordinate.xy,coordinate.z+shadowBias[slot])),vShade);
 }
 // The view ray's interval inside a cone of this light, clipped to [lo, hi],
 // to the lens plane and to the light's range (the raymarch's coneHit).
@@ -154,21 +159,21 @@ float integrate(vec3 ray,float lo,float hi,float entry,float viewDensity,float j
   }
   return sum*extinctionPerM*(last-first)/(h*float(count));
 }
-// The halo is dim, wide and smooth: three Gauss-Legendre nodes integrate it
-// without the grain that so few dithered samples leave in a faint glow.
-float integrateHalo(vec3 ray,float lo,float hi,float entry,float viewDensity){
-  if(hi<=lo)return 0.;
-  vec3 q=cameraPosition-vApex;float closest=-dot(q,ray);
-  float h=max(length(q+ray*closest),.0005);
-  float first=atan((lo-closest)/h),last=atan((hi-closest)/h),sum=0.;
+// The halo is dim and wide, and brightest just outside the core. Each part
+// runs from its inner end (the core's edge, or without a core the direction
+// nearest the axis) to the halo's edge, on three fixed nodes: Gauss-Legendre
+// under θ = inner + (outer - inner)·x^1.5, which crowds them toward the inner
+// end. Fixed nodes leave none of the grain so few dithered samples would.
+float haloPart(vec3 ray,float closest,float h,float inner,float outer,vec2 span,float entry,float viewDensity){
+  if(inner==outer)return 0.;
+  float sum=0.;
   for(int n=0;n<3;n++){
-    float node=.5+(float(n)-1.)*.3872983346;
-    float t=clamp(closest+h*tan(mix(first,last,node)),lo,hi);
+    float t=clamp(closest+h*tan(mix(inner,outer,n==0?.0378349:n==1?.3535534:.8358037)),span.x,span.y);
     vec3 position=cameraPosition+ray*t;
     float density=densityAt(position);
-    sum+=(n==1?.4444444444:.2777777778)*density*fogTransmission(extinctionPerM,viewDensity,t-entry)*incident(position,density,true);
+    sum+=(n==0?.1398795:n==1?.4714045:.3924855)*density*fogTransmission(extinctionPerM,viewDensity,t-entry)*incident(position,density,true);
   }
-  return sum*extinctionPerM*(last-first)/h;
+  return sum*extinctionPerM*abs(outer-inner)/h;
 }
 void main(){
   if(amount<=0.){discard;}
@@ -197,8 +202,12 @@ void main(){
   float sum=0.;
   if(lit)sum+=integrate(ray,core.x,core.y,start,viewDensity,jitter,CORE,false);
   // The halo lies outside the core: before it and after it along the ray.
-  sum+=integrateHalo(ray,halo.x,lit?min(halo.y,core.x):halo.y,start,viewDensity);
-  if(lit)sum+=integrateHalo(ray,max(halo.x,core.y),halo.y,start,viewDensity);
+  vec3 q=cameraPosition-vApex;float closest=-dot(q,ray);vec3 offset=q+ray*closest;float h=max(length(offset),.0005);
+  float first=atan((halo.x-closest)/h),last=atan((halo.y-closest)/h);
+  vec2 nearest=vec2(dot(vAxis,ray),dot(vAxis,offset)/h);
+  vec2 inner=lit?atan((core-closest)/h):vec2(dot(nearest,nearest)>1e-12?atan(nearest.x,nearest.y):0.);
+  inner=clamp(inner,first,last);
+  sum+=haloPart(ray,closest,h,inner.x,first,halo,start,viewDensity)+haloPart(ray,closest,h,inner.y,last,halo,start,viewDensity);
   beamOutput=vec4(vColor*(bulkPhase*.92*sum),0.);
 }`;
 
@@ -227,7 +236,7 @@ export function roomReach(origin, direction, room) {
   return Math.max(.1, reach);
 }
 
-/** Samples per view ray inside a beam's optical cone; each halo segment takes three fixed nodes. */
+/** Samples per view ray inside a beam's optical cone; each of the halo's two parts takes three fixed nodes. */
 export const BEAM_SAMPLES = Object.freeze({core: 6, halo: 3});
 
 export class FakedBeams {
@@ -243,7 +252,7 @@ export class FakedBeams {
       value.setUsage(THREE.DynamicDrawUsage); geometry.setAttribute(name, value); return value;
     };
     this.attributes = {position: attribute('beamPosition', 3), direction: attribute('beamDirection', 3),
-      color: attribute('beamColor', 4), shape: attribute('beamShape', 4), shadow: attribute('beamShadow', 1)};
+      color: attribute('beamColor', 4), shape: attribute('beamShape', 4), shadow: attribute('beamShadow', 2)};
     geometry.instanceCount = 0;
     this.dummyShadow = emptyShadow();
     this.uniforms = {sceneDepth: {value: null}, densityTexture: {value: null},
@@ -265,9 +274,10 @@ export class FakedBeams {
   }
 
   /**
-   * beams: [{position, direction, color (linear rgb × intensity), penumbra, radius, tangent, reach, apexDistance, shadow}]
+   * beams: [{position, direction, color (linear rgb × intensity), penumbra, radius, tangent, reach, apexDistance, shadow, shadowWeight}]
    * `reach` bounds the cone along its axis (`roomReach`). `shadow` is the
    * light's own shadow, when it has one; the first `shadowLimit` are used.
+   * `shadowWeight` (default 1) fades the shadow in with the light's slot.
    */
   update(beams) {
     const n = Math.min(this.capacity, beams.length), a = this.attributes;
@@ -279,7 +289,7 @@ export class FakedBeams {
       a.color.setXYZW(i, beam.color[0], beam.color[1], beam.color[2], beam.penumbra ?? .5);
       a.shape.setXYZW(i, beam.radius, beam.tangent, beam.reach, beam.apexDistance);
       const slot = beam.shadow && this.shadows.length < Math.min(4, this.shadowLimit) ? this.shadows.push(beam.shadow) - 1 : -1;
-      a.shadow.setX(i, slot);
+      a.shadow.setXY(i, slot, slot < 0 ? 0 : Math.max(0, Math.min(1, beam.shadowWeight ?? 1)));
     }
     for (const value of Object.values(a)) { value.clearUpdateRanges(); value.addUpdateRange(0, n * value.itemSize); value.needsUpdate = true; }
     this.mesh.geometry.instanceCount = this.count = n;

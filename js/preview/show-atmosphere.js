@@ -4,6 +4,13 @@ const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 const nonnegative = (x) => Number.isFinite(x) && x >= 0;
 const vector = (v) => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite);
 const MAX_PARCELS = 8;
+// Unmixed fog whose densest point adds less than this to the room level is
+// drawn as part of the even haze: a hundredth of the standing haze of a hazed
+// room. The host's local volume decays exponentially and never reaches zero, so
+// without a floor a venue that ever ran a fog machine would be a plume forever.
+// Leaving the faint state takes twice the level, so a pulse train does not
+// flicker across it.
+export const FAINT_DENSITY = 1e-3;
 export const DEFAULT_EXTINCTION_PER_M = 1.25;
 const sameVector = (a, b) => a === b || (Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((x, i) => x === b[i]));
 function sameSample(a, b) {
@@ -123,7 +130,7 @@ function deposit(field, p, time) {
         cells[x + grid[0] * (y + grid[1] * z)] = weight;
         sum += weight;
       }
-  if (!sum) return;
+  if (!sum) return 0;
   const density = p.mass / (sum * spacing[0] * spacing[1] * spacing[2]);
   for (let z = lo[2]; z <= hi[2]; z++)
     for (let y = lo[1]; y <= hi[1]; y++)
@@ -131,6 +138,8 @@ function deposit(field, p, time) {
         const i = x + grid[0] * (y + grid[1] * z);
         field.data[i] += density * cells[i];
       }
+  // The centre weight is at most one: an upper bound on what this parcel adds.
+  return density;
 }
 
 export class ShowAtmosphere {
@@ -139,6 +148,11 @@ export class ShowAtmosphere {
     this.sample = null;
     this.rebase = true;
     this.paintAt = null;
+    this.faint = false;
+  }
+  /** Unmixed fog dense enough to see. Without one the room is even haze. */
+  get plume() {
+    return this.localVolume > 0 && !this.faint;
   }
   suspend() {
     this.rebase = true;
@@ -156,6 +170,7 @@ export class ShowAtmosphere {
     if (epoch === this.epoch && (time < prior ||
         (!this.rebase && time === prior && sameSample(sample, this.sample)))) return false;
     const fresh = this.rebase || epoch !== this.epoch || time - prior > 1000;
+    if (fresh) this.faint = false;
     const next = new Map(),
       priorVolume = this.localVolume,
       priorDensity = this.sample?.['mixed-density'];
@@ -188,18 +203,27 @@ export class ShowAtmosphere {
     if (
       !this.dirty &&
       this.field === field &&
-      (!this.localVolume || Math.abs(time - this.paintAt) < 49.99)
+      (!this.plume || Math.abs(time - this.paintAt) < 49.99)
     )
       return false;
-    field.data.fill(this.sample['mixed-density']);
-    field.temperature.fill(0);
-    field.sources = [];
-    for (const { parcels } of this.sources.values()) for (const p of parcels) deposit(field, p, time);
-    field.time = (time * 0.001) % 10000;
-    field.steps++;
+    const mixed = this.sample['mixed-density'],
+      same = this.faint && this.field === field && this.painted === mixed;
+    field.data.fill(mixed);
+    let peak = 0;
+    for (const { parcels } of this.sources.values())
+      for (const p of parcels) peak += deposit(field, p, time);
+    this.faint = peak <= (this.faint ? 2 : 1) * FAINT_DENSITY;
+    if (this.faint && peak) field.data.fill(mixed);
     this.dirty = false;
     this.paintAt = time;
     this.field = field;
+    // A faint room that was already painted at this level holds the same cells.
+    if (this.faint && same) return false;
+    this.painted = mixed;
+    field.temperature.fill(0);
+    field.sources = [];
+    field.time = (time * 0.001) % 10000;
+    field.steps++;
     return true;
   }
   get extinctionPerM() {
@@ -216,6 +240,7 @@ export class ShowAtmosphere {
       mixedVolumeM3: this.sample?.['mixed-m3'],
       roomVolumeM3: this.sample?.['volume-m3'],
       localVolumeM3: this.localVolume,
+      plume: this.plume,
       foggerCount: this.sources.size
     };
   }

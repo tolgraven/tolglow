@@ -447,7 +447,7 @@ export class VolumetricFog {
   // the lowest density of the preview-only field.
   get mixedDensity() {return this.showAtmosphere ? this.showAtmosphere.sample?.['mixed-density'] || 0 : this.field.floor;}
   // One density everywhere: no plume in the air, from the host or the preview.
-  get even() {return this.showAtmosphere ? Boolean(this.showAtmosphere.sample) && !this.showAtmosphere.localVolume : this.field.settled;}
+  get even() {return this.showAtmosphere ? Boolean(this.showAtmosphere.sample) && !this.showAtmosphere.plume : this.field.settled;}
   setAmount(amount) { if (!Number.isFinite(amount)) throw new Error('Invalid fog amount'); this.amount = Math.max(0, Math.min(1, amount)); }
   setAmbient({color, intensity = 0, groundColor = color} = {}) {
     if (!Number.isFinite(intensity) || intensity < 0) throw new Error('Invalid atmosphere ambient intensity');
@@ -519,7 +519,7 @@ export class VolumetricFog {
     u.sceneDepth.value = sceneTarget.depthTexture; u.inverseProjection.value.copy(camera.projectionMatrixInverse);
     u.cameraWorld.value.copy(camera.matrixWorld); u.eye.value.setFromMatrixPosition(camera.matrixWorld);
     const atmosphere = this.showAtmosphere;
-    const visibleAmount = atmosphere && !atmosphere.localVolume && !atmosphere.sample?.['mixed-density'] ? 0 : this.amount;
+    const visibleAmount = atmosphere && !atmosphere.plume && !atmosphere.sample?.['mixed-density'] ? 0 : this.amount;
     u.extinctionPerM.value = this.extinctionPerM;
     u.mixedDensity.value = this.mixedDensity;
     u.amount.value = visibleAmount; u.time.value = this.field.time; u.lightCount.value = this.lights.length;

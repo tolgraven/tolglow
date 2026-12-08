@@ -174,16 +174,24 @@ frustum per light bounds its cone and halo, and each covered pixel solves its
 view ray against the cone and integrates the raymarch's own light model over
 that interval (spot profile, lens disk, halo, 1 / distance², extinction on both
 paths, and the light's shadow map when it has one), with six samples spaced by
-equal angle about the light's apex and three per halo segment
-(`BEAM_SAMPLES`). It matches a raymarched beam within a few percent from any
-angle, so a handover does not change a beam's brightness or width. A room
-whose fog is even (`VolumetricFog.even`: a settled preview field, or a host
-venue with no fogger plume in the air) has nothing to march, so there every
-beam is analytic and the fog draws through the haze composite
+equal angle about the light's apex and three fixed nodes for each of the
+halo's two parts (`BEAM_SAMPLES`). The light it puts in the air is within 8% of
+a raymarched beam's (measured 0 to 5%) seen side-on, at thirty degrees to the
+axis, from inside the cone, for an 80° flood and behind an occluder
+(`beam-match-browser.test.mjs`), so a handover does not change a beam's
+brightness or width. A room whose fog is even (`VolumetricFog.even`: a settled
+preview field, or a host venue with no visible plume) has nothing to march, so
+there every beam is analytic and the fog draws through the haze composite
 (`fog.path === 'haze'`, also on the raymarch tiers); the spots keep lighting
-surfaces and casting shadows. A plume switches the frame back to the march.
+surfaces and casting shadows, and a beam's shadow fades in with its light's
+slot. A plume switches the frame back to the march. A host venue counts as
+even again once what is left of a plume is too thin to see
+(`FAINT_DENSITY`), about half a minute after a short burst; while a fog hold
+tops the room up more often than that it stays on the march (the built-in
+show: about two thirds of the time).
 `SceneRenderer` picks the path before it lights the frame, and builds every
-program of both paths up front (`warm()`), so the switch costs no compile.
+program of both paths up front and after a context restore (`warm()`), so
+the switch costs no compile.
 The beam's footprint on
 the floor, walls, stage top and stage front is accumulated into an irradiance
 atlas (`footprints.js`, 256-texel tiles, 512 above 12.8 m) that the room
