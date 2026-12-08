@@ -205,7 +205,8 @@
      (when selected
        [:section.debug-inspector
         [:div.debug-feed-tools [:h3#debug-inspector-title {:tab-index -1} (label (:type selected))] [:button.button {:data-icon "x" :on-click #(emit! [:debug/select-row nil])} "Close detail"]]
-        [:dl (for [[k v] [["Event" (:id selected)] ["Emitter" (pr-str (:emitter selected))]
+        [:dl (for [[k v] [["Event" (:id selected)] ["Category" (label (:category selected))]
+                          ["Emitter" (pr-str (:emitter selected))]
                           ["Subscribers" (subscribers-label (:subscribers selected))]
                           ["Delivery" (case (:delivery selected) :observed "Observed" :matched "Matched" "Unobserved")]
                           ["Timestamp" (some-> (:timestamp selected) .toISOString)]
@@ -216,7 +217,7 @@
      (if (seq visible)
        [:div.debug-event-list
         [:div.debug-table-head
-         [:span "Local time"] [:span "Event"] [:span.debug-emitter-heading "Emitter"] [:span "Subscribers"]]
+         [:span "Local time"] [:span "Event"] [:span.debug-emitter-heading "Category · emitter"] [:span "Subscribers"]]
         (for [{:keys [id timestamp type category emitter subscribers]} shown]
           ^{:key id} [:button.debug-row {:id (row-id id) :type "button" :data-category (label category) :aria-pressed (= (:id selected) id)
                                          :on-click #(emit! [:debug/select-row (when (not= id (:id selected)) id)])}

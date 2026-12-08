@@ -4,9 +4,9 @@
 .debug-heading h1,.debug-feed-tools h2,.debug-feed-tools h3 { margin:0 }
 .debug-status,.debug-count { color:var(--muted); font:.8572rem ui-monospace,monospace }
 /* The feed in one line beside the title: connection, events held, events missed. */
-.debug-status { align-items:baseline; display:flex; flex-wrap:wrap; gap:0 var(--space-xs); margin:0 }
-.debug-status>span+span::before { content:"·"; margin-inline-end:var(--space-xs) }
-.debug-status .debug-gap { font-size:inherit }
+.debug-heading>.debug-status { align-items:baseline; display:flex; flex-wrap:wrap; gap:0 var(--space-xs); margin:0 }
+.debug-heading>.debug-status>span:not(:last-child)::after { content:"·"; margin-inline-start:var(--space-xs) }
+.debug-heading>.debug-status .debug-gap { font-size:inherit }
 .debug-status[data-state]::before { content:""; display:inline-block; align-self:center; width:.5rem; height:.5rem; border-radius:var(--radius-round); background:var(--status-warning) }
 .debug-status[data-state=connected]::before { background:var(--status-success) }
 .debug-tabs { display:inline-flex; flex-wrap:wrap; padding:.2143rem; gap:.2858rem; border:var(--line-width-hair) solid var(--debug-line); border-radius:var(--radius); margin-bottom:.7143rem }
@@ -20,7 +20,6 @@
 .debug-event-tools .debug-count { margin-right:auto }
 .debug-event-tools .button { display:inline-flex; align-items:center; justify-content:center; gap:.3572rem; padding:0 .7143rem }
 .debug-event-tools .button[aria-expanded=true],.debug-event-tools .button[aria-pressed=true] { background:#384635; color:var(--text) }
-.debug-event-tools .debug-gap { flex-basis:100% }
 .debug-filter-count { display:inline-grid; place-items:center; min-width:1.4em; border-radius:var(--radius); background:#465a48; color:#e0eddb; font:600 .7858rem ui-monospace,monospace }
 .debug-filter-panel { margin-bottom:.5715rem; padding:.5715rem; border:var(--line-width-hair) solid var(--debug-line); border-radius:var(--radius) }
 .debug-clear { margin-top:.4286rem }
