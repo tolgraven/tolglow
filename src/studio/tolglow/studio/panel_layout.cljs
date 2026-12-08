@@ -36,11 +36,11 @@
 
 (def panel-ids (mapv :id panels))
 
-(def ^:private titles (assoc (into {} (map (juxt :id :title)) panels) :viz "Visualization"))
+(def ^:private titles (assoc (into {} (map (juxt :id :title)) panels) :viz "Visualization" :push "Push"))
 
 (defn param-id? [id] (boolean (and (keyword? id) (re-matches #"param-\d{1,9}" (name id)))))
 
-(defn extra? [id] (or (= :viz id) (param-id? id)))
+(defn extra? [id] (or (= :viz id) (= :push id) (param-id? id)))
 
 (defn title [id]
   (cond (titles id) (titles id)
@@ -74,9 +74,9 @@
 (defn gap [class] (get-in classes [class :gap] 16))
 
 (def ^:private default-sizes
-  {:desktop {:cues [5 30] :live [7 60] :room [5 26] :tools [5 12] :viz [6 24] :param [2 6]}
-   :tablet {:cues [6 28] :live [6 36] :room [6 30] :tools [6 12] :viz [6 20] :param [2 6]}
-   :phone {:cues [2 26] :live [2 30] :room [2 34] :tools [2 12] :viz [2 20] :param [1 6]}})
+  {:desktop {:cues [5 30] :live [7 60] :room [5 26] :tools [5 12] :viz [6 24] :push [6 22] :param [2 6]}
+   :tablet {:cues [6 28] :live [6 36] :room [6 30] :tools [6 12] :viz [6 20] :push [6 22] :param [2 6]}
+   :phone {:cues [2 26] :live [2 30] :room [2 34] :tools [2 12] :viz [2 20] :push [2 30] :param [1 6]}})
 
 (defn- clamp [low high n] (max low (min high n)))
 
@@ -142,7 +142,7 @@
   "Add the visualization panel (once) or a new parameter tile."
   [class layout kind]
   (case kind
-    :viz (if (some #(= :viz (:id %)) layout) layout (conj layout (default-entry class :viz)))
+    (:viz :push) (if (some #(= kind (:id %)) layout) layout (conj layout (default-entry class kind)))
     :param (let [n (inc (reduce max 0 (keep #(when (param-id? (:id %)) (js/parseInt (subs (name (:id %)) 6) 10)) layout)))]
              (conj layout (default-entry class (keyword (str "param-" n)))))
     layout))
@@ -847,7 +847,7 @@
                         :on-click #(rf/dispatch (conj event (str "[data-step=\"" step "\"]")))}
    text [:span.sr-only (str " " panel)]])
 
-(def ^:private window-sizes {:cues [760 560] :live [720 760] :tools [560 640] :viz [720 640]})
+(def ^:private window-sizes {:cues [760 560] :live [720 760] :tools [560 640] :viz [720 640] :push [640 520]})
 
 (defn- detach-control [db id]
   (let [room? (= :room id)
@@ -949,7 +949,9 @@
         [:button.text-button {:data-icon "plus" :id "layout-add-param" :type "button" :on-click #(rf/dispatch [:panel-layout/add :param])}
          "Parameter tile"]
         [:button.text-button {:data-icon "plus" :id "layout-add-viz" :type "button" :disabled (boolean (some #(= :viz (:id %)) layout))
-                              :on-click #(rf/dispatch [:panel-layout/add :viz])} "Visualization"]]
+                              :on-click #(rf/dispatch [:panel-layout/add :viz])} "Visualization"]
+        [:button.text-button {:data-icon "plus" :id "layout-add-push" :type "button" :disabled (boolean (some #(= :push (:id %)) layout))
+                              :on-click #(rf/dispatch [:panel-layout/add :push])} "Push"]]
        [:button.button.primary {:data-icon "check" :id "layout-done" :type "button" :on-click #(rf/dispatch [:panel-layout/done])} "Done"]
        (when original
          [:button.button {:data-icon "save" :id "layout-save-as" :type "button" :on-click #(rf/dispatch [:panel-layout/save-as])} "Save as new"])

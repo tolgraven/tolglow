@@ -11,7 +11,7 @@
 .knob-card {
   background: var(--raised);
   border: var(--line-width-hair) solid var(--line);
-  border-radius: var(--radius-xxs);
+  border-radius: var(--radius);
   display: grid;
   gap: .5715rem;
   min-width: 0;
@@ -33,7 +33,7 @@
 .knob-link-controls select,.knob-range-input{font-size:var(--font-xs);padding:.4286rem var(--space-xs);min-height:2.5715rem}
 .knob-range-input{width:4.5715rem}
 .knob-envelope-summary{overflow-wrap:anywhere;min-width:0}
-.knob-envelope-form{display:grid;gap:.5715rem;margin:.2858rem 0;padding:.5715rem;border:var(--line-width-hair) solid var(--line);border-radius:.5715rem}
+.knob-envelope-form{display:grid;gap:.5715rem;margin:.2858rem 0;padding:.5715rem;border:var(--line-width-hair) solid var(--line);border-radius:var(--radius)}
 .knob-envelope-form .knob-add-grid{margin:0}
 .knob-envelope-form p{margin:0}
 .knob-envelope-actions{display:flex;flex-wrap:wrap;align-items:center;gap:.4286rem}

@@ -379,7 +379,11 @@ this screen to the built-in responsive layout without deleting saved layouts.
 **Added panels.** **+ Parameter tile** adds a tile showing one cue parameter,
 picked from a menu (running cues first) on the tile or in its edit frame.
 **+ Visualization** adds one panel that plots the running effects' numeric,
-vector and colour parameters. Added panels have **Remove** in their frame. A
+vector and colour parameters. **+ Push** adds one panel that mirrors each
+connected Push 3: its display, scene and function buttons in the colours
+their LEDs show now (`[:status :push-buttons]`, #1439), with the Push's mode
+in the display strip. Clicking a button opens the palette to pick the action
+it runs, as the Push's Learn button does. Added panels have **Remove** in their frame. A
 tile binds to a cue ID and a parameter name, not to an instance, so it follows
 the cue's latest launch, says when the cue is not running and survives
 reloads. Tiles write through the same `:studio/param-set` command and shared
@@ -788,6 +792,7 @@ Some buttons have a fixed role out of the box:
 | Stop Clip (CC 29) | End every running launch; each releases as authored | orange while anything runs |
 | Session (CC 51) | Open the cue grid in Select (Duplicate, CC 88: Reorder; Page Left/Right: page) | the grid's button LEDs |
 | Browse (CC 111) | Open the Push Studio mode; the upper display row switches views | lit while open |
+| User (CC 59) | Open the User page: each pad runs the action stored for it (`:pad-1`, top left, to `:pad-64`), lit in its category colour. With Learn armed, a pad pressed there opens the palette to bind it. Each track knob runs one action per direction (`:knob-N-right`, `:knob-N-left`), one per short turn, and an unbound knob keeps its parameter; with Learn armed, a turned knob is learned by direction and the palette then asks for the other direction. Browse switches to the Studio page; User again closes | lit while the User page is open |
 
 The show reports the colour each Push 3 button shows at `[:status :push-buttons]`
 as `{session-id {button-id "#rrggbb"}}` (#1439), for a Studio mirror. Dark buttons

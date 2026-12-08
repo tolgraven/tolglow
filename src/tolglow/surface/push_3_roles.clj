@@ -329,7 +329,8 @@
   them out and they validate: beside no other pad user, Session opens the
   cue grid in Select and Duplicate in Reorder (as Afterglow's Push 2 grid),
   Page Left/Right page it; Browse opens the Studio mode, the upper display
-  row switching its views. A button the session gives to another part, or
+  row switching its views, and User the User page of Learn-bound pads. A
+  button the session gives to another part, or
   that the show's stored bindings (stored, {button binding}) take, is left
   out. validate maps :cue-grid and :studio-mode to fns that throw ex-info
   on options they refuse."
@@ -354,9 +355,14 @@
                      (or (attempt options :cue-grid grid) options))
            taken (taken-buttons options stored)
            browse (at taken 111)
-           views (into [] (keep (partial at taken)) (range 102 110))]
+           views (into [] (keep (partial at taken)) (range 102 110))
+           ;; User opens the User page of pads bound from Learn (#1447).
+           user (at taken 59)
+           with-user #(cond-> % user (assoc :user-button user))]
        (if (or (contains? options :studio-mode) (nil? browse))
          options
-         (or (when (= 8 (count views)) (attempt options :studio-mode {:button browse :view-buttons views}))
+         (or (when (= 8 (count views)) (attempt options :studio-mode (with-user {:button browse :view-buttons views})))
+             (when (= 8 (count views)) (attempt options :studio-mode {:button browse :view-buttons views}))
+             (attempt options :studio-mode (with-user {:button browse}))
              (attempt options :studio-mode {:button browse})
              options))))))

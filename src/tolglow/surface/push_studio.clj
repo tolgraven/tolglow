@@ -20,7 +20,18 @@
   the tab refuses a pad's action (its ack), the pads showing that action
   flash red for flash-ms and the display shows why.
   Closing gives the pads back to the layers below. Every other control
-  passes through while the mode is open."
+  passes through while the mode is open.
+
+  The User page (#1447, Push 3 :user-button) is the same overlay showing
+  the pads the show's stored bindings name (:pad-1, top left, to :pad-64,
+  from :user-actions model -> 64 actions or nils) instead of Studio's;
+  only one page is open at a time. While Studio learns (:learning?), a pad
+  pressed on the User page is learned instead of run, so Studio's palette
+  binds it. On the User page a bound track knob (:knob-names, :user-knobs
+  model -> {:knob-N-right action :knob-N-left action}) runs its action for
+  that direction once per knob-ticks; an unbound one keeps its parameter.
+  While Studio learns, a turned knob is learned as :knob-N-right or
+  :knob-N-left."
   (:require [clojure.string]
             [tolglow.studio.actions :as actions]
             [tolglow.studio.page-routes :as page-routes]
@@ -28,11 +39,17 @@
             [tolglow.surface.push :as push]))
 
 (def option-keys
-  "The keys of :studio-mode: :button opens and closes it, and the optional
-  :view-buttons switch views. The show adds :report, a fn returning the
+  "The keys of :studio-mode: :button opens and closes it, the optional
+  :view-buttons switch views, and the optional :user-button (Push 3 only)
+  opens the User page. The show adds :report, a fn returning the
   claiming tab's report, and :refusal, a fn returning the last intent the
   tab refused, {:seq :action :message}, or nil."
-  #{:button :view-buttons :report :refusal})
+  #{:button :view-buttons :report :refusal :user-button})
+
+(def knob-ticks
+  "Encoder ticks per action a User page knob runs (Joen: one action per
+  direction): a short turn runs one."
+  8)
 
 (def flash-ms
   "How long pads flash after Studio refuses their action."
@@ -49,7 +66,7 @@
   {:show [1 0.35 0] :push [0 0.55 1] :perform [1 0 0.6] :macro [0.6 1 0] :studio [0.5 0.5 0.5]
    :view [0 1 0.8] :develop [0.6 0 1]})
 
-(def initial-state {:open? false :takeover takeover/initial :sent {}})
+(def initial-state {:open? false :page :studio :takeover takeover/initial :sent {}})
 
 (def ^:private pad-action-list
   (delay (filterv (fn [action]
@@ -114,6 +131,22 @@
   ([xy] (pad-action nil xy))
   ([report xy] (get (shown-actions report) (pad-index xy))))
 
+(defn- user-runnable?
+  "Whether a User page pad's {:id :target} can run on a Push with modes."
+  [modes {:keys [id target]}]
+  (let [action (actions/by-id id)]
+    (and action (actions/allowed? action :push)
+         (or (not (:command action))
+             (and (not (:error (actions/device-command (or target id) :push))) (mode-reachable? modes id))))))
+
+(defn- page-actions
+  "The pads' actions on the open page: the User page's from user-actions
+  (those this Push can run; nil for the rest), else Studio's."
+  [studio user-actions model report modes]
+  (if (and (= :user (:page studio)) user-actions)
+    (mapv #(when (and % (user-runnable? modes %)) %) (user-actions model))
+    (shown-actions report modes)))
+
 (defn display-overlay
   "The display's :pad-overlay while the mode is open: the views over the
   view buttons (the current one marked), and the first 8 pad actions, the
@@ -127,19 +160,23 @@
               :views (mapv (fn [id] {:id id :label (some-> (get titles id) (clojure.string/replace #"^Go to " ""))
                                     :current? (= id current)})
                            view-actions)
-              :actions (mapv (fn [{:keys [id title category available?]}]
-                               {:id id :title (or title (:title (actions/by-id id)) (name id))
-                                :color (get category-colors category) :available? (not (false? available?))})
+              :actions (mapv (fn [{:keys [id title category available?] :as action}]
+                               ;; An empty User page pad keeps its slot, so labels stay over their pads.
+                               (if (nil? action)
+                                 {:available? false}
+                                 {:id id :title (or title (:title (actions/by-id id)) (name id))
+                                  :color (get category-colors category) :available? (not (false? available?))}))
                              (take 8 shown))}
        (some? refused) (assoc :refused refused)))))
 
 (defn- run-command
-  "The command a Push press of action id sends: its owner command, or a
-  Studio intent."
-  [id session-id]
-  (let [action (actions/by-id id)]
+  "The command a Push press of target (an action id, or [id args]) sends:
+  its owner command, or a Studio intent."
+  [target session-id]
+  (let [id (if (vector? target) (first target) target)
+        action (actions/by-id id)]
     (if (:command action)
-      (let [command (actions/device-command id :push)]
+      (let [command (actions/device-command target :push)]
         (when-not (:error command)
           ;; A Push overlay pad switches this Push only.
           (cond-> command (and session-id (= :push/mode-set (:op command))) (assoc :session-id session-id))))
@@ -160,12 +197,77 @@
 
 (defn- flashing? [studio id] (and id (= id (get-in studio [:flash :action]))))
 
-(defn- studio-input [{:keys [button view-buttons session-id report modes]} underlying state event model envelope]
+(def ^:private learned-knob-ms
+  "After a knob is learned, the rest of that turn is swallowed until it
+  rests this long (or is let go), so naming a knob moves nothing."
+  800)
+
+(defn- knob-input
+  "A User page knob turn or touch, or nil to pass it on: learned while
+  Studio learns, else its direction's action once per knob-ticks, at most
+  4 per message (a wild spin drops the rest rather than fire a burst). A
+  direction with no binding, and a knob with none, keep the parameter
+  below. A touch is swallowed only when this page took its press."
+  [{:keys [knob-names user-knobs learning? session-id modes]} state {:keys [type control-id delta pressed?]} model envelope]
+  (when-let [knob (get knob-names control-id)]
+    (let [studio (::studio state)
+          time (:time-ms envelope 0)
+          right (keyword (str (name knob) "-right"))
+          left (keyword (str (name knob) "-left"))
+          bound (when user-knobs
+                  (into {} (filter (fn [[_ action]] (user-runnable? modes action)))
+                        (select-keys (user-knobs model) [right left])))
+          turn? (and (= :encoder type) (number? delta) (not (zero? delta)))
+          direction (when turn? (if (pos? delta) right left))
+          {learned :knob until :until} (:learned-knob studio)
+          resting? (and (= learned knob) turn? (< time until))
+          learn? (and turn? learning? (learning? time))]
+      (cond
+        (and (= :encoder-touch type) (not pressed?))
+        (when (contains? (:knob-touched studio) knob)
+          {:state (update state ::studio #(-> % (update :knob-touched disj knob) (dissoc :learned-knob))) :commands []})
+
+        resting? {:state (assoc-in state [::studio :learned-knob :until] (+ time learned-knob-ms)) :commands []}
+
+        learn?
+        {:state (update state ::studio #(-> % (dissoc :knob-ticks) (assoc :learned-knob {:knob knob :until (+ time learned-knob-ms)})))
+         :commands (push/fence model [{:op :controllers/learned :device-kind :push-3 :control direction}])}
+
+        (empty? bound) nil
+
+        (= :encoder-touch type)
+        {:state (update state ::studio #(-> % (update :knob-ticks dissoc knob) (update :knob-touched (fnil conj #{}) knob)))
+         :commands []}
+
+        (and turn? (get bound direction))
+        (let [[was ticks] (get-in studio [:knob-ticks knob])
+              ticks (+ (if (= was direction) ticks 0) (Math/abs (long delta)))
+              runs (quot ticks knob-ticks)
+              action (get bound direction)
+              command (when (pos? runs) (run-command (or (:target action) (:id action)) session-id))]
+          {:state (assoc-in state [::studio :knob-ticks knob] [direction (mod ticks knob-ticks)])
+           :commands (if command (push/fence model (vec (repeat (min runs 4) command))) [])})
+
+        :else nil))))
+
+(defn- studio-input [{:keys [button view-buttons session-id report modes user-button user-actions learning?] :as options}
+                     underlying state event model envelope]
   (let [{:keys [type control-id pressed?]} event
         studio (::studio state)
         open? (:open? studio)
-        own-button? (and (= :button type) (= button control-id))
-        view-index (when (and open? (= :button type)) (first (keep-indexed #(when (= %2 control-id) %1) view-buttons)))
+        page (:page studio :studio)
+        page-button (when (= :button type)
+                      (cond (and button (= button control-id)) :studio
+                            (and user-button (= user-button control-id)) :user))
+        own-button? (some? page-button)
+        view-index (when (and open? (= :studio page) (= :button type))
+                     (first (keep-indexed #(when (= %2 control-id) %1) view-buttons)))
+        knob-result (when (and (#{:encoder :encoder-touch} type)
+                               (or (and open? (= :user page))
+                                   ;; A knob touched on the User page keeps its release.
+                                   (and (= :encoder-touch type) (not pressed?)
+                                        (contains? (:knob-touched studio) (get (:knob-names options) control-id)))))
+                      (knob-input options state event model envelope))
         [route takeover] (takeover/route (:takeover studio) open? event)
         below (fn [studio]
                 (let [result (or (underlying state event model envelope) {:state state})]
@@ -181,11 +283,17 @@
                    [])}
 
       own-button?
-      {:state (if open?
-                (assoc-in state [::studio :open?] false)
+      {:state (cond
+                ;; The open page's button closes it; the other page's switches to it.
+                (and open? (= page page-button)) (update state ::studio #(-> % (assoc :open? false) (dissoc :knob-ticks)))
+                open? (update state ::studio #(-> % (assoc :page page-button :shown nil) (dissoc :knob-ticks)))
                 ;; Pads already down when the mode opens stay with the layers below.
-                (update state ::studio #(-> % (assoc :open? true) (update :takeover takeover/opened))))
+                :else (update state ::studio #(-> % (assoc :open? true :page page-button :shown nil) (dissoc :knob-ticks)
+                                                  (update :takeover takeover/opened))))
        :commands []}
+
+      ;; The User page's knobs (#1447).
+      knob-result knob-result
 
       (= :below route) (below (assoc studio :takeover takeover))
 
@@ -193,23 +301,45 @@
 
       (= :mine route)
       (let [;; The actions the pads showed at the last frame, so a press runs what its LED shows.
-            shown (or (:shown studio) (shown-actions (when report (report)) modes))
-            action (when (and (= :pad type) pressed?) (get shown (pad-index control-id)))
-            command (when (and action (:available? action true)) (run-command (:id action) session-id))]
+            shown (or (:shown studio) (page-actions studio user-actions model (when report (report)) modes))
+            press? (and (= :pad type) pressed?)
+            ;; Learning on the User page: the pad is named for Studio to bind, and runs nothing.
+            learn? (and press? (= :user page) learning? (learning? (:time-ms envelope)))
+            action (when press? (get shown (pad-index control-id)))
+            command (cond learn? {:op :controllers/learned :device-kind :push-3
+                                  :control (keyword (str "pad-" (inc (pad-index control-id))))}
+                          (and action (:available? action true)) (run-command (or (:target action) (:id action)) session-id))]
         {:state (assoc-in state [::studio :takeover] takeover)
          :commands (if command (push/fence model [command]) [])})
 
       :else (below studio))))
 
-(defn- studio-feedback [{:keys [layout leds button view-buttons report refusal modes pad-message button-message pad-caches]}
+(defn- knob-labels
+  "The User page display's eight knob labels, knob 1 first: the titles of
+  its left and right actions that can run here, for knobs the layout
+  captured."
+  [user-knobs knob-names modes model]
+  (let [bound (if user-knobs (user-knobs model) {})
+        captured (set (vals knob-names))]
+    (mapv (fn [n]
+            (let [knob (keyword (str "knob-" n))
+                  title #(let [action (get bound (keyword (str "knob-" n "-" %)))]
+                           (when (and action (user-runnable? modes action)) (:title action)))
+                  titles (when (contains? captured knob) (remove nil? [(title "left") (title "right")]))]
+              {:id knob :label (when (seq titles) (clojure.string/join " / " titles))}))
+          (range 1 9))))
+
+(defn- studio-feedback [{:keys [layout leds button view-buttons report refusal modes pad-message button-message pad-caches
+                                user-button user-actions user-knobs knob-names]}
                         underlying state model envelope]
   (let [base (if underlying (or (underlying state model envelope) {:state state}) {:state state})
         current (:state base state)
         open? (get-in state [::studio :open?])
         studio (cond-> (::studio state) refusal (track-refusal (refusal) open? (:time-ms envelope)))
         sent (:sent studio {})
+        user? (= :user (get-in state [::studio :page]))
         report (when (and open? report) (report))
-        shown (when open? (shown-actions report modes))
+        shown (when open? (page-actions (::studio state) user-actions model report modes))
         current-view (some->> (:view report) name (keyword "view"))
         intent (fn [xy]
                  (when-let [action (get shown (pad-index xy))]
@@ -224,11 +354,13 @@
                                  [[:pad xy] (pad-message leds note (intent xy))]))
                              (:pads layout))
                        (when button
-                         [[[:button button] (button-message leds (get-in layout [:buttons button]) (boolean open?))]])
+                         [[[:button button] (button-message leds (get-in layout [:buttons button]) (boolean (and open? (not user?))))]])
+                       (when user-button
+                         [[[:button user-button] (button-message leds (get-in layout [:buttons user-button]) (boolean (and open? user?)))]])
                        (for [[i id] (map-indexed vector view-buttons)
-                             :when (or open? (contains? sent [:button id]))]
+                             :when (or (and open? (not user?)) (contains? sent [:button id]))]
                          [[:button id] (button-message leds (get-in layout [:buttons id])
-                                                       (boolean (and open? (= current-view (get view-actions i)))))])))
+                                                       (boolean (and open? (not user?) (= current-view (get view-actions i)))))])))
         messages (mapv val (filter (fn [[k message]] (not= message (get sent k))) (sort-by (comp pr-str key) desired)))
         pad-notes (set (map :note (vals (:pads layout))))
         pad-led? (fn [[status note]] (and (#{0x80 0x90} (bit-and status 0xf0)) (contains? pad-notes note)))
@@ -241,7 +373,9 @@
         view (or (:display base) (get-in current [:controls :last-display]) (:last-display current))
         drawn (:drawn studio)
         decorated (when (and open? view)
-                    (assoc view :pad-overlay (display-overlay report shown (get-in studio [:flash :message]))))
+                    (assoc view :pad-overlay (cond-> (display-overlay report shown (get-in studio [:flash :message]))
+                                               user? (assoc :title "User" :page :user :views (knob-labels user-knobs knob-names modes model)
+                                                            :count (count (filter some? shown))))))
         display (cond decorated (when (or (:display base) (not= decorated drawn)) decorated)
                       drawn view)]
     (cond-> (-> base
@@ -279,7 +413,7 @@
            :reset-model (fn [state]
                           (assoc (if reset-model (reset-model state) state)
                                  ::studio (merge tolglow.surface.push-studio/initial-state
-                                                 (select-keys (::studio state) [:open? :sent :takeover :refusal-seq]))))
+                                                 (select-keys (::studio state) [:open? :page :sent :takeover :refusal-seq]))))
            :stale-input (fn [state event envelope]
                           (let [state (if (= :pad (:type event)) (update-in state [::studio :takeover] takeover/stale event) state)]
                             (if stale-input (stale-input state event envelope) state))))))

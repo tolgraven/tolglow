@@ -19,7 +19,7 @@
 .suggestion {
   background: var(--raised);
   border: var(--line-width-hair) dashed var(--accent);
-  border-radius: var(--radius-xxs);
+  border-radius: var(--radius);
   display: grid;
   gap: .5rem;
   padding: .6rem .75rem .75rem;
@@ -140,7 +140,7 @@
 
 .suggestion-link__swatch {
   border: var(--line-width-hair) solid var(--line);
-  border-radius: var(--radius-xxs);
+  border-radius: var(--radius);
   display: inline-block;
   height: .75rem;
   vertical-align: middle;
@@ -221,7 +221,7 @@ svg.suggestion-glyph circle {
 
 .suggestion-glyph--colour {
   border: var(--line-width-hair) solid var(--line);
-  border-radius: var(--radius-xxs);
+  border-radius: var(--radius);
   height: .75rem;
   position: relative;
 }
@@ -242,7 +242,7 @@ svg.suggestion-glyph circle {
 
 .suggestion-empty {
   border: var(--line-width-hair) dashed var(--line);
-  border-radius: var(--radius-xxs);
+  border-radius: var(--radius);
   display: grid;
   font-size: var(--font-s);
   gap: .4rem;

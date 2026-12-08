@@ -1,8 +1,8 @@
 .block-inspector {margin:.45rem 0;border-top:var(--line-width-hair) solid #777c6b55}
 .block-inspector-controls {display:flex;flex-wrap:wrap;align-items:center;gap:.5rem .9rem;margin:.4rem 0}
 .block-inspector-controls label,.block-trace-tools label {display:flex;align-items:center;gap:.45rem;color:#b3beaf;font-size:var(--font-xs)}
-.block-inspector-controls select {min-height:2.8572rem;max-width:100%;background:#191e1a;color:#e5e9dc;border:var(--line-width-hair) solid #586150;border-radius:.2858rem;padding:0 .5rem}
-.block-trace {--trace-dry:#b4c4d2;--trace-offset:#f1ab75;--trace-stage:#a39be0;--trace-final:#b5e69c;box-sizing:border-box;width:100%;background:#121613;border:var(--line-width-hair) solid #4c5849;border-radius:.4286rem;padding:.65rem .75rem}
+.block-inspector-controls select {min-height:2.8572rem;max-width:100%;background:#191e1a;color:#e5e9dc;border:var(--line-width-hair) solid #586150;border-radius:var(--radius);padding:0 .5rem}
+.block-trace {--trace-dry:#b4c4d2;--trace-offset:#f1ab75;--trace-stage:#a39be0;--trace-final:#b5e69c;box-sizing:border-box;width:100%;background:#121613;border:var(--line-width-hair) solid #4c5849;border-radius:var(--radius);padding:.65rem .75rem}
 .block-trace-tools,.block-trace-legend {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.4rem}
 .block-trace-grid {display:grid;grid-template-columns:3.3em 1fr;gap:.3rem;align-items:stretch;margin:.4rem 0}
 .block-trace-scale {display:flex;flex-direction:column;justify-content:space-between;align-items:end;font:.7143rem monospace;color:#abb4a4}
@@ -28,9 +28,9 @@
 
 .block-trace-viewport {width:100%;min-height:10.7143rem}
 .block-editor {margin:.4rem 0}
-.block-builder {display:grid;gap:.65rem;padding:.65rem;background:#161b17;border:var(--line-width-hair) solid #495441;border-radius:.4286rem}
+.block-builder {display:grid;gap:.65rem;padding:.65rem;background:#161b17;border:var(--line-width-hair) solid #495441;border-radius:var(--radius)}
 .block-builder label,.block-input {display:flex;align-items:center;flex-wrap:wrap;gap:.5rem;color:#c4ccbb}
-.block-builder select,.block-builder input {min-height:2.8572rem;max-width:100%;background:#202720;color:#e6eddb;border:var(--line-width-hair) solid #576850;border-radius:.2858rem;padding:0 .5rem}
+.block-builder select,.block-builder input {min-height:2.8572rem;max-width:100%;background:#202720;color:#e6eddb;border:var(--line-width-hair) solid #576850;border-radius:var(--radius);padding:0 .5rem}
 .block-stage-list,.block-stage details[open] {display:grid;gap:.5rem}
 .block-stage {border-left:var(--line-width) solid #a6c294;background:#1b211c;padding:.45rem .65rem}
 .block-stage header,.block-stage-blend,.block-stage-add,.block-stage-order {display:flex;align-items:center;gap:.5rem;flex-wrap:wrap}
@@ -56,9 +56,9 @@
 .block-stage header strong {color:#d6e7c4}
 
 .signal-picker {min-width:0;max-width:100%}
-.signal-trigger,.signal-options button {font:inherit;color:var(--text);border:var(--line-width-hair) solid var(--line);background:var(--panel);border-radius:var(--radius-xs);padding:.4rem .65rem;min-height:2.75rem;text-align:left;cursor:pointer;overflow-wrap:anywhere}
+.signal-trigger,.signal-options button {font:inherit;color:var(--text);border:var(--line-width-hair) solid var(--line);background:var(--panel);border-radius:var(--radius);padding:.4rem .65rem;min-height:2.75rem;text-align:left;cursor:pointer;overflow-wrap:anywhere}
 .signal-trigger[aria-expanded="true"],.signal-options button:focus-visible {border-color:var(--accent)}
-.signal-choices {display:grid;gap:.45rem;padding:.55rem;border:var(--line-width-hair) solid var(--line);border-radius:.6rem;min-width:min(14rem,100%);margin:.25rem 0}
+.signal-choices {display:grid;gap:.45rem;padding:.55rem;border:var(--line-width-hair) solid var(--line);border-radius:var(--radius);min-width:min(14rem,100%);margin:.25rem 0}
 .signal-options {display:grid;gap:.2rem;max-height:11rem;overflow:auto;overscroll-behavior:contain}
 .signal-manual summary {cursor:pointer;min-height:2.75rem;align-content:center}
 .signal-manual input,.signal-choices input {box-sizing:border-box;max-width:100%;width:100%}

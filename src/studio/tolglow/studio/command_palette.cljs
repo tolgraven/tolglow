@@ -395,7 +395,15 @@
   ;; A Push's Learn button learned a control (#1447): pick the action it runs.
   (fn [{:keys [db]} [_ learned]]
     {:db (assoc-in db [:ui :palette] {:open? true :query "" :selected 0
-                                      :binding (select-keys learned [:device-kind :control :at])})}))
+                                      :binding (select-keys learned [:device-kind :control :at :paired? :exclude])})}))
+
+(defn other-direction
+  "A Push 3 knob direction's partner control (:knob-2-right <-> :knob-2-left),
+  or nil for any other control. Joen: a knob runs one action per direction,
+  so binding one asks for the other next."
+  [control]
+  (when-let [[_ knob direction] (and (keyword? control) (re-matches #"(knob-[1-8])-(right|left)" (name control)))]
+    (keyword (str knob "-" (if (= "right" direction) "left" "right")))))
 
 (defn- device-clear
   "Remove action id from the stored bindings of each connected device kind
@@ -585,7 +593,9 @@
           results (actions/search query (cond-> (assoc ctx :bound-only? (and shortcuts? (not binding)))
                                           (and (not shortcuts?) (not binding) (not (str/blank? query))) (update :extra into cues)))]
       ;; Binding a learned control lists only the actions it can take.
-      (if binding (filterv (partial bindable? (:device-kind binding)) results) results))))
+      (if binding
+        (filterv #(and (bindable? (:device-kind binding) %) (not= (:exclude binding) (:id %))) results)
+        results))))
 
 (rf/reg-event-db :palette/move
   (fn [db [_ delta count]]
@@ -599,8 +609,14 @@
 (rf/reg-event-fx :palette/run
   (fn [{:keys [db]} [_ id]]
     (if-let [learned (get-in db [:ui :palette :binding])]
-      ;; Picking for a learned control binds the action instead of running it.
-      (device-bind (update db :ui dissoc :palette) id learned)
+      ;; Picking for a learned control binds the action instead of running it;
+      ;; a knob's first direction then asks for the other (Escape skips it).
+      (let [fx (device-bind (update db :ui dissoc :palette) id learned)
+            partner (when-not (:paired? learned) (other-direction (:control learned)))]
+        (cond-> fx
+          (and partner (not (:dispatch fx)))
+          ;; Without the action just bound: binding it again would move it off the first direction.
+          (assoc :dispatch-later [{:ms 0 :dispatch [:palette/open-bind (assoc learned :control partner :paired? true :exclude id)]}])))
     (let [[n] (actions/query-count (get-in db [:ui :palette :query]))]
       {:db (update db :ui dissoc :palette)
        ;; After the dialog closes, so focus is back on the page when the action runs.
