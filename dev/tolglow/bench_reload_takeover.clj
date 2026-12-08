@@ -442,11 +442,15 @@
                      (= (count heads) (:rendered observed)) (conj frames observed)
                      (> (count frames) 200) (throw (ex-info "Burst did not render" {}))
                      :else (recur (conj frames observed)))))
+        ;; The frame after the launches render: the steady cost of the new
+        ;; instances, against the beat frame's first-frame cost.
+        post-beat (measured-tick! recorder clock)
         due (some #(:due-beat (deref % 5000 nil)) replies)
         beat-frame (first (keep-indexed #(when (>= (:beat %2) due) %1) frames))
         landed (dec (count frames))]
     {:case [:grid-burst (count heads)] :publication (first frames) :beat-frame (nth frames beat-frame)
      ;; With lookahead admission moves here: the costliest frame before the beat.
+     :post-beat-frame post-beat
      :pre-beat-frame (when (> beat-frame 1)
                        (apply max-key #(get-in % [:grid-admission :ms] 0.0) (subvec frames 1 beat-frame)))
      :launch-latency-frames (- landed beat-frame)
@@ -565,6 +569,7 @@
                             :publication-frame (summary (map :publication bursts))
                             :beat-frame (summary (map :beat-frame bursts))
                             :pre-beat-frame (summary (keep :pre-beat-frame bursts))
+                            :post-beat-frame (summary (map :post-beat-frame bursts))
                             :compiles-in-frames-per-burst (bench/distribution (map :frame-compiles bursts))})
              :rig-edit (when (seq edits)
                         {:running-programs (count (distinct (map (juxt :effect-id :effect-version :targets)
