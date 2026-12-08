@@ -131,6 +131,9 @@ musical Live patchbay, dual-host Link/AbleSet, rich device widgets and sharing.
 
 ## Parallel work and completion
 
+- Every pull request gets its own new branch (Joen, 2026-12-08). Name it by
+  topic, without timestamps or random suffixes. Never reuse or reset a branch
+  whose PR has merged, and never force-push.
 - Record the owner, affected paths and prerequisite issues on the existing GitHub
   issue before editing. Coordinate shared contracts with the other owners.
 - Link the pull request, tested revision, commands and observed results on the
