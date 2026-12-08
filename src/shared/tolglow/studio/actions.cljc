@@ -172,6 +172,11 @@
     :command {:op :push/mode-set :fields {:mode :push/studio}} :requires #{:connected}
     :params {:session-id {:type "string"}}
     :surfaces #{:palette :keyboard :midi :push :api :macro}}
+   {:id :push/open-auto-page :title "Open the Push auto page" :category :push
+    :keywords ["auto" "layout" "one-shots" "filter" "cues" "pads" "mode"]
+    :command {:op :push/mode-set :fields {:mode :push/auto-page}} :requires #{:connected}
+    :params {:session-id {:type "string"}}
+    :surfaces #{:palette :keyboard :midi :push :api :macro}}
    {:id :push/close-overlay :title "Close the Push overlay" :category :push
     :keywords ["close" "overlay" "exit" "mode"]
     :command {:op :push/mode-set :fields {:mode :push/live}} :requires #{:connected}
@@ -289,6 +294,7 @@
    :push/macro-draft {:title "Push: macro draft" :source :push}
    :push/studio {:title "Push: Studio" :source :push}
    :push/user {:title "Push: User pads" :source :push}
+   :push/auto-page {:title "Push: auto page" :source :push}
    ;; Vim-style keys (#1424): Normal edits, Control plays the show.
    :vim/normal {:title "Normal" :source :studio}
    :vim/control {:title "Control" :source :studio}})
@@ -480,7 +486,7 @@
          "m r" :action-macro/record "m s" :action-macro/stop
          "t n" :tabs/next "t p" :tabs/previous "t u" :tabs/reopen
          "p c" :push/open-cue-grid "p s" :push/open-step-editor "p m" :push/open-macro-draft
-         "p o" :push/open-studio "p x" :push/close-overlay
+         "p o" :push/open-studio "p a" :push/open-auto-page "p x" :push/close-overlay
          "d r" :repl/toggle}
         (for [{:keys [route]} pages/navigation :let [letter (view-letters route)] :when letter]
           [(str "g " letter) (keyword "view" (name route))])))
