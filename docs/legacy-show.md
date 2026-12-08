@@ -420,18 +420,16 @@ an unlooped chase (Chase osc and rand) is blank outside its elements.
   dimmer goes to full, highest-takes-precedence, as `dimmer-effect` did.
 - **Colours.** Colour steps replace, as Afterglow colour effects did. Blank
   steps, and steps for the strips, the tube and `:moving-beam` (never a
-  fixture name, in the legacy config either), keep their place and timing but
-  leave the chase's colour targets black: a native colour write cannot pass
-  a fixture through to the cues beneath.
+  fixture name, in the legacy config either), keep their place and timing and
+  leave the chase's colour targets to the cues beneath, crossfading with the
+  step fade, as before.
 - **blanker-blacker** only darkens, so its colour output is a grey mask that a
   layer transform multiplies the colour beneath by: blank steps do pass
   through and black steps fade it to black. Its second step, a global dimmer
   at 0, was highest-takes-precedence and changed nothing; it is blank here.
 - **Shoot pads** launch as four-beat one-shots (`:launch-mode :one-shot`, the
-  effect's `:duration`), fading in over a beat. The legacy one-shot faded in
-  from the lighting beneath; a native envelope only scales the cue's own
-  colour, so here the look beneath drops out at launch and the shoot rises
-  from black (Shoot black has no fade). `tolglow.cue/one-shot` ran a
+  effect's `:duration`), crossfading in from the lighting beneath over a beat
+  (`:fade :mix`), as the legacy one-shot did. `tolglow.cue/one-shot` ran a
   fade-in, four beats and a fade-out as a chase; its fade-out was cut short
   when the chase ended, as the one-shot's release is here.
 

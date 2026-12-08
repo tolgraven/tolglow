@@ -110,15 +110,15 @@
         at (fn [id k] (during frames id step k))]
     (is (strobing (at :moving-mini-1 0)) "Step 1 strobes the minis")
     (is (contains? (at :moving-mini-1 0) (strobe-color 0.6)))
-    (is (= #{dark} (at :wash-1 0) (at :moving-1 0)) "and blacks out every other target")
+    (is (= #{base} (at :wash-1 0) (at :moving-1 0)) "and leaves every other target to the look beneath")
     (is (= #{dark} (at :moving-mini-1 1) (at :wash-1 1) (at :wash-2-1 1)) "Step 2 sets every fixture black")
     (is (strobing (at :wash-1 2)) "Step 3 strobes the washes")
     (is (= #{(rgb :royalblue)} (at :moving-mini-1 3)) "Step 4 colours the minis")
-    (is (= #{dark} (at :moving-mini-1 4) (at :wash-1 4) (at :moving-1 4)) "Step 5 was for the strips: dark")
+    (is (= #{base} (at :moving-mini-1 4) (at :wash-1 4) (at :moving-1 4)) "Step 5 was for the strips: the look beneath")
     (is (= #{(rgb :lightgoldenrodyellow)} (at :wash-1 5)))
     (is (strobing (at :moving-1 6)) "Step 7 strobes the moving heads, whitened")
     (is (contains? (at :moving-1 6) [1.0 1.0 1.0]))
-    (is (= #{dark} (at :moving-1 7) (at :moving-mini-1 7)) "Step 8 is blank, dark here")
+    (is (= #{base} (at :moving-1 7) (at :moving-mini-1 7)) "Step 8 is blank: the look beneath")
     (is (= (at :moving-mini-1 0) (at :moving-mini-1 8)) "and it loops")))
 
 (deftest chase-test-2-bounces-a-step-per-beat
@@ -151,14 +151,14 @@
                        :wash-1 beat 0.5 2))]
     (doseq [cue [:chase-osc :chase-random]]
       (is (= #{(rgb :lightgreen)} (pinned cue 2.0)) (str cue " element 2 is light green everywhere"))
-      (is (= #{dark} (pinned cue 3.0)) "Element 3 strobed the tube, which the gig never had")
+      (is (= #{base} (pinned cue 3.0)) "Element 3 strobed the tube, which the gig never had: the look beneath shows")
       (is (= #{dark} (pinned cue 4.0)) "Element 4 is a blackout")))
   (testing "the sine starts at :min, the blank first element, and passes light green (2 of 1-8) on its way up and down"
     ;; Light green is at 1/7 of the swing, 0.123 of the 4-beat cycle.
     (let [frames (trace [[:test-base {}] [:chase-osc {}]] (long (* 4.2 beat)))
           green? (fn [{:keys [colors]}] (let [[r g] (colors :wash-1)] (and (< 0.8 g) (< r 0.6))))
           greens (map #(/ (:t %) beat) (filter green? frames))]
-      (is (every? #(< (apply max %) 0.05) (seen frames :wash-1 beat 0 0.1)) "nearly blank at launch")
+      (is (every? #(< (apply max (map (fn [a b] (Math/abs (double (- a b)))) % base)) 0.05) (seen frames :wash-1 beat 0 0.1)) "nearly blank at launch: the look beneath")
       (is (seq greens))
       (is (every? #(or (< 0.39 % 0.6) (< 3.4 % 3.61)) greens))
       (is (some #(< 3.4 % 3.61) greens))
@@ -179,8 +179,8 @@
                     (mapv #(during frames :wash-1 step %) (range n))))]
     (is (= (mapv (comp hash-set rgb) [:royalblue :orangered :purple :white :royalblue])
            (colours :chase-color 5)))
-    (is (= [#{(rgb :royalblue)} #{dark} #{(rgb :orangered)}] (colours :chase-color-gap 3)))
-    (is (= [#{(rgb :royalblue)} #{dark} #{dark} #{dark} #{(rgb :orangered)}] (colours :chase-color-pad 5)))))
+    (is (= [#{(rgb :royalblue)} #{base} #{(rgb :orangered)}] (colours :chase-color-gap 3)))
+    (is (= [#{(rgb :royalblue)} #{base} #{base} #{dark} #{(rgb :orangered)}] (colours :chase-color-pad 5)) "blank pads, then black")))
 
 (deftest shoot-cues-are-one-shots-that-end
   (doseq [[cue during-shot] [[:chase-shoot-orange (rgb :orange)] [:chase-shoot-blue (rgb :blue)]
@@ -189,8 +189,9 @@
     (is (= #{during-shot} (seen frames :wash-1 beat 1.5 3.5)) (str cue " holds its colour"))
     (when-not (#{:chase-shoot-black :chase-shoot-blue-htp} cue)
       (is (every? #(< (Math/abs (double %)) 0.025)
-                  (map - (map #(* 0.5 %) during-shot) (get-in (nth frames (quot (long (* 0.5 beat)) frame-ms)) [:colors :wash-1])))
-          (str cue " is half way up its one-beat fade from black after half a beat")))
+                  (map - (map #(* 0.5 (+ %1 %2)) during-shot base)
+                       (get-in (nth frames (quot (long (* 0.5 beat)) frame-ms)) [:colors :wash-1])))
+          (str cue " is half way through its one-beat crossfade from the look beneath after half a beat")))
     (is (contains? (:cues (nth frames (quot (long (* 3 beat)) frame-ms))) cue))
     (is (not (contains? (:cues (peek frames)) cue)) (str cue " has ended after four beats"))
     (is (= base (get-in (peek frames) [:colors :wash-1])) "and the look beneath is back")))

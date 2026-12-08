@@ -273,7 +273,16 @@
                         (not (and (vector? targets) (every? identifier? targets))))
                [(error [:outputs i :targets] "Targets must be a vector of fixture/head IDs")])
              (when-not (data? value)
-               [(error [:outputs i :value] "Expression must be portable data")]))))
+               [(error [:outputs i :value] "Expression must be portable data")])
+             (when (contains? output :opacity)
+               (cond
+                 (not (data? (:opacity output)))
+                 [(error [:outputs i :opacity] "Opacity must be a portable expression")]
+                 (#{:aim :direction} attribute)
+                 [(error [:outputs i :opacity] "Geometry outputs write at full opacity")]))
+             (when (and (contains? output :premultiplied?)
+                        (not (and (boolean? (:premultiplied? output)) (contains? output :opacity))))
+               [(error [:outputs i :premultiplied?] "Premultiplied values need a boolean and an :opacity")]))))
           (map-indexed vector (output-entries outputs))))))
 
 (defn- validate-layer [layer]
@@ -316,7 +325,9 @@
            :when (contains? definition key)]
        (error [key] "This definition feature is unavailable for a reactive effect"))
      (when-not (every? (comp supported :attribute) (output-entries (:outputs definition)))
-       [(error [:outputs] "Reactive effects need supported native outputs")]))))
+       [(error [:outputs] "Reactive effects need supported native outputs")])
+     (when (some #(and (map? %) (contains? % :opacity)) (output-entries (:outputs definition)))
+       [(error [:outputs] "Reactive effects write at full opacity")]))))
 
 (defn validate-definition
   "Validate authored data. DSL operator validation occurs during compile-effect.

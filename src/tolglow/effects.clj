@@ -233,13 +233,18 @@
                    (assoc :phase (add (:phase options 0.0) (divide (position axis) wavelength)))))))
 
 (defn output
-  "One ordered attribute assignment. Options: :blend and :targets. Geometry
-  attributes use world coordinates; other attributes must evaluate in [0,1]."
+  "One ordered attribute assignment. Options: :blend, :targets and :opacity.
+  Geometry attributes use world coordinates; other attributes must evaluate in
+  [0,1]. :opacity, an expression evaluated per head in [0,1], mixes the value
+  over the cues beneath; 0 leaves the head to them. With :premultiplied? true
+  the value is already scaled by the opacity (a weighted sum of steps over
+  their coverage), so it need not repeat the opacity expression."
   ([attribute value] (output attribute value {}))
   ([attribute value options]
-   (options! options #{:blend :targets})
+   (options! options #{:blend :targets :opacity :premultiplied?})
    (when-not (keyword? attribute) (fail! [:attribute] "Output attribute must be a keyword"))
-   (merge {:attribute attribute :value (expression value) :blend :replace} options)))
+   (cond-> (merge {:attribute attribute :value (expression value) :blend :replace} options)
+     (contains? options :opacity) (update :opacity expression))))
 
 (defn color ([value] (color value {})) ([value options] (output :color (clamp value) options)))
 

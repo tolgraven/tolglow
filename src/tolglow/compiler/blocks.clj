@@ -183,8 +183,10 @@
   (let [numbered (get @prepared [:outputs i])
         named (get @prepared [:outputs attribute])]
     (when (and numbered named) (fail! [:outputs i] "Output was bound twice"))
-    (assoc entry :value (or (:expression numbered) (:expression named)
-                            (lower compiler [:outputs i] #{} 0 value)))))
+    (cond-> (assoc entry :value (or (:expression numbered) (:expression named)
+                                    (lower compiler [:outputs i] #{} 0 value)))
+      ;; Per-head opacity (#1520) reads the same lowered inputs as its value.
+      (contains? entry :opacity) (update :opacity #(lower compiler [:outputs i :opacity] #{} 0 %)))))
 
 (defn- binding-outputs [entries paths]
   (into {}
