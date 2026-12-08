@@ -196,14 +196,96 @@
      :achieved achieved :residual residual :request request
      :raw (weighted sources {} total) :wanted wanted :delivered delivered}))
 
-(defn- actions [light activity-change opts cue-ids]
+(defn- creates? [{:keys [op direction]}]
+  (and (#{:launch :generate :author} op) (= :up direction)))
+
+(defn- actions [light activity-change opts cue-ids held]
   (let [{:keys [ids lit before]} light
         make-request #(request %1 %2 (zero? before) opts ids lit cue-ids)]
     (if (empty? ids) []
-        (choose-actions (cond-> []
-                          (not (zero? (:request light))) (conj (make-request :brightness (:request light)))
-                          (not (zero? activity-change)) (conj (make-request :activity activity-change)))
+        (choose-actions (into [] (remove #(and (creates? %) (contains? held (:domain %))))
+                              (cond-> []
+                                (not (zero? (:request light))) (conj (make-request :brightness (:request light)))
+                                (not (zero? activity-change)) (conj (make-request :activity activity-change))))
                         (:strategy opts)))))
+
+;; Back-off. New cues that stop raising the measured level (the rig is at its
+;; physical limit, or the target is out of reach) would otherwise launch on
+;; every decision forever (seen on a live show: one launch per beat chasing
+;; brightness 1.0 from 0.07). An axis whose creations leave its rolling mean
+;; flat for `stall-windows` statistics windows holds creations for 2, then 4,
+;; up to `max-hold-windows` windows, then probes again. A changed target, or
+;; the level falling (room freed), ends the hold at once. Adjusting gains and
+;; retiring continue throughout.
+
+(def ^:private stall-windows 2)
+
+(def ^:private max-hold-windows 8)
+
+(defn- elapsed? [timer clock] (:done? (time/sample timer clock)))
+
+(defn- moved? [target before tolerance]
+  ;; Signal-driven and slewed targets move a little on every decision.
+  (or (nil? before) (> (abs (- target before)) (+ tolerance 1e-9))))
+
+(defn- release-hold
+  "One axis's hold before this decision's requests: kept, counted down a
+  window, or ended. Ending on a moved target or on the level falling below
+  where the launches began (room freed) also forgets the doubling."
+  [{:keys [hold] :as axis} {:keys [observed target clock window tolerance]}]
+  (cond
+    (nil? hold) axis
+    (or (moved? target (:target hold) tolerance)
+        (and (number? observed) (< observed (- (:baseline hold) tolerance))))
+    (dissoc axis :hold :length :probe?)
+    (elapsed? (:timer hold) clock)
+    (if (<= (:windows-left hold) 1)
+      ;; Probe: one stalled window, not two, before holding again.
+      (-> axis (dissoc :hold) (assoc :probe? true))
+      (assoc axis :hold (assoc hold :windows-left (dec (:windows-left hold)) :timer (time/start window clock))))
+    :else axis))
+
+(defn- watch-creations
+  "After this decision: while an axis keeps creating and its rolling mean
+  neither rises past tolerance nor reaches the target, count statistics
+  windows that saw a creation; at `stall-windows` start a hold. Decisions
+  that create nothing (pending light, another axis chosen) keep the watch."
+  [{:keys [watch hold length probe?] :as axis} created? {:keys [observed target clock window tolerance]}]
+  (cond
+    (some? hold) axis
+    (not (number? observed)) (dissoc axis :watch)
+    (>= observed (- target tolerance)) (dissoc axis :watch :length :probe?)
+    (and watch (or (moved? target (:target watch) tolerance) (> observed (+ (:baseline watch) tolerance))))
+    ;; Progress or a new target: a fresh episode.
+    (recur (dissoc axis :watch :length :probe?) created? {:observed observed :target target :clock clock
+                                                          :window window :tolerance tolerance})
+    (nil? watch)
+    (if created?
+      (assoc axis :watch {:baseline observed :target target :timer (time/start window clock)
+                          :windows (if probe? (dec stall-windows) 0) :created? false})
+      axis)
+    :else
+    (let [watch (cond-> watch created? (assoc :created? true))]
+      (if-not (elapsed? (:timer watch) clock)
+        (assoc axis :watch watch)
+        (let [windows (cond-> (:windows watch) (:created? watch) inc)]
+          (if (< windows stall-windows)
+            (assoc axis :watch (assoc watch :windows windows :created? false :timer (time/start window clock)))
+            (let [length (min max-hold-windows (if length (* 2 length) 2))]
+              (-> axis (dissoc :watch :probe?)
+                  (assoc :length length
+                         :hold {:baseline (:baseline watch) :level observed :target target :windows-left length
+                                :timer (time/start window clock)})))))))))
+
+(defn- hold-report [axes]
+  (not-empty (into {} (keep (fn [[axis {:keys [hold]}]]
+                              (when hold
+                                [axis {:windows-left (:windows-left hold) :level (:level hold) :target (:target hold)
+                                       :message (str "New cues stopped raising " (name axis) " ("
+                                                     (Math/round (* 100.0 (double (:level hold)))) "% of "
+                                                     (Math/round (* 100.0 (double (:target hold)))) "%); not launching more for "
+                                                     (:windows-left hold) (if (= 1 (:windows-left hold)) " window" " windows"))}])))
+                       axes)))
 
 (defn- source-membership [sources targets]
   (when-not (every? #(unit? (get targets %)) [:brightness :activity])
@@ -262,15 +344,29 @@
                        (predicted statistics pending :activity) (:activity targets))
             light (light-plan state sources brightness (:brightness targets) opts)
             activity-change (change activity (:activity targets) opts)
-            requested (actions light activity-change opts cue-ids)
+            axis-inputs (fn [axis] {:observed (get-in statistics [axis :mean]) :target (get targets axis)
+                                    :clock clock :window window :tolerance (:tolerance opts)})
+            ;; Holds count windows of the current window length and rig, like :pending.
+            creations (when (and (= window (:window state)) (= membership (:membership state))) (:creations state))
+            ;; Close a finished window before choosing, so the decision that
+            ;; starts a hold already launches nothing; then record this one.
+            axes (into {} (map (fn [axis] (let [in (axis-inputs axis)]
+                                            [axis (-> (get creations axis) (release-hold in) (watch-creations false in))])))
+                       [:brightness :activity])
+            held (into #{} (keep (fn [[axis a]] (when (:hold a) axis))) axes)
+            requested (actions light activity-change opts cue-ids held)
+            created (into #{} (comp (filter creates?) (map :domain)) requested)
+            axes (into {} (map (fn [[axis a]] [axis (watch-creations a (contains? created axis) (axis-inputs axis))])) axes)
             decision (inc (:decision state 0))
             report {:targets targets :forecast {:brightness brightness :activity activity}
                     :raw-brightness (:raw light) :requested-brightness (:wanted light)
                     :estimated-brightness (:delivered light) :active-count (count (:active light))
                     :decision decision :time-ms (:time-ms clock)}
+            report (if-let [holds (hold-report axes)] (assoc report :held holds) report)
             next-state (merge (select-keys light [:order :gains :active :seed])
                               {:clock clock :epoch epoch :initial-seed (:seed opts) :membership membership
                                :window window :pending (retain-correction pending clock window light activity-change requested)
                                :timer (next-timer (:timer state) (:interval opts) clock)
-                               :report report :decision decision})]
+                               :report report :decision decision
+                               :creations (into {} (remove (comp empty? val)) axes)})]
         {:state next-state :report report :actions requested :gains (:gains light) :due? true}))))

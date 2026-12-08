@@ -346,7 +346,10 @@
        (when (map? decision)
          [:div.conduct-action
           [:span (str (:active-count decision 0) " active sources")]
-          (when-let [action (action-label last-action)] [:span (str "Last action · " action)])])])))
+          (when-let [action (action-label last-action)] [:span (str "Last action · " action)])
+          ;; The controller holds new cues on an axis they stopped raising.
+          (for [[axis {:keys [message]}] (sort-by key (:held decision)) :when message]
+            ^{:key axis} [:span.conduct-held {:role "status"} message])])])))
 
 (defn- reading
   "One measured value on the autopilot row: its rolling mean and target. It
