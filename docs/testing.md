@@ -86,11 +86,20 @@ jobs restore the `.shadow-cljs` cache, which `studio` saves.
 
 `apple-native.yml` builds one embedded-host Studio jar for the compiled macOS
 show host and the embedded iOS host. The macOS link takes about an hour on a
-7 GB hosted runner. With the `LOCAL_MAC_NATIVE_IMAGE` repository variable set
-to `enabled`, its `choose-mac` job lets tolgraven/tolglow-ci's host watcher
-claim same-repository PRs and run `native/Packaging/qualify-compiled-mac` on
-the operator's Mac (`local-mac/native-image` status). Unclaimed runs fall back to
-the hosted package job. Apple native checks do not block merges.
+7 GB hosted runner. Its `choose-mac` job lets tolgraven/tolglow-ci's host
+watcher claim same-repository PRs and run `native/Packaging/qualify-compiled-mac`
+on one of the operator's Macs (`local-mac/native-image` status). Unclaimed runs
+fall back to the hosted package job. Apple native checks do not block merges.
+
+`tests.yml`'s macOS `native` job works the same way: its `choose-mac` job offers
+native-changing PRs and master pushes to the Macs (tolglow-ci lane
+`tolglow-native-apps`, `local-mac/native-apps` status), and the hosted macos-15
+job runs only when no Mac claims the commit within 90 s. A failure on the Mac
+fails `choose-mac`; its log and simulator captures are in the private
+tolglow-ci run. Public workflows never name a self-hosted runner. Repository
+variables `LOCAL_MAC_NATIVE_IMAGE`, `LOCAL_MAC_NATIVE_APPS` and
+`LOCAL_MAC_PREVIEW_GPU` set to `disabled` turn each offer off. New Macs join
+with tolglow-ci's `bin/setup-mac`.
 
 `studio-qa.yml` runs every nightly Studio browser QA entry (`bin/studio-qa`)
 on a hosted runner at 02:17 UTC, or chosen entries on workflow dispatch, and
