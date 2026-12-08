@@ -4,6 +4,7 @@
   share one durable action queue on the show clock. Ramps are sampled from the
   owner's frozen frame transport; no timers or callbacks run here."
   (:require [clojure.string :as str]
+            [tolglow.cue-variables :as cue-variables]
             [tolglow.spatial :as spatial]
             [tolglow.studio.actions :as registry-actions]
             [tolglow.spatial.targets :as targets]
@@ -160,15 +161,9 @@
 (defn- numeric-value? [v]
   (or (registry/finite-number? v) (and (vector? v) (seq v) (every? registry/finite-number? v))))
 
-(def ^:private runtime-variables
-  #{:audience :audio :audio-return-voices :runtime :sensors :spatial :surface-aim :sync})
-
-(def ^:private runtime-variable-namespaces #{"audio" "fog" "lighting" "sensor" "sensors" "sync" "spatial"})
-
-(defn reserved-variable?
+(def reserved-variable?
   "Show variables written by the runtime (analysis, sensors, faults, lighting)."
-  [k]
-  (or (not (keyword? k)) (runtime-variables k) (contains? runtime-variable-namespaces (namespace k))))
+  registry/reserved-variable?)
 
 (defn validate-action [{:keys [op select delay implementation launch value] :as action}]
   (check (and (some #{op} actions)
@@ -1086,6 +1081,8 @@
       (check (same-shape? from to) "Ramp endpoints need equal shapes" {:from from :to to}))
     (-> model
         (supersede destination event-id from now)
+        ;; A variable ramp is a write from its start: cues launched before it stop covering it (#1523).
+        (cond-> (= :variable (:target destination)) (cue-variables/written (:variable destination)))
         (update-in [:event-subscribers :ramps] (fnil conj [])
                    (let [ramp (cond-> (merge
                                        ;; What the handover adds goes in first: it can never replace a core field.
@@ -1594,7 +1591,8 @@
     (if-let [message (or (:error result) (when conflict? "A show variable changed while the callback was running"))]
       [(report model run message (:diagnostic result)) run]
       [(reduce-kv (fn [m k {:keys [after]}]
-                    (if after (assoc-in m [:variables k] (val after)) (update m :variables dissoc k)))
+                    (cue-variables/written
+                     (if after (assoc-in m [:variables k] (val after)) (update m :variables dissoc k)) k))
                   model edits)
        (let [n (inc (:index run))]
          (update run :steps #(into (subvec % 0 n) (concat (:actions result) (subvec % n)))))])))
@@ -2326,7 +2324,10 @@
         (check (not (reserved-variable? variable))
                "That show variable is owned by the runtime; choose your own variable name" {:variable variable})
         (check (and (some? value) (registry/data? value)) "A variable value must be portable data" {})
-        {:model (assoc-in model [:variables variable] value)
+        ;; A running cue's :variables no longer cover a variable set after it launched (#1523).
+        ;; A ramp stamps its variable when it starts, not again when it lands.
+        {:model (cond-> (assoc-in model [:variables variable] value)
+                  (not (str/starts-with? (str (:command-id command)) "ramp/")) (cue-variables/written variable))
          :events [{:type :variable/changed :variable variable :value value}]})
       ;; An operator clears performer holds at once: all of them or one destination (#854).
       :holds/clear

@@ -51,6 +51,7 @@
             [tolglow.surface.push-staging :as push-staging]
             [tolglow.surface.x-touch :as x-touch]
             [tolglow.effects.variable-blocks :as variable-blocks]
+            [tolglow.cue-variables :as cue-variables]
             [tolglow.effects.prefabs :as prefabs]
             [tolglow.effects.material-design :as material-design]
             [tolglow.effects.variable-edit :as variable-edit]
@@ -592,7 +593,7 @@
   "All show variables from one committed frame, for headless callers and the REPL."
   [runtime]
   (let [{:keys [model variable-observation]} @(:state runtime)]
-    (:variables (variable-blocks/resolved model variable-observation))))
+    (cue-variables/resolve-variables model (:variables (variable-blocks/resolved model variable-observation)))))
 
 (defn parameter-sample
   "The latest committed frame's resolved parameters: its identity and each
@@ -5153,6 +5154,9 @@
                       variables (assoc :resolved-variables variable-inputs)
                       (seq (:variables ramp-frame))
                       (update :resolved-variables #(merge (or % (:variables model)) (:variables ramp-frame)))
+                      ;; Running cues' :variables cover the stored values (#1523).
+                      (cue-variables/active? model)
+                      (update :resolved-variables #(cue-variables/resolve-variables model (or % (:variables model))))
                       ;; Modulated layer priority is resolved once here and
                       ;; orders only this frame; the model keeps its own tiers.
                       (seq (:priority-overrides parameter-samples))
