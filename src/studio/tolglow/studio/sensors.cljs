@@ -7,7 +7,8 @@
             [re-frame.core :as rf]
             [reagent.core :as r]
             [tolglow.studio.events :as events]
-            [tolglow.studio.pretty :as pretty]))
+            [tolglow.studio.pretty :as pretty]
+            [tolglow.studio.ui.row :as row]))
 
 (def radians (/ js/Math.PI 180))
 
@@ -424,3 +425,13 @@
                    :component-did-mount (fn [_] (rf/dispatch [:sensors/open]))
                    :component-will-unmount (fn [_] (rf/dispatch-sync [:sensors/close]))
                    :reagent-render (fn [_] [sensor-panel {:show @(rf/subscribe [:sensors/show])} @(rf/subscribe [:sensors/state])])}))
+
+(defn row
+  "Phone and Watch motion as a Connections row."
+  [db]
+  (let [s @(rf/subscribe [:sensors/state])
+        armed? (boolean (:armed? (source-state s)))]
+    [row/row {:id "connections/phone" :title "Phone & Watch"
+              :status (cond (:error s) :error armed? :success (:paired? s) :info :else :faint)
+              :values [["" (cond armed? "armed" (:paired? s) "paired" :else "not paired")]]}
+     [panel db]]))

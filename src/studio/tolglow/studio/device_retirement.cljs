@@ -13,7 +13,8 @@
   under :lease-lost (#1124, #1130)."
   (:require [re-frame.core :as rf]
             [tolglow.studio.events :as events]
-            [tolglow.studio.ui.help :as help]))
+            [tolglow.studio.ui.help :as help]
+            [tolglow.studio.ui.row :as row]))
 
 (def counters
   "Counter key, label and whether a non-zero value is a problem."
@@ -161,3 +162,15 @@
           [:span.retirement-id (:session-id last-lease-loss)]]])
       [reconnect-list]
       [:p.small.muted "At the REPL: (get-in (show/snapshot runtime) [:status :device-retirement])."]]]))
+
+(defn row
+  "Device sessions as a Connections row: quiet while none is closing."
+  []
+  (let [status @(rf/subscribe [::status])
+        ids (closing-ids status)]
+    [row/row {:id "connections/device-sessions" :body-class "connection-form" :title "Device sessions"
+              :status (cond (nil? status) :info (seq ids) :warning :else :success)
+              :values [["" (cond (nil? status) "waiting for the show"
+                                 (seq ids) (str (count ids) " still closing")
+                                 :else "none closing")]]}
+     [panel]]))

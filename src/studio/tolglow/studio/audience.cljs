@@ -2,7 +2,8 @@
   "Operate the enrolled audience zones. The existing Connections stream owns all telemetry."
   (:require [re-frame.core :as rf]
             [tolglow.studio.checkbox :as checkbox]
-            [tolglow.studio.events :as events]))
+            [tolglow.studio.events :as events]
+            [tolglow.studio.ui.row :as row]))
 
 (rf/reg-sub ::mix
   (fn [db _] (get-in db [:server-projection :view :connection-status :audience])))
@@ -98,3 +99,13 @@
               [:ul.audience-zones {:aria-label "Enrolled audience zones"}
                (for [{:keys [id] :as zone} zones]
                  ^{:key id} [zone-row zone (contains? selected id) (get operations id)])]])]))
+
+(defn row
+  "Audience zones as a Connections row."
+  []
+  (let [{:keys [gateways zones] :as mix} @(rf/subscribe [::mix])]
+    [row/row {:id "connections/audience" :title "Audience"
+              :status (cond (nil? mix) :info (seq gateways) :success :else :faint)
+              :values [["" (cond (nil? mix) "connecting" (empty? zones) "no zones"
+                                 :else (str (count (set gateways)) " of " (count zones) " zones in the mix"))]]}
+     [panel]]))

@@ -44,6 +44,9 @@
     {:id :palette/shortcuts :title "Show keyboard shortcuts" :category :studio
      :keywords ["help" "keys" "bindings" "cheat sheet"] :run [:palette/open {:shortcuts? true}]
      :recordable? false :repeatable? false}
+    {:id :studio/filter :title "Filter this view" :category :studio
+     :keywords ["search" "find" "rows" "narrow"] :run [:row/focus-filter]
+     :recordable? false :repeatable? false}
     {:id :action/repeat-last :title "Repeat last action" :category :studio
      :keywords ["again" "redo" "vim" "@@"] :run [:actions/repeat-last]
      :recordable? false :repeatable? false}
@@ -423,6 +426,7 @@
   (into {"mod+k" :palette/open
          "shift shift" :palette/open
          "?" :palette/shortcuts
+         "/" :studio/filter
          "@ @" :action/repeat-last
          "b" :show/blackout-toggle
          "space" :show/transport-toggle
@@ -468,7 +472,7 @@
   "Mnemonic <Leader> maps (key steps after Leader) -> action id (#1424):
   g go to a view, s show, a agent, m macro, t tab, p Push, d develop;
   Leader Leader opens the palette, as in many Vim setups."
-  (into {"\\" :palette/open "?" :palette/shortcuts "." :action/repeat-last "v" :vim/style
+  (into {"\\" :palette/open "?" :palette/shortcuts "/" :studio/filter "." :action/repeat-last "v" :vim/style
          "s b" :show/blackout-toggle "s t" :show/transport-toggle "s p" :show/play "s s" :show/pause
          "s e" :show/end-all "s h" :show/clear-holds "s x" :show/export "s c" :show/checkpoints
          "s o" :show/operator-history

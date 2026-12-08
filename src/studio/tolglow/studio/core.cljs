@@ -3,6 +3,7 @@
             [reagent.dom.client :as rdom]
             [tolglow.studio.events]
             [tolglow.studio.ui.inputs :as inputs]
+            [tolglow.studio.ui.row]
             [tolglow.studio.navigation :as nav]
             [tolglow.studio.panel-layout :as panel-layout]
             [tolglow.studio.command-palette :as palette]
@@ -65,6 +66,7 @@
               (rf/dispatch-sync [:repl/open true (if (string? session) session "main")]))
       :studio (do (rf/dispatch-sync [:studio/initialize (str (random-uuid))])
                   (rf/dispatch-sync [:panel-layout/initialize])
+                  (rf/dispatch-sync [:row/restore])
                   (nav/start!)
                   (install-listeners!))
       :walkthrough (do (.add (.-classList (.-body js/document)) "walkthrough-body")

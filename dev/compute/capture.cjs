@@ -61,6 +61,8 @@ async function joinPeer(browser, url, directory, index) {
       result.counts = JSON.parse(msg.text().slice("compute-proof:".length));
     }
   });
+  // Connections rows start closed; open them all for the steps below (ui/row.cljs).
+  await page.addInitScript(() => localStorage.setItem("tolglow.rows-open", '{"*":true}'));
   await page.goto(url + "/connections");
   if (index === 0) await captureCard(page, directory, "before-enrollment");
   await page.getByLabel("Compute token").fill(process.env.TOLGLOW_COMPUTE_TOKEN);
