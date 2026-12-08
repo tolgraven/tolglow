@@ -6992,6 +6992,41 @@
                                    (assoc (select-keys options [:session :basis])
                                           :store (:agent-observations runtime)))))
 
+(defn decision-inspection
+  "The read-only views a decision's :inspect parts ask for (#853), from the
+  same projections as inspect_show, inspect_schedule and inspect_lighting:
+  each part {:what :id :offset :limit} gives {:what :id :view}, or {:what :id
+  :error} when the ID names nothing. :fixtures pages the rig (limit at most
+  64, default 16) and :lighting pages as inspect_lighting does. Changes
+  nothing."
+  [runtime parts]
+  (let [state @(:state runtime)
+        model (:model state)
+        snapshot (delay (agent-inspection runtime state #(agent-snapshot runtime state)))
+        same? (fn [id x] (or (= id x) (and (some? x) (= (if (keyword? id) (name id) (str id)) (if (keyword? x) (name x) (str x))))))
+        by-id (fn [k id] (some #(when (same? id (:id %)) %) (get @snapshot k)))]
+    (mapv (fn [{:keys [what id offset limit] :or {offset 0}}]
+            (let [what (keyword what)
+                  limit (or limit (if (= :lighting what) 24 16))
+                  view (case what
+                         :cue (by-id :cues id)
+                         :effect (by-id :effects id)
+                         :instance (some #(when (or (same? id (:instance-id %)) (same? id (:id %))) %) (:instances @snapshot))
+                         :fixtures (let [fixtures (cond->> (get-in @snapshot [:rig :fixtures])
+                                                    (some? id) (filter #(same? id (:id %))))]
+                                     {:total (count fixtures) :offset offset
+                                      :fixtures (vec (take (min 64 limit) (drop offset fixtures)))})
+                         :schedule (agent-inspection runtime state #(subscribers/compact-view model))
+                         :lighting (agent-inspection runtime state
+                                     (fn [] (venue-tools/inspect state (cond-> {:offset offset :limit (min 64 limit)}
+                                                                         (some? id) (assoc :group-id id))
+                                                                 #(measure-sources runtime state %)))))]
+              (cond-> {:what what}
+                (some? id) (assoc :id id)
+                (some? view) (assoc :view view)
+                (nil? view) (assoc :error (str "No " (name what) " " (pr-str id))))))
+          parts)))
+
 (defn agent-decide!
   "Apply one agent decision from the REPL as the decide tool does (#853):
   act is a `tolglow-agent-act/1` decision (post, cancel, move, configure,

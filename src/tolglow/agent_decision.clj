@@ -163,6 +163,10 @@
 
 (def ^:private cancel-extension-fields [:intent :after :before])
 
+(def ^:private inspect-views #{:fixtures :effect :cue :instance :schedule :lighting})
+
+(def ^:private inspect-limit 4)
+
 (defn- present? [v] (not (or (nil? v) (false? v) (and (coll? v) (empty? v)))))
 
 (defn- field [m k] (if (contains? m k) (get m k) (get m (name k))))
@@ -191,8 +195,9 @@
   {kind configuration at|at_line} becomes {:kind :request :at}, author
   passes through. What lowers to nothing today is refused by name rather than
   dropped: group intents, guards, ranks and expiry, and cancel by intent or
-  position, wait on #645 (:needs-scheduler-extension); inspect, audition,
-  transient definitions and atomic false are :unsupported-part. Returns
+  position, wait on #645 (:needs-scheduler-extension); look-views, audition,
+  transient definitions and atomic false are :unsupported-part. inspect
+  {what id offset limit} passes as :inspect, for decide-act! to answer. Returns
   {:decision .. :errors [{:path :code :message}]}, paths in the act form."
   [act]
   ;; Keyword keys throughout, so the host checks read events as the owner will.
@@ -212,7 +217,24 @@
                 (mapcat vec-of [:post :cancel :move :configure :author :inspect]
                         [posts cancels moves configures authors (field act :inspect)])
                 (when (false? (field act :atomic)) [(unsupported [:atomic] "A non-atomic decision")])
-                (when (present? (field act :inspect)) [(unsupported [:inspect] "inspect")])
+                (when (and (sequential? (field act :inspect)) (> (count (field act :inspect)) inspect-limit))
+                  [{:path [:inspect] :code :invalid-decision :message (str "A decision inspects at most " inspect-limit " things")}])
+                (for [[i part] (map-indexed vector (when (sequential? (field act :inspect)) (field act :inspect)))
+                      :let [what (when (map? part) (some-> (:what part) keyword))
+                            {:keys [offset limit]} (when (map? part) part)]
+                      refusal [(cond
+                                 (not (map? part)) {:code :invalid-decision :message "An inspect part is a map {what id offset limit}"}
+                                 (= :look-views what) {:code :unsupported-part :message "look-views is not supported in a decision yet"}
+                                 (not (inspect-views what))
+                                 {:code :invalid-decision :message "inspect what is fixtures, effect, cue, instance, schedule or lighting"}
+                                 (and (#{:cue :effect :instance} what) (nil? (:id part)))
+                                 {:code :invalid-decision :message (str "Inspecting a " (name what) " needs its id")}
+                                 (not (or (nil? offset) (and (integer? offset) (<= 0 offset Integer/MAX_VALUE))))
+                                 {:code :invalid-decision :message "offset is a whole number from 0"}
+                                 (not (or (nil? limit) (and (integer? limit) (<= 1 limit 64))))
+                                 {:code :invalid-decision :message "limit is 1 to 64"})]
+                      :when refusal]
+                  (assoc refusal :path [:inspect i]))
                 (for [[i g] (map-indexed vector (when (sequential? posts) posts))
                       e (if (map? g)
                           (concat (extension-refusals [:post i] g group-extension-fields)
@@ -277,10 +299,13 @@
                                                  (some? (field c :at_line)) (assoc :at (field c :at_line)))
                                                c))
                                            configures))
+                   (sequential? (field act :inspect))
+                   (assoc :inspect (mapv #(-> (select-keys % [:what :id :offset :limit]) (update :what keyword))
+                                         (field act :inspect)))
                    (sequential? authors)
                    (assoc :author (mapv (fn [a] (if (map? a) (dissoc a :audition :transient) a))
                                         authors)))]
-    {:decision (into {} (remove (fn [[k v]] (and (#{:events :cancel :move :configure :author} k) (empty? v)))) decision)
+    {:decision (into {} (remove (fn [[k v]] (and (#{:events :cancel :move :configure :author :inspect} k) (empty? v)))) decision)
      :errors (vec errors)}))
 
 (defn decide!
@@ -406,8 +431,20 @@
   used when act names no :id."
   [runtime act {:keys [decision-id] :as opts}]
   (let [{:keys [decision errors]} (lower-act act)
-        decision (cond-> decision (and (nil? (:id decision)) decision-id) (assoc :id decision-id))]
-    (if (seq errors)
+        decision (cond-> decision (and (nil? (:id decision)) decision-id) (assoc :id decision-id))
+        inspect (:inspect decision)
+        acts? (some #(seq (get decision %)) [:author :configure :cancel :move :events])]
+    (cond
+      (seq errors)
       {:status :rejected :code (:code (first errors)) :message (:message (first errors)) :errors errors}
-      (decide! runtime decision (dissoc opts :decision-id)))))
+      ;; Only asks: nothing reaches the owner, so no scope beyond reading.
+      (not acts?)
+      (if (seq inspect)
+        {:status :accepted :inspect (show/decision-inspection runtime inspect)}
+        {:status :rejected :code :invalid-decision :message "A decision needs an author, configure, cancel, move, post or inspect part"})
+      :else
+      (let [ack (decide! runtime (dissoc decision :inspect) (dissoc opts :decision-id))]
+        ;; The views read the show as the decision left it.
+        (cond-> ack
+          (and (seq inspect) (= :accepted (:status ack))) (assoc :inspect (show/decision-inspection runtime inspect)))))))
 
