@@ -520,8 +520,8 @@
    (for [[i label] (map-indexed vector ["X" "Y" "Z"])]
      ^{:key label} [fields/number-field (str "Aim " label " · m") (get (:aim-point state) i) [:rig-editor/set [:aim-point i]]])
    [:div.rig-editor-actions
-    [:button.button.primary {:disabled (boolean (:aim-request state)) :on-click #(rf/dispatch [:rig-editor/aim])} "Apply aim"]
-    [:button.button {:disabled (boolean (:aim-request state)) :on-click #(rf/dispatch [:rig-editor/aim "release"])} "Release selected"]]
+    [:button.button.primary {:data-icon "check" :disabled (boolean (:aim-request state)) :on-click #(rf/dispatch [:rig-editor/aim])} "Apply aim"]
+    [:button.button {:data-icon "hand" :disabled (boolean (:aim-request state)) :on-click #(rf/dispatch [:rig-editor/aim "release"])} "Release selected"]]
    (when (:message state) [:p.rig-editor-message {:role "status"} (:message state)])])
 
 (defn- path-fields [db state]
@@ -553,18 +553,18 @@
        [:label.rig-checkbox [checkbox/input {:checked (:closed? path) :on-change #(dispatch! [:rig-editor/set [:path :closed?] (.. % -target -checked)])}] "Close the path"])
      [target-fields db state]
      [:div.rig-editor-actions
-      [:button.button {:on-click #(dispatch! [:rig-editor/add-point]) :disabled (>= (count (:points state)) 256)} "Add point"]
-      [:button.button {:on-click #(dispatch! [:rig-editor/clear]) :disabled (empty? (:points state))} "Clear path"]]
+      [:button.button {:data-icon "plus" :on-click #(dispatch! [:rig-editor/add-point]) :disabled (>= (count (:points state)) 256)} "Add point"]
+      [:button.button {:data-icon "eraser" :on-click #(dispatch! [:rig-editor/clear]) :disabled (empty? (:points state))} "Clear path"]]
      [:div.rig-path-points
       (for [[i point] (map-indexed vector (:points state))]
         ^{:key i} [:div.rig-path-point {:class (when (= i (:selected-point state)) "selected")}
                    [:button.text-button {:aria-label (str "Select path point " (inc i)) :on-click #(dispatch! [:rig-editor/set [:selected-point] i])} (str (inc i))]
                    (for [[axis label] [[0 "X"] [1 "Y"] [2 "Z"]]] ^{:key axis} [fields/number-field (str "Point " (inc i) " " label) (nth point axis) [:rig-editor/point i axis]])
-                   [:button.icon-button {:aria-label (str "Delete path point " (inc i)) :on-click #(dispatch! [:rig-editor/delete-point i])} "×"]])]
+                   [:button.icon-button {:data-icon "x" :aria-label (str "Delete path point " (inc i)) :on-click #(dispatch! [:rig-editor/delete-point i])}]])]
      [:p.small.muted "Click the drawing plane to place points; drag a point to reshape the path. Durations follow the show's musical clock. This cue controls aim; combine it with a light-emitting cue."]
      [:div.rig-editor-actions
-      [:button.button.primary {:disabled (or (:publishing state) (< (count (:points state)) 2) (empty? (:targets state))) :on-click #(rf/dispatch [:rig-editor/publish false])} "Create cue"]
-      [:button.button {:disabled (or (:publishing state) (< (count (:points state)) 2) (empty? (:targets state))) :on-click #(rf/dispatch [:rig-editor/publish true])} "Create + run"]]
+      [:button.button.primary {:data-icon "plus" :disabled (or (:publishing state) (< (count (:points state)) 2) (empty? (:targets state))) :on-click #(rf/dispatch [:rig-editor/publish false])} "Create cue"]
+      [:button.button {:data-icon "plus" :disabled (or (:publishing state) (< (count (:points state)) 2) (empty? (:targets state))) :on-click #(rf/dispatch [:rig-editor/publish true])} "Create + run"]]
      (when (:message state) [:p.rig-editor-message {:role "status"} (:message state)])]))
 
 (defn- editor-panel [db]
@@ -590,13 +590,16 @@
     [:section.panel.rig-editor {:aria-label "Three dimensional rig and movement editor" :data-tool (:tool state)}
      [:div.panel-top [:span.section-label "Rig editor"] [:span.small.muted (if (get-in db [:ui :rig-dirty?]) "Unsaved rig draft" "Rig saved")]]
      [:div.rig-editor-toolbar
-      [:div.rig-editor-tools {:role "group" :aria-label "3D editor tool"}
-       (for [[tool label] [["navigate" "Explore"] ["place" "Place fixture"] ["move" "Move"] ["rotate" "Rotate"] ["mount" "Aim home"]
-                           ["calibrate" "Calibrate aim"] ["draw" "Draw path"] ["pixels" "Pixel layouts"] ["aim" "Aim at surface"] ["volume-select" "Select volume"] ["sculpt-volume" "Sculpt volume"] ["video-surface" "Move surface"]]]
-         ^{:key tool} [:button.button {:aria-pressed (= tool (:tool state)) :on-click #(dispatch! [:rig-editor/set [:tool] tool])} label])]
-      [:div.rig-editor-actions
-       [:button.button {:disabled (empty? (:undo state)) :on-click #(dispatch! [:rig-editor/undo])} "Undo"]
-       [:button.button {:on-click #(dispatch! [:rig-editor/cancel])} "Discard draft"]]]
+      [:div.rig-editor-tools.button-group {:role "group" :aria-label "3D editor tool"}
+       (for [[tool label icon] [["navigate" "Explore" "orbit"] ["place" "Place fixture" "map-pin-plus"] ["move" "Move" "move-3d"]
+                                ["rotate" "Rotate" "rotate-3d"] ["mount" "Aim home" "house"] ["calibrate" "Calibrate aim" "crosshair"]
+                                ["draw" "Draw path" "spline"] ["pixels" "Pixel layouts" "grid-3x3"] ["aim" "Aim at surface" "target"]
+                                ["volume-select" "Select volume" "square-dashed"] ["sculpt-volume" "Sculpt volume" "box"]
+                                ["video-surface" "Move surface" "monitor-play"]]]
+         ^{:key tool} [:button.button {:data-icon icon :aria-pressed (= tool (:tool state)) :on-click #(dispatch! [:rig-editor/set [:tool] tool])} label])]
+      [:div.rig-editor-actions.button-group
+       [:button.button {:data-icon "undo-2" :disabled (empty? (:undo state)) :on-click #(dispatch! [:rig-editor/undo])} "Undo"]
+       [:button.button {:data-icon "circle-x" :on-click #(dispatch! [:rig-editor/cancel])} "Discard draft"]]]
      [:div.rig-editor-layout
       [:div.rig-editor-scene
        [spatial-preview/scene (interop/room-input show rig) (get-in db [:server-projection :view :settings :spatial])]

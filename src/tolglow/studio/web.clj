@@ -9,6 +9,7 @@
             [tolglow.agent-launch-budget :as launch-budget]
             [tolglow.cue-staging :as cue-staging]
             [tolglow.data :as data]
+            [tolglow.development.nvim-config :as nvim-config]
             [tolglow.effects.group-channels :as group-channels]
             [tolglow.integrations.agent :as agent]
             [tolglow.operator-history :as operator-history]
@@ -632,6 +633,11 @@
     "/api/repl" (read-action repl! :snapshot "REPL unavailable" #(query-fields % {:session-id "main"}))
     "/api/repl/complete" (read-action repl! :complete "REPL unavailable" #(query-fields % {:session-id "main" :prefix ""}))
     "/api/repl/doc" (read-action repl! :doc "REPL unavailable" #(query-fields % {:session-id "main" :symbol ""}))
+    ;; The operator's init.lua/init.vim for the Files editor's "My config" keys.
+    "/api/editor/nvim-config" (fn [_]
+                                (if-let [config (nvim-config/read-config)]
+                                  (ok config)
+                                  (data-response 404 {:message "No init.lua or init.vim in $XDG_CONFIG_HOME/nvim or ~/.config/nvim"})))
     "/api/terminal" (available terminal! "Studio terminal unavailable"
                                (fn [request]
                                  (let [args (query-fields request {:session-id nil :cursor nil})]
@@ -654,7 +660,7 @@
                              translation-review!
                              sensor! terminal! workspace! repl! repl-eval! waveform! expressive! fixture! rdm! audio! sync! section-reference!
                              capture! video! live-launcher! live-runs! run-signals! parameter-frames! rehearsal!
-                             device!]
+                             device! studio-link!]
                      :or {material-preview! materials/preview}}]
   (merge
    (into {} (for [[path op] operations]
@@ -704,6 +710,9 @@
                  {"reconnect" :reconnect "select-profile" :select-profile})
    ;; Reopen a retired MIDI controller session (#928), as show/reconnect-device! does.
    (post-actions "/api/devices/" device! acknowledgement {"reconnect" :reconnect "learn" :learn} "Device sessions unavailable")
+   ;; Push Studio mode (#1415): the tab the operator touched last claims Push
+   ;; intents, reports its view and actions, and acks what it ran.
+   (post-actions "/api/studio/" studio-link! acknowledgement {"claim" :claim "report" :report "ack" :ack} "Studio link unavailable")
    ;; Studio uses the host's checkpoint store and returns without waiting for arming.
    (post-actions "/api/rehearsal/"
                  (when rehearsal! (fn [op request] (rehearsal! op (dissoc request :checkpoint-path :wait-ms))))

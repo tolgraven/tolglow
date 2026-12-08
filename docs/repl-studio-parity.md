@@ -1140,6 +1140,59 @@ its card. Whether Push 3 and X-Touch encoders send gestures, so that a hold
 lasts while touched rather than for a grace after each value, has not been
 checked on hardware.
 
+## Rate the last agent change
+
+A like, dislike or keep is one owner command, `:preference/signal`
+([#838](https://github.com/tolgraven/tolglow/issues/838)). The owner binds the
+press to the newest agent change in its credit window, which is the current and
+previous bar, or the phrase for a section-level change. It counts beats, so a
+tempo change between the change and the press keeps the credit. A press with no
+other operator input in the last 4 bars is kept with weight 0. Accepted presses
+are appended to the `tolglow-preference/1` ledger. `start!` writes to
+`~/Library/Application Support/Tolglow/Preferences/ledger.jsonl` on macOS, or
+`$XDG_STATE_HOME/tolglow/preferences/ledger.jsonl` elsewhere. Set
+`:preference-ledger` to choose another file, or to false to keep none.
+
+```clojure
+(show/preference! runtime :dislike {:reason :too-busy})
+;; => {:status :accepted :event-id "pref/…" :weight 1.0
+;;     :bound {:command-id "…" :op :cue/launch :bar 12 :beat 49.0}}
+(show/preference-ledger runtime)   ; path and writer counts
+```
+
+Studio's command palette and the HTTP API (`POST /api/actions/invoke` with
+`agent/like`, `agent/dislike` with an optional `reason`, or `agent/keep`, each
+with an optional `decision-id`) send the same command. A Push
+or MIDI button bound to those registry actions sends it too. An agent's own
+press is refused (`:operator-only`).
+
+The owner also records what an operator's own action implies, with no press
+needed. Ending an agent's look is an `undo` of its launch. Writing a
+parameter the agent wrote in the current phrase is an `override` when the
+value goes back against the agent's change, with the difference as its
+magnitude. Otherwise it is a `demonstration`, as is any write to an agent's
+look. A knob candidate reroll, keep or discard rates that candidate. These
+events come from the same commands Studio, Push and the REPL already send, so
+the surfaces need nothing new.
+
+Auto an agent configured acts for that agent, so its launches and the agent's
+`configure_auto` request count as the agent's changes. A rehearsal take can
+write its own ledger (`rehearsal/run-take` with `:preference-ledger`), and
+`:observe-frame` can script operator presses. Replaying the same seeds and
+presses writes the same ledger.
+
+A quantised launch is credited from the beat it starts. A seek or loop back
+clears the earlier changes. While the transport is stopped the beat stands
+still, so the last change and the last input stay current until it plays.
+
+A press from Studio's command palette or keyboard shows a toast naming the
+change it counted for and its zero-based bar, for example "Liked the agent's
+cue/launch at bar 12.", and says when it weighs 0. The REPL gets the same
+`:bound` and `:weight` in the receipt.
+
+Gaps: a Push or MIDI button gets no confirmation on the device yet. Survival
+events are a later slice of #838. Real Push qualification is open.
+
 ## Play the showcase timeline
 
 The [showcase show](showcase-show.md) plays its recorded timeline through the
@@ -1990,15 +2043,15 @@ the breakdown and quiet) and the running looks while the agent's four changes
 were accepted 0–0.1 beats after their lines. The Studio page was not opened in
 a browser for this.
 
-**Blind take comparison (#840), REPL only.** A pair is two club takes that differ only in the agent's seed. A rater session shows the pairs with a seeded left/right order and hidden repeats, and each choice is appended to a local preference ledger:
+**Blind take comparison (#840), REPL only.** A pair is two club takes that differ only in the agent's seed. A rater session shows the pairs with a seeded left/right order and hidden repeats. Each choice is appended as a `blind-ab` event to the same `tolglow-preference/1` ledger the show writes presses to (see [Rate the last agent change](#rate-the-last-agent-change)). Pass a path to use another file:
 
 ```clojure
 (require '[tolglow.rehearsal.pairs :as pairs])
 (def pair (pairs/make-pair 670 [1 2]))           ; runs both takes; (:runs pair) holds them for clips
 (def session (pairs/new-session [pair] {:seed 3 :rater "op-1" :role :operator :viewpoint :front-of-house}))
-(pairs/pending session (pairs/read-ledger "preferences.edn"))
-(pairs/choose! session "preferences.edn" "t0" :left)
-(pairs/reliability (pairs/read-ledger "preferences.edn") "op-1")
+(pairs/pending session (pairs/read-ledger))
+(pairs/choose! session "t0" :left)
+(pairs/reliability (pairs/read-ledger) "op-1")
 ```
 
 Clips render after the session: `clip-passage` replays one take (checked against its sequence ID) and keeps a bar window of committed frames with their L0 flashing and strobe meters, and `room-clip.mjs` renders the written file:

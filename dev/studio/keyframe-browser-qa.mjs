@@ -42,7 +42,7 @@ try {
     if (!await card.getByRole('checkbox',{name:'Sample at a fixed interval'}).isVisible()) await summary.tap();
   };
   await open();
-  const interval = card.getByLabel('Keyframe interval',{exact:true});
+  const interval = card.getByLabel('Keyframe interval value',{exact:true});
   assert.equal(await interval.inputValue(),'1/3');
   await card.getByRole('spinbutton',{name:'Spring damping'}).fill('0.4');
   await card.getByLabel('Tween curve',{exact:true}).selectOption('cubic-bezier');
@@ -80,7 +80,8 @@ try {
   assert.ok(response.ok(),await response.text());
   // The new definition remounts the timing panel. Wait for the pushed
   // Studio revision before opening it, rather than racing an HTTP read.
-  await card.getByText(/^v2 ·/).waitFor();
+  // The header shows the version; the policy has its own select (#1371).
+  await card.getByText('v2',{exact:true}).waitFor();
   await open();
   const updated = (await request('/api/state')).instances.find(x=>x.id===launch['instance-id']);
   assert.equal(updated.definition.keyframes.curve.type,'cubic-bezier');
@@ -94,7 +95,7 @@ try {
   const ceilingToggle = editor.locator('label').filter({hasText:'Limit automatic slowdown'});
   assert.ok((await ceilingToggle.boundingBox()).height>=44,'The entire ceiling label is a touch target');
   await ceilingToggle.tap();
-  assert.equal(await editor.getByLabel('Maximum sample interval',{exact:true}).inputValue(),'1/8');
+  assert.equal(await editor.getByLabel('Maximum sample interval value',{exact:true}).inputValue(),'1/8');
   await capture(11);
   await editor.locator('label').filter({hasText:'Sample at a fixed interval'}).tap();
   await interval.waitFor({state:'hidden'});
@@ -102,10 +103,10 @@ try {
   const savedCap = page.waitForResponse(r=>r.url().endsWith('/api/definition') && r.request().method()==='POST');
   await card.getByRole('button',{name:'Publish keyframe settings'}).tap();
   assert.ok((await savedCap).ok());
-  await card.getByText(/^v3 ·/).waitFor();
+  await card.getByText('v3',{exact:true}).waitFor();
   await open();
   assert.equal(await interval.count(),0);
-  assert.equal(await editor.getByLabel('Maximum sample interval',{exact:true}).inputValue(),'1/8');
+  assert.equal(await editor.getByLabel('Maximum sample interval value',{exact:true}).inputValue(),'1/8');
   assert.equal(await editor.getByRole('checkbox',{name:'Limit automatic slowdown'}).isChecked(),true);
   assert.equal(await editor.getByRole('checkbox',{name:'Sample at a fixed interval'}).isChecked(),false);
   const capOnly = (await request('/api/state')).instances.find(x=>x.id===launch['instance-id']).definition.keyframes;

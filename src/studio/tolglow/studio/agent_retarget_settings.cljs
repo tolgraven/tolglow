@@ -87,11 +87,11 @@
                                        :aria-invalid (boolean error)
                                        :value (if dirty? text (str next-retargets-per-bar)) :disabled locked?
                                        :on-change #(rf/dispatch-sync [::edit identity next-retargets-per-bar (.. % -target -value)])}]
-         [:button.agent-goal-button {:type "submit"
+         [:button.agent-goal-button {:data-icon "save" :type "submit"
                                      :disabled (or locked? conflict? (not dirty?) (= (limit-form/parse-limit text) next-retargets-per-bar))}
           "Save limit"]
          (when dirty?
-           [:button.agent-goal-button {:type "button" :disabled (boolean busy?)
+           [:button.agent-goal-button {:data-icon "check" :type "button" :disabled (boolean busy?)
                                        :on-click #(rf/dispatch [::reset identity])}
             "Use configured limit"])]
         [:p#agent-retarget-help.small.muted "Per running parameter. Use 0 to block new agent retargets."]

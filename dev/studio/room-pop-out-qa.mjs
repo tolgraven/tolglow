@@ -486,7 +486,7 @@ try {
   await page.getByRole('button', {name: 'Return the Room to Studio'}).click();
   await closed5;
   const redockedAt = Date.now();
-  await page.waitForFunction(() => document.querySelector('#preview-panel')?.textContent.includes('Share video'), null, {timeout: 10000});
+  await page.waitForFunction(() => document.querySelector('#preview-panel button[aria-label="Share video"]'), null, {timeout: 10000});
   await ready(page);
   await page.waitForTimeout(3000);
   results.sharing.redock = {stops: receiver.stops.length, stopBody: receiver.stops[1]?.body,

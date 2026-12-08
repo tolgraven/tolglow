@@ -227,7 +227,7 @@
 (deftest push-3-encoder-uses-the-same-exact-ratio-editor
   (let [runtime (show/create-runtime {:model (fixture-model) :workspace-options nil})
         receive (atom nil)
-        options {:session-id "push3-ratio-capture" :user-mode? true :expression-mode :poly-aftertouch
+        options {:session-id "push3-ratio-capture" :user-mode? true :factory-buttons? false :expression-mode :poly-aftertouch
                  :cue-variations? true :schedule! nil
                  :layout {:encoder-touches {:period {:channel 2 :note 9}}
                           :encoders {:period {:channel 2 :controller 19}}}
@@ -296,7 +296,7 @@
                                                               (:parameters view)))))))})
         screen (assoc transport :device :push-3 :input :view
                       :open! #(reset! display-handle ((:open! transport))))
-        options {:session-id "push3-variation-capture" :user-mode? true :expression-mode :poly-aftertouch
+        options {:session-id "push3-variation-capture" :user-mode? true :factory-buttons? false :expression-mode :poly-aftertouch
                  :cue-variation-pads? true :schedule! nil :display screen
                  :layout {:pads {[0 0] {:channel 3 :note 12} [0 1] {:channel 3 :note 13}}
                           :encoder-touches {:period {:channel 2 :note 9}}
@@ -412,7 +412,7 @@
 
 (defn- ratio-pad-session [runtime mode pads options]
   (let [callback (atom nil) surface (atom nil) midi-packets (atom [])
-        captured {:session-id "push3-encoder-chooser" :user-mode? true :schedule! nil :expression-mode mode
+        captured {:session-id "push3-encoder-chooser" :user-mode? true :factory-buttons? false :schedule! nil :expression-mode mode
                   :cue-variation-pads? true
                   :layout {:pads (update-vals pads #(hash-map :channel 3 :note %))
                            :encoder-touches {:period {:channel 2 :note 9} :level {:channel 2 :note 10}}

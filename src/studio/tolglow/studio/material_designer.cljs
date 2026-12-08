@@ -157,7 +157,7 @@
                    [:option {:value "phrase"} "Phrase"]]]
     (= :variable (:op value))
     [:div.signal-fixed [:span label]
-     [:button.text-button {:type "button" :on-click #(set-field! field (signal/fixed-value (:type value)))}
+     [:button.text-button {:data-icon "check" :type "button" :on-click #(set-field! field (signal/fixed-value (:type value)))}
       "Use fixed value"]]
     :else [:div [:span label] [:code (pr-str value)]]))
 
@@ -179,7 +179,7 @@
         [:label "Input type" [:select {:value @kind :on-change #(reset! kind (field-value %))}
                               [:option {:value "number"} "Number"] [:option {:value "rgb"} "RGB"]
                               [:option {:value "beat"} "Beat"] [:option {:value "bar"} "Bar"]]]]
-       [:button.button {:disabled (not valid?)
+       [:button.button {:data-icon "plus" :disabled (not valid?)
                         :on-click #(do (set-field! [:draft :inputs (keyword @id)] (get initial @kind))
                                        (reset! id ""))}
         "Add input"]])))
@@ -238,16 +238,16 @@
          [:label "GLSL expression" [:textarea {:rows 2 :spell-check false :value (:glsl draft)
                                               :on-change #(set-field! [:draft :glsl] (field-value %))}]])]]
      [:footer.material-actions
-      [:button.button.primary {:disabled (or (nil? (material-id id)) (str/blank? (:name draft)) sampling? preview-error)
+      [:button.button.primary {:data-icon "save" :disabled (or (nil? (material-id id)) (str/blank? (:name draft)) sampling? preview-error)
                                :on-click #(rf/dispatch [::write false])} "Save material"]
       (when expected
-        [:button.text-button {:on-click #(rf/dispatch [::duplicate])} "Duplicate material"])
+        [:button.text-button {:data-icon "copy" :on-click #(rf/dispatch [::duplicate])} "Duplicate material"])
       (when expected
         (if confirm-delete?
-          [:<> [:button.button.danger {:on-click #(rf/dispatch [::write true])} "Confirm removal"]
-           [:button.text-button {:on-click #(set-field! [:confirm-delete?] false)} "Keep material"]]
-          [:button.text-button {:on-click #(set-field! [:confirm-delete?] true)} "Remove material"]))
-      [:button.text-button {:on-click #(rf/dispatch [::open])} "Reload library"]
+          [:<> [:button.button.danger {:data-icon "check" :on-click #(rf/dispatch [::write true])} "Confirm removal"]
+           [:button.text-button {:data-icon "check" :on-click #(set-field! [:confirm-delete?] false)} "Keep material"]]
+          [:button.text-button {:data-icon "trash-2" :on-click #(set-field! [:confirm-delete?] true)} "Remove material"]))
+      [:button.text-button {:data-icon "refresh-cw" :on-click #(rf/dispatch [::open])} "Reload library"]
       (when (or error notice) [:output {:role "status" :class (when error "danger")} (or error notice)])]]))
 
 (defn panel []
@@ -261,6 +261,6 @@
        (when @opened?
          (cond (:draft form) [editor form]
                (:error form) [:div.material-actions [:output.danger (:error form)]
-                              [:button.text-button {:on-click #(rf/dispatch [::open])} "Retry"]]
+                              [:button.text-button {:data-icon "refresh-cw" :on-click #(rf/dispatch [::open])} "Retry"]]
                :else [:p.muted "Opening material library…"]))])
     (finally (rf/dispatch [::close]))))

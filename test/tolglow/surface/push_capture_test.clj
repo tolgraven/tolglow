@@ -82,7 +82,7 @@
     (try
       (perform! rt)
       (let [device (show/connect-device! rt :push-3
-                                         {:session-id "push3-capture" :user-mode? true :schedule! nil
+                                         {:session-id "push3-capture" :user-mode? true :factory-buttons? false :schedule! nil
                                           :expression-mode :poly-aftertouch
                                           :layout {:pads {[0 0] {:channel 0 :note 36}}
                                                    :buttons {:capture {:channel 0 :controller 65}}}
@@ -113,7 +113,7 @@
     (try
       (perform! rt)
       (show/connect-device! rt :push-3
-                            {:session-id "push3-capture" :user-mode? true :schedule! nil
+                            {:session-id "push3-capture" :user-mode? true :factory-buttons? false :schedule! nil
                              :expression-mode :poly-aftertouch
                              :layout {:pads {[0 0] {:channel 0 :note 36}}
                                       :buttons {:capture {:channel 0 :controller 65}}}
@@ -144,7 +144,7 @@
     (try
       (testing "a Push 3 Capture button must be captured and unbound"
         (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Capture button"
-                              (show/connect-device! rt :push-3 {:session-id "p3" :user-mode? true :schedule! nil
+                              (show/connect-device! rt :push-3 {:session-id "p3" :user-mode? true :factory-buttons? false :schedule! nil
                                                                 :expression-mode :poly-aftertouch
                                                                 :layout {:pads {[0 0] {:channel 0 :note 36}}}
                                                                 :capture-button :capture
@@ -158,7 +158,7 @@
       (finally (show/stop! rt)))))
 
 (def ^:private mpe-capture-options
-  {:session-id "push3-mpe-capture" :user-mode? true :schedule! nil
+  {:session-id "push3-mpe-capture" :user-mode? true :factory-buttons? false :schedule! nil
    :expression-mode :mpe :zone {:manager-channel 0 :member-channels [1 2 3]}
    :mpe-note-cells {36 [0 0]}
    :capture-button :capture-probe :button-bindings {:other :shift}

@@ -77,6 +77,15 @@
     {:id :repl/toggle :title "Toggle REPL console" :category :develop
      ;; Opening the console is how you reach the REPL; what you evaluate is the step.
      :keywords ["console" "clojure" "eval" "quake"] :run [:repl/toggle] :repeatable? false :recordable? false}
+    {:id :vim/style :title "Use vim-style keys" :category :studio
+     :keywords ["vim" "modal" "normal" "control" "leader" "setting"] :run [:vim/set-style]
+     :recordable? false :repeatable? false}
+    {:id :vim/normal :title "Normal mode (edit)" :category :studio
+     :keywords ["vim" "mode" "edit" "escape"] :run [:vim/set-mode :vim/normal]
+     :recordable? false :repeatable? false :requires #{:vim}}
+    {:id :vim/control :title "Control mode (play the show)" :category :studio
+     :keywords ["vim" "mode" "insert" "play" "perform"] :run [:vim/set-mode :vim/control]
+     :recordable? false :repeatable? false :requires #{:vim}}
     {:id :tabs/next :title "Next view tab" :category :studio
      :keywords ["tab" "switch"] :run [:view-tabs/step 1 true]}
     {:id :tabs/previous :title "Previous view tab" :category :studio
@@ -101,15 +110,85 @@
     :keywords ["grand master" "dimmer" "level"]
     :command {:op :master/set} :params {:value {:type "number" :minimum 0 :maximum 1}} :required [:value]
     :surfaces #{:api :mcp :scheduler :macro :midi :push}}
+   ;; Transport is not a scheduled-event action, so these are not offered to
+   ;; the scheduler; agents (run_action) may start and stop the clock.
    {:id :show/play :title "Play transport" :category :show
     :keywords ["start" "clock" "transport"]
-    :command {:op :transport/set :fields {:transport {:playing? true}}} :requires #{:connected}}
+    :command {:op :transport/set :fields {:transport {:playing? true}}} :requires #{:connected}
+    :surfaces (disj surfaces :scheduler)}
    {:id :show/pause :title "Pause transport" :category :show
     :keywords ["stop" "clock" "transport"]
-    :command {:op :transport/set :fields {:transport {:playing? false}}} :requires #{:connected}}
+    :command {:op :transport/set :fields {:transport {:playing? false}}} :requires #{:connected}
+    :surfaces (disj surfaces :scheduler)}
+   ;; Holds protect performers from agents: only people clear them.
    {:id :show/clear-holds :title "Clear performer holds" :category :show
     :keywords ["release" "agents" "holds" "override"]
-    :command {:op :holds/clear} :requires #{:connected}}])
+    :command {:op :holds/clear} :requires #{:connected}
+    :surfaces (disj surfaces :scheduler :agent)}
+   ;; Operator reactions to the last agent change (#838). An agent may not
+   ;; rate its own work, so these are never offered to agents or the scheduler.
+   {:id :agent/like :title "Like the last agent change" :category :show
+    :keywords ["agent" "good" "thumbs up" "preference"]
+    :command {:op :preference/signal :fields {:signal :like}} :requires #{:connected}
+    :on-ack [:preference/confirmed "Liked"]
+    :params {:decision-id {:type "string"}}
+    :surfaces #{:palette :keyboard :midi :push :api :macro}}
+   {:id :agent/dislike :title "Dislike the last agent change" :category :show
+    :keywords ["agent" "bad" "thumbs down" "preference"]
+    :command {:op :preference/signal :fields {:signal :dislike}} :requires #{:connected}
+    :on-ack [:preference/confirmed "Disliked"]
+    ;; The owner checks the reason against tolglow.preference/reasons.
+    :params {:reason {:type "string"} :decision-id {:type "string"}}
+    :surfaces #{:palette :keyboard :midi :push :api :macro}}
+   {:id :agent/keep :title "Keep the last agent change" :category :show
+    :keywords ["agent" "keep" "pin" "preference"]
+    :command {:op :preference/signal :fields {:signal :keep}} :requires #{:connected}
+    :on-ack [:preference/confirmed "Kept"]
+    :params {:decision-id {:type "string"}}
+    :surfaces #{:palette :keyboard :midi :push :api :macro}}
+   ;; Push overlays (#1326): the show presses the overlay's button on each
+   ;; connected Push that has it (tolglow.show/push-mode-set!). Hardware
+   ;; modes stay with people, so agents and the scheduler don't get them.
+   {:id :push/open-cue-grid :title "Open the Push cue grid" :category :push
+    :keywords ["select" "launches" "pads" "mode"]
+    :command {:op :push/mode-set :fields {:mode :push/cue-grid}} :requires #{:connected}
+    :params {:session-id {:type "string"}}
+    :surfaces #{:palette :keyboard :midi :push :api :macro}}
+   {:id :push/open-step-editor :title "Open the Push step editor" :category :push
+    :keywords ["steps" "sequence" "composition" "mode"]
+    :command {:op :push/mode-set :fields {:mode :push/step-editor}} :requires #{:connected}
+    :params {:session-id {:type "string"}}
+    :surfaces #{:palette :keyboard :midi :push :api :macro}}
+   {:id :push/open-macro-draft :title "Open the Push macro draft" :category :push
+    :keywords ["composition" "draft" "macro" "mode"]
+    :command {:op :push/mode-set :fields {:mode :push/macro-draft}} :requires #{:connected}
+    :params {:session-id {:type "string"}}
+    :surfaces #{:palette :keyboard :midi :push :api :macro}}
+   {:id :push/open-studio :title "Open Studio on the Push" :category :push
+    :keywords ["navigate" "views" "actions" "pads" "mode"]
+    :command {:op :push/mode-set :fields {:mode :push/studio}} :requires #{:connected}
+    :params {:session-id {:type "string"}}
+    :surfaces #{:palette :keyboard :midi :push :api :macro}}
+   {:id :push/close-overlay :title "Close the Push overlay" :category :push
+    :keywords ["close" "overlay" "exit" "mode"]
+    :command {:op :push/mode-set :fields {:mode :push/live}} :requires #{:connected}
+    :params {:session-id {:type "string"}}
+    :surfaces #{:palette :keyboard :midi :push :api :macro}}])
+
+(defn- label [x] (cond (keyword? x) (subs (str x) 1) (nil? x) nil :else (str x)))
+
+(defn preference-toast
+  "What a surface shows once the owner accepts a preference press (#838):
+  which agent change it counted for, at which zero-based bar (as Studio's
+  timeline and the scheduler count), and whether it weighs
+  anything. verb is \"Liked\", \"Disliked\" or \"Kept\"."
+  [verb {:keys [bound weight]}]
+  (str verb " "
+       (if bound
+         (str "the agent's " (label (:op bound)) " at bar " (long (or (:bar bound) 0)))
+         "with no recent agent change to credit")
+       (when (and (number? weight) (zero? weight)) " (no operator input in the last 4 bars, so it weighs 0)")
+       "."))
 
 (def actions
   "Every action: client actions, then owner-command actions."
@@ -149,7 +228,7 @@
     (:command action) (assoc :params (or (:params action) {}) :required (vec (:required action)))))
 
 (def category-labels
-  {:studio "Studio" :show "Show" :view "View" :perform "Perform" :develop "Develop" :macro "Macro"})
+  {:cue "Cue" :studio "Studio" :show "Show" :view "View" :perform "Perform" :develop "Develop" :macro "Macro" :push "Push"})
 
 (defn allowed?
   "Whether action may be offered from surface. Actions without :surfaces are
@@ -160,11 +239,34 @@
        (not (and (= :palette surface) (false? (:palette? action))))
        (not (and (= :macro surface) (false? (:recordable? action))))))
 
+(def human-only-ops
+  "Owner ops an agent never runs through the registry, whatever an action's
+  :surfaces say: human master, blackout and holds stay authoritative (as
+  the scheduler's check-authority keeps them for agent plans)."
+  #{:master/set :blackout/set :holds/clear :holds/release-session})
+
+(defn surface-command
+  "The owner command {:op ...} that registry action id runs with args from
+  surface, or {:error message}: unknown id, not an owner command, not
+  offered on surface, bad args, or (surface :agent) a human-only op."
+  [id args surface]
+  (let [action (by-id (if (string? id) (keyword id) id))
+        command (when action (command-for action args))]
+    (cond
+      (nil? action) {:error (str "Unknown action " id)}
+      (not (:command action)) {:error (str (subs (str (:id action)) 1) " runs only in Studio")}
+      (not (allowed? action surface)) {:error (str (subs (str (:id action)) 1) " is not offered to " (name surface))}
+      (:error command) command
+      (and (= :agent surface) (human-only-ops (:op command)))
+      {:error "Human master, blackout and holds stay authoritative: agents cannot run that action"}
+      :else command)))
+
 (defn available?
   "Whether action can run now, given context {:connected? bool}."
-  [action {:keys [connected? recording]}]
+  [action {:keys [connected? recording vim?]}]
   (every? (fn [requirement] (case requirement
                                :connected connected?
+                               :vim (boolean vim?)
                                :recording (some? recording)
                                :not-recording (nil? recording)
                                true))
@@ -181,7 +283,11 @@
    :push/live {:title "Push: live" :source :push}
    :push/cue-grid {:title "Push: cue grid (Select or Reorder)" :source :push}
    :push/step-editor {:title "Push: step editor" :source :push}
-   :push/macro-draft {:title "Push: macro draft" :source :push}})
+   :push/macro-draft {:title "Push: macro draft" :source :push}
+   :push/studio {:title "Push: Studio" :source :push}
+   ;; Vim-style keys (#1424): Normal edits, Control plays the show.
+   :vim/normal {:title "Normal" :source :studio}
+   :vim/control {:title "Control" :source :studio}})
 
 ;; MIDI and controller bindings
 
@@ -236,7 +342,7 @@
   (if-let [rows (device-rows binding)]
     (let [ids (map :mode rows)]
       (or (some (fn [{:keys [mode target]}]
-                  (cond (and (some? mode) (not= :push (get-in modes [mode :source])))
+                  (cond (and (some? mode) (or (not= :push surface) (not= :push (get-in modes [mode :source]))))
                         (str mode " is not a " (name surface) " mode")
                         :else (:error (device-command target surface))))
                 rows)
@@ -268,12 +374,28 @@
   [bindings device-kind action-id]
   (device-unbind bindings device-kind action-id))
 
+(defn midi-control
+  "{:channel :type :number} of a generic MIDI control keyword, :ch1-note-36 or
+  :ch16-cc-20 (channels count from 1), else nil."
+  [control]
+  (when-let [[_ ch type n] (and (keyword? control) (re-matches #"ch(\d{1,2})-(note|cc)-(\d{1,3})" (name control)))]
+    (let [ch (parse-long ch) n (parse-long n)]
+      (when (and (<= 1 ch 16) (<= 0 n 127))
+        {:channel (dec ch) :type (keyword type) :number n}))))
+
+(defn midi-control-id
+  "The control keyword of a generic MIDI control (channel counts from 0)."
+  [channel type number]
+  (keyword (str "ch" (inc channel) "-" (name type) "-" number)))
+
 (defn device-control-label
   "A controller binding's label: \"Push 3: Note\", \"Push 2: CC 90\",
-  \"MIDI: ch 1 CC 20\"."
+  \"MIDI: ch 1 CC 20\" (a map or midi-control keyword)."
   [{:keys [device-kind control]}]
   (str (get device-labels device-kind (some-> device-kind name)) ": "
-       (cond (keyword? control) (str/capitalize (str/replace (name control) "-" " "))
+       (cond (midi-control control) (let [{:keys [channel type number]} (midi-control control)]
+                                      (str "ch " (inc channel) (if (= :note type) " note " " CC ") number))
+             (keyword? control) (str/capitalize (str/replace (name control) "-" " "))
              (integer? control) (str "CC " control)
              (map? control) (str "ch " (inc (or (:channel control) 0))
                                  (if (contains? control :note) (str " note " (:note control)) (str " CC " (:controller control))))
@@ -304,8 +426,96 @@
          "b" :show/blackout-toggle
          "space" :show/transport-toggle
          "mod+`" :repl/toggle}
-        (map (fn [{:keys [shortcut route]}] [shortcut (keyword "view" (name route))]))
+        ;; Cmd/Ctrl+digit: a bare digit is a Vim count (3@a) (Joen, Dec 7).
+        (map (fn [{:keys [shortcut route]}] [(str "mod+" shortcut) (keyword "view" (name route))]))
         pages/navigation))
+
+(def control-actions
+  "Client actions that play the show. With vim-style keys they fire only in
+  Control mode (#1424), so keys typed in Normal mode never change the
+  lights; owner-command actions count too."
+  #{:show/blackout-toggle :show/transport-toggle :show/end-all})
+
+(def vim-mode-keys
+  "Keys that switch vim modes or start Leader maps while vim-style keys are
+  on, so they can't be rebound then: i, Escape, Leader (\\) and
+  LocalLeader (,)."
+  #{"i" "escape" "\\" ","})
+
+(defn control-action?
+  "Whether action id plays the show (see `control-actions`): also every
+  owner command on the show itself (blackout, master, transport, holds);
+  agent preferences and Push overlays don't change the lights."
+  [id]
+  (or (contains? control-actions id)
+      (= "cue-launch" (some-> id namespace))
+      (and (some? (:command (by-id id))) (= "show" (namespace id)))))
+
+(def leader
+  "The vim-style <Leader> key step (#1424)."
+  "\\")
+
+(def local-leader
+  "The vim-style <LocalLeader> key step: maps for the current view."
+  ",")
+
+(def ^:private view-letters
+  "The letter after <Leader> g that goes to each view."
+  {:perform "p" :compose "c" :rig "r" :library "d" :assistant "a" :connections "n" :develop "e" :debug "b"})
+
+(def leader-maps
+  "Mnemonic <Leader> maps (key steps after Leader) -> action id (#1424):
+  g go to a view, s show, a agent, m macro, t tab, p Push, d develop;
+  Leader Leader opens the palette, as in many Vim setups."
+  (into {"\\" :palette/open "?" :palette/shortcuts "." :action/repeat-last "v" :vim/style
+         "s b" :show/blackout-toggle "s t" :show/transport-toggle "s p" :show/play "s s" :show/pause
+         "s e" :show/end-all "s h" :show/clear-holds "s x" :show/export "s c" :show/checkpoints
+         "s o" :show/operator-history
+         "a l" :agent/like "a d" :agent/dislike "a k" :agent/keep
+         "m r" :action-macro/record "m s" :action-macro/stop
+         "t n" :tabs/next "t p" :tabs/previous "t u" :tabs/reopen
+         "p c" :push/open-cue-grid "p s" :push/open-step-editor "p m" :push/open-macro-draft
+         "p o" :push/open-studio "p x" :push/close-overlay
+         "d r" :repl/toggle}
+        (for [{:keys [route]} pages/navigation :let [letter (view-letters route)] :when letter]
+          [(str "g " letter) (keyword "view" (name route))])))
+
+(def local-leader-maps
+  "Mnemonic <LocalLeader> maps per view: view -> {key steps -> action id}."
+  {:perform {"e" :perform/toggle-edit}})
+
+(defn leader-bindings
+  "Keyboard bindings of the Leader maps, plus view's LocalLeader maps."
+  [view]
+  (merge (into {} (map (fn [[keys id]] [(str leader " " keys) id])) leader-maps)
+         (into {} (map (fn [[keys id]] [(str local-leader " " keys) id])) (get local-leader-maps view))))
+
+(defn leader-mappable?
+  "Whether action should have a Leader or LocalLeader map: offered on the
+  keyboard, needing no arguments, and not a mode switch (i, Escape)."
+  [action]
+  (and (allowed? action :keyboard) (not (false? (:palette? action))) (empty? (:required action))
+       (not (#{:vim/normal :vim/control} (:id action)))))
+
+(defn vim-bindings
+  "base (keyboard bindings, binding -> target) for vim-style mode in view,
+  or base itself when vim-style keys are off (mode nil). Both modes add the
+  Leader maps and view's LocalLeader maps. Control keeps every binding and
+  adds Escape for Normal; Normal drops the bindings that play the show and
+  adds i for Control, as Insert in Vim (#1424)."
+  ([mode base] (vim-bindings mode base nil))
+  ([mode base view]
+   (let [target-ids (fn [bindings] (set (map (comp first binding-target) (vals bindings))))
+         ;; An action the user unbound (a default key, now none) loses its maps too.
+         unbound (remove (target-ids base) (target-ids default-bindings))
+         leaders (into {} (remove (fn [[_ id]] (some #{id} unbound))) (leader-bindings view))
+         ;; A key bound alone to Leader or LocalLeader would end every map at once.
+         with-leaders (merge leaders (apply dissoc base vim-mode-keys))]
+     (case mode
+       :vim/control (assoc with-leaders "escape" :vim/normal)
+       :vim/normal (-> (into {} (remove (fn [[_ target]] (control-action? (first (binding-target target))))) with-leaders)
+                       (assoc "i" :vim/control))
+       base))))
 
 (def global-actions
   "Actions whose Cmd/Ctrl chords also work while typing in a field (mod+k,
@@ -369,6 +579,8 @@
 (def registers
   "Vim-style macro registers: a to z."
   (mapv str "abcdefghijklmnopqrstuvwxyz"))
+
+(defn- parse-long* [digit] #?(:clj (Long/parseLong digit) :cljs (js/parseInt digit 10)))
 
 (defn- target-id [target] (if (vector? target) (first target) target))
 
@@ -450,6 +662,22 @@
                     (or (= id (target-id target)) (= id (target-id (get defaults binding)))))
                   overrides))))
 
+(defn count-digit
+  "Vim count state after key step, or nil when step is not part of a count:
+  1-9 start one, 0 only continues it, and a digit bound in the current
+  table (compiled) stays a binding. state is {:n :at} or nil."
+  [compiled state step now]
+  (let [live (when (and state (<= (- now (:at state)) register-timeout-ms)) state)]
+    (when (and (re-matches #"[0-9]" (str step)) (not (contains? compiled [step]))
+               (or live (not= "0" step)))
+      {:n (min 100 (+ (* 10 (:n live 0)) (parse-long* step))) :at now})))
+
+(defn count-applies?
+  "Whether a count prefix applies to action id: running a macro (3@a),
+  repeating the last action (3@@) or launching a cue (#1423)."
+  [id]
+  (or (= :action/repeat-last id) (contains? #{"action-macro" "cue-launch"} (namespace id))))
+
 (defn mode-bindings
   "Keyboard bindings in mode, binding -> action id or [id args], over base
   (default-bindings with the user's overrides).
@@ -471,6 +699,15 @@
   [bindings]
   (into {} (map (fn [[binding id]] [(str/split binding #" ") id])) bindings))
 
+(defn held-prefix
+  "The steps of sequence state still held at now (Shift for
+  `sequence-timeout-ms`, others for `register-timeout-ms`), or nil once
+  it has expired."
+  [state now]
+  (let [pending (:pending state)
+        timeout (if (= ["shift"] pending) sequence-timeout-ms register-timeout-ms)]
+    (when (and (seq pending) (<= (- now (:at state 0)) timeout)) pending)))
+
 (defn resolve-key
   "Feed one key step to the sequence resolver. state is {:pending [steps]
   :at ms} or nil; compiled is (compile-bindings bindings). Returns
@@ -479,9 +716,7 @@
   `sequence-timeout-ms`, others for `register-timeout-ms`); anything else
   drops the held prefix and is tried on its own."
   [compiled state step now]
-  (let [pending (:pending state)
-        timeout (if (= ["shift"] pending) sequence-timeout-ms register-timeout-ms)
-        held (when (and (seq pending) (<= (- now (:at state 0)) timeout)) pending)
+  (let [held (held-prefix state now)
         attempt (fn [steps]
                   (if-let [id (get compiled steps)]
                     {:state nil :action id :binding (str/join " " steps)}
@@ -514,11 +749,15 @@
   [binding mac?]
   (str/join " " (map #(step-label % mac?) (str/split binding #" "))))
 
+(defn- leader-sequence? [binding]
+  (or (str/starts-with? binding (str leader " ")) (str/starts-with? binding (str local-leader " "))))
+
 (defn bindings-for
-  "Bindings that reach action id, shortest first."
+  "Bindings that reach action id, shortest first; Leader maps after the
+  others, so hints and the footer prefer a direct key."
   [bindings id]
   (->> bindings (keep (fn [[binding target]] (when (= id (if (vector? target) (first target) target)) binding)))
-       (sort-by (juxt count identity)) vec))
+       (sort-by (juxt leader-sequence? count identity)) vec))
 
 (defn footer-hints
   "The few shortcuts the footer shows, as [[label text] ...]: palette, blackout,
@@ -530,8 +769,11 @@
     (cond-> (vec (keep (fn [[id text]] (when-let [b (first-binding id)] [(binding-label b mac?) text]))
                        [[:palette/open "actions"] [:show/blackout-toggle "blackout"]
                         [:show/transport-toggle "transport"]]))
-      (and (seq views) (= views (map str (range 1 (inc (count views))))))
-      (conj [(if (= 1 (count views)) (first views) (str (first views) "–" (last views))) "views"]))))
+      (and (seq views) (= views (map #(str "mod+" %) (range 1 (inc (count views))))))
+      (conj [(if (= 1 (count views))
+               (binding-label (first views) mac?)
+               (str (binding-label (first views) mac?) "–" (count views)))
+             "views"]))))
 
 ;; Search
 
@@ -587,7 +829,7 @@
    :register register
    :keywords ["macro" (str "@" register) (str "register " register)]
    :run [:action-macro/run {:register register}]
-   :surfaces #{:palette :keyboard :macro}})
+   :surfaces #{:palette :keyboard :macro :push}})
 
 (defn record-step
   "Append an invocation to a recording. A step keeps the action id, its args
@@ -603,24 +845,27 @@
 
 (defn macro-scope
   "Where a macro is saved (Joen, #1326): :show when any step names a show ID
-  (a cue, instance, fixture...), otherwise :user. No registry action takes a
-  show ID yet, so today every macro is :user. REPL steps are :user too: their
-  source can't be reliably read for show IDs."
+  (a cue launch, instance, fixture...), otherwise :user. REPL steps are :user
+  too: their source can't be reliably read for show IDs."
   [{:keys [steps]}]
-  (if (some (fn [{:keys [args]}] (some #{:cue-id :instance-id :fixture-id :effect-id :page-id} (keys args))) steps)
+  (if (some (fn [{:keys [id args]}]
+              (or (= "cue-launch" (some-> id namespace))
+                  (some #{:cue-id :instance-id :fixture-id :effect-id :page-id} (keys args))))
+            steps)
     :show :user))
 
 (defn search
-  "Actions offered on surface, ranked for query. context: {:view :connected?
+  "Actions offered on (:surface context, default :palette), ranked for query.
+  context: {:view :connected?
   :recent [ids] :bound-only? bool :bindings map :extra [actions]}. :extra
   adds actions that live in app state (recorded macros). The current view's
   actions rank first, then recently used ones; unavailable actions stay
   listed, marked, so the palette shows why they can't run."
-  [query {:keys [view recent bound-only? bindings extra] :as context}]
+  [query {:keys [view recent bound-only? bindings extra surface] :or {surface :palette} :as context}]
   (let [recent-rank (into {} (map-indexed (fn [i id] [id (- 20 i)])) (take 20 recent))
         bound (when bound-only? (set (map #(if (vector? %) (first %) %) (vals bindings))))]
     (->> (concat actions extra)
-         (filter #(allowed? % :palette))
+         (filter #(allowed? % surface))
          (filter #(or (not bound-only?) (contains? bound (:id %)) (:register %)))
          (keep (fn [action]
                  (when-let [score (match-score query action)]
@@ -633,3 +878,94 @@
                                     (if (= (:id action) (keyword "view" (name (or view :none)))) -30 0))))))
          (sort-by (juxt (comp - :score) :title))
          vec)))
+
+(def studio-report-limit
+  "Most actions a Studio report lists for the Push display (#1415)."
+  64)
+
+(defn studio-report
+  "The actions a Push in Studio mode shows (#1415): those offered on :push,
+  ranked as the palette ranks them (the current view's first), each with
+  whether it can run now, whether it is running (a macro replaying, or
+  recording for Record/Stop), and whether the owner runs it (:command?)
+  rather than a Studio tab. context is the palette's, plus :running (the
+  replaying macro's register)."
+  [{:keys [recording running] :as context}]
+  (into []
+        ;; Actions needing arguments the display can't give (Run macro, Set master) stay off it.
+        (comp (remove #(or (false? (:palette? %)) (seq (:required %))))
+              (take studio-report-limit)
+              (map (fn [{:keys [id title category available? command register]}]
+                     {:id id :title title :category category :available? (boolean available?)
+                      :running? (boolean (or (and running (= register running))
+                                             (and recording (#{:action-macro/record :action-macro/stop} id))))
+                      :command? (some? command)})))
+        (search "" (assoc context :surface :push))))
+
+;; Cues (#1423)
+
+(defn cue-key
+  "A cue ID as a readable keyword name: namespaced or keyword IDs
+  (:page/a, \"user/wash\") would print as keywords EDN can't read back."
+  [id]
+  (let [text (if (keyword? id) (subs (str id) 1) (str id))]
+    (str/replace text #"[^A-Za-z0-9_.*+!?-]" "_")))
+
+(defn cue-action
+  "The palette action that launches cue {:id :name}. Its id is
+  :cue-launch/<cue-key>; a count runs it that many times, bar-spaced."
+  [{:keys [id name]}]
+  {:id (keyword "cue-launch" (cue-key id))
+   :title (str "Launch " (or (not-empty (str name)) (if (keyword? id) (subs (str id) 1) (str id))))
+   :category :cue
+   :cue-id id
+   :keywords ["cue" "launch" "fire" (str id)]
+   :run [:actions/cue-run id]
+   :requires #{:connected}
+   ;; Keys and Push pads for cues come later: rebinding and controllers only
+   ;; know the static registry.
+   :surfaces #{:palette :macro}})
+
+(defn duration-beats
+  "Beats in a musical duration {:beats :bars :phrases}, or nil."
+  [duration {:keys [beats-per-bar bars-per-phrase] :or {beats-per-bar 4 bars-per-phrase 4}}]
+  (when (map? duration)
+    (let [{:keys [beats bars phrases]} duration
+          total (+ (or beats 0) (* beats-per-bar (or bars 0)) (* beats-per-bar bars-per-phrase (or phrases 0)))]
+      (when (pos? total) total))))
+
+(defn repeat-bars
+  "Whole bars between the starts of a counted cue's runs (#1423): its
+  duration rounded up to a bar, at least one. duration-ms converts at bpm."
+  [{:keys [duration duration-ms]} meter bpm]
+  (let [per-bar (:beats-per-bar meter 4)
+        beats (or (duration-beats duration meter)
+                  (when (and (number? duration-ms) (number? bpm) (pos? bpm)) (/ (* duration-ms bpm) 60000)))]
+    (max 1 (int (#?(:clj Math/ceil :cljs js/Math.ceil) (- (/ (or beats per-bar) per-bar) 1e-9))))))
+
+(defn counted-launch
+  "The scheduler launch options for one run of a counted cue: a one-shot for
+  its musical duration, or its duration-ms in beats at bpm (the scheduler
+  takes only :mode :duration :params)."
+  [{:keys [duration duration-ms]} bpm]
+  (cond-> {:mode "one-shot"}
+    (map? duration) (assoc :duration duration)
+    (and (not (map? duration)) (number? duration-ms) (number? bpm) (pos? bpm))
+    (assoc :duration {:beats (/ (* duration-ms bpm) 60000)})))
+
+(defn counted-launch-events
+  "The later scheduled launches of a counted cue run whose first launch is
+  due at beat first: n-1 events, each a whole number of bars after the last
+  (scheduler `:at` positions are zero-based beats)."
+  [cue-id launch first n bars per-bar]
+  (vec (for [i (range 1 n)]
+         {:op :cue/launch :cue-id cue-id :launch launch :at {:beat (+ first (* i bars per-bar))}})))
+
+(defn query-count
+  "[count rest] when a palette query starts with a count (\"3 strobe\"),
+  else [nil query]."
+  [query]
+  (if-let [[_ n rest] (re-matches #"\s*([1-9][0-9]{0,2})\s+(.*)" (str query))]
+    [(min 64 (parse-long* n)) rest]
+    [nil query]))
+

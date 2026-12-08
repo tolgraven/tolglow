@@ -356,15 +356,15 @@
        [:input#fixture-library-query {:type "search" :placeholder "Robe LEDBeam, RGBW wash…" :value (:query s)
                                      :on-change #(input! [:query] (event-value %))}]]
       [:div.button-row
-       [:button.button {:type "submit" :disabled busy?} "Search saved"]
-       [:button.button.primary {:type "button" :disabled busy? :on-click #(rf/dispatch [:fixtures/search true])} "Search OFL ↗"]]]
+       [:button.button {:data-icon "search" :type "submit" :disabled busy?} "Search saved"]
+       [:button.button.primary {:data-icon "search" :type "button" :disabled busy? :on-click #(rf/dispatch [:fixtures/search true])} "Search OFL"]]]
      [:div.fixture-catalog-filter
       [:label {:for "fixture-manufacturer"} "Manufacturer catalog"
        [:select#fixture-manufacturer {:value (:manufacturer s) :on-change #(input! [:manufacturer] (event-value %))}
         [:option {:value ""} "All manufacturers"]
         (for [manufacturer manufacturers]
           ^{:key (:key manufacturer)} [:option {:value (:key manufacturer)} (:name manufacturer)])]]
-      [:button.button {:type "button" :disabled busy? :on-click #(rf/dispatch [:fixtures/refresh])}
+      [:button.button {:data-icon (if (seq (:manufacturer s)) "save" "folder-open") :type "button" :disabled busy? :on-click #(rf/dispatch [:fixtures/refresh])}
        (if (seq (:manufacturer s)) "Save this catalog" "Load manufacturers")]]
      [:div.fixture-results-heading [:span (str (:total s) " matches")]
       [:span (str (get-in s [:metadata :catalog-count] 0) " saved catalog entries")]]
@@ -384,7 +384,7 @@
         [:label {:for "fixture-mode"} "DMX mode"
          [:select#fixture-mode {:value (:mode s) :on-change #(input! [:mode] (event-value %))}
           (for [mode (:modes s)] ^{:key mode} [:option {:value mode} mode])]]
-        [:button.button.primary {:type "button" :disabled (or busy? (str/blank? (:mode s)))
+        [:button.button.primary {:data-icon "upload" :type "button" :disabled (or busy? (str/blank? (:mode s)))
                                  :on-click #(rf/dispatch [:fixtures/import])} "Import mode for review"]])
      [:div.fixture-import-actions
       [:label.button.fixture-file {:for "fixture-upload"} "Upload OFL / QXF / GDTF"
@@ -394,7 +394,7 @@
                                             (when-let [file (aget (.. event -target -files) 0)]
                                               (rf/dispatch [:fixtures/upload file]))
                                             (set! (.. event -target -value) ""))}]]
-      [:button.text-button {:type "button" :disabled busy? :on-click #(rf/dispatch [:fixtures/new])} "Create a fixture type →"]]]))
+      [:button.text-button {:data-icon "plus" :type "button" :disabled busy? :on-click #(rf/dispatch [:fixtures/new])} "Create a fixture type"]]]))
 
 (defn- type-field [s key title numeric?]
   [:label {:for (str "fixture-type-" (name key))} title
@@ -444,9 +444,9 @@
                      :aria-label (str (wire attribute) " " title)
                      :value (get-in s [:channel-edits attribute key] fallback)
                      :on-change #(rf/dispatch-sync [:fixtures/edit-channel attribute key (event-value %)])}]])
-         [:button.icon-button {:type "button" :disabled (boolean (:busy s))
+         [:button.icon-button {:data-icon "x" :type "button" :disabled (boolean (:busy s))
                                :aria-label (str "Remove " (wire attribute) " channel")
-                               :on-click #(rf/dispatch [:fixtures/remove-channel attribute])} "×"]])]
+                               :on-click #(rf/dispatch [:fixtures/remove-channel attribute])}]])]
      (let [unmapped (filter #(and (some? (:key %)) (nil? (:attribute %)))
                             (get-in s [:definition :channel-definitions]))]
        (when (seq unmapped)
@@ -457,10 +457,10 @@
       [:label {:for "fixture-add-attribute"} "Add a channel attribute"
        [:input#fixture-add-attribute {:type "text" :placeholder "red, dimmer, pan…" :value (:add-channel s)
                                       :disabled (boolean (:busy s)) :on-change #(input! [:add-channel] (event-value %))}]]
-      [:button.button {:type "button" :disabled (boolean (or (:busy s) (str/blank? (:add-channel s))))
+      [:button.button {:data-icon "plus" :type "button" :disabled (boolean (or (:busy s) (str/blank? (:add-channel s))))
                        :on-click #(rf/dispatch [:fixtures/add-channel])} "Add channel"]]
      (when (or (seq (:channel-edits s)) (seq (:field-edits s)))
-       [:button.text-button {:type "button" :disabled (boolean (:busy s))
+       [:button.text-button {:data-icon "check" :type "button" :disabled (boolean (:busy s))
                              :on-click #(rf/dispatch [:fixtures/apply-form])} "Apply edits to the advanced definition"])]))
 
 (defn- review [s]
@@ -511,7 +511,7 @@
                     [field s (keyword (str (name axis) "-max")) "Maximum angle · degrees"]])
      (when (get-in db [:ui :rig-dirty?])
        [:p.fixture-invalid "Save or discard your current rig edits before adding this instance."])
-     [:button.button.primary {:type "button" :disabled (boolean (or (:busy s) (get-in db [:ui :rig-dirty?])))
+     [:button.button.primary {:data-icon "plus" :type "button" :disabled (boolean (or (:busy s) (get-in db [:ui :rig-dirty?])))
                               :on-click #(rf/dispatch [:fixtures/patch])} "Add fixture to rig"]]))
 
 (def panel

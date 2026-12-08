@@ -49,16 +49,16 @@
              (not configured?) "None configured"
              revoked? (str "Revoked" (some->> (clock-time revoked-at-ms) (str " at ")))
              :else "Active")]
-      [:button.text-button {:type "button" :disabled (boolean loading?) :on-click #(rf/dispatch [::load])} "Refresh"]]
+      [:button.text-button {:data-icon "refresh-cw" :type "button" :disabled (boolean loading?) :on-click #(rf/dispatch [::load])} "Refresh"]]
      (when (and configured? (not revoked?))
        (if confirm?
          [:div.agent-credential-confirm
           [:span.small "Refuse this credential on every request from now on? Agents need a listener restart with a new token."]
-          [:button.text-button {:type "button" :disabled (or pending (not connected?))
+          [:button.text-button {:data-icon "ban" :type "button" :disabled (or pending (not connected?))
                                 :aria-label "Confirm revoking the agent credential"
                                 :on-click #(rf/dispatch [::revoke])} "Revoke now"]
-          [:button.text-button {:type "button" :on-click #(rf/dispatch [::confirm false])} "Keep"]]
-         [:button.text-button {:type "button" :disabled (not connected?)
+          [:button.text-button {:data-icon "check" :type "button" :on-click #(rf/dispatch [::confirm false])} "Keep"]]
+         [:button.text-button {:data-icon "ban" :type "button" :disabled (not connected?)
                                :aria-label "Revoke the agent credential"
                                :on-click #(rf/dispatch [::confirm true])} "Revoke…"]))
      (when (and configured? (seq sessions))

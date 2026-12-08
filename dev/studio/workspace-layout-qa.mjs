@@ -61,6 +61,12 @@ async function exerciseEditor(page) {
   assert.equal(await source.inputValue(),original);
 }
 
+// Launch settings lock while a session runs, and the pane opens one on first show.
+async function endShell(page) {
+  await page.getByRole('button',{name:'End shell',exact:true}).click();
+  await page.getByRole('button',{name:'Open shell',exact:true}).waitFor();
+}
+
 // The terminal pane is the terminal: it spans the pane and reaches the viewport bottom.
 async function terminalPane(page,height) {
   const pane=name=>page.getByRole('navigation',{name:'Development workspace views'}).getByRole('button',{name,exact:true});
@@ -73,6 +79,7 @@ async function terminalPane(page,height) {
   // The pane opens a login shell on its first mount.
   await page.getByRole('button',{name:'End shell',exact:true}).waitFor();
   await screenshot(page,'desktop-terminal');
+  await endShell(page);
   await page.getByRole('button',{name:'Terminal launch options'}).click();
   const options=page.locator('.studio-terminal__popover');
   // A wrapping label's text includes the option names, so find the select directly.
@@ -95,6 +102,7 @@ async function fieldVariants(page) {
     await page.locator('#workspace-source').waitFor();
     await page.locator('.workspace-tabs').screenshot({path:join(out,`field-${variant}-files.png`),clip:undefined});
     await pane('Terminal').click();
+    await endShell(page);
     await page.getByRole('button',{name:'Terminal launch options'}).click();
     const options=page.locator('.studio-terminal__popover');
     await options.locator('select:has(option[value="tmux"])').selectOption('tmux');
@@ -149,6 +157,8 @@ async function delayedStart(page) {
 
 async function verifySize(name,width,height) {
   const page=await browser.newPage({viewport:{width,height},hasTouch:name!=='desktop'});
+  // Layout checks measure the plain-text editor; exerciseEditor switches to Neovim itself.
+  await page.addInitScript(()=>localStorage.setItem('tolglow.editor.engine','text'));
   const errors=[];
   page.on('pageerror',error=>errors.push(error.message));
   try {
@@ -164,6 +174,8 @@ async function verifySize(name,width,height) {
     assert.equal(await create.isVisible(),false);
     await page.locator('.workspace-file[title="src/core.clj"]').click();
     await page.locator('#workspace-source').waitFor();
+    // The textarea's own text is transparent; the coloured copy must hold the source.
+    await page.waitForFunction(()=>document.querySelector('.code-area__highlight code')?.innerHTML.includes('hljs-'),null,{timeout:5000});
     await screenshot(page,name);
     const m=measurements[name]=await measure(page);
     assert.equal(m.overflow,0);

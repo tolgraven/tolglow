@@ -526,7 +526,11 @@ export class WorkerRoomPreview {
       }
       this.fallback.onNavigationChange(state => this.notifyNavigation(state));
       if (this.paused) this.fallback.pause();
-      this.fallback.whenReady.then(this.resolveReady);
+      this.fallback.whenReady.then(ready => {
+        // A working page-thread renderer is an expected outcome, not an error (#1444).
+        if (ready) console.info('Tolglow preview: rendering on the page thread:', reason);
+        this.resolveReady(ready);
+      });
       this.fallback.activity.inheritLeases(activity);
     } else {
       this.error = reason; this._ready = false; this.resolveReady(false); this.setStatus(`Preview unavailable: ${reason}`);

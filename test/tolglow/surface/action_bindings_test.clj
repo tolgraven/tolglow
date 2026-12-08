@@ -5,6 +5,7 @@
             [tolglow.studio.actions :as actions]
             [tolglow.surface.action-bindings :as action-bindings]
             [tolglow.surface.push-2 :as push-2]
+            [tolglow.surface.push-3 :as push-3]
             [tolglow.surface.push-vector-encoders-test :as capture]))
 
 (def ^:private layout
@@ -44,6 +45,7 @@
       (input! "modes" [0xb0 87 127]) (input! "modes" [0xb0 87 0]) (tick!)
       (is (false? (blackout? runtime)) "Outside the cue grid the button is unbound")
       (is (= {"modes" :push/live} (get-in (show/snapshot runtime) [:status :push-modes])))
+      (is (= {"modes" :push-2} (get-in (show/snapshot runtime) [:status :controller-sessions])))
       (input! "modes" [0xb0 48 127]) (input! "modes" [0xb0 48 0]) (tick!)
       (is (= :push/cue-grid (push-2/mode (:local (session/snapshot device)))))
       (is (= {"modes" :push/cue-grid} (get-in (show/snapshot runtime) [:status :push-modes]))
@@ -167,4 +169,94 @@
       (testing "a vector button is refused by whichever part checks it first"
         (is (#{:invalid-action-bindings :invalid-vector-encoders}
              (refusal #(#'capture/connect-3! h "d" {:layout layout :action-bindings {:b0 :show/play}})))))
+      (finally (show/stop! runtime)))))
+
+(deftest generic-midi-controls-run-stored-actions-and-learn
+  (testing "controls, labels and validation"
+    (is (= {:channel 0 :type :note :number 36} (actions/midi-control :ch1-note-36)))
+    (is (nil? (actions/midi-control :ch17-cc-1)))
+    (is (= "MIDI: ch 2 CC 20" (actions/device-control-label {:device-kind :midi :control :ch2-cc-20})))
+    (is (= {:action-bindings {:midi {:ch1-note-36 :show/play}}}
+           (action-bindings/normalize-settings {:action-bindings {"midi" {"ch1-note-36" "show/play"}}})))
+    (doseq [bad [{:action-bindings {:midi {:note-36 :show/play}}}
+                 {:action-bindings {:midi {:ch1-cc-20 {:mode :push/live :target :show/play}}}}]]
+      (is (thrown? clojure.lang.ExceptionInfo (action-bindings/validate-settings! bad)) (pr-str bad)))
+    (is (false? ((action-bindings/midi-free [{:event {:type :control-change :controller 20}}]) :ch3-cc-20))
+        "A pattern without a channel takes every channel")
+    (is (true? ((action-bindings/midi-free [{:event {:type :note-on :channel 0 :note 36} :cue-id "a"}]) :ch1-note-37))))
+  (let [{:keys [runtime input! tick! transport]} (#'capture/harness)
+        learn #(get-in (show/snapshot runtime) [:status :controller-learn])
+        store! (fn [bindings]
+                 (let [reply (show/submit! runtime :settings {:scope :controllers :values {:action-bindings bindings}})]
+                   (tick!)
+                   (:status (deref reply 1000 ::missing))))]
+    (try
+      (show/connect-device! runtime :midi {:session-id "pads" :transport (transport "pads") :schedule! nil
+                                           :bindings [{:event {:type :note-on :channel 0 :note 40} :cue-id "nope"}]})
+      (tick!)
+      (is (= {"pads" :midi} (get-in (show/snapshot runtime) [:status :controller-sessions]))
+          "Studio sees a generic MIDI session it can learn from")
+      (is (= :accepted (store! {"midi" {"ch1-cc-20" ["show/blackout-set" {:value true}]
+                                        "ch1-note-36" ["show/blackout-set" {:value false}]
+                                        "ch1-note-40" ["show/blackout-set" {:value true}]}})))
+      (input! "pads" [0xb0 20 1] [0xb0 20 90]) (tick!)
+      (is (true? (blackout? runtime)) "A CC above 0 runs the action")
+      (show/submit! runtime {:op :blackout/set :value false}) (tick!)
+      (input! "pads" [0xb0 20 127]) (tick!)
+      (is (false? (blackout? runtime)) "A CC still held does not run again")
+      (input! "pads" [0xb0 20 0] [0xb0 20 64]) (tick!)
+      (is (true? (blackout? runtime)) "Back to 0 and up again is a new press")
+      (input! "pads" [0x90 36 100] [0x80 36 0]) (tick!)
+      (is (false? (blackout? runtime)) "A note runs its action")
+      (input! "pads" [0x90 40 100] [0x80 40 0]) (tick!)
+      (is (false? (blackout? runtime)) "The session's own binding keeps its control")
+      (show/controller-learn! runtime {:on? true})
+      (input! "pads" [0x91 50 100] [0x81 50 0]) (tick!)
+      (is (= {:device-kind :midi :control :ch2-note-50 :session-id "pads"}
+             (select-keys (:learned (learn)) [:device-kind :control :session-id])))
+      (finally (show/stop! runtime)))))
+
+(deftest generic-midi-review-cases
+  (is (= {:action-bindings {:midi {:ch1-note-36 :show/play}}}
+         (action-bindings/normalize-settings {:action-bindings {:midi {"ch01-note-036" "show/play"}}}))
+      "One spelling per control")
+  (is (thrown? clojure.lang.ExceptionInfo (action-bindings/validate-settings! {:action-bindings {:midi {:ch01-note-36 :show/play}}})))
+  (is (nil? (action-bindings/midi-button {:type :control-change :controller 20 :value 1.0})) "No channel, no control")
+  (is (= [:ch1-cc-20 true] (action-bindings/midi-button {:type :control-change :channel 0 :controller 20 :value 1.0})))
+  (is (true? ((action-bindings/midi-free [{:event {:type :note-on :channel 0} :cue-id "a"}]) :ch1-cc-20))
+      "A note cue binding never takes a CC")
+  (is (= {:action-bindings {:push-3 {:push3/foo :show/play}}}
+         (action-bindings/normalize-settings {:action-bindings {:push-3 {:push3/foo :show/play}}}))))
+
+(deftest the-palette-switches-push-modes-by-pressing-overlay-buttons
+  (is (= {:push/step-editor [[0xb4 28 127] [0xb4 28 0]]}
+         (push-3/mode-buttons {:layout layout :step-editor {:button :note}})))
+  (is (= {:push/cue-grid [[0xb0 88 127] [0xb0 88 0]]} (push-2/mode-buttons {:cue-grid {:buttons {88 :cue-grid/reorder}}}))
+      "A grid with only Reorder opens and closes with it")
+  (let [{:keys [runtime tick!] :as h} (#'capture/harness)
+        modes #(get-in (show/snapshot runtime) [:status :push-modes])]
+    (try
+      (#'capture/connect-2! h "grid" {:active-cue-grid? true :action-bindings {87 :push/open-cue-grid}})
+      (testing "a button on the same Push opens it without waiting on its own lock"
+        (let [started (System/nanoTime)]
+          ((:input! h) "grid" [0xb0 87 127] [0xb0 87 0])
+          (is (< (- (System/nanoTime) started) 2e9) "The press doesn't wait out the 5 s device reply"))
+        (loop [n 0] (when (and (< n 100) (not= {"grid" :push/cue-grid} (modes))) (Thread/sleep 20) (recur (inc n))))
+        (is (= {"grid" :push/cue-grid} (modes)))
+        (show/push-mode-set! runtime {:mode :push/live}))
+      (is (= {:status :accepted :sessions {"grid" :push/cue-grid}} (show/push-mode-set! runtime {:mode :push/cue-grid})))
+      (is (= {"grid" :push/cue-grid} (modes)))
+      (testing "quick repeated commands run in order and don't undo each other"
+        (let [replies (doall (repeatedly 3 #(show/submit! runtime {:op :push/mode-set :mode :push/cue-grid})))]
+          (is (every? #(= :accepted (:status (deref % 2000 ::missing))) replies))
+          (is (= {"grid" :push/cue-grid} (modes)))))
+      (is (= :rejected (:status (show/push-mode-set! runtime {:mode :push/step-editor}))) "Push 2 has no step editor")
+      (is (= :rejected (:status (show/push-mode-set! runtime {:mode :normal}))) "A Studio mode")
+      (is (= :human-only (:code (show/push-mode-set! runtime {:mode :push/live :source {:adapter :agent}}))))
+      (testing "the registry action runs through the command path"
+        (let [command (actions/device-command :push/close-overlay :midi)
+              reply (show/submit! runtime command)]
+          (tick!)
+          (is (= :accepted (:status (deref reply 2000 ::missing))))
+          (is (= {"grid" :push/live} (modes)))))
       (finally (show/stop! runtime)))))

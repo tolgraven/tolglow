@@ -157,9 +157,9 @@
        ^{:key (str "onset-" (wire subscriber-id))}
        [:li.stem-route {:data-kind "onset"}
         [:span (str "Onset → launch " (str/join ", " (map cue-name (:ids select))) (when-not enabled? " · disabled"))]
-        [:button.icon-button {:type "button" :aria-label (str "Remove " (wire subscriber-id))
+        [:button.icon-button {:data-icon "x" :type "button" :aria-label (str "Remove " (wire subscriber-id))
                               :disabled (or (not ready?) (:request-id edit))
-                              :on-click #(rf/dispatch [:stems/unroute-onset owner (get by-id subscriber-id)])} "×"]])
+                              :on-click #(rf/dispatch [:stems/unroute-onset owner (get by-id subscriber-id)])}]])
      (for [{:keys [route-id feature cue-id param knob-id]} ports]
        ^{:key (str "port-" (pr-str route-id))}
        [:li.stem-route {:data-kind (if knob-id "knob" "level")}
@@ -177,21 +177,21 @@
           [:select {:aria-label (str stem " cue") :value cue :on-change #(swap! choice assoc :cue (text %) :param "")}
            [:option {:value ""} "Choose a cue"]
            (for [c (:cues show)] ^{:key (wire (:id c))} [:option {:value (wire (:id c))} (or (:name c) (wire (:id c)))])]]
-         [:button.button {:type "button" :disabled (or busy? (not ready?) (str/blank? cue))
+         [:button.button {:data-icon "play" :type "button" :disabled (or busy? (not ready?) (str/blank? cue))
                           :on-click #(rf/dispatch [:stems/route-onset owner stem cue])} "Launch on onset"]
          [:label [:span "Parameter"]
           [:select {:aria-label (str stem " parameter") :value param :disabled (str/blank? cue)
                     :on-change #(swap! choice assoc :param (text %))}
            [:option {:value ""} "Numeric parameter"]
            (for [{:keys [id label]} params] ^{:key id} [:option {:value id} label])]]
-         [:button.button {:type "button" :disabled (or busy? (str/blank? cue) (str/blank? param))
+         [:button.button {:data-icon "gauge" :type "button" :disabled (or busy? (str/blank? cue) (str/blank? param))
                           :on-click #(rf/dispatch [:stems/route-level stem cue param])} "Drive with level"]
          ;; A linked knob fans the level out to every destination it links (#675).
          [:label [:span "Knob"]
           [:select {:aria-label (str stem " knob") :value (or knob "") :on-change #(swap! choice assoc :knob (text %))}
            [:option {:value ""} "Linked knob"]
            (for [{:keys [value label]} knobs] ^{:key value} [:option {:value value} label])]]
-         [:button.button {:type "button" :disabled (or busy? (str/blank? knob))
+         [:button.button {:data-icon "power" :type "button" :disabled (or busy? (str/blank? knob))
                           :on-click #(rf/dispatch [:stems/route-knob stem knob])} "Turn knob with level"]]))))
 
 (defn- onset-lamp
@@ -249,12 +249,12 @@
         [:label [:span "Instrument"]
          [:select {:value preset :disabled disabled? :on-change #(edit! [:audio-form :stems index :preset] (text %))}
           (for [p stem-routes/presets] ^{:key p} [:option {:value (name p)} (preset-labels p)])]]
-        [:button.icon-button {:type "button" :disabled disabled? :aria-label (str "Remove stem " (inc index))
-                              :on-click #(edit! [:audio-form :stems] (vec (concat (take index rows) (drop (inc index) rows))))} "×"]])
-     [:button.text-button {:type "button" :disabled (or disabled? (>= (count rows) max-stems))
+        [:button.icon-button {:data-icon "x" :type "button" :disabled disabled? :aria-label (str "Remove stem " (inc index))
+                              :on-click #(edit! [:audio-form :stems] (vec (concat (take index rows) (drop (inc index) rows))))}]])
+     [:button.text-button {:data-icon "plus" :type "button" :disabled (or disabled? (>= (count rows) max-stems))
                            :on-click #(edit! [:audio-form :stems]
                                              (conj (vec rows) {:id "" :channel (str (min (max 1 width) (inc (count rows)))) :preset "full"}))}
-      "+ Add stem"]]))
+      "Add stem"]]))
 
 (defn panel [s]
   (let [{:keys [show knobs spec subscriber-definitions onset patch-route]} @(rf/subscribe [:stems/show])

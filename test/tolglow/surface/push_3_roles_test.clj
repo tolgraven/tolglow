@@ -1,0 +1,178 @@
+(ns tolglow.surface.push-3-roles-test
+  (:require [clojure.test :refer [deftest is testing]]
+            [tolglow.show.recovery]
+            [tolglow.show :as show]
+            [tolglow.surface.push :as push]
+            [tolglow.surface.push-3 :as push-3]
+            [tolglow.surface.push-3-roles :as roles]
+            [tolglow.surface.push-vector-encoders-test :as capture]))
+
+(def ^:private layout
+  "A capture with one pad and the encoders, and no buttons."
+  (dissoc @#'capture/push-3-layout :buttons))
+
+(def ^:private palette (:palette push-3/default-leds))
+
+(defn- blackout? [runtime] (boolean (get-in @(:state runtime) [:model :blackout?])))
+
+(defn- playing? [runtime] (boolean (get-in @(:state runtime) [:model :transport :playing?])))
+
+(defn- last-cc [sent cc] (last (filter #(and (= 3 (count %)) (= 0xb0 (first %)) (= cc (second %))) sent)))
+
+(defn- press [cc] [[0xb0 cc 127] [0xb0 cc 0]])
+
+(deftest the-factory-layout-names-every-uncaptured-button
+  (let [captured {:buttons {:mine {:channel 0 :controller 83}} :encoders {:e {:channel 0 :controller 85}}}
+        named (roles/factory-layout captured)]
+    (is (= {:channel 0 :controller 83} (get-in named [:buttons :mine])) "A capture keeps its name")
+    (is (not (contains? (:buttons named) :lock)) "and its address")
+    (is (not (contains? (:buttons named) :play)) "An encoder's address is never a button")
+    (is (= {:channel 0 :controller 43} (get-in named [:buttons :scene-1])) "Scene 1 is the top scene button")
+    (is (= {:channel 0 :controller 92} (get-in named [:buttons :new])) "New is CC 92 on Push 3")
+    (is (= named (roles/factory-layout named)))))
+
+(deftest a-plain-push-3-gets-lock-blackout-play-and-a-backlight
+  (let [{:keys [input! runtime tick!] :as h} (#'capture/harness)]
+    (try
+      (let [device (#'capture/connect-3! h "p3" {:layout layout :vector-encoders nil :encoder-bindings {}})
+            refresh! #(#'capture/refresh-3! h device)
+            idle roles/backlight-slot]
+        (refresh!)
+        (let [sent (#'capture/take-sent! h "p3")]
+          (is (= [0xf0 0x00 0x21 0x1d 0x01 0x01 0x03 121 20 0 25 0 30 0 12 0 0xf7] (first (filter #(= 0xf0 (first %)) sent)))
+              "The backlight slot is written first")
+          (is (= [0xb0 83 127] (last-cc sent 83)) "Lock waits in red")
+          (is (= [0xb0 85 (if (playing? runtime) 126 (push/nearest-palette-index palette [0 0.35 0]))] (last-cc sent 85))
+              "Play in green, bright while playing")
+          (is (= [0xb0 81 idle] (last-cc sent 81)) "Learn, unassigned, is backlit"))
+        (testing "Lock toggles blackout, blinking red while on"
+          (apply input! "p3" (press 83)) (tick!)
+          (is (true? (blackout? runtime)))
+          (let [t @(:time h)
+                phase (fn [odd?] (reset! (:time h) (+ (* 2 roles/blink-ms (inc (quot t (* 2 roles/blink-ms)))) (if odd? roles/blink-ms 0))))]
+            (phase true) (refresh!)
+            (is (= 0 (peek (last-cc (#'capture/take-sent! h "p3") 83))) "Dark half of the blink")
+            (phase false) (refresh!)
+            (is (= 127 (peek (last-cc (#'capture/take-sent! h "p3") 83))) "Red half"))
+          (apply input! "p3" (press 83)) (tick!)
+          (is (false? (blackout? runtime))))
+        (testing "Play starts and pauses the transport, bright while playing"
+          (let [before (playing? runtime)]
+            (apply input! "p3" (press 85)) (tick!)
+            (is (= (not before) (playing? runtime)))
+            (refresh!)
+            (is (= (if before (push/nearest-palette-index palette [0 0.35 0]) 126)
+                   (peek (last-cc (#'capture/take-sent! h "p3") 85))))))
+        (testing "learn sees an uncaptured button, and a stored binding replaces its role"
+          (show/controller-learn! runtime {:on? true})
+          (apply input! "p3" (press 83)) (tick!)
+          (is (= {:device-kind :push-3 :control :lock}
+                 (select-keys (get-in (show/snapshot runtime) [:status :controller-learn :learned]) [:device-kind :control])))
+          (is (false? (blackout? runtime)) "Learning runs nothing")))
+      (finally (show/stop! runtime)))))
+
+(deftest a-double-tap-toggles-twice-before-the-owner-catches-up
+  (let [{:keys [input! runtime tick!] :as h} (#'capture/harness)]
+    (try
+      (#'capture/connect-3! h "p3" {:layout layout :vector-encoders nil :encoder-bindings {}})
+      (apply input! "p3" (concat (press 83) (press 83))) (tick!)
+      (is (false? (blackout? runtime)) "On, then off again")
+      (testing "a stored binding takes the button from its role"
+        (let [reply (show/submit! runtime :settings {:scope :controllers :values {:action-bindings {:push-3 {:lock :show/pause}}}})]
+          (tick!)
+          (is (= :accepted (:status (deref reply 1000 ::missing)))))
+        (apply input! "p3" (press 83)) (tick!)
+        (is (false? (blackout? runtime))))
+      (finally (show/stop! runtime)))))
+
+(deftest roles-can-be-turned-off-or-moved
+  (is (thrown? clojure.lang.ExceptionInfo (roles/validate-button-roles! {:stop-clip :black-out})))
+  (let [{:keys [input! runtime tick!] :as h} (#'capture/harness)]
+    (try
+      (#'capture/connect-3! h "p3" {:layout layout :vector-encoders nil :encoder-bindings {}
+                                    :button-roles {:lock false :stop-clip :blackout}})
+      (apply input! "p3" (press 83)) (tick!)
+      (is (false? (blackout? runtime)) "Lock is off")
+      (apply input! "p3" (press 29)) (tick!)
+      (is (true? (blackout? runtime)) "Stop Clip has the role")
+      (finally (show/stop! runtime)))))
+
+(defn- running [runtime] (into #{} (keep (fn [[id i]] (when-not (= :releasing (:phase i)) id))) (get-in @(:state runtime) [:model :instances])))
+
+(deftest stop-clip-ends-every-running-launch
+  (let [{:keys [input! runtime tick!] :as h} (#'capture/harness)]
+    (try
+      (#'capture/submit! h {:op :cue/launch :cue-id :c0 :launch {:mode :persistent}})
+      (#'capture/connect-3! h "p3" {:layout layout :vector-encoders nil :encoder-bindings {}})
+      (is (seq (running runtime)))
+      (apply input! "p3" (press 29)) (tick!)
+      (is (empty? (running runtime)) "Every launch releases")
+      (finally (show/stop! runtime)))))
+
+(deftest session-and-browse-open-the-cue-grid-and-studio-by-default
+  (let [{:keys [input! runtime tick!] :as h} (#'capture/harness)
+        mode #(get-in (show/snapshot runtime) [:status :push-modes "p3"])]
+    (try
+      (#'capture/connect-3! h "p3" {:layout layout :vector-encoders nil :encoder-bindings {}})
+      (is (= :push/live (mode)))
+      (apply input! "p3" (press 51)) (tick!)
+      (is (= :push/cue-grid (mode)) "Session opens the cue grid")
+      (apply input! "p3" (press 51)) (tick!)
+      (apply input! "p3" (press 111)) (tick!)
+      (is (= :push/studio (mode)) "Browse opens the Studio mode")
+      (is (= :accepted (:status (show/push-mode-set! runtime {:mode :push/cue-grid})))
+          "The registry's mode actions reach the defaults")
+      (finally (show/stop! runtime))))
+  (testing "a session's own parts win, and a taken upper row leaves Studio without view buttons"
+    (let [with (roles/with-default-modes {:layout (roles/factory-layout layout) :cue-grid {:buttons {:select :cue-grid/select}}}
+                                         {:cue-grid (constantly nil) :studio-mode #(when (:view-buttons (:studio-mode %))
+                                                                                     (throw (ex-info "taken" {})))})]
+      (is (= {:buttons {:select :cue-grid/select}} (:cue-grid with)))
+      (is (= {:button :browse} (:studio-mode with)))
+      (is (nil? (:studio-mode (roles/with-default-modes {:layout layout :factory-buttons? false} {}))))
+      (let [ok {:cue-grid (constantly nil) :studio-mode (constantly nil)}
+            named (roles/factory-layout layout)]
+        (is (= {:buttons {:session :cue-grid/select :duplicate :cue-grid/reorder :page-right :cue-grid/page-down}}
+               (:cue-grid (roles/with-default-modes {:layout named :period-button :page-left} ok)))
+            "A button another part holds is left out, not the whole grid")
+        (is (nil? (:studio-mode (roles/with-default-modes {:layout named} ok {:browse :show/pause})))
+            "A stored binding keeps its button")
+        (is (:cue-grid (roles/with-default-modes {:layout named :staged-cue-launch false} ok)) "A disabled part is no pad user")))))
+
+(deftest tap-tempo-sets-the-tempo-from-three-taps
+  (is (= [[0] nil] (roles/tap [] 0)))
+  (is (= [[0 500] nil] (roles/tap [0] 500)) "Two taps are not enough")
+  (is (= [[0 500 1000] 120.0] (roles/tap [0 500] 1000)))
+  (is (= [[5000] nil] (roles/tap [0 500 1000] 5000)) "A long pause starts over")
+  (is (= [[500 1000 1500 2000] 120.0] (roles/tap [0 500 1000 1500] 2000)) "The last four taps count")
+  (let [{:keys [input! runtime tick! time] :as h} (#'capture/harness)]
+    (try
+      (#'capture/connect-3! h "p3" {:layout layout :vector-encoders nil :encoder-bindings {}})
+      (doseq [t [10000 10400 10800]]
+        (reset! time t)
+        (apply input! "p3" (press 3)) (tick!))
+      (is (= 150.0 (get-in @(:state runtime) [:model :transport :bpm])))
+      (finally (show/stop! runtime)))))
+
+(deftest save-saves-where-the-show-was-last-saved
+  (let [{:keys [input! runtime tick!] :as h} (#'capture/harness)
+        saved #(:status (show/push-save-status runtime))]
+    (try
+      (#'capture/connect-3! h "p3" {:layout layout :vector-encoders nil :encoder-bindings {}})
+      (with-redefs [show/save-show! (fn [_ path] path)]
+        (testing "no save yet: refused, and the button shows red"
+          (apply input! "p3" (press 82)) (tick!)
+          (await-for 2000 @#'show/push-save-queue)
+          (is (= :rejected (saved))))
+        (testing "after a save by hand, Save writes there again"
+          (with-redefs [show/push-save! (let [f show/push-save!]
+                                          (fn [rt payload]
+                                            (with-redefs [tolglow.show.recovery/latest-file (fn [& _] (java.io.File. "/tmp/show.edn"))]
+                                              (f (assoc rt :recovery (atom {})) payload))))]
+            (apply input! "p3" (press 82)) (tick!)
+            (await-for 2000 @#'show/push-save-queue)
+            (is (= :accepted (saved)))))
+        (testing "agents can't save from a controller"
+          (is (= :human-only (:code (show/push-save! runtime {:source {:adapter :agent}}))))
+          (is (= :human-only (:code (show/push-save! runtime {}))) "Nor anything without a source")))
+      (finally (show/stop! runtime)))))

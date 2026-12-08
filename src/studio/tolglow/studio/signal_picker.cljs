@@ -82,7 +82,7 @@
        [:label "Path within show variables"
         [:input {:aria-label "Signal path" :value @text :placeholder "[:audio :features :low-rms]"
                  :on-change #(reset! text (.. % -target -value))}]]
-       [:button.button.secondary {:type "button" :disabled (nil? path)
+       [:button.button.secondary {:data-icon "check" :type "button" :disabled (nil? path)
                                   :on-click #(apply! path type)} "Use path"]])))
 
 (defn- choices [{:keys [id type query sources error]} apply!]

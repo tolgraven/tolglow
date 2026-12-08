@@ -9,6 +9,7 @@
             [reagent.core :as r]
             [tolglow.studio.events :as events]
             [tolglow.studio.projection :as projection]
+            [tolglow.studio.ui.status :as ui-status]
             [tolglow.studio.video-controls :as video-controls]
             [tolglow.studio.video-strip-tools :as tools]
             [tolglow.video.mapping :as mapping]))
@@ -159,16 +160,19 @@
 (defn- syphon-id [{:keys [app name]}]
   (keyword "syphon" (str/replace (str/lower-case (str app "-" name)) #"[^a-z0-9]+" "-")))
 
+(def ^:private video-tones {"live" :running "stale" :warning "error" :error "frozen" :info})
+
 (defn- source-row [{:keys [id kind label width height stale? frozen? error age-ms held?]} selected?]
   [:li.video-source {:class (when selected? "selected")}
    [:button.text-button {:type "button" :aria-pressed (boolean selected?) :on-click #(ui! [:source] id)}
     [:strong (or label (wire-id id))]]
    [:span.small.muted (str (name (or kind :unknown)) (when width (str " · " width "×" height)))]
-   [:span.video-state {:class (cond held? "stale" error "error" stale? "stale" frozen? "frozen" :else "live")}
+   [:span.video-state (let [state (cond held? "stale" error "error" stale? "stale" frozen? "frozen" :else "live")]
+                        (ui-status/with-status {:class state} (video-tones state)))
     (cond held? "Waiting for connection" error "unavailable" stale? "stale" frozen? "frozen · transport stopped" :else
           (str "live" (when age-ms (str " · " (js/Math.round age-ms) " ms"))))]
    (when held?
-     [:button.text-button {:type "button" :aria-label (str "Connect " (or label (wire-id id)))
+     [:button.text-button {:data-icon "plug" :type "button" :aria-label (str "Connect " (or label (wire-id id)))
                            :on-click #(edit! {:op :activate-source :id id})} "Connect"])
    (when (and error (not held?)) [:p.small.muted error])])
 
@@ -186,10 +190,10 @@
       (for [{:keys [id] :as row} (:sources status) :when (= :shader (:kind row))]
         ^{:key (str id)} [source-row row (= id (:source ui))])]
      [:div.video-source-actions
-      [:button.text-button {:type "button"
+      [:button.text-button {:data-icon "plus" :type "button"
                             :on-click #(edit! {:op :put-source :id :test-grid :source {:kind :test-pattern :width 640 :height 360}})}
        "Add test grid"]
-      [:button.text-button {:type "button" :on-click #(rf/dispatch [::find-syphon])} "Find Syphon sources"]]
+      [:button.text-button {:data-icon "search" :type "button" :on-click #(rf/dispatch [::find-syphon])} "Find Syphon sources"]]
      (when syphon
        [:div.syphon-list
         (cond (:loading? syphon) [:p.small.muted "Looking for Syphon servers…"]
@@ -198,7 +202,7 @@
         (for [{:keys [app name] :as server} (:servers syphon)]
           ^{:key (str app "/" name)}
           [:div.syphon-server [:span (str app " · " name)]
-           [:button.text-button {:type "button"
+           [:button.text-button {:data-icon "check" :type "button"
                                  :on-click #(do (edit! {:op :put-source :id (syphon-id server)
                                                         :source {:kind :syphon :app app :name name}})
                                                 (ui! [:source] (syphon-id server)))}
@@ -325,14 +329,14 @@
       [:span.small.muted (str " · " (if (:layout strip) (str "layout " (wire-id (:layout strip)))
                                          (str "fixture group of " (count (:targets strip)))))]]
      [:div.form-row
-      [:button.text-button {:type "button" :on-click #(put! [:rotate -15])} "↺ 15°"]
-      [:button.text-button {:type "button" :on-click #(put! [:rotate 15])} "↻ 15°"]
-      [:button.text-button {:type "button" :on-click #(put! [:length 0.9])} "Shorter"]
-      [:button.text-button {:type "button" :on-click #(put! [:length (/ 1 0.9)])} "Longer"]
+      [:button.text-button {:data-icon "rotate-ccw" :aria-label "Rotate 15° left" :type "button" :on-click #(put! [:rotate -15])} "15°"]
+      [:button.text-button {:data-icon "rotate-cw" :aria-label "Rotate 15° right" :type "button" :on-click #(put! [:rotate 15])} "15°"]
+      [:button.text-button {:data-icon "minus" :type "button" :on-click #(put! [:length 0.9])} "Shorter"]
+      [:button.text-button {:data-icon "plus" :type "button" :on-click #(put! [:length (/ 1 0.9)])} "Longer"]
       [:span.small.muted "Drag on the frame to draw this strip's sampling rectangle."]]
      [tools/placement-controls mapping strip aspect]
      (when (contains? strip :targets) [tools/targets-editor mapping strip aspect rig])
-     [:button.text-button.danger {:type "button"
+     [:button.text-button.danger {:data-icon "trash-2" :type "button"
                                   :on-click #(edit! {:op :delete-strip :mapping-id (:id mapping) :strip-id (:id strip)})}
       "Remove strip"]]))
 
@@ -358,7 +362,7 @@
       (cond
         (nil? source) [:p.small.muted "Add a test grid, or a Syphon source from Resolume or another app on this Mac."]
         (nil? mapping)
-        [:button.button {:type "button"
+        [:button.button {:data-icon "git-merge" :type "button"
                          :on-click #(edit! {:op :put-mapping :mapping {:id (keyword "video" (wire-id source)) :source source :strips []}})}
          "Map strips on this source"]
         :else

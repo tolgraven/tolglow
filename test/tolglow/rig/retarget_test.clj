@@ -938,3 +938,14 @@
       (is (= 0 (dimmer)))
       (is (= 4.0 (get-in (model) [:variables :wash-note])))
       (finally (show/stop! rt)))))
+
+(deftest registry-action-runs-retarget-without-throwing
+  ;; #1326: a logged :action/run names no show IDs and addresses no instance.
+  (let [source (rr/source-model club)
+        ctx (retarget/prepare source :pars)
+        call {:id "r" :name "schedule_events"
+              :arguments {:events [{:id "dark" :op "action/run" :action "show/blackout-set" :args {:value true} :at {:beat 4}}]}}
+        run {:id "r" :name "run_action" :arguments {:id "show/pause"}}
+        {:keys [decision]} (retarget/retarget-decision ctx source {:id "d" :calls [call run]})]
+    (is (= ["r" "r"] (mapv :id (:calls decision))))
+    (is (= {:id "show/pause"} (get-in decision [:calls 1 :arguments])))))

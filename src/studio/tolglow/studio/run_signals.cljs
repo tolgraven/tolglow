@@ -142,7 +142,7 @@
                                               (when (:truncated? recording) " · Truncated"))])
           (if track
             [:div.button-row
-             [:button {:type "button" :disabled (or (not connected?) (:summary requests))
+             [:button {:data-icon "scan-search" :type "button" :disabled (or (not connected?) (:summary requests))
                        :on-click #(request :summary selection)} "Inspect track"]
              [:span.small.muted (str (:rows track) " rows · " (events/wire-id (:unit track))
                                     (when (pos? (:dropped track)) (str " · " (:dropped track) " dropped")))]]
@@ -162,9 +162,9 @@
                               [:td (if (some? peak) (numeric/number-label peak) "—")]
                               [:td (if onset? "Yes" "—")]])]]
             [:div.button-row
-             [:button {:type "button" :disabled (or (not connected?) (<= first-shown (:first-beat summary)))
+             [:button {:data-icon "chevron-left" :type "button" :disabled (or (not connected?) (<= first-shown (:first-beat summary)))
                        :on-click #(request :summary (assoc selection :from (- first-shown 16)))} "Earlier beats"]
-             [:button {:type "button" :disabled (or (not connected?) (> (inc last-shown) (:last-beat summary)))
+             [:button {:data-icon "chevron-right" :type "button" :disabled (or (not connected?) (> (inc last-shown) (:last-beat summary)))
                        :on-click #(request :summary (assoc selection :from (inc last-shown)))} "Later beats"]]]
            [:p.small.muted "This track has no rows."]))])))
 
@@ -198,7 +198,7 @@
       [:section.run-signal-panel {:aria-label "Signal recording"}
        (when performing? [capture-feed])
        [:div.run-signal-header
-        [:button {:type "button" :aria-expanded @open?
+        [:button {:data-icon "activity" :type "button" :aria-expanded @open?
                   :on-click #(swap! open? not)} "Signal recording"]
         (when-let [label (capture-label capture (= session (:session-id capture)))]
           [:p.small {:role "status"} label])]
@@ -219,16 +219,16 @@
                                  label])]])
           [:div.button-row
            (when-not active?
-             [:button {:type "button" :disabled (or (not action?) (nil? cue) (empty? @source-choice))
+             [:button {:data-icon "zap" :type "button" :disabled (or (not action?) (nil? cue) (empty? @source-choice))
                        :on-click #(request :arm {:cue-id (:id cue) :sources @source-choice :session-id session})}
               "Arm next launch"])
            (when (#{:ready :save-failed} phase)
-             [:button {:type "button" :disabled (not action?) :on-click #(request :finish {:id id})} "Save recording"])
+             [:button {:data-icon "save" :type "button" :disabled (not action?) :on-click #(request :finish {:id id})} "Save recording"])
            (when (and active? (not= :saving phase))
-             [:button {:type "button" :disabled (not action?) :on-click #(request :cancel {:id id})} "Cancel capture"])
+             [:button {:data-icon "x" :type "button" :disabled (not action?) :on-click #(request :cancel {:id id})} "Cancel capture"])
            [:button {:type "button" :aria-expanded @inspect? :disabled (and (not connected?) (not @inspect?))
                      :on-click #(swap! inspect? not)} "Saved recordings"]
-           (when @inspect? [:button {:type "button" :disabled (or (not connected?) (:recordings requests))
+           (when @inspect? [:button {:data-icon "refresh-cw" :type "button" :disabled (or (not connected?) (:recordings requests))
                                     :on-click #(request :recordings)} "Refresh recordings"])]
           (when @inspect?
             [visibility/watch-visibility

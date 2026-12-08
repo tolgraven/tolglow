@@ -175,10 +175,10 @@
         [:div.debug-filter-panel
          [filters rows (:filters debug)]
          (when (some (comp seq val) (:filters debug))
-           [:button.button.debug-clear {:type "button" :on-click #(emit! [:debug/clear-filters])} "Clear filters"])])]
+           [:button.button.debug-clear {:data-icon "eraser" :type "button" :on-click #(emit! [:debug/clear-filters])} "Clear filters"])])]
      (when selected
        [:section.debug-inspector
-        [:div.debug-feed-tools [:h3#debug-inspector-title {:tab-index -1} (label (:type selected))] [:button.button {:on-click #(emit! [:debug/select-row nil])} "Close detail"]]
+        [:div.debug-feed-tools [:h3#debug-inspector-title {:tab-index -1} (label (:type selected))] [:button.button {:data-icon "x" :on-click #(emit! [:debug/select-row nil])} "Close detail"]]
         [:dl (for [[k v] [["Event" (:id selected)] ["Emitter" (pr-str (:emitter selected))]
                           ["Subscribers" (subscribers-label (:subscribers selected))]
                           ["Delivery" (case (:delivery selected) :observed "Observed" :matched "Matched" "Unobserved")]
@@ -202,7 +202,7 @@
                        (subscribers-label subscribers)]])]
        [:p.debug-empty (if (seq rows) "No events match these filters." "Waiting for emitted events.")])
      (when (< (count shown) (count visible))
-       [:button.button {:on-click #(emit! [:debug/more])} "Show older events"])
+       [:button.button {:data-icon "eye" :on-click #(emit! [:debug/more])} "Show older events"])
      ]))
 
 (defn- dmx [debug]

@@ -33,16 +33,24 @@
          (.seek f (dec (.length f)))
          (not= 10 (.read f)))))
 
-(defn- append-line!
-  "Append line, starting on a fresh line after a torn one."
+(def ^:private append-lock
+  "Serialises appends in this JVM: a log's writer thread and the preference
+  ledger's blind choices (tolglow.rehearsal.pairs) can share one file."
+  (Object.))
+
+(defn append-line!
+  "Append line, starting on a fresh line after a torn one. Appends in this
+  JVM never interleave; another process appending to the same file at the
+  same moment can still tear a line, which readers skip."
   [path ^String line]
-  (let [file (io/file path)
-        line (if (ends-mid-line? file) (str "\n" line) line)]
-    (io/make-parents file)
-    (Files/write (.toPath file) (.getBytes line StandardCharsets/UTF_8)
-                 ^"[Ljava.nio.file.OpenOption;"
-                 (into-array OpenOption [StandardOpenOption/CREATE StandardOpenOption/APPEND
-                                         StandardOpenOption/WRITE StandardOpenOption/DSYNC]))))
+  (locking append-lock
+    (let [file (io/file path)
+          line (if (ends-mid-line? file) (str "\n" line) line)]
+      (io/make-parents file)
+      (Files/write (.toPath file) (.getBytes line StandardCharsets/UTF_8)
+                   ^"[Ljava.nio.file.OpenOption;"
+                   (into-array OpenOption [StandardOpenOption/CREATE StandardOpenOption/APPEND
+                                           StandardOpenOption/WRITE StandardOpenOption/DSYNC])))))
 
 (defn- write-blob!
   "Write text at its content address once: to a temporary file, then an

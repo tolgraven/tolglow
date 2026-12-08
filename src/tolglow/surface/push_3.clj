@@ -57,7 +57,9 @@
             [tolglow.surface.push-period :as period]
             [tolglow.surface.period-buttons :as period-buttons]
             [tolglow.surface.push-staging :as staging]
+            [tolglow.surface.push-3-roles :as roles]
             [tolglow.surface.push-macro-draft :as macro-draft]
+            [tolglow.surface.push-studio :as studio]
             [tolglow.surface.push-steps :as steps]
             [tolglow.surface.vector-encoders :as vectors]
             [tolglow.surface.velocity-target :as velocity-target]))
@@ -88,18 +90,37 @@
   vector takeover ::push/vector, its button LEDs ::vector-sent and the
   display view it last decorated ::vector-shown, and the period buttons'
   LEDs ::period-sent, the step overlay its ::steps/steps and the macro draft
-  its ::macro-draft/draft, and the velocity button ::velocity-held and its
-  LED ::velocity-sent."
+  its ::macro-draft/draft, the Studio mode its ::studio/studio, and the
+  velocity button ::velocity-held and its LED ::velocity-sent."
   [::push/grid ::sent ::overlay-sent ::push/capture ::push/vector ::vector-sent ::vector-shown ::period-sent
-   ::steps/steps ::macro-draft/draft ::velocity-held ::velocity-sent action-bindings/held-key])
+   ::steps/steps ::macro-draft/draft ::studio/studio ::velocity-held ::velocity-sent action-bindings/held-key
+   ::roles/sent ::roles/asked ::roles/palette-written ::roles/taps])
 
 (defn mode
   "The Push mode of tolglow.studio.actions/modes this session is in."
   [state]
-  (cond (get-in state [::steps/steps :open?]) :push/step-editor
+  (cond (get-in state [::studio/studio :open?]) :push/studio
+        (get-in state [::steps/steps :open?]) :push/step-editor
         (get-in state [::macro-draft/draft :open?]) :push/macro-draft
         (cue-grid/open? (::push/grid state)) :push/cue-grid
         :else :push/live))
+
+(defn mode-buttons
+  "{mode [press release]} raw CC messages of the overlay buttons a Push 3
+  connection has (step editor, macro draft, cue grid Select, else Reorder), from its
+  captured layout."
+  [{:keys [layout step-editor macro-editor cue-grid studio-mode]}]
+  (let [messages (fn [id]
+                   (when-let [{:keys [channel controller]} (get-in layout [:buttons id])]
+                     (when (and (int? channel) (int? controller))
+                       [[(+ 0xb0 channel) controller 127] [(+ 0xb0 channel) controller 0]])))
+        button (fn [wanted] (some (fn [[id action]] (when (= wanted action) id)) (:buttons cue-grid)))
+        select (or (button :cue-grid/select) (button :cue-grid/reorder))]
+    (not-empty (into {} (keep (fn [[mode id]] (when-let [m (and id (messages id))] [mode m])))
+                     {:push/step-editor (:button step-editor)
+                      :push/macro-draft (:button macro-editor)
+                      :push/studio (:button studio-mode)
+                      :push/cue-grid select}))))
 
 ;; ---------------------------------------------------------------------------
 ;; Addresses
@@ -815,6 +836,36 @@
                         {:push-3/error :invalid-macro-editor :macro-editor macro-editor})))
       macro-editor)))
 
+(defn- studio-buttons [{:keys [button view-buttons]}]
+  (remove nil? (into [button] view-buttons)))
+
+(defn validate-studio-mode!
+  "Check :studio-mode (#1415) before any port opens: a captured, unbound
+  User Mode :button and up to 8 :view-buttons, distinct, that no other Push 3 part owns (the cue grid and overlay
+  host buttons included), and captured pads in an aftertouch mode (MPE
+  hands the profile raw messages)."
+  [{:keys [studio-mode layout capture-button vector-encoders period-buttons step-editor macro-editor
+           cue-grid pad-overlay expression-mode] :as options}]
+  (when (some? studio-mode)
+    (let [button (when (map? studio-mode) (:button studio-mode))
+          view-buttons (when (map? studio-mode) (:view-buttons studio-mode))
+          ids (remove nil? (into [button] (when (sequential? view-buttons) view-buttons)))
+          taken (set (remove nil? (concat [capture-button (history-button! options)]
+                                          (vals (staging-options! options)) (:buttons vector-encoders)
+                                          (keys period-buttons) (step-editor-buttons step-editor) (vals macro-editor)
+                                          (keys (:buttons cue-grid)) [(:host-button pad-overlay)])))]
+      (when-not (and (map? studio-mode) (every? studio/option-keys (keys studio-mode))
+                     (keyword? button) (or (nil? view-buttons) (and (vector? view-buttons) (<= (count view-buttons) 8)))
+                     (every? keyword? ids) (apply distinct? ids)
+                     (every? (partial free-button? options) ids) (not-any? taken ids)
+                     (or (nil? (:report studio-mode)) (fn? (:report studio-mode)))
+                     (or (nil? (:refusal studio-mode)) (fn? (:refusal studio-mode)))
+                     (seq (:pads layout)) (#{:poly-aftertouch :mono-aftertouch} expression-mode))
+        (throw (ex-info (str "A Push 3 Studio mode needs a captured, unbound :button (and up to 8 :view-buttons) "
+                             "no other part owns, and captured pads in an aftertouch mode")
+                        {:push-3/error :invalid-studio-mode :studio-mode studio-mode})))
+      studio-mode)))
+
 (defn period-button!
   "Use a free captured :right in an aftertouch layout with a receipted display.
   A session can name another free captured button or disable Period with false."
@@ -826,7 +877,7 @@
                         (concat (vals (staging-options! options)) (keys (:buttons cue-grid)) (:buttons vector-encoders)
                                 (keys (:period-buttons options))
                                 (step-editor-buttons (:step-editor options))
-                                (vals (:macro-editor options))))
+                                (vals (:macro-editor options)) (studio-buttons (:studio-mode options))))
           usable? (and (keyword? button) (free-button? options button) (not (reserved button))
                        (or (false? effect-selection?) (not (#{:solo :mute} button)))
                        (#{:poly-aftertouch :mono-aftertouch} expression-mode)
@@ -856,13 +907,14 @@
         period-buttons (validate-period-buttons! options)
         step-editor (validate-step-editor! options)
         macro-editor (validate-macro-editor! options)
+        studio-mode (validate-studio-mode! options)
         period-button (period-button! options)
         host (cond-> (:pad-overlay options)
                period-button (period/overlay period-button (true? (:cue-variation-pads? options))))
         reserved (into (hash-set (:capture-button options) history-button
                                  (:cancel-button staging-config) (:undo-button staging-config) period-button)
                        (concat (keys buttons) (:buttons vector-encoders) (keys period-buttons)
-                               (step-editor-buttons step-editor) (vals macro-editor)))
+                               (step-editor-buttons step-editor) (vals macro-editor) (studio-buttons studio-mode)))
         velocity-button (let [b (:velocity-button options)]
                           (when (some? b)
                             ;; Velocity follows the expressive policy only through cue gestures.
@@ -879,9 +931,16 @@
                             (not= % (history-button! (dissoc options :action-bindings)))
                             (not= % (:host-button (:pad-overlay options))))
         action-bindings (action-bindings/validate! (:action-bindings options) binding-free? :push-3/error)
+        ;; Factory roles (#1447) on buttons no other part or binding takes.
+        role-free? #(and (binding-free? %) (not (contains? action-bindings %))
+                         ;; The profile's own default Solo/Mute effect selection.
+                         (or (false? (:effect-selection? options)) (not (#{:solo :mute} %))))
+        roles-by-button (roles/session-roles options role-free?)
+        idle (when-not (false? (:factory-buttons? options))
+               (into [] (filter #(and (role-free? %) (not (contains? roles-by-button %)))) (sort (keys (get-in options [:layout :buttons])))))
         afterglow-options (cond-> (-> (dissoc options :vector-encoders :staged-cue-launch :history-button :timeline-zoom-encoder
-                                             :period-button :period-buttons :step-editor :macro-editor :action-bindings
-                                             :velocity-button action-bindings/learning-key)
+                                             :period-button :period-buttons :step-editor :macro-editor :studio-mode :action-bindings
+                                             :velocity-button :button-roles :factory-buttons? :save-status action-bindings/learning-key)
                                       (assoc :effect-selection-reserved-buttons
                                              (cond-> (into reserved (keys action-bindings)) velocity-button (conj velocity-button))))
                             host (assoc :pad-overlay host)
@@ -930,6 +989,17 @@
                                            ;; Columns are the parameter encoders, left to right.
                                            :encoders (param-encoder-columns options)
                                            :pad-caches (cond-> [::overlay-sent] step-editor (conj [::steps/steps :sent]))))
+      ;; Outside every other pad user: while open it takes every pad, and on
+      ;; closing the layers below repaint.
+      studio-mode
+      (studio/with-studio-mode (assoc studio-mode :layout (:layout options) :leds (merge default-leds (:pad-leds options))
+                                      :pad-message pad-message :button-message button-message
+                                      :session-id (:session-id options)
+                                      :modes (set (keys (mode-buttons options)))
+                                      :pad-caches (cond-> [::overlay-sent]
+                                                    (:cue-grid options) (conj ::sent)
+                                                    step-editor (conj [::steps/steps :sent])
+                                                    macro-editor (conj [::macro-draft/draft :sent]))))
       history-button
       (history/with-navigation (partial history-event options history-button)
                                (partial button-message default-leds (get-in options [:layout :buttons history-button]))
@@ -951,6 +1021,11 @@
                                             (when-let [instance-id (:selected-instance after)]
                                               {:instance-id instance-id :param param}))))
                              :led (partial button-message default-leds (get-in options [:layout :buttons velocity-button]))})
+      ;; Inside the bindings, so a stored or session binding replaces a role.
+      (or (seq roles-by-button) (seq idle))
+      (roles/with-roles {:roles-by-button roles-by-button :idle idle :layout (:layout options)
+                         :palette (:palette (merge default-leds (:pad-leds options)))
+                         :save-status (:save-status options)})
       ;; Outermost: a bound button runs its registry action and nothing else.
       ;; The show's stored bindings apply live, so the wrap is always there.
       true

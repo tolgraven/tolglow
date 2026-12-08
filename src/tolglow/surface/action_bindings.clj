@@ -18,7 +18,10 @@
   :action-bindings could take; its own :action-bindings win per button.
   A Push 3 connected without any Tolglow part runs the plain Afterglow
   profile and sees stored bindings from its next connect."
-  (:require [tolglow.studio.actions :as actions]
+  (:require [afterglow.control.devices.generic :as generic]
+            [afterglow.control.devices.session :as session]
+            [afterglow.control.devices.transports :as transports]
+            [tolglow.studio.actions :as actions]
             [tolglow.surface.push :as push]))
 
 (defn validate!
@@ -41,7 +44,8 @@
 
 (def settings-path
   "Where a show stores its bindings: {device-kind {button binding}} for
-  :push-2 (CC keys) and :push-3 (captured button IDs)."
+  :push-2 (CC keys), :push-3 (captured button IDs) and :midi (every generic
+  MIDI session; tolglow.studio.actions/midi-control keywords)."
   [:settings :controllers :action-bindings])
 
 (def ^:private push-2-encoder-ccs #{14 15 71 72 73 74 75 76 77 78 79})
@@ -51,7 +55,14 @@
 (defn- control [kind c]
   (if (and (= :push-2 kind) (or (keyword? c) (string? c)) (re-matches #"\d{1,3}" (name c)))
     (parse-long (name c))
-    (if (= :push-3 kind) (keywordish (if (keyword? c) c (str c))) c)))
+    (case kind
+      :push-3 (if (keyword? c) c (keywordish (str c)))
+      ;; One spelling per control, so the press finds it: :ch01-note-036 is :ch1-note-36.
+      :midi (let [k (if (keyword? c) c (keywordish (str c)))]
+              (if-let [{:keys [channel type number]} (actions/midi-control k)]
+                (actions/midi-control-id channel type number)
+                k))
+      c)))
 
 (defn- target [t] (if (vector? t) (cond-> t (seq t) (update 0 keywordish)) (keywordish t)))
 
@@ -75,14 +86,15 @@
 
 (defn validate-settings!
   "Throws ex-info (:code :invalid-action-bindings) unless the stored
-  bindings name Push 2 CCs or Push 3 button IDs bound to device actions."
+  bindings name Push 2 CCs, Push 3 button IDs or generic MIDI controls
+  bound to device actions."
   [controllers]
   (when (contains? controllers :action-bindings)
     (let [kinds (:action-bindings controllers)
           problems (if (map? kinds)
                      (for [[kind bindings] kinds
                            problem (cond
-                                     (not (#{:push-2 :push-3} kind)) [(str kind " is not :push-2 or :push-3")]
+                                     (not (#{:push-2 :push-3 :midi} kind)) [(str kind " is not :push-2, :push-3 or :midi")]
                                      (not (map? bindings)) [(str kind " bindings must be a map")]
                                      :else (keep (fn [[c b]]
                                                    (cond
@@ -92,7 +104,10 @@
                                                      (str "CC " c " is an encoder")
                                                      (and (= :push-3 kind) (not (keyword? c)))
                                                      (str c " is not a Push 3 button ID")
-                                                     :else (actions/device-rows-error b :push)))
+                                                     (and (= :midi kind) (not (when-let [{:keys [channel type number]} (actions/midi-control c)]
+                                                                               (= c (actions/midi-control-id channel type number)))))
+                                                     (str c " is not a MIDI control such as :ch1-note-36 or :ch1-cc-20")
+                                                     :else (actions/device-rows-error b (if (= :midi kind) :midi :push))))
                                                  bindings))]
                        problem)
                      ["Stored action bindings must be a map of device kinds"])]
@@ -121,14 +136,16 @@
   else nil. mode: state -> the session's Push mode (default :push/live).
   learning?: time-ms -> whether Studio is learning a control; then the next
   press of a free button sends {:op :controllers/learned :device-kind
-  :control} instead of running anything.
+  :control} instead of running anything. surface (:push) is the registry
+  surface whose actions may run.
   kind and free? read the show's stored bindings for this device kind on
   the buttons free? allows, live, under the session's own :bindings."
-  [profile {:keys [bindings button mode kind free? learning?] :or {mode (constantly :push/live)}}]
+  [profile {:keys [bindings button mode kind free? learning? surface] :or {mode (constantly :push/live) surface :push}}]
   (let [underlying (:input profile)]
     (assoc profile
            :input (fn [state event model envelope]
                     (let [[id pressed?] (button event)
+                          held? (contains? (get state held-key) id)
                           learn? (and id pressed? kind free? learning? (free? id) (not (contains? bindings id))
                                       (learning? (:time-ms envelope)))
                           binding (when id
@@ -142,10 +159,67 @@
                         learn?
                         {:state (update state held-key (fnil conj #{}) id)
                          :commands (push/fence model [{:op :controllers/learned :device-kind kind :control id}])}
+                        ;; A CC that keeps moving while held (a fader) runs once per press.
+                        (and id pressed? held?)
+                        {:state state :commands []}
                         (and id pressed? target)
                         {:state (update state held-key (fnil conj #{}) id)
-                         :commands (let [command (actions/device-command target :push)]
+                         :commands (let [command (actions/device-command target surface)]
                                      (if (:error command) [] (push/fence model [command])))}
-                        (and id (not pressed?) (contains? (get state held-key) id))
+                        (and id (not pressed?) held?)
                         {:state (update state held-key disj id) :commands []}
                         :else (underlying state event model envelope)))))))
+
+(defn midi-button
+  "[control pressed?] for a generic MIDI note or CC event, else nil. A CC is
+  pressed above 0, so CC buttons (127/0) and faders both work."
+  [{:keys [type channel note controller raw-value value]}]
+  (when (int? channel)
+    (case type
+      :note-on (when (int? note) [(actions/midi-control-id channel :note note) true])
+      :note-off (when (int? note) [(actions/midi-control-id channel :note note) false])
+      :control-change (when (int? controller)
+                        [(actions/midi-control-id channel :cc controller) (pos? (or raw-value value 0))])
+      nil)))
+
+(defn midi-free
+  "control -> whether none of a generic MIDI session's own :bindings (partial
+  :event patterns) match it, so a stored binding may take it."
+  [own-bindings]
+  (memoize
+   (fn [control]
+    (if-let [{:keys [channel type number]} (actions/midi-control control)]
+      (let [events (if (= :note type)
+                     [{:type :note-on :channel channel :note number} {:type :note-off :channel channel :note number}]
+                     [{:type :control-change :channel channel :controller number}])
+            matches? (fn [event pattern] (every? (fn [[k v]] (= v (get event k))) (dissoc pattern :value :raw-value :velocity)))]
+        (not-any? (fn [b]
+                    (let [pattern (:event b)
+                          ;; Cue note bindings match note-on and note-off alike, and only notes.
+                          note-cue? (and (:cue-id b) (#{:note-on :note-off} (:type pattern)))]
+                      (if note-cue?
+                        (and (= :note type) (some #(matches? % (dissoc pattern :type)) events))
+                        (some #(matches? % pattern) events))))
+                  own-bindings))
+      false))))
+
+(defn wrap-midi
+  "Wrap a generic MIDI profile: the show's stored :midi bindings run their
+  actions on the controls the session's own :bindings leave free, and
+  learn names those controls (:midi controls, see midi-button)."
+  [profile own-bindings learning?]
+  (wrap profile {:bindings {} :button midi-button :mode (constantly nil) :kind :midi
+                 :free? (midi-free own-bindings) :learning? learning? :surface :midi}))
+
+(defn connect-midi!
+  "Open a generic MIDI session (the options of afterglow
+  devices.repl/open-midi!) whose profile is wrapped by wrap-midi; learning-key
+  in options is the show's learn predicate. Without :transport it opens the
+  selected MIDI ports."
+  [options]
+  (let [learning? (get options learning-key)
+        options (cond-> (dissoc options learning-key)
+                  (not (:transport options)) (assoc :transport (transports/midi-transport options)))
+        options (assoc options :kind :midi)
+        profile (wrap-midi (generic/profile options) (:bindings options []) learning?)]
+    (session/open! (session/create (assoc options :profile profile :midi (:transport options))))))

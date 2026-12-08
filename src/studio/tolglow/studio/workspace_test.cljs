@@ -177,3 +177,17 @@
       (let [hidden (assoc-in nvim [:ui :workspace :pane] previous)]
         (is (= {:dispatch [:workspace/pane :files]}
                (transition hidden [:workspace/navigate [:workspace/pane :files]])))))))
+
+(deftest the-editor-defaults-to-neovim-only-where-it-can-run
+  (with-redefs [workspace/neovim-capable? (constantly true)]
+    (is (= :neovim (workspace/editor {})) "Isolated pages open files in Neovim")
+    (is (= :text (workspace/editor {:editor :text})) "An explicit choice wins"))
+  (with-redefs [workspace/neovim-capable? (constantly false)]
+    (is (= :text (workspace/editor {})) "Plain-HTTP LAN access falls back to text"))
+  (is (= "easy" (workspace/keymap {})) "Newcomers get the Easy keys")
+  (let [chosen (transition base [:workspace/keymap "default"])
+        engine (transition base [:workspace/editor :text])]
+    (is (= "default" (workspace/keymap (workspace/state (:db chosen)))))
+    (is (= ["tolglow.editor.keymap" "default"] (:workspace/store-setting chosen)))
+    (is (= ["tolglow.editor.engine" "text"] (:workspace/store-setting engine)))
+    (is (nil? (transition base [:workspace/keymap "emacs"])) "Unknown profiles are ignored")))

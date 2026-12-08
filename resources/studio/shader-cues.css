@@ -2,7 +2,7 @@
 #shader-cues { margin-top: 1.7143rem; overflow: hidden }
 #shader-cues .form-body { display: grid; gap: 1.1429rem }
 #shader-cues .form-row { display: flex; flex-wrap: wrap; gap: .8572rem; align-items: end }
-#shader-cues label { display: grid; gap: .4286rem; font-size: .7858rem; color: var(--muted) }
+#shader-cues label { display: grid; gap: .4286rem; font-size: var(--font-xs); color: var(--muted) }
 #shader-cues button, #shader-cues select, #shader-cues a.text-button { min-height: 3.1429rem }
 #shader-cues a.text-button { display: inline-flex; align-items: center }
 .shader-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 22.8572rem), 1fr)); gap: 1.1429rem }
@@ -14,10 +14,10 @@
 .shader-frame { width: 100%; height: 100%; object-fit: contain; image-rendering: pixelated; display: block }
 .shader-frame.thin { object-fit: fill }
 #shader-cues select { max-width: 25.7143rem }
-.shader-empty { display: grid; place-items: center; height: 100%; font-size: .8572rem; color: var(--muted) }
-.shader-log { border-left: var(--line-width-lg) solid #f2a09b; padding: .2858rem .5715rem; font-size: .8572rem; display: grid; gap: .2858rem }
-.shader-log pre { margin: 0; white-space: pre-wrap; font-size: .7858rem; max-height: 11.4286rem; overflow: auto }
-.shader-ok { color: var(--accent); font-size: .8572rem; margin: 0 }
+.shader-empty { display: grid; place-items: center; height: 100%; font-size: var(--font-s); color: var(--muted) }
+.shader-log { border-left: var(--line-width-lg) solid #f2a09b; padding: .2858rem .5715rem; font-size: var(--font-s); display: grid; gap: .2858rem }
+.shader-log pre { margin: 0; white-space: pre-wrap; font-size: var(--font-xs); max-height: 11.4286rem; overflow: auto }
+.shader-ok { color: var(--accent); font-size: var(--font-s); margin: 0 }
 .shader-editor { display: grid; gap: .5715rem; border-top: var(--line-width-hair) solid var(--line); padding-top: .5715rem }
 .shader-editor textarea { width: 100%; box-sizing: border-box; font: .8572rem/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
   background: #0006; color: inherit; border: var(--line-width-hair) solid var(--line); border-radius: .4286rem; padding: .5715rem; resize: vertical }
@@ -29,7 +29,7 @@
 /* Uniforms, size and rate (#673) */
 .shader-uniforms { display: grid; gap: .8572rem; border-top: var(--line-width-hair) solid var(--line); padding-top: .8572rem }
 .shader-uniform-list { list-style: none; margin: 0; padding: 0; display: grid; gap: .4286rem }
-.shader-uniform { display: flex; flex-wrap: wrap; align-items: center; gap: .4286rem .5715rem; font-size: .8572rem }
+.shader-uniform { display: flex; flex-wrap: wrap; align-items: center; gap: .4286rem .5715rem; font-size: var(--font-s) }
 .shader-uniform code { min-width: 7em }
 .shader-uniform select, .shader-uniform button, .shader-uniform-add select, .shader-uniform-add button { min-height: 2.8572rem }
 .shader-uniform-constant { display: inline-flex; gap: .2858rem }

@@ -88,7 +88,7 @@
   (let [rt (show/create-runtime {:model (live-model) :workspace-options nil})
         receive (atom nil)
         views (atom [])
-        options {:session-id "push3-knob" :user-mode? true :expression-mode :poly-aftertouch :schedule! nil
+        options {:session-id "push3-knob" :user-mode? true :factory-buttons? false :expression-mode :poly-aftertouch :schedule! nil
                  :layout {:pads {[0 0] {:channel 3 :note 12}}
                           :encoder-touches {:look {:channel 2 :note 10}}
                           :encoders {:look {:channel 2 :controller 21}}}
@@ -237,7 +237,7 @@
 (deftest push-3-shift-turns-are-ten-times-finer-and-a-binding-can-set-its-step
   (let [rt (show/create-runtime {:model (live-model) :workspace-options nil})
         receive (atom nil)
-        options {:session-id "push3-knob-shift" :user-mode? true :expression-mode :poly-aftertouch :schedule! nil
+        options {:session-id "push3-knob-shift" :user-mode? true :factory-buttons? false :expression-mode :poly-aftertouch :schedule! nil
                  :layout {:pads {[0 0] {:channel 3 :note 12}}
                           :encoders {:look {:channel 2 :controller 21} :coarse {:channel 2 :controller 22}}
                           :buttons {:shift {:channel 4 :controller 24}}}

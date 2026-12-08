@@ -48,7 +48,7 @@ async function planPhase(page) {
   await panel.locator('#auto-plan-add-section').click();
   await panel.locator('#auto-plan-section-2-id').fill('glow');
   await panel.getByLabel('Section 3 cues').fill('head-glow, sweep');
-  await panel.getByLabel('Section 3 length', {exact: true}).fill('1');
+  await panel.getByLabel('Section 3 length value', {exact: true}).fill('1');
   await panel.locator('#auto-plan-max-lit').fill('5');
   const saved = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/auto/plan');
   await panel.locator('#auto-plan-save').click();

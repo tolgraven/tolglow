@@ -88,7 +88,7 @@
      [:span "/"]
      [:input {:type "number" :required true :min 1 :step 1 :name "denominator" :aria-label "Denominator"
               :default-value denominator :disabled pending?}]
-     [:button {:disabled pending? :type "submit"} "Apply ratio"]]))
+     [:button {:data-icon "check" :disabled pending? :type "submit"} "Apply ratio"]]))
 
 (defn panel [instance]
   (let [instance-id (:id instance)
@@ -102,9 +102,9 @@
      {:on-toggle #(when (and (.. % -currentTarget -open) (nil? view) (not pending?)) (load! :full 0))}
      [:summary "Cue variations"]
      [:div.live-variation-actions
-      [:button {:type "button" :disabled pending? :aria-pressed (= :full layout) :on-click #(load! :full 0)} "Full states"]
+      [:button {:data-icon "maximize-2" :type "button" :disabled pending? :aria-pressed (= :full layout) :on-click #(load! :full 0)} "Full states"]
       [:button {:type "button" :disabled pending? :aria-pressed (= :rows layout) :on-click #(load! :rows 0)} "Parameter rows"]
-      [:button {:type "button" :disabled pending? :on-click #(load! (or layout :full) (or row-page 0))} "Refresh"]
+      [:button {:data-icon "refresh-cw" :type "button" :disabled pending? :on-click #(load! (or layout :full) (or row-page 0))} "Refresh"]
       (when view
         [:button {:type "button" :disabled pending?
                   :on-click #(commit! :cue-variation/ratio-mode {:mode (if (= :free ratio-mode) :preferred :free)})}
@@ -117,8 +117,8 @@
           ^{:key [param (value-text value)]} [ratio-entry ratio pending? commit!])
         (when (and (= :rows layout) (< 1 row-pages))
           [:div.live-variation-actions
-           [:button {:type "button" :disabled (or pending? (zero? row-page)) :on-click #(load! :rows (dec row-page))} "Previous rows"]
-           [:button {:type "button" :disabled (or pending? (>= (inc row-page) row-pages)) :on-click #(load! :rows (inc row-page))} "Next rows"]])
+           [:button {:data-icon "chevron-left" :type "button" :disabled (or pending? (zero? row-page)) :on-click #(load! :rows (dec row-page))} "Previous rows"]
+           [:button {:data-icon "chevron-right" :type "button" :disabled (or pending? (>= (inc row-page) row-pages)) :on-click #(load! :rows (inc row-page))} "Next rows"]])
         [:div.live-variation-grid {:aria-label "Generated variations"}
          (for [y (range 7 0 -1) :when (some #(contains? cell-at [% y]) (range 8))]
            ^{:key y} [:div.live-variation-row
@@ -130,7 +130,7 @@
                                    (when cell (if (= :rows layout) (choice-label cell) (inc (+ x (* 8 (dec y))))))])])]
         [:div.live-variation-actions
          [:strong "Saved states"]
-         [:button {:type "button" :disabled pending? :on-click #(commit! :cue-variation/append {})} "Append current"]]
+         [:button {:data-icon "plus" :type "button" :disabled pending? :on-click #(commit! :cue-variation/append {})} "Append current"]]
         [:div.live-variation-grid {:aria-label "Eight saved states"}
          [:div.live-variation-row
           [:span "Slot"]
@@ -141,5 +141,5 @@
                                     :aria-label (str "Recall slot " (inc slot))
                                     :on-click #(commit! :cue-variation/apply {:position position})} (inc slot)]
                           (when cell
-                            [:button {:type "button" :disabled pending? :aria-label (str "Overwrite slot " (inc slot))
+                            [:button {:data-icon "save" :type "button" :disabled pending? :aria-label (str "Overwrite slot " (inc slot))
                                       :on-click #(commit! :cue-variation/overwrite {:slot slot})} "Save"])])]]])]))

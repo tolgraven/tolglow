@@ -193,7 +193,7 @@
       (when-let [text (knobs/envelope-text link)] [:span.small.muted text])
       (when (not= [0 1] (mapv js/Number (:input link)))
         [:span.small.muted (str "knob " (str/join "–" (map number-text (:input link))))])
-      [:button.text-button {:type "button" :disabled (or (not connected?) (<= (count (:links candidate)) 2))
+      [:button.text-button {:data-icon "arrow-down-to-line" :type "button" :disabled (or (not connected?) (<= (count (:links candidate)) 2))
                             :aria-label (str "Drop " (:label link) " from the candidate")
                             :on-click #(rf/dispatch [::unlink (:id link)])} "Drop"]]
      (when why
@@ -235,10 +235,10 @@
         ^{:key (events/wire-id (:id link))} [link-row candidate link (:explain candidate) connected?])]
      [knobs/add-link-form db (candidate-link-target candidate) connected? "Add a destination to the candidate"]
      [:div.button-row
-      [:button.button.primary {:type "button" :disabled (not connected?)
+      [:button.button.primary {:data-icon "check" :type "button" :disabled (not connected?)
                                :on-click #(rf/dispatch [::keep candidate value])} "Keep as knob"]
-      [:button.button {:type "button" :disabled (not connected?) :on-click #(rf/dispatch [::reroll])} "Reroll"]
-      [:button.text-button {:type "button" :disabled (not connected?) :on-click #(rf/dispatch [::discard])} "Discard"]]]))
+      [:button.button {:data-icon "shuffle" :type "button" :disabled (not connected?) :on-click #(rf/dispatch [::reroll])} "Reroll"]
+      [:button.text-button {:data-icon "circle-x" :type "button" :disabled (not connected?) :on-click #(rf/dispatch [::discard])} "Discard"]]]))
 
 (defn panel
   "Perform panel that generates, auditions, rerolls and keeps a knob mapping."
@@ -263,7 +263,7 @@
        [:label "Seed"
         [:input {:type "text" :inputMode "numeric" :aria-label "Candidate seed" :placeholder "any"
                  :value (or (:seed ui) "") :on-change #(rf/dispatch [::edit [:seed] (input-value %)])}]]
-       [:button.button {:type "button" :disabled (not connected?) :on-click #(rf/dispatch [::generate])} "Generate"]]
+       [:button.button {:data-icon "sparkles" :type "button" :disabled (not connected?) :on-click #(rf/dispatch [::generate])} "Generate"]]
       [:div.candidate-cues {:role "group" :aria-label "Destination types the candidate may use"}
        [:span.small.muted (if (seq (:types ui)) "Only these types:" "Every type, or only:")]
        (for [[type title] type-choices]

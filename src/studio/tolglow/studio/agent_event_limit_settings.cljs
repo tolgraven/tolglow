@@ -90,11 +90,11 @@
                :aria-invalid (boolean error)
                :value (if dirty? text (str configured)) :disabled locked?
                :on-change #(rf/dispatch-sync [::edit k identity configured (.. % -target -value)])}]
-      [:button.agent-goal-button {:type "submit"
+      [:button.agent-goal-button {:data-icon "save" :type "submit"
                                   :disabled (or locked? conflict? (not dirty?) (= (limit-form/parse-limit text) configured))}
        "Save"]
       (when dirty?
-        [:button.agent-goal-button {:type "button" :disabled (boolean busy?) :on-click #(rf/dispatch [::reset k identity])}
+        [:button.agent-goal-button {:data-icon "check" :type "button" :disabled (boolean busy?) :on-click #(rf/dispatch [::reset k identity])}
          "Use configured"])]
      [:p.small.muted {:id (str id "-help")}
       help

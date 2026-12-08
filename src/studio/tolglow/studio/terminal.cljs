@@ -10,6 +10,7 @@
             ["@xterm/addon-fit" :as xterm-fit]
             ["ghostty-web" :as ghostty]
             [tolglow.studio.events :as events]
+            [tolglow.studio.ui.glass :as glass]
             [tolglow.studio.ui.inputs :as inputs]
             [tolglow.studio.output-reader :as output]))
 
@@ -440,25 +441,25 @@
       [:span.studio-terminal__status (status-label s)]]
      (when (and (tmux? s) (= "running" (:status s)))
        [:kbd.studio-terminal__hint "Ctrl-P Ctrl-Q detaches"])
-     [:button.button.studio-terminal__options {:type "button" :popover-target popover
+     [:button.button.studio-terminal__options {:data-icon "settings-2" :type "button" :popover-target popover
                                                :aria-label "Terminal launch options" :title "Launch options"}
       "Options"]
-     [:div.studio-terminal__popover {:id popover :popover "auto" :role "group" :aria-label "Launch settings"}
+     [glass/<glass> {:class "studio-terminal__popover" :props {:id popover :popover "auto" :role "group" :aria-label "Launch settings"}}
       [launch-controls key launch (boolean active?)]
       [engine-control key]
       [:p.studio-terminal__about (description s launch repo)]
-      [:button.button {:type "button" :disabled (not= "running" (:status s))
+      [:button.button {:data-icon "octagon-x" :type "button" :disabled (not= "running" (:status s))
                        :title "Send an interrupt (^C) to the program in the terminal"
                        :on-click #(rf/dispatch [:terminal/input key "\u0003"])} "Send Ctrl-C"]]
      (if (#{"running" "closing"} (:status s))
-       [:button.button {:type "button" :disabled (= "closing" (:status s))
+       [:button.button {:data-icon (if (tmux? s) "square-arrow-out-up-right" "square") :type "button" :disabled (= "closing" (:status s))
                         :aria-keyshortcuts (when (tmux? s) "Control+P Control+Q")
                         :title (when (tmux? s) "Detach: Ctrl-P Ctrl-Q")
                         :on-click #(rf/dispatch [:terminal/close key])}
         (if (tmux? s) "Detach" "End shell")]
        ;; Ghostty mounts its view asynchronously (fonts, WASM); opening before
        ;; that would be invalidated by the mount's generation bump.
-       [:button.button.primary {:type "button" :disabled (or (= "opening" (:status s)) (not (:mounted? s)))
+       [:button.button.primary {:data-icon "terminal" :type "button" :disabled (or (= "opening" (:status s)) (not (:mounted? s)))
                                 :on-click #(rf/dispatch [:terminal/open key workspace-id repo])}
         (if (= "tmux" (:kind launch)) "Attach tmux" "Open shell")])]))
 
@@ -477,5 +478,11 @@
                                      "Detached. The tmux session keeps running."
                                      "Shell ended.")])
        (some? (:exit-code s)) [:p.studio-terminal__note "Process exited with code " (:exit-code s)])
+     ;; Before the first session the screen is blank; say what starts one.
+     (when (and (= "closed" (:status s)) (nil? (:session-id s)) (nil? (:exit-code s)) (nil? (:error s)))
+       [:p.studio-terminal__idle
+        (if (= "tmux" (:kind @(rf/subscribe [:terminal/launch key])))
+          "No session yet. Attach tmux connects to the session set in Options."
+          (str "No session yet. Open shell starts your login shell in the " (events/wire-id repo) " worktree."))])
      (let [engine-id @(rf/subscribe [:terminal/engine])]
        ^{:key (str key "/" engine-id)} [viewport key engine-id [workspace-id repo]])]))

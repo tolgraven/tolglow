@@ -272,8 +272,8 @@
      [:div.operator-history-warning {:role "status"} message]
      (when preview
        [:div.operator-history-actions
-        [:button.button {:type "button" :on-click #(clear-preview! % dispatch-local!)} "Clear preview"]
-        [:button.button.primary {:type "button" :disabled (nil? request)
+        [:button.button {:data-icon "eraser" :type "button" :on-click #(clear-preview! % dispatch-local!)} "Clear preview"]
+        [:button.button.primary {:data-icon "check" :type "button" :disabled (nil? request)
                                  :on-click #(command! :history/select request)}
          "Apply to show"]])]))
 
@@ -310,12 +310,12 @@
          (when-let [{:keys [retained limit pruned?]} retention]
            [:p.operator-history-retention (str retained " / " limit " retained steps"
                                               (when pruned? " · Older steps pruned"))])]
-        [:button.icon-button.operator-history-close {:type "button" :aria-label "Close operator history"
-                                                      :on-click close!} "×"]]
+        [:button.icon-button.operator-history-close {:data-icon "x" :type "button" :aria-label "Close operator history"
+                                                      :on-click close!}]]
        [:div.operator-history-toolbar
         [:div.operator-history-navigation {:role "group" :aria-label "History commands"}
-         [:button.button {:type "button" :disabled (nil? undo) :on-click #(command! :history/undo undo)} "Undo"]
-         [:button.button {:type "button" :disabled (nil? redo) :on-click #(command! :history/redo redo)} "Redo"]]
+         [:button.button {:data-icon "undo-2" :type "button" :disabled (nil? undo) :on-click #(command! :history/undo undo)} "Undo"]
+         [:button.button {:data-icon "redo-2" :type "button" :disabled (nil? redo) :on-click #(command! :history/redo redo)} "Redo"]]
         [filter-select model dispatch-local!]]
        [:div.operator-history-feedback {:role "status" :data-error (boolean (:error? apply-status))} message]
        (if (seq rows)

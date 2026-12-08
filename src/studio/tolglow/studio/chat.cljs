@@ -235,7 +235,7 @@
      (when-let [error (get-in db [:chat :provider-error])]
        [:p.chat-error {:role "alert"} error])
      [:div.provider-save
-      [:button#save-provider.button.primary {:type "submit" :disabled (get-in db [:chat :saving?])}
+      [:button#save-provider.button.primary {:data-icon "save" :type "submit" :disabled (get-in db [:chat :saving?])}
        (if (get-in db [:chat :saving?]) "Saving…" "Save connection")]
       [:p.small.muted "Keys stay out of show exports. Your server stores them locally or for this session."]]]))
 
@@ -264,7 +264,7 @@
     [:section.panel.chat-panel
        [:div.panel-top [:span.section-label (if (or ready? has-history?) "Conversation" "Draft a message")]
         (when (or has-history? (:conversation-id chat))
-          [:button.text-button {:disabled running? :on-click #(rf/dispatch [:chat/clear])} "New conversation +"])]
+          [:button.text-button {:data-icon "plus" :disabled running? :on-click #(rf/dispatch [:chat/clear])} "New conversation"])]
        (when (or ready? has-history? running?)
          [:div#chat-log.chat-log {:role "log" :aria-live "polite" :aria-relevant "additions text"
                                 :on-scroll #(let [log (.-currentTarget %)]
@@ -294,8 +294,8 @@
                                                 (.preventDefault event) (rf/dispatch [:chat/send])))}]
         [:div.chat-compose-actions [:span.small.muted (if ready? "Ctrl / ⌘ + Enter to send" "Connect a model to send")]
          (if running?
-           [:button.button {:type "button" :on-click #(rf/dispatch [:chat/cancel])} "Stop generation"]
-           [:button#chat-send.button.primary {:type "submit" :disabled (or (not ready?) (str/blank? (get-in db [:ui :chat-draft] "")))} "Send"])]]]))
+           [:button.button {:data-icon "square" :type "button" :on-click #(rf/dispatch [:chat/cancel])} "Stop generation"]
+           [:button#chat-send.button.primary {:data-icon "send" :type "submit" :disabled (or (not ready?) (str/blank? (get-in db [:ui :chat-draft] "")))} "Send"])]]]))
 
 (defn- conversation-library [chat]
   (let [running? (:running? chat)]
@@ -327,7 +327,7 @@
           [:section.panel.provider-setup.connection-status
            (if-let [error (:provider-error chat)]
              [:<> [:p {:role "alert"} error]
-              [:button.button {:on-click #(rf/dispatch [:chat/load])} "Retry connection settings"]]
+              [:button.button {:data-icon "refresh-cw" :on-click #(rf/dispatch [:chat/load])} "Retry connection settings"]]
              [:p {:role "status"} "Loading model connection…"])]))
       [conversation db]
       [:aside.chat-settings

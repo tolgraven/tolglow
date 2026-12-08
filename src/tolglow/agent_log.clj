@@ -547,7 +547,7 @@
 (def ^:private guarded-tools
   "Tools that reach the owner as :command messages, where Afterglow's control
   model refuses a command whose :expected-revision is not the current one."
-  #{"launch_cue" "stop_instance" "set_parameter" "knob_candidate" "schedule_events" "cancel_scheduled"})
+  #{"launch_cue" "stop_instance" "set_parameter" "knob_candidate" "schedule_events" "cancel_scheduled" "run_action"})
 
 (def ^:private read-only-tools #{"inspect_show" "inspect_schedule" "inspect_lighting" "preview_look"})
 

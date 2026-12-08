@@ -1,7 +1,7 @@
 /* The Room in its own window and its placeholder in Studio (room_window.cljs). */
 .room-window-body{display:grid;gap:.4286rem;padding:.8572rem}
 .room-window-body p{margin:0}
-.room-window-notice{margin:0;font-size:.7858rem;line-height:1.5;color:var(--accent)}
+.room-window-notice{margin:0;font-size:var(--font-xs);line-height:1.5;color:var(--accent)}
 body.room-window{margin:0;height:100vh;overflow:hidden;background:#101310}
 body.room-window>#view-perform{height:100%;display:flex;flex-direction:column}
 body.room-window #view-perform>.panel-window-content{flex:1;min-height:0;display:flex;flex-direction:column}

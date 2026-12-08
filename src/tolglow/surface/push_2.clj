@@ -34,6 +34,11 @@
     each taken encoder (CC 102-109, the Push 2 MIDI interface's display
     buttons) is lit in the device palette's entry nearest its component's
     colour and pulses while touched; :buttons false leaves them dark.
+  - :studio-mode {:button cc :view-buttons [cc ...]} (#1415): the Studio
+    mode (tolglow.surface.push-studio) as the profile's pad overlay. The
+    button toggles it (it replaces an open cue grid), the view buttons
+    switch Studio views, and each pad runs one action. CC 30 (Setup) and
+    the upper display row (102-109, when :vector-encoders is off) suit it.
 
   Addresses and LEDs, all from Afterglow's source-derived Push 2 profile
   and codec (afterglow.control.devices.push-2, codecs.push-2), unverified
@@ -69,6 +74,7 @@
             [tolglow.surface.push-period :as period]
             [tolglow.surface.period-buttons :as period-buttons]
             [tolglow.surface.push-staging :as staging]
+            [tolglow.surface.push-studio :as studio]
             [tolglow.surface.vector-encoders :as vectors]))
 
 (def viewport :grid)
@@ -111,7 +117,7 @@
   the vector takeover ::push/vector, its button LEDs ::vector-sent and the
   display view it last decorated ::vector-shown."
   [::push/grid ::grid-sent ::knob-sent ::push/capture ::push/vector ::vector-sent ::vector-shown ::period-sent
-   ::velocity-held ::velocity-sent action-bindings/held-key])
+   ::velocity-held ::velocity-sent action-bindings/held-key ::studio/studio])
 
 (defn expression-device-id
   "The expressive mapping ID of a session: :mapping-id, else the session ID."
@@ -121,7 +127,9 @@
 (defn mode
   "The Push mode of tolglow.studio.actions/modes this session is in."
   [state]
-  (if (cue-grid/open? (::push/grid state)) :push/cue-grid :push/live))
+  (cond (get-in state [::studio/studio :open?]) :push/studio
+        (cue-grid/open? (::push/grid state)) :push/cue-grid
+        :else :push/live))
 
 (def default-vector-buttons
   "The upper row of display buttons, one under each track encoder (Push 2
@@ -168,6 +176,20 @@
   [{:keys [cue-grid active-cue-grid?]}]
   (cond (some? cue-grid) cue-grid
         (true? active-cue-grid?) {:buttons default-buttons}))
+
+(defn mode-buttons
+  "{mode [press release]} raw CC messages of the overlay buttons a Push 2
+  connection has: the cue grid's Select button, else its Reorder button,
+  and the Studio mode's button."
+  [options]
+  (let [press (fn [cc] [[0xb0 cc 127] [0xb0 cc 0]])
+        grid-cc (let [buttons (:buttons (grid-options options))
+                      button (fn [wanted] (some (fn [[cc action]] (when (= wanted action) cc)) buttons))]
+                  (or (button :cue-grid/select) (button :cue-grid/reorder)))
+        studio-cc (get-in options [:studio-mode :button])]
+    (not-empty (cond-> {}
+                 grid-cc (assoc :push/cue-grid (press grid-cc))
+                 (integer? studio-cc) (assoc :push/studio (press studio-cc))))))
 
 (defn- modifier-cc [{:keys [temporary-encoder-modifier]}]
   (if (integer? temporary-encoder-modifier) temporary-encoder-modifier 57))
@@ -240,7 +262,8 @@
   which keep their profile use while the grid is closed); the knob page
   and Capture buttons are free and distinct from the grid's, and so are
   the vector takeover's LED buttons. Returns {:grid :capture :knob-button
-  :vectors :history-button :timeline-encoder :selection-ccs :period-button}."
+  :vectors :history-button :timeline-encoder :selection-ccs :period-button
+  :period-buttons :binding-free? :studio-mode}."
   [{:keys [knob-page capture-button cue-variations? timeline-zoom-encoder encoder-overlay display native-display?
            effect-selection? effect-selection-buttons period-button pad-overlay] :as options}]
   (let [grid (grid-options options)
@@ -304,9 +327,26 @@
                         {:push-2/error :invalid-period-button :period-button period-button})))
       (let [period (when period-free? candidate)
             period-buttons (:period-buttons options)
+            studio-mode (:studio-mode options)
             used (cond-> (into (into occupied profile-ccs) selection-ccs)
                    period (conj period)
                    (:host-button pad-overlay) (conj (:host-button pad-overlay)))
+            studio-ccs (when (map? studio-mode)
+                         (cons (:button studio-mode) (when (vector? (:view-buttons studio-mode)) (:view-buttons studio-mode))))
+            _ (when (some? studio-mode)
+                (let [{:keys [button view-buttons report refusal]} (when (map? studio-mode) studio-mode)]
+                  (when-not (and (map? studio-mode) (every? studio/option-keys (keys studio-mode))
+                                 (cc? button) (or (nil? view-buttons) (and (vector? view-buttons) (<= (count view-buttons) 8)))
+                                 (every? cc? studio-ccs) (apply distinct? studio-ccs)
+                                 (not-any? used studio-ccs) (not-any? #(contains? (:period-buttons options) %) studio-ccs)
+                                 (not-any? push-2-encoder-ccs studio-ccs)
+                                 (not-any? #(= % (:velocity-button options)) studio-ccs)
+                                 (not-any? #(contains? (:action-bindings options) %) studio-ccs)
+                                 (or (nil? report) (fn? report)) (or (nil? refusal) (fn? refusal)))
+                    (throw (ex-info (str "A Push 2 Studio mode needs a :button CC (and up to 8 :view-buttons CCs) "
+                                         "no other Push 2 control uses")
+                                    {:push-2/error :invalid-studio-mode :studio-mode studio-mode})))))
+            used (into used studio-ccs)
             ;; Buttons only: an encoder CC would fire on every detent.
             binding-free? #(and (cc? %) (not (used %)) (not (contains? period-buttons %))
                                 (not (contains? push-2-encoder-ccs %))
@@ -328,7 +368,7 @@
         {:grid grid :capture capture-button :knob-button knob-button
          :vectors vectors :history-button history-button :timeline-encoder timeline-encoder
          :selection-ccs selection-ccs :period-button period :period-buttons period-buttons
-         :binding-free? binding-free?}))))
+         :binding-free? binding-free? :studio-mode studio-mode}))))
 
 (defn period-button!
   "Fixed Length (CC 90) when free on a displayed session, or an explicit free CC."
@@ -342,7 +382,7 @@
                (not (false? (:timeline-zoom-encoder options)))
                (not (false? (:effect-selection? options)))
                (period-button! options) (some? (:period-buttons options)) (some? (:action-bindings options))
-               (some? (:velocity-button options)) (grid-options options) (some? (:knob-page options)) (some? (:capture-button options))
+               (some? (:velocity-button options)) (some? (:studio-mode options)) (grid-options options) (some? (:knob-page options)) (some? (:capture-button options))
                (and (some? (:staged-cue-launch options)) (not (false? (:staged-cue-launch options))))
                (and (some? (:vector-encoders options)) (not (false? (:vector-encoders options)))))))
 
@@ -381,16 +421,18 @@
                :title (str (if (= :select mode) "Select" "Reorder") " running cues · page " page)}}))
 
 (defn- pad-overlay
-  "The profile's :pad-overlay: the grid while it is open, otherwise the
-  host's own overlay (the cue variations) when there is one. Opening the
-  grid replaces that overlay; Note does not reopen it while the grid is open."
+  "The profile's :pad-overlay: the grid or the Studio mode while open,
+  otherwise the host's own overlay (the cue variations) when there is one.
+  Opening either replaces that overlay; Note does not reopen it while one is
+  open."
   [options host]
   (assoc (select-keys host [:host-button])
          :input (fn [overlay event model context]
-                  (cond (contains? overlay ::mode) nil
+                  (cond (or (contains? overlay ::mode) (studio/push-2-overlay? overlay)) nil
                         host ((:input host) overlay event model context)))
          :project (fn [overlay model prior]
                     (cond (contains? overlay ::mode) (when (::mode overlay) (grid-projection options overlay model))
+                          (studio/push-2-overlay? overlay) (studio/push-2-projection (::studio/overlay overlay))
                           host ((:project host) overlay model prior)))))
 
 (defn- sync-overlay
@@ -403,7 +445,9 @@
     (cond
       mode (cond-> (assoc state :pad-overlay {::mode mode ::source source})
              (not (contains? overlay ::mode)) (dissoc :target-picker))
-      (contains? overlay ::mode) (assoc state :pad-overlay {::mode nil})
+      ;; Closing a mode overlay lets the next mode open while its LEDs clear.
+      (contains? overlay ::mode) (assoc state :pad-overlay {::mode nil} ::push/overlay-handoff true)
+      (and (nil? overlay) (not (:pad-overlay-clearing? state))) (dissoc state ::push/overlay-handoff)
       :else state)))
 
 (defn- pad-identity [{:keys [channel note]}] [:pad (or channel 0) note])
@@ -426,8 +470,10 @@
         ;; While the host's own overlay (cue variations) holds the pads, the
         ;; mode buttons are consumed, as the profile did for its own grid.
         (and action (not (cue-grid/open? grid)) (#{:cue-grid/select :cue-grid/reorder} action)
-             (or (and (some? (:pad-overlay state)) (not (contains? (:pad-overlay state) ::mode)))
-                 (:pad-overlay-clearing? state)))
+             (or (and (some? (:pad-overlay state)) (not (contains? (:pad-overlay state) ::mode))
+                      ;; A Studio mode just closed hands the pads over at once.
+                      (not (and (studio/push-2-overlay? (:pad-overlay state)) (nil? (::studio/overlay (:pad-overlay state))))))
+                 (and (:pad-overlay-clearing? state) (not (::push/overlay-handoff state)))))
         {:state state}
 
         ;; Page buttons keep their profile use while the grid is closed.
@@ -813,20 +859,20 @@
   runs the Tolglow grid instead."
   [options]
   (let [{:keys [grid capture knob-button vectors history-button timeline-encoder selection-ccs period-button
-                period-buttons binding-free?]}
+                period-buttons binding-free? studio-mode]}
         (validate-options! options)
         surface-id (:surface-id options (:session-id options))
         grid-config {:surface-id surface-id :content (content options)}
         host (cond-> (:pad-overlay options) period-button (period/overlay period-button false))
         afterglow-options (cond-> (-> (dissoc options :active-cue-grid? :cue-grid :vector-encoders :staged-cue-launch
                                              :history-button :timeline-zoom-encoder :period-button :period-buttons
-                                             :action-bindings :velocity-button action-bindings/learning-key)
+                                             :action-bindings :velocity-button :studio-mode action-bindings/learning-key)
                                       (assoc :effect-selection-buttons selection-ccs))
                             ;; Pads follow this device's expressive policy, which the button sets.
                             (some? (:velocity-button options))
                             (assoc :expression-device-id (expression-device-id options))
                             host (assoc :pad-overlay host)
-                            grid (assoc :pad-overlay (pad-overlay grid-config host))
+                            (or grid studio-mode) (assoc :pad-overlay (pad-overlay grid-config host))
                             timeline-encoder (update :encoder-overlay timeline-overlay timeline-encoder))]
     (cond-> (push/isolate own-keys (push-2/profile afterglow-options))
       vectors (with-vector-encoders vectors)
@@ -844,6 +890,13 @@
                                                 (and (= :control-change type) (= 0 channel)
                                                      (or (= period-button controller) (contains? period-buttons controller)))))})
       (or period-button period-buttons) push/with-period-outbox
+      ;; Outside every other pad user: while open it holds the profile's pad overlay.
+      studio-mode
+      (studio/with-push-2-studio-mode (assoc (select-keys studio-mode [:button :view-buttons :report :refusal])
+                                             :session-id (:session-id options)
+                                             :pad-coordinates codec/pad-coordinates
+                                             :grid-overlay? #(contains? % ::mode)
+                                             :modes (set (keys (mode-buttons options)))))
       history-button (history/with-navigation (partial history-event history-button)
                                               (partial button-message default-leds history-button)
                                               (and (:staged-cue-launch options) (= 119 history-button)))

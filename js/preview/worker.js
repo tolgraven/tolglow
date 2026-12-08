@@ -89,6 +89,18 @@ function afterCommit(done) {
   wait();
 }
 
+// Safari before 17 and some WebKit builds expose OffscreenCanvas without
+// WebGL in workers (#1444). Ask on a throwaway canvas first, so Three never
+// logs a fatal-looking context error for a case the page thread handles.
+function workerWebGL2() {
+  try {
+    const gl = new OffscreenCanvas(1, 1).getContext('webgl2', {antialias: false, powerPreference: 'high-performance'});
+    gl?.getExtension('WEBGL_lose_context')?.loseContext();
+    return Boolean(gl);
+  } catch {return false;}
+}
+const WORKER_WEBGL_UNAVAILABLE = 'WebGL2 is unavailable in workers';
+
 function fail(error) {
   stop();
   send({type: 'error', message: String(error?.message || error)});
@@ -348,6 +360,7 @@ function applyState(message, outputOnly = false) {
     return;
   }
   if (!engine) {
+    if (!workerWebGL2()) throw new Error(WORKER_WEBGL_UNAVAILABLE);
     canvas = new OffscreenCanvas(1, 1);
     let lastStatus = '';
     const status = {set textContent(text) {lastStatus = text; send({type: 'status', text});}, get textContent() {return lastStatus;}};

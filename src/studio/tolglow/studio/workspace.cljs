@@ -6,16 +6,50 @@
             [reagent.core :as r]
             [tolglow.studio.events :as events]
             [tolglow.studio.application-agents :as application-agents]
+            [tolglow.studio.ui.code-area :as code-area]
+            [tolglow.studio.ui.diff :as diff]
+            [tolglow.studio.ui.file-tree :as file-tree]
             [tolglow.studio.ui.inputs :as inputs]
             [tolglow.studio.terminal :as terminal]))
 
 (def defaults
   {:open? false :generation 0 :serial 0 :pending {} :errors {} :workspaces [] :statuses {}
    :profiles [] :runner-ready? false :selected-id nil :repo "tolglow" :trees {} :files {}
-   :active-file nil :editor :text :pane :files :filter "" :new-path "" :diffs {}
+   :active-file nil :editor nil :keymap nil :pane :files :filter "" :new-path "" :diffs {}
    :create {:id "" :tolglow "HEAD" :afterglow "HEAD"} :creating? false :notice nil})
 
 (defonce resources (atom {}))
+
+(def ^:private editor-storage-key "tolglow.editor.engine")
+
+(def ^:private keymap-storage-key "tolglow.editor.keymap")
+
+(def keymaps
+  "Neovim key profiles (neovim-engine.js). Easy starts in insert mode with the
+  Ctrl/Cmd keys other editors use; default is stock Neovim; custom runs the
+  operator's init.lua/init.vim up to its first error (plugins can't load)."
+  [["easy" "Easy"] ["default" "Neovim defaults"] ["custom" "My config"]])
+
+(defn- stored [k] (try (.getItem js/localStorage k) (catch :default _ nil)))
+
+(defn- store-setting! [k v] (try (.setItem js/localStorage k v) (catch :default _ nil)))
+
+(defn neovim-capable?
+  "WASM Neovim needs SharedArrayBuffer, so a cross-origin-isolated secure
+  context: localhost or HTTPS. Plain-HTTP LAN access gets the text editor."
+  []
+  (boolean (try (and (.-crossOriginIsolated js/window) (exists? js/SharedArrayBuffer)) (catch :default _ false))))
+
+(defn editor
+  "The operator's choice, else Neovim wherever it can run."
+  [s]
+  (or (:editor s)
+      (if (and (not= "text" (stored editor-storage-key)) (neovim-capable?)) :neovim :text)))
+
+(defn keymap [s]
+  (or (:keymap s) (some #{(stored keymap-storage-key)} (map first keymaps)) "easy"))
+
+(rf/reg-fx :workspace/store-setting (fn [[k v]] (store-setting! k v)))
 
 (defn state [db] (merge defaults (get-in db [:ui :workspace])))
 
@@ -42,7 +76,7 @@
     ("clj" "cljs" "cljc" "edn") "clojure" ("js" "mjs" "cjs" "jsx") "javascript"
     ("ts" "tsx") "typescript" "css" "css" "html" "html" "json" "json"
     ("md" "markdown") "markdown" "py" "python" ("sh" "bash") "sh"
-    ("yaml" "yml") "yaml" "xml" "xml" "toml" "toml" "text"))
+    ("yaml" "yml") "yaml" "xml" "xml" "toml" "toml" ("glsl" "frag" "vert") "glsl" "text"))
 
 (defn relative-path [raw]
   (let [path (str/trim raw) parts (str/split path #"/" -1)]
@@ -220,12 +254,12 @@
   (fn [{:keys [db]} _]
     (let [s (state db) key (:active-file s) file (get-in s [:files key])]
       (cond (nil? file) {}
-            (= :neovim (:editor s)) {:workspace/read-editor {:key key :token (token db) :action :save :buffer-version (:buffer-version file)}}
+            (= :neovim (editor s)) {:workspace/read-editor {:key key :token (token db) :action :save :buffer-version (:buffer-version file)}}
             :else {:dispatch [:workspace/save-buffer (token db) key (:source file)]}))))
 (rf/reg-event-fx :workspace/navigate
   (fn [{:keys [db]} [_ action]]
     (let [s (state db) key (:active-file s) file (get-in s [:files key])]
-      (if (and (= :files (:pane s)) file (= :neovim (:editor s)) (:editor-ready? file))
+      (if (and (= :files (:pane s)) file (= :neovim (editor s)) (:editor-ready? file))
         {:workspace/read-editor {:key key :token (token db) :action action :buffer-version (:buffer-version file)}}
         {:dispatch action}))))
 (rf/reg-event-fx :workspace/editor-read
@@ -234,8 +268,15 @@
       (try {:db (store db (set-source (state db) key source))
             :dispatch (if (= action :save) [:workspace/save-buffer t key source] action)}
            (catch :default error (fail db [:file key] error))))))
-(rf/reg-event-db :workspace/editor
-  (fn [db [_ engine]] (store db (assoc (state db) :editor engine))))
+(rf/reg-event-fx :workspace/editor
+  (fn [{:keys [db]} [_ engine]]
+    {:db (store db (assoc (state db) :editor engine))
+     :workspace/store-setting [editor-storage-key (name engine)]}))
+(rf/reg-event-fx :workspace/keymap
+  (fn [{:keys [db]} [_ profile]]
+    (when (some #{profile} (map first keymaps))
+      {:db (store db (assoc (state db) :keymap profile))
+       :workspace/store-setting [keymap-storage-key profile]})))
 (rf/reg-event-db :workspace/editor-status
   (fn [db [_ t key text ready? buffer-version]]
     (if (and (current? db t) (or (nil? buffer-version) (= buffer-version (get-in (state db) [:files key :buffer-version]))))
@@ -299,7 +340,7 @@
    {:display-name "Workspace Neovim"
     :component-did-mount
     (fn [this]
-      (let [[_ key file t] (r/argv this)]
+      (let [[_ key file t profile] (r/argv this)]
         (aset this "alive" true)
         (-> (js-invoke js/globalThis "tolglowLoadEngine" "neovim")
             (.then (fn [module]
@@ -308,20 +349,30 @@
                                                          #js [(aget this "host")
                                                               (js-obj "fileName" (str "/home/user/" (last (str/split (:path file) #"/")))
                                                                       "fileType" (file-type (:path file))
+                                                                      "keymap" profile
+                                                                      "onSave" #(when (aget this "alive") (rf/dispatch [:workspace/save]))
                                                                       "onChange" #(when (aget this "alive") (rf/dispatch [:workspace/edit t key % (:buffer-version file)]))
                                                                       "onStatus" #(when (aget this "alive") (rf/dispatch [:workspace/editor-status t key % false (:buffer-version file)]))
                                                                       "onError" #(when (aget this "alive") (rf/dispatch [:workspace/editor-error t key % (:buffer-version file)])))])]
                          (aset this "engine" engine)
                          (reset! resources {:engine engine :file-key key :editor-token t})
                          (-> (js-invoke engine "start" (:source file ""))
-                             (.then #(when (aget this "alive") (rf/dispatch [:workspace/editor-status t key "Neovim is ready. Save file reads the actual buffer; :w writes only the browser filesystem." true (:buffer-version file)])))
+                             (.then #(when (aget this "alive")
+                                       (rf/dispatch [:workspace/editor-status t key
+                                                     (cond
+                                                       (aget engine "configError") (str "Neovim is ready. " (aget engine "configError"))
+                                                       (= "custom" profile) "Neovim is ready with your init file. Save file reads the actual buffer."
+                                                       (= "easy" profile)
+                                                       "Neovim is ready. Type to edit; Ctrl/Cmd-S saves, Z undoes, C, X and V copy, cut and paste, A selects all. Esc reaches normal mode."
+                                                       :else "Neovim is ready. Save file reads the actual buffer; :w writes only the browser filesystem.")
+                                                     true (:buffer-version file)])))
                              (.catch #(when (aget this "alive") (rf/dispatch [:workspace/editor-error t key (events/error-message %) (:buffer-version file)]))))))))
             (.catch #(when (aget this "alive") (rf/dispatch [:workspace/editor-error t key (events/error-message %) (:buffer-version file)]))))))
     :component-will-unmount
     (fn [this]
       (aset this "alive" false)
       (when-let [engine (aget this "engine")]
-        (let [[_ key file t] (r/argv this)]
+        (let [[_ key file t _] (r/argv this)]
           (when (identical? engine (:engine @resources)) (reset! resources {}))
           (if (aget engine "ready")
             (-> (read-buffer engine)
@@ -330,7 +381,7 @@
                 (.finally #(js-invoke engine "stop")))
             (js-invoke engine "stop")))))
     :reagent-render
-    (fn [_key _file _token]
+    (fn [_key _file _token _profile]
       (let [this (r/current-component)]
         [:div.workspace-neovim {:ref #(aset this "host" %)}]))}))
 (rf/reg-fx :workspace/editor-input
@@ -366,43 +417,44 @@
                    [:input {:type "text" :value (get-in s [:create k]) :disabled busy?
                             :placeholder placeholder :on-change #(set-field! [:create k] %)}]])]
      [error-box s :create]
-     [:button.button.primary {:type "button" :disabled busy? :on-click #(rf/dispatch [:workspace/create])}
+     [:button.button.primary {:data-icon "plus" :type "button" :disabled busy? :on-click #(rf/dispatch [:workspace/create])}
       (if busy? "Creating paired branches…" "Create workspace")]]))
 
 (defn- tree-panel [s]
   (let [id (:selected-id s) repo (:repo s) tree (get-in s [:trees [id repo]])
         term (str/lower-case (:filter s))
         entries (filter #(str/includes? (str/lower-case (:path %)) term) (:entries tree))
-        groups (sort-by key (group-by #(or (not-empty (str/join "/" (butlast (str/split (:path %) #"/")))) ".") entries))
         busy? (boolean (get-in s [:pending [:tree id repo]]))]
     [:aside.workspace-tree {:aria-label "Workspace files"}
      [:div.workspace-tree-top [:strong "Files"]
       [:span (str (count (:entries tree)) " / " (:total tree 0))]
-      [:button.text-button {:type "button" :disabled busy? :aria-label "Refresh file tree" :on-click #(rf/dispatch [:workspace/tree 0])} "↻"]]
+      [:button.text-button {:data-icon "refresh-cw" :type "button" :disabled busy? :aria-label "Refresh file tree" :on-click #(rf/dispatch [:workspace/tree 0])}]]
      [:input.workspace-file-search {:type "search" :value (:filter s) :placeholder "Filter loaded files"
                                      :aria-label "Filter loaded workspace files" :on-change #(set-field! [:filter] %)}]
      [error-box s [:tree id repo]]
      [:div.workspace-file-list
-      (for [[directory files] groups]
-        ^{:key directory} [:details.workspace-directory {:open true}
-                           [:summary (str directory "/")]
-                           (for [file files :let [key (file-key id repo (:path file)) draft (get-in s [:files key])]]
-                             ^{:key (:path file)}
-                             [:button.workspace-file {:type "button" :title (:path file) :disabled (not (:editable? file))
-                                                      :aria-current (when (= key (:active-file s)) "true")
-                                                      :on-click #(navigate! [:workspace/open-file (:path file)])}
-                              [:span (last (str/split (:path file) #"/"))]
-                              (when (dirty? draft) [:span.workspace-dirty {:aria-label "Unsaved edits"} "●"])
-                              (when-not (:editable? file) [:span.small.muted (status-label (:type file))])])])
-      (when (and (empty? entries) (not busy?)) [:p.small.muted "No matching files in the loaded page."])]
+      ^{:key (str id "/" (wire repo))}
+      [file-tree/<file-tree>
+       {:entries entries :label "Workspace files" :filtered? (not (str/blank? term))
+        :empty (if busy? "Loading files…" "No matching files in the loaded page.")
+        :file-row (fn [file name style]
+                    (let [key (file-key id repo (:path file)) draft (get-in s [:files key])]
+                      [:button.file-tree__row.workspace-file
+                       {:type "button" :style style :title (:path file) :disabled (not (:editable? file))
+                        :aria-current (when (= key (:active-file s)) "true")
+                        :on-click #(navigate! [:workspace/open-file (:path file)])}
+                       [:span.icon {:data-icon "file" :aria-hidden true}]
+                       [:span.file-tree__name name]
+                       (when (dirty? draft) [:span.workspace-dirty {:aria-label "Unsaved edits"} "●"])
+                       (when-not (:editable? file) [:span.file-tree__meta (status-label (:type file))])]))}]]
      (when-let [offset (:next-offset tree)]
-       [:button.button.workspace-more {:type "button" :disabled busy? :on-click #(rf/dispatch [:workspace/tree offset])} "Load more files"])
+       [:button.button.workspace-more {:data-icon "folder-open" :type "button" :disabled busy? :on-click #(rf/dispatch [:workspace/tree offset])} "Load more files"])
      [:details.workspace-new-file
       [:summary "New file"]
       [inputs/<field> {:title "Path in an existing directory"}
        [:input {:type "text" :value (:new-path s) :placeholder "tolglow/new_effect.clj" :on-change #(set-field! [:new-path] %)}]]
       [error-box s :new-file]
-      [:button.button {:type "button" :on-click #(navigate! [:workspace/new-file])} "Open new buffer"]]]))
+      [:button.button {:data-icon "external-link" :type "button" :on-click #(navigate! [:workspace/new-file])} "Open new buffer"]]]))
 
 (defn- disk-review [key file]
   (when-let [disk (:disk file)]
@@ -411,13 +463,13 @@
      [:p "Your buffer is preserved. Compare this version before replacing it or using its hash as the base for your next save."]
      [:pre [:code (or (:content disk) "Binary file — text merge unavailable.")]]
      [:div.button-row
-      [:button.button {:type "button" :disabled (boolean (:binary? disk)) :on-click #(rf/dispatch [:workspace/resolve-disk key :replace])} "Replace buffer with disk"]
-      [:button.button {:type "button" :disabled (boolean (:binary? disk)) :on-click #(rf/dispatch [:workspace/resolve-disk key :baseline])} "Use disk as merge base"]
-      [:button.button {:type "button" :on-click #(rf/dispatch [:workspace/resolve-disk key :discard-disk])} "Keep editing"]]]))
+      [:button.button {:data-icon "replace" :type "button" :disabled (boolean (:binary? disk)) :on-click #(rf/dispatch [:workspace/resolve-disk key :replace])} "Replace buffer with disk"]
+      [:button.button {:data-icon "check" :type "button" :disabled (boolean (:binary? disk)) :on-click #(rf/dispatch [:workspace/resolve-disk key :baseline])} "Use disk as merge base"]
+      [:button.button {:data-icon "check" :type "button" :on-click #(rf/dispatch [:workspace/resolve-disk key :discard-disk])} "Keep editing"]]]))
 
 (defn- editor-panel [s t]
   (let [key (:active-file s) file (get-in s [:files key]) saving? (boolean (get-in s [:pending [:write key]]))
-        nvim? (= :neovim (:editor s))]
+        engine (editor s) nvim? (and (= :neovim engine) (not (:binary? file))) profile (keymap s)]
     [:section.workspace-editor {:aria-label "Application file editor"}
      [error-box s [:file key]] [error-box s [:write key]]
      (if-not file
@@ -428,26 +480,35 @@
                                       [:span.small.muted (str (if (= "missing" (:hash file)) "New file" (str "SHA " (short-hash (:hash file))))
                                                              (when (dirty? file) " · Unsaved edits"))]]
          [inputs/<field> {:title "Editor"}
-          [:select {:value (name (:editor s)) :disabled (boolean (:binary? file)) :aria-label "Application file editor engine"
+          [:select {:value (name engine) :disabled (boolean (:binary? file)) :aria-label "Application file editor engine"
                     :on-change #(navigate! [:workspace/editor (keyword (.. % -target -value))])}
-           [:option {:value "text"} "Accessible text"] [:option {:value "neovim"} "Neovim · WebAssembly"]]]
-         [:div.workspace-save-bar
-          [:button.button.primary {:type "button" :disabled (or saving? (:binary? file) (and nvim? (not (:editor-ready? file))))
+           [:option {:value "neovim" :disabled (not (neovim-capable?))} "Neovim"] [:option {:value "text"} "Plain text"]]]
+         (when nvim?
+           [inputs/<field> {:title "Keys"}
+            [:select {:value profile :aria-label "Neovim key profile"
+                      :on-change #(navigate! [:workspace/keymap (.. % -target -value)])}
+             (for [[value label] keymaps] ^{:key value} [:option {:value value} label])]])
+         [:div.workspace-save-bar.button-group
+          [:button.button.primary {:data-icon "save" :type "button" :disabled (or saving? (:binary? file) (and nvim? (not (:editor-ready? file))))
                                     :on-click #(rf/dispatch [:workspace/save])} (if saving? "Saving…" "Save file")]
-          [:button.button {:type "button" :disabled (boolean (get-in s [:pending [:file key]]))
+          [:button.button {:data-icon "hard-drive-download" :type "button" :disabled (boolean (get-in s [:pending [:file key]]))
                            :on-click #(navigate! [:workspace/reload-file])} "Read disk version"]]]
         (if (:binary? file)
           [:p.workspace-binary "This is a binary file. The workspace can include it, but this text editor cannot change it."]
           (if nvim?
-            ^{:key (pr-str [key (:buffer-version file) t])} [neovim key file t]
-            [:textarea#workspace-source {:value (:source file "") :spell-check false :auto-capitalize "off" :auto-correct "off"
-                                          :aria-label (str "Source for " (:path file))
-                                          :on-change #(rf/dispatch-sync [:workspace/edit t key (.. % -target -value)])
-                                          :on-key-down #(when (and (or (.-ctrlKey %) (.-metaKey %)) (= "s" (str/lower-case (.-key %))))
-                                                          (.preventDefault %) (rf/dispatch [:workspace/save]))}]))
+            ^{:key (pr-str [key (:buffer-version file) t profile])} [neovim key file t profile]
+            [code-area/<code-area> {:id "workspace-source" :language (file-type (:path file))
+                                    :value (:source file "") :auto-capitalize "off" :auto-correct "off"
+                                    :aria-label (str "Source for " (:path file))
+                                    :on-change #(rf/dispatch-sync [:workspace/edit t key (.. % -target -value)])
+                                    :on-key-down #(when (and (or (.-ctrlKey %) (.-metaKey %)) (= "s" (str/lower-case (.-key %))))
+                                                    (.preventDefault %) (rf/dispatch [:workspace/save]))}]))
         (when nvim?
           [:<> [:div.workspace-nvim-keys
-                (for [[label keys] [["Esc" "<Esc>"] ["Insert" "i"] ["Tab" "<Tab>"] ["Undo" "<Esc>u"]]]
+                ;; Touch keyboards have no Tab or Ctrl/Cmd-Z.
+                (for [[label keys] (if (= "easy" profile)
+                                     [["Tab" "<Tab>"] ["Undo" "<C-z>"]]
+                                     [["Esc" "<Esc>"] ["Insert" "i"] ["Tab" "<Tab>"] ["Undo" "<Esc>u"]])]
                   ^{:key label} [:button.button {:type "button" :on-click #(rf/dispatch [:workspace/editor-input keys])} label])]
            [:p.small.muted (:editor-status file "Starting actual Neovim…")]])
         [disk-review key file]])]))
@@ -456,25 +517,21 @@
   (let [id (:selected-id s) diff (get-in s [:diffs id]) busy? (boolean (get-in s [:pending [:diff id]]))]
     [:section.workspace-diffs {:aria-label "Paired workspace changes"}
      [:div.workspace-section-heading [:h2 "Changes across both repositories"]
-      [:button.button {:type "button" :disabled busy? :on-click #(rf/dispatch [:workspace/diff])} "Refresh diff"]]
+      [:button.button {:data-icon "refresh-cw" :type "button" :disabled busy? :on-click #(rf/dispatch [:workspace/diff])} "Refresh diff"]]
      [error-box s [:diff id]]
      [:p.small.muted "Git reports saved worktree changes relative to HEAD. Unsaved editor buffers are not included."]
      (for [[repo changes] (sort-by (comp wire key) (:repositories diff))
-           :let [{:keys [files paths added removed untracked]} (change-summary changes)
-                 lines (str/split-lines (:diff changes ""))]]
+           :let [{:keys [files paths added removed untracked]} (change-summary changes)]]
        ^{:key (wire repo)}
        [:article.workspace-repo-diff
         [:h3 (wire repo)]
         [:p.workspace-diff-summary (str files " changed paths · +" added " / −" removed " tracked lines · " untracked " untracked")]
-        (if (seq paths) [:ul.workspace-changed-paths (for [[index path] (map-indexed vector paths)] ^{:key index} [:li [:code path]])]
-            [:p.small.muted "No saved changes."])
-        (when (seq lines)
-          [:pre.workspace-diff-text {:tab-index 0 :aria-label (str (wire repo) " unified diff")}
-           [:code (for [[index line] (map-indexed vector (take 6000 lines))]
-                    ^{:key index} [:span {:class (cond (str/starts-with? line "@@") "diff-hunk"
-                                                     (str/starts-with? line "+") "diff-added"
-                                                     (str/starts-with? line "-") "diff-removed" :else nil)} (str line "\n")])]])
-        (when (> (count lines) 6000) [:p.small.muted "Showing the first 6,000 diff lines. The full changes remain in the worktree."])])]))
+        (when (empty? paths) [:p.small.muted "No saved changes."])
+        [diff/<diff> (:diff changes "") {:limit 2000 :table-class "workspace-diff-text"}]
+        (when-let [untracked (seq (keep #(when (str/starts-with? % "??") (str/trim (subs % 2))) paths))]
+          [:div.workspace-untracked
+           [:h4 "Untracked"]
+           [:ul.workspace-changed-paths (for [path untracked] ^{:key path} [:li [:span.icon {:data-icon "file-plus" :aria-hidden true}] [:code path]])]])])]))
 
 (defn- checks-panel [s]
   (let [id (:selected-id s) status (get-in s [:statuses id]) running (:running-checks status)
@@ -508,7 +565,7 @@
             "Prepared from the checked paired files." "No current review candidate is prepared.")]
       [:p.small.muted "Preparing a candidate verifies the configured required checks. It does not start a preview server, merge changes or deploy the application."]
       [error-box s [:stage id]]
-      [:button.button.primary {:type "button" :disabled (boolean (or (empty? (:profiles s)) (seq running) (get-in s [:pending [:stage id]])))
+      [:button.button.primary {:data-icon "wand-sparkles" :type "button" :disabled (boolean (or (empty? (:profiles s)) (seq running) (get-in s [:pending [:stage id]])))
                                 :on-click #(rf/dispatch [:workspace/stage])} "Prepare review candidate"]]]))
 
 (defn- workspace-picker [s]
@@ -521,20 +578,21 @@
          (when-not selected-id [:option {:value ""} "Choose workspace"])
          (for [{:keys [id state]} workspaces]
            ^{:key id} [:option {:value id} (str id " · " (status-label state))])]])
-     [:button.button.workspace-refresh {:type "button" :aria-label "Refresh workspaces"
+     [:button.button.workspace-refresh {:data-icon "refresh-cw" :type "button" :aria-label "Refresh workspaces"
                                        :title "Refresh workspaces" :disabled (boolean (get-in s [:pending :list]))
                                        :on-click #(rf/dispatch [:workspace/list])} "Refresh"]
      (when (seq workspaces)
-       [:button.button {:type "button" :aria-expanded (boolean create-open?) :aria-controls "workspace-create"
+       [:button.button {:data-icon "plus" :type "button" :aria-expanded (boolean create-open?) :aria-controls "workspace-create"
                         :on-click #(rf/dispatch [:workspace/set [:create-open?] (not create-open?)])}
         "New workspace"])]))
 
 (defn- workspace-panes [{:keys [selected-id pane]}]
   [:nav.workspace-panes {:aria-label "Development workspace views"}
-   (for [[id title] [[:files (if selected-id "Files" "Workspace")] [:diff "Diff"] [:checks "Checks & preview"]
-                     [:terminal "Terminal"] [:agent "Coding agent"]]
+   (for [[id title icon] [[:files (if selected-id "Files" "Workspace") "folder"] [:diff "Diff" "git-compare"]
+                          [:checks "Checks & preview" "list-checks"] [:terminal "Terminal" "terminal"]
+                          [:agent "Coding agent" "bot"]]
          :when (or selected-id (#{:files :agent} id))]
-     ^{:key id} [:button {:type "button" :aria-current (when (= id pane) "page")
+     ^{:key id} [:button {:data-icon icon :type "button" :aria-current (when (= id pane) "page")
                           :on-click #(navigate! [:workspace/pane id])} title])])
 
 (defn- repository-picker
@@ -569,7 +627,8 @@
         create? (and (not= pane :agent) (or create-open? (empty? workspaces)))
         repo (keyword (:repo s))]
     [:div.workspace-view {:data-pane (name pane)}
-     [:header.workspace-header [:h1 "Develop"]]
+     ;; The view tab and sidebar already name the view; keep the heading for assistive tech.
+     [:h1.sr-only "Develop"]
      [error-box s :list]
      [error-box s [:status selected-id]]
      (when (:notice s) [:p.workspace-notice {:role "status"} (:notice s)])

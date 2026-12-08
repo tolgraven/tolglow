@@ -389,13 +389,13 @@
        [:header.repl-heading
         [:div [:span.section-label "LIVE CLOJURE"] [:strong "REPL"] [:span.repl-namespace (or (get-in s [:snapshot :namespace]) "user")]]
         [:div.button-row
-         [:button.text-button {:on-click #(rf/dispatch [:repl/popout]) :title "Open shared session in a separate window"} "Pop out ↗"]
-         (when-not (:popup? s) [:button.icon-button {:aria-label "Close REPL" :on-click #(rf/dispatch [:repl/close])} "×"])]]
+         [:button.text-button {:data-icon "square-arrow-out-up-right" :on-click #(rf/dispatch [:repl/popout]) :title "Open shared session in a separate window"} "Pop out"]
+         (when-not (:popup? s) [:button.icon-button {:data-icon "x" :aria-label "Close REPL" :on-click #(rf/dispatch [:repl/close])}])]]
        [:div.repl-session-row
         [:label "Session" [:input {:value (:session-draft s (:session-id s)) :disabled busy?
                                     :on-change #(rf/dispatch-sync [:repl/session-draft (value-of %)])
                                     :on-key-down #(when (= "Enter" (.-key %)) (rf/dispatch [:repl/session (:session-draft s (:session-id s))]))}]]
-        [:button.button {:disabled busy? :on-click #(rf/dispatch [:repl/session (:session-draft s (:session-id s))])} "Open session"]
+        [:button.button {:data-icon "external-link" :disabled busy? :on-click #(rf/dispatch [:repl/session (:session-draft s (:session-id s))])} "Open session"]
         [:span.small.muted (if busy? "Evaluating…" (if (:snapshot s) "Ready" "Connecting…"))]]
        [:div.repl-log {:aria-label "Evaluation history" :aria-live "polite"}
         (if (empty? (:entries s)) [:div.repl-welcome [:strong "A direct line to the show."] [:p "Evaluate Clojure forms in this local JVM session."]]
@@ -438,14 +438,14 @@
           [:details.repl-help {:open true} [:summary (str (:candidate documentation) " " (:arglists documentation))]
            [:pre (:doc documentation)]])
         [:div.repl-actions
-         [:button.button.primary {:disabled (or busy? (nil? (:snapshot s)) (and (= :neovim (:editor s)) (not (:editor-ready? s))))
+         [:button.button.primary {:data-icon "play" :disabled (or busy? (nil? (:snapshot s)) (and (= :neovim (:editor s)) (not (:editor-ready? s))))
                                   :on-click #(rf/dispatch-sync [:repl/read :buffer])} "Evaluate buffer"]
-         [:button.button {:disabled busy? :on-click #(rf/dispatch-sync [:repl/read :form])} "Evaluate form"]
-         [:button.button {:disabled busy? :on-click #(rf/dispatch-sync [:repl/read :selection])} "Evaluate selection"]
-         [:button.button {:disabled (not busy?) :on-click #(rf/dispatch [:repl/interrupt])} "Interrupt"]
-         [:button.text-button {:on-click #(rf/dispatch-sync [:repl/read :save])} "Save scratch"]
-         [:button.text-button {:on-click #(rf/dispatch-sync [:repl/read :complete])} "Complete"]
-         [:button.text-button {:on-click #(rf/dispatch-sync [:repl/read :doc])} "Documentation"]
+         [:button.button {:data-icon "play" :disabled busy? :on-click #(rf/dispatch-sync [:repl/read :form])} "Evaluate form"]
+         [:button.button {:data-icon "play" :disabled busy? :on-click #(rf/dispatch-sync [:repl/read :selection])} "Evaluate selection"]
+         [:button.button {:data-icon "octagon-x" :disabled (not busy?) :on-click #(rf/dispatch [:repl/interrupt])} "Interrupt"]
+         [:button.text-button {:data-icon "save" :on-click #(rf/dispatch-sync [:repl/read :save])} "Save scratch"]
+         [:button.text-button {:data-icon "check" :on-click #(rf/dispatch-sync [:repl/read :complete])} "Complete"]
+         [:button.text-button {:data-icon "book-open" :on-click #(rf/dispatch-sync [:repl/read :doc])} "Documentation"]
          [:span.small.muted "Ctrl/⌘ Enter · evaluate selection or buffer"]]]])))
 (rf/reg-event-db :repl/session-draft (fn [db [_ value]] (assoc-in db [:repl :session-draft] value)))
 (rf/reg-event-db :repl/local-error (fn [db [_ message]] (assoc-in db [:repl :error] message)))

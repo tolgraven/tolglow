@@ -468,6 +468,23 @@
     (is (str/includes? inspect-html "Level"))
     (is (not (str/includes? inspect-html "Slot 2")) "The touched slot replaces the columns")))
 
+(deftest the-studio-mode-shows-views-and-the-top-row-actions
+  (let [overlay {:layout "studio" :title "Studio" :claimed? true :count 12 :extra 1
+                 :views (vec (for [i (range 9)] {:id (str "view/v" i) :label (str "View " i) :current? (= i 1) :x 1}))
+                 :actions [{:id "show/play" :title "Play transport" :color [1 0.35 0] :available? true}
+                           {:id "show/pause" :title "Pause transport" :available? false}]}
+        shown (display/normalize-view {:pad-overlay overlay})
+        html (renderToStaticMarkup (r/as-element [display/display shown]))]
+    (is (= 8 (count (get-in shown [:pad-overlay :views]))) "One view per view button")
+    (is (not (contains? (:pad-overlay shown) :extra)))
+    (is (str/includes? html "12 actions"))
+    (is (str/includes? html "View 1"))
+    (is (str/includes? html "Play transport"))
+    (is (str/includes? html "Pads follow the Studio tab"))
+    (let [refused (renderToStaticMarkup (r/as-element [display/display (display/normalize-view
+                                                                        {:pad-overlay (assoc overlay :refused "No such rig")})]))]
+      (is (str/includes? refused "Refused: No such rig") "A refusal replaces the hint while the pads flash"))))
+
 (deftest the-step-editor-shows-its-page-and-the-picked-step
   (let [overlay {:layout "step-editor" :title "Chase" :page 2 :pages 3 :count 20 :ignored 1}
         html (renderToStaticMarkup (r/as-element [display/display (display/normalize-view {:pad-overlay overlay})]))

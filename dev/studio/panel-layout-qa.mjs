@@ -632,9 +632,17 @@ for (const viewport of viewports) {
           record.secondPointer = {atLift, after, limit};
         }
       }
+      // Auto-scroll moves a step per animation frame, so under load it can
+      // take longer than usual to bring a hidden panel under the pointer:
+      // wait for that (up to 8 s) instead of sampling at a fixed time.
+      const dropTarget = () => page.evaluate(() => document.querySelector('#view-perform [data-drop-target]')?.dataset.panel ?? null);
       await page.waitForTimeout(1500);
+      let target = await dropTarget();
+      for (let waited = 0; !hidden.includes(target) && waited < 6500; waited += 250) {
+        await page.waitForTimeout(250);
+        target = await dropTarget();
+      }
       const scrolled = await page.evaluate(() => window.scrollY);
-      const target = await page.evaluate(() => document.querySelector('#view-perform [data-drop-target]')?.dataset.panel ?? null);
       assert.ok(scrolled - origin0 > 100, `holding at the edge scrolled the page (${origin0} → ${scrolled} px)`);
       assert.ok(hidden.includes(target), `a panel from below the fold is the drop target (${target})`);
       // Holding on stops at the end of the page: the dragged panel's own

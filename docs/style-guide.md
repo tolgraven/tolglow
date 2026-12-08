@@ -274,9 +274,13 @@ consistently (polytope). Statuses and their source colour:
 
 Each status defines `--status-<s>` (the colour), `--status-<s>-bg`
 (`color-mix` of the colour into `--bg-2`: 5% at rest, 20% hover, 40% pressed,
-polytope's steps) and `--status-<s>-line`. In CSS a status is a modifier
-(`.button--status-error`) or `[data-status="error"]`; in ClojureScript it is
-a `:status` keyword on the component.
+polytope's steps) and `--status-<s>-line`. In ClojureScript a status is a
+`:status` keyword on the component; `tolglow.studio.ui.status` turns it into
+the class `status--<s>` (`with-status`, `<status-badge>`), and `status.css`
+maps that class to local `--s`, `--s-bg`, `--s-bg-hover`, `--s-bg-pressed`
+and `--s-line`, so the component's rules read those and need no per-status
+rule. Domain states keep their own attribute (`data-status="silent"`) and the
+view maps them to a status.
 
 Each palette must keep the eight statuses distinguishable side by side. In
 the live palette `--accent` is itself a pale green, so `success` there needs
@@ -415,6 +419,17 @@ variant to the primitive.
   placement (`:dir`), flip or shrink on overflow and an optional arrow
   (polytope's `<popup>`), on the native Popover API or `<dialog>`. Escape and
   an outside click close it; focus returns to the opener (tolgrAVen).
+- **Glass**: translucent overlay surfaces use `.glass` (`glass.css`, tokens
+  `--glass-*` in `tokens.css`) or `tolglow.studio.ui.glass`: `[<glass> {:variant
+  :clear|:solid} …]`, or `glass/attach!` on an element a component already
+  owns (call its return value on unmount). Everywhere it is a tint over a
+  blurred, saturated backdrop with a hairline, a top rim highlight and a light
+  shadow; on Chromium it also refracts through the bezel (an SVG displacement
+  map as `backdrop-filter: url(#…)`, after kube.io's liquid glass), which no
+  other engine supports. Tiny radius (`--radius-xxs`). Reduced transparency
+  makes it opaque. Tune tokens on `/lab/glass`, which also times map draws
+  and frames against the blur fallback (chosen here; Joen asked for the
+  liquid glass look on popups).
 - **Tooltips**: `--font-xs`, `--shadow-thick`, mounted only while hovered or
   focused, listeners released on exit (tolgrAVen, polytope).
 - **Tabs**: underline tabs with the active indicator sliding between tabs; a
@@ -547,6 +562,12 @@ From polytope's toolchain scripts, consistent with [bin/AGENTS.md](../bin/AGENTS
   outer margins, inner padding on every edge, spacing between controls,
   alignment and balance. Passing geometry tests is not enough (tolgrAVen; the
   widths are Studio's existing rule).
+- Run the design skills (chosen here at Joen's request): `frontend-design` before building,
+  `design-system` for shared components and tokens, and `design-critique`
+  on full-page screenshots of every view the change touches, desktop and
+  phone, scrolled to the bottom (Playwright `fullPage: true`; the page
+  scrolls the document). Below the first screen is where spacing breaks
+  unseen (#1449).
 - Screenshots go in the PR, embedded, never in a new folder in the repo
   (Joen). The REST API can't upload attachments, so commit the PNGs under
   `pr-assets/<PR>/` on the PR branch, delete them in the next commit, push

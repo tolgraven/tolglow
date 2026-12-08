@@ -614,10 +614,14 @@
 
   :observe-frame (fn [runtime record]) runs on the owner's thread after each
   frame's tick, between frames; its result is kept on that frame record
-  under :observed (as for clip frames, tolglow.rehearsal.pairs)."
+  under :observed (as for clip frames, tolglow.rehearsal.pairs). It may
+  submit operator commands, which the next tick applies.
+  :preference-ledger names a file for the take's preference events (#838);
+  it is complete when run-take returns."
   ([passage] (run-take passage {}))
   ([passage {:keys [frame-ms max-frames model decide recorded-auto-launches recorded-auto-turns
-                    record-signals? max-rows signal-tracks signal-grid signal-warp worker-timeout-ms observe-frame]
+                    record-signals? max-rows signal-tracks signal-grid signal-warp worker-timeout-ms observe-frame
+                    preference-ledger]
              :or {frame-ms default-frame-ms max-frames 20000 decide identity}}]
    (let [lane (when signal-grid (signal-grid/prepare signal-tracks signal-grid))
          passage (cond-> passage signal-tracks signal-input-passage)
@@ -632,7 +636,8 @@
          rt (show/create-runtime (cond-> {:model model :sink (capture-sink captured) :workspace-options nil
                                          :capture-auto-turns? true :recorded-auto-launches recorded-auto-launches
                                          :recorded-auto-turns recorded-auto-turns :serial-effects? (nil? worker-timeout-ms)}
-                                   (some? worker-timeout-ms) (assoc :worker-timeout-ms worker-timeout-ms)))
+                                   (some? worker-timeout-ms) (assoc :worker-timeout-ms worker-timeout-ms)
+                                   preference-ledger (assoc :preference-ledger preference-ledger)))
          status (volatile! {})
          turns (volatile! [])
          tick! (fn [t]
