@@ -109,6 +109,8 @@ export const entries = [
                    studio('timeline-zoom-gestures.mjs')]}),
   onHost('timeline-visibility', 'timeline-visibility-qa.mjs', {ns: 'tolglow.qa.timeline', args: ['{port}', '{work}'], ready: 'timeline-qa ready'},
          {scriptArgs: ['{origin}', '{out}', '{work}']}),
+  onHost('timeline-drop', 'timeline-drop-qa.mjs', {ns: 'tolglow.qa.timeline', args: ['{port}', '{work}'], ready: 'timeline-qa ready'},
+         {scriptArgs: ['{origin}', '{out}']}),
   onHost('translation-review', 'translation-review-qa.mjs',
          {ns: 'tolglow.qa.translation-review-studio', args: ['{port}', '{work}'], ready: 'translation-review-qa ready'},
          {scriptArgs: ['{origin}', '{work}']}),
