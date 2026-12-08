@@ -38,7 +38,8 @@
     on the current period.
 
   LEDs: Afterglow sends no Push 3 pad LEDs, so this namespace lights only
-  the pads it shows and turns them off afterwards. The default bytes follow
+  the pads it shows and turns them off afterwards; in Live mode the pads
+  show the cues they launch in exact colours (push-3-live-pads, #1439). The default bytes follow
   the Push 2 MIDI interface (note-on velocity is a palette index, the note-on
   channel picks the animation, note-off is black, button CC value is the
   brightness). That is unverified on Push 3 (#545 hardware checklist);
@@ -59,6 +60,7 @@
             [tolglow.surface.period-buttons :as period-buttons]
             [tolglow.surface.push-staging :as staging]
             [tolglow.surface.push-3-roles :as roles]
+            [tolglow.surface.push-3-live-pads :as live-pads]
             [tolglow.surface.push-macro-draft :as macro-draft]
             [tolglow.surface.push-studio :as studio]
             [tolglow.surface.push-steps :as steps]
@@ -95,7 +97,8 @@
   velocity button ::velocity-held and its LED ::velocity-sent."
   [::push/grid ::sent ::overlay-sent ::push/capture ::push/vector ::vector-sent ::vector-shown ::period-sent
    ::steps/steps ::macro-draft/draft ::studio/studio ::velocity-held ::velocity-sent action-bindings/held-key
-   ::roles/sent ::roles/asked ::roles/palette-written ::roles/taps ::roles/recording ::roles/record-result ::roles/blinking ::button-leds])
+   ::roles/sent ::roles/asked ::roles/palette-written ::roles/taps ::roles/recording ::roles/record-result ::roles/blinking ::button-leds
+   ::live-pads/sent ::live-pads/written])
 
 (defn mode
   "The Push mode of tolglow.studio.actions/modes this session is in."
@@ -1156,6 +1159,14 @@
                                             (when-let [instance-id (:selected-instance after)]
                                               {:instance-id instance-id :param param}))))
                              :led (partial button-message default-leds (get-in options [:layout :buttons velocity-button]))})
+      ;; Outside every pad user: Live mode pads show the cues they launch (#1439).
+      (and (not (false? (:factory-buttons? options))) (seq (get-in options [:layout :pads]))
+           (not= :mpe (:expression-mode options)) (not (true? (:cue-variation-pads? options))))
+      (live-pads/with-live-pads {:layout (:layout options)
+                                 :live? #(let [controls (:controls % %)]
+                                           (and (= :push/live (mode %)) (nil? (:pad-overlay controls))
+                                                (not (:target-picker controls))))
+                                 :painted? #(or (not= :push/live (mode %)) (some? (:pad-overlay (:controls % %))))})
       ;; Inside the bindings, so a stored or session binding replaces a role.
       (or (seq roles-by-button) (seq idle))
       (roles/with-roles {:roles-by-button roles-by-button :idle idle :layout (:layout options)
