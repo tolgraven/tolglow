@@ -101,6 +101,7 @@
     tolglow.surface.push-auto-page-test
     tolglow.surface.preference-confirm-test
     tolglow.surface.push-spread-test
+    tolglow.surface.css-animation-test
     tolglow.surface.vector-encoders-test tolglow.surface.push-vector-encoders-test tolglow.surface.push-staging-test tolglow.param-nudge-test
     tolglow.timeline-test tolglow.surface.push-timeline-zoom-test
     tolglow.preview.airplay-test

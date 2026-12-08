@@ -164,4 +164,6 @@ export const entries = [
   {name: 'icons-css', status: 'helper', script: studio('icons-css.mjs')},
   {name: 'dev-watch', status: 'helper', script: studio('dev-watch.mjs')},
   {name: 'layout-snapshot', status: 'helper', script: studio('layout-snapshot.mjs')},
+  // Writes test/tolglow/surface/css_animation_browser.edn (#1441): run by hand.
+  {name: 'css-animation-fixture', status: 'helper', script: studio('css-animation-fixture.mjs')},
 ];
