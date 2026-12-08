@@ -455,3 +455,21 @@ body.push-display-page,body.push-display-page #app{width:960px;height:160px;min-
 .push-effect-selection{display:flex;flex:none;align-items:center;gap:3px;font-size:9px;white-space:nowrap}
 .push-effect-selection span{padding:2px 4px;border:1px solid #d5c48566;border-radius:3px;color:#e8d594}
 .push-effect-selection [data-effect-selection="mute"]{border-color:#d3948477;color:#ffc3b2}
+
+/* The auto page (#1437): the full screen, labels under the upper buttons, cues by pad */
+#push-display:has(>.push-auto-page) {grid-template-rows:minmax(0,1fr)}
+#push-display:has(>.push-auto-page) > .push-heading {display:none}
+.push-auto-page {grid-column:1/-1;grid-row:1/-1;position:relative;display:grid;grid-template-rows:19px minmax(0,1fr);min-height:0;background:#0f1718}
+.push-auto-buttons {display:grid;grid-template-columns:repeat(8,120px);font:600 11px/19px system-ui,sans-serif;color:#9fb4ae}
+.push-auto-buttons > span {padding:0 8px;border-bottom:1px solid #2b3a3b;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.push-auto-buttons > .current {background:#e3efe9;color:#0f1718;border-color:#e3efe9}
+.push-auto-buttons > .empty {border-color:transparent}
+.push-auto-type {grid-column:7/9;display:flex;justify-content:space-between;color:#e3efe9}
+.push-auto-type b {font-weight:400;color:#9fb4ae}
+.push-auto-cells {display:grid;grid-template-columns:repeat(8,120px);grid-template-rows:repeat(8,minmax(0,1fr));margin:0;padding:0;list-style:none;min-height:0}
+.push-auto-cells li {min-width:0;padding:0 6px 0 7px;border-left:3px solid var(--cell-color);font:500 11px/1 system-ui,sans-serif;display:flex;align-items:center;color:#c9d6d1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.push-auto-cells li.running {background:color-mix(in srgb,var(--cell-color) 38%,#0f1718);color:#ffffff;font-weight:650}
+.push-auto-empty {margin:0;display:grid;place-items:center;color:#c9d6d1;font:500 14px/1.3 system-ui,sans-serif}
+.push-auto-pager {position:absolute;right:0;top:19px;bottom:0;width:3px;display:flex;flex-direction:column;gap:2px}
+.push-auto-pager i {flex:1;background:#2b3a3b}
+.push-auto-pager i.current {background:#e3efe9}

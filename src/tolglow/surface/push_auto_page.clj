@@ -18,6 +18,7 @@
             [afterglow.control.pages :as pages]
             [afterglow.control.views :as views]
             [clojure.string :as str]
+            [tolglow.surface.mixer :as mixer]
             [tolglow.surface.push :as push]))
 
 (def page-id
@@ -31,6 +32,13 @@
 (def types
   "The categories the type buttons step through; nil shows every type."
   [nil :color :intensity :movement :beam-shape :strobe :atmosphere :modulation])
+
+(def filter-labels
+  {:all "All" :one-shots "One-shots" :toggles "Toggles" :held "Held" :active "Active" :recent "Recent"})
+
+(def type-labels
+  {nil "Every type" :color "Colour" :intensity "Intensity" :movement "Movement" :beam-shape "Beam shape"
+   :strobe "Strobe" :atmosphere "Atmosphere" :modulation "Modulation"})
 
 (def option-keys
   "The keys of :auto-page: :button toggles it, :filter-buttons (up to 6)
@@ -120,6 +128,23 @@
          (assoc-in model [:pages page-id] {:id page-id :name "Auto" :rows side :columns side
                                            :cells (cells cues page)})]))))
 
+(defn display-overlay
+  "The display's :pad-overlay while open: the filter and type the upper
+  buttons choose (labels over the buttons that exist), the page, and the
+  visible cues' names, colours and whether they run, top left first, as
+  on the pads."
+  [model auto filter-count]
+  (let [cues (matching model auto)
+        pages (page-count (count cues))
+        page (min (:page auto 0) (dec pages))
+        running (into #{} (map :cue-id) (views/active-instances model))]
+    {:layout :auto-page :title (filter-labels (:filter auto)) :type (type-labels (:type auto))
+     :page (inc page) :pages pages :count (count cues)
+     :filters (mapv (fn [f] {:label (filter-labels f) :current? (= f (:filter auto))}) (take filter-count filters))
+     :cells (mapv (fn [cue] {:name (or (:name cue) (name (:id cue))) :color (mixer/cue-color model (:id cue))
+                             :running? (contains? running (:id cue))})
+                  (take page-size (drop (* page-size page) cues)))}))
+
 (defn- index-of [ids id] (first (keep-indexed #(when (= %2 id) %1) ids)))
 
 (defn- auto-input [{:keys [button filter-buttons type-buttons page-buttons inner-live?]} underlying state event model envelope]
@@ -197,15 +222,24 @@
                        (for [[i id] (map-indexed vector page-buttons) :when (own id)]
                          (lit id (boolean (and open? (if (zero? i) (pos? page) (< page (dec pages)))))))))
         messages (mapv val (filter (fn [[k m]] (not= m (get sent k))) (sort-by (comp pr-str key) desired)))
+        ;; The display shows the page over whatever view the device last drew.
+        view (or (:display base) (get-in current [:controls :last-display]) (:last-display current))
+        drawn (:drawn auto)
+        decorated (when (and open? view)
+                    (assoc view :pad-overlay (cond-> (display-overlay model auto (count filter-buttons))
+                                               (seq type-buttons) (assoc :type-buttons? true))))
+        display (cond decorated (when (or (:display base) (not= decorated drawn)) decorated)
+                      drawn view)
         shared-addresses (into #{} (keep #(when-let [{:keys [channel controller]} (get-in layout [:buttons %])]
                                              [(bit-or 0xb0 channel) controller]))
                                shared-buttons)]
     (-> base
         ;; While open the overlay lights the buttons it shares.
         (cond-> open? (update :midi #(into [] (remove (fn [[status controller]] (contains? shared-addresses [status controller]))) %)))
-        (assoc :state (assoc-in current [::auto :sent] (merge sent desired)))
+        (assoc :state (update current ::auto assoc :sent (merge sent desired) :drawn decorated))
         ;; Released offs go first: a mode opening this frame lights its own buttons after them.
-        (update :midi #(into (vec released) (concat % messages))))))
+        (update :midi #(into (vec released) (concat % messages)))
+        (cond-> display (assoc :display display)))))
 
 (defn- auto-stop [{:keys [leds]} state result disconnected?]
   (let [lit (keep (fn [[_ message]] (when-not (= (:button-off leds) (peek message))

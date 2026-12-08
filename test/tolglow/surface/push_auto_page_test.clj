@@ -36,6 +36,13 @@
         (testing "the page holds Flash and Hit, by name from the top left"
           (is (= {[0 7] :flash [1 7] :hit}
                  (get-in (second (auto/view (:local @(:state device)) (:model @(:state runtime)))) [:pages auto/page-id :cells]))))
+        (testing "the display names the filter, type, page and the cues by pad"
+          (let [shown (:pad-overlay (last (get @(:views h) "p3")))]
+            (is (= {:layout :auto-page :title "One-shots" :type "Every type" :page 1 :pages 1 :count 2 :type-buttons? true}
+                   (select-keys shown [:layout :title :type :page :pages :count :type-buttons?])))
+            (is (= ["All" "One-shots" "Toggles" "Held" "Active" "Recent"] (mapv :label (:filters shown))))
+            (is (= [false true false false false false] (mapv :current? (:filters shown))))
+            (is (= [["Flash" false] ["Hit" false]] (mapv (juxt :name :running?) (:cells shown))))))
         (testing "a pad launches through Afterglow's own pads, as from the cue's home page"
           (apply input! "p3" (press 104)) (refresh!)
           (apply input! "p3" (tap [0 7])) (refresh!)
@@ -45,6 +52,7 @@
           (is (= :main (:page-id (:local @(:state device)))) "The Push keeps its own page"))
         (apply input! "p3" (press 80)) (refresh!)
         (is (= :push/live (mode)) "Sets again closes it")
+        (is (not= :auto-page (get-in (last (get @(:views h) "p3")) [:pad-overlay :layout])) "and the display drops it")
         (testing "another overlay closes it"
           (apply input! "p3" (press 80)) (apply input! "p3" (press 51)) (refresh!)
           (is (= :push/cue-grid (mode)))
