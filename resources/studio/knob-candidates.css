@@ -79,163 +79,6 @@
   min-height: 1.75rem;
 }
 
-.suggestion__links {
-  display: grid;
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-
-.suggestion-link {
-  border-top: var(--line-width-hair) solid var(--line);
-  font-size: var(--font-xs);
-}
-
-.suggestion-link:hover,
-.suggestion-link[data-open=true] {
-  background: var(--bg-4);
-}
-
-/* The summary is a full-row button: label, glyph, value. */
-
-.suggestion-link__summary {
-  align-items: center;
-  background: transparent;
-  border: 0;
-  border-radius: 0;
-  color: inherit;
-  cursor: pointer;
-  display: grid;
-  font: inherit;
-  gap: .6rem;
-  grid-template-columns: minmax(0,1fr) 4.5rem minmax(3.5rem,max-content);
-  padding: .3rem .25rem;
-  text-align: left;
-  width: 100%;
-}
-
-.suggestion-link__summary:focus-visible {
-  outline: var(--line-width) solid var(--accent);
-  outline-offset: -.1rem;
-}
-
-.suggestion-link__label {
-  color: var(--text);
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.suggestion-link__value {
-  color: var(--muted);
-  font-size: var(--font-xxs);
-  font-variant-numeric: tabular-nums;
-  justify-self: end;
-  max-width: 8rem;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.suggestion-link__swatch {
-  border: var(--line-width-hair) solid var(--line);
-  border-radius: var(--radius);
-  display: inline-block;
-  height: .75rem;
-  vertical-align: middle;
-  width: 1.5rem;
-}
-
-.suggestion-link[data-status=dangling] .suggestion-link__label,
-.suggestion-link[data-status=inactive] .suggestion-link__label {
-  color: var(--muted);
-}
-
-/* Hover previews the detail (Joen asked for expand on hover); the summary
-   button opens it for keyboard, touch and screen readers. Rows grow while
-   open on purpose: the detail is the expansion. */
-
-.suggestion-link__detail {
-  align-items: center;
-  color: var(--muted);
-  display: none;
-  flex-wrap: wrap;
-  font-size: var(--font-xxs);
-  font-variant-numeric: tabular-nums;
-  gap: .25rem .75rem;
-  padding: 0 .25rem .35rem;
-}
-
-.suggestion-link:hover>.suggestion-link__detail,
-.suggestion-link[data-open=true]>.suggestion-link__detail {
-  display: flex;
-}
-
-.suggestion-link__why {
-  flex: 1 1 12rem;
-  min-width: 0;
-}
-
-.suggestion-link__pair {
-  color: var(--accent);
-}
-
-.suggestion-link__detail>.text-button {
-  margin-left: auto;
-}
-
-/* Shape glyph: the destination from knob 0 to 1 inside its bounds. */
-
-.suggestion-glyph {
-  display: block;
-  height: 1.25rem;
-  overflow: visible;
-  width: 4.5rem;
-}
-
-svg.suggestion-glyph polyline {
-  fill: none;
-  stroke: var(--accent);
-  stroke-linejoin: round;
-  stroke-width: 1.25;
-  vector-effect: non-scaling-stroke;
-}
-
-.suggestion-glyph__floor {
-  stroke: var(--line);
-  stroke-width: 1;
-  vector-effect: non-scaling-stroke;
-}
-
-.suggestion-glyph__sweep {
-  stroke: var(--muted);
-  stroke-dasharray: 2 2;
-  stroke-width: 1;
-  vector-effect: non-scaling-stroke;
-}
-
-svg.suggestion-glyph circle {
-  fill: var(--text);
-}
-
-.suggestion-glyph--colour {
-  border: var(--line-width-hair) solid var(--line);
-  border-radius: var(--radius);
-  height: .75rem;
-  position: relative;
-}
-
-.suggestion-glyph__tick {
-  background: var(--text);
-  bottom: -.2rem;
-  left: var(--sweep,50%);
-  margin-left: -.0625rem;
-  position: absolute;
-  top: -.2rem;
-  width: .125rem;
-}
-
 .suggestion .knob-add-link summary {
   padding: .35rem 0 0;
 }
@@ -278,14 +121,9 @@ svg.suggestion-glyph circle {
   }
   .suggestion .suggestion__sweep,
   .suggestion__name,
-  .suggestion-link__summary,
   .suggestion-empty summary,
   .suggestion-empty>.text-button {
     min-height: var(--control-h);
-  }
-  .suggestion-link__detail>.text-button {
-    min-height: var(--control-h);
-    min-width: var(--control-h);
   }
   .suggestion__name {
     font-size: var(--font-l);
@@ -302,11 +140,5 @@ svg.suggestion-glyph circle {
   }
   .suggest-actions>.button:first-child {
     font-size: var(--font-xxs);
-  }
-}
-
-@media(prefers-reduced-motion:no-preference) {
-  .suggestion-link {
-    transition: background-color .12s;
   }
 }

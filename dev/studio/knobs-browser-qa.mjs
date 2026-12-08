@@ -63,6 +63,14 @@ async function browserPhase(page, browser) {
                            'ember · level LFO to': '0.500', 'ember · level LFO duty': '0.500'});
 
   // A link edit changes the resolution but writes nothing until the knob moves.
+  // A link is one line; its summary opens the editing controls.
+  const sweepRow = card.locator('li.knob-link[data-link-id="link-1"]');
+  const direction = sweepRow.getByLabel('sweep · width direction');
+  assert.equal(await direction.count(), 1);
+  assert.equal(await direction.isVisible(), false, 'controls folded at rest');
+  await sweepRow.locator('button.link-row__summary').click();
+  // Reagent renders on the next frame: wait for the open state.
+  await sweepRow.locator('button.link-row__summary[aria-expanded="true"]').waitFor();
   await card.getByLabel('sweep · width direction').selectOption('down');
   await page.waitForFunction(() =>
     document.querySelector('[aria-label="sweep · width resolved value"]')?.textContent === '0.257');
@@ -133,6 +141,11 @@ async function browserPhase(page, browser) {
     const touchPanel = tablet.getByRole('region', {name: 'Multi-params'});
     await touchPanel.locator('article.knob-card').first().waitFor();
     assert.ok(await tablet.evaluate(() => matchMedia('(pointer: coarse)').matches));
+    // Open a row so its folded controls are measured too.
+    const touchRow = touchPanel.locator('li.knob-link').first();
+    await touchRow.locator('button.link-row__summary').tap();
+    await touchRow.locator('button.link-row__summary[aria-expanded="true"]').waitFor();
+    await touchRow.locator('.knob-link-controls select').first().waitFor();
     const small = await touchPanel.evaluate(root => [...root.querySelectorAll('button, input, select, summary')]
       .filter(element => element.offsetParent)
       .map(element => [element.getAttribute('aria-label') || element.textContent.trim(),
