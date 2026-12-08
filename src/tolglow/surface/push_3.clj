@@ -99,13 +99,13 @@
   LEDs ::period-sent, the step overlay its ::steps/steps and the macro draft
   its ::macro-draft/draft, the Studio mode its ::studio/studio, and the
   velocity button ::velocity-held and its LED ::velocity-sent."
-  [::push/grid ::sent ::overlay-sent ::push/capture ::push/vector ::vector-sent ::vector-shown ::period-sent
+  (into [::push/grid ::sent ::overlay-sent ::push/capture ::push/vector ::vector-sent ::vector-shown ::period-sent
    ::steps/steps ::macro-draft/draft ::studio/studio ::velocity-held ::velocity-sent action-bindings/held-key
    ::roles/sent ::roles/asked ::roles/palette-written ::roles/taps ::roles/recording ::roles/record-result ::roles/blinking ::button-leds
    ::live-pads/sent ::live-pads/written ::auto-page/auto
    ::preference-confirm/pressed ::preference-confirm/confirm ::preference-confirm/below ::preference-confirm/view-below ::preference-confirm/drawn
-   ::preference-confirm/flashed ::preference-confirm/sent-value ::spread/spread
-   ::animations/start ::animations/written ::animations/written-at ::animations/assigned])
+   ::preference-confirm/flashed ::preference-confirm/sent-value ::spread/spread]
+        animations/state-keys))
 
 (defn mode
   "The Push mode of tolglow.studio.actions/modes this session is in."
@@ -1300,7 +1300,7 @@
                              :button (fn [{:keys [type control-id pressed?]}]
                                        (when (= :button type) [control-id (boolean pressed?)]))})
           ;; CSS-animated buttons, in exact colours through palette slots (#1441).
-          (animations/wrap (select-keys options [:layout :button-animations :animation-css]))
+          (animations/wrap (select-keys options [:layout :button-animations :animation-css :pad-leds :cue-grid]))
           ;; A like/dislike/keep press shows what it counted for and flashes its button (#838).
           (preference-confirm/wrap {:button (fn [{:keys [type control-id pressed?]}] (when (and (= :button type) pressed?) control-id))
                                     :address #(let [a (get-in options [:layout :buttons %])] (if (int? a) {:controller a} a))

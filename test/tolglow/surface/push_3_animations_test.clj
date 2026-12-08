@@ -62,3 +62,24 @@
                                  (:local @(:state device)))
                                 :note)))))
       (finally (show/stop! runtime)))))
+
+(def ^:private glow "@keyframes glow { from { color: #000 } to { color: #f80 } }")
+
+(deftest guards-and-the-wrap-alone
+  (is (thrown-with-msg? clojure.lang.ExceptionInfo #"names palette slots 100"
+                        (animations/compile-animations {:layout layout :button-animations {:note "glow 1s"} :animation-css glow
+                                                        :pad-leds {:palette {100 [1 0 0]}}}))
+      "A session palette entry an animation would rewrite")
+  (is (thrown-with-msg? clojure.lang.ExceptionInfo #"At most 21"
+                        (animations/compile-animations {:layout layout :button-animations (zipmap (range 22) (repeat "glow 1s"))})))
+  (let [profile (animations/wrap {:feedback (fn [state _ _] {:state state :midi [[0xb0 28 5] [0xb0 29 7]]})
+                                  :stop (fn [state _ _ _] {:state state})}
+                                 {:layout layout :button-animations {:note "glow 4beats linear infinite"} :animation-css glow})
+        model {:time-ms 1000 :transport {:beat 0.0 :bpm 60.0 :playing? true}}
+        frame ((:feedback profile) {} model {:time-ms 1000})]
+    (is (not-any? #{[0xb0 28 5]} (:midi frame)) "Lower layers' messages to the animated button wait")
+    (is (some #{[0xb0 29 7]} (:midi frame)) "Others pass")
+    (let [later ((:feedback profile) (:state frame) model {:time-ms 3000})
+          [[_ r]] (map slot-rgbw (writes (:midi later)))]
+      (is (<= 126 r 129) "Two seconds at 60 BPM is beat 2 of 4, though the model's frame is still at beat 0"))
+    (is (= [[0xb0 28 0]] (:midi ((:stop profile) (:state frame) model {:time-ms 3000} false))) "Stop turns it off")))

@@ -23,7 +23,8 @@
 
 (def first-slot
   "The first palette slot pads use; pad n (in pad order) owns first-slot + n.
-  Tolglow's other Push 3 LEDs use slots 0 and 121-127."
+  Tolglow's other Push 3 LEDs use slots 0 and 121-127, and animated buttons
+  100-120 (push-3-animations)."
   1)
 
 (defn slots-free?

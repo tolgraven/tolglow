@@ -13,6 +13,8 @@
   is held back. Studio's Push mirror shows each animation's brightest
   keyframe colour, steady, rather than redrawing at the animation's rate."
   (:require [afterglow.time :as musical-time]
+            [clojure.string :as str]
+            [taoensso.timbre :as timbre]
             [tolglow.surface.css-animation :as css]
             [tolglow.surface.push-3-roles :as roles]))
 
@@ -35,9 +37,16 @@
 (defn compile-animations
   "{button {:slot :animation :frames}} for :button-animations and
   :animation-css, or throws ex-info naming what is wrong."
-  [{:keys [button-animations animation-css layout]}]
+  [{:keys [button-animations animation-css layout pad-leds cue-grid]}]
   (when (> (count button-animations) (count slots))
     (throw (ex-info (str "At most " (count slots) " animated buttons") {:count (count button-animations)})))
+  ;; Another part would point LEDs at a slot whose colour keeps changing.
+  (let [taken (set (take (count button-animations) slots))
+        named (filter taken (concat (keys (:palette pad-leds)) (keys (get-in cue-grid [:leds :palette]))))]
+    (when (seq named)
+      (throw (ex-info (str "A session palette names palette slots " (str/join ", " (sort (distinct named)))
+                           ", which animated buttons rewrite")
+                      {:slots (sort (distinct named))}))))
   (let [keyframes (merge library (css/parse-keyframes (or animation-css "")))]
     (into {}
           (map (fn [slot [button shorthand]]
@@ -81,10 +90,28 @@
   "Reapply the palette (Push 2/3 MIDI interface, command 0x05)."
   [0xf0 0x00 0x21 0x1d 0x01 0x01 0x05 0xf7])
 
-(defn- context [model time-ms start]
-  (let [{:keys [beat bpm meter]} (:transport model)]
-    {:time-ms (- time-ms start) :beat (double (or beat 0.0)) :bpm bpm
-     :beats-per-bar (:beats-per-bar (musical-time/normalize-meter meter))}))
+(defn- context
+  "The sampling moment: time since connect, and the transport beat projected
+  from the model's last frame to time-ms at the tempo while it plays (as
+  afterglow.control.model's start clock does), so a beat animation moves
+  between engine frames."
+  [model time-ms start]
+  (let [{:keys [beat bpm meter playing?]} (:transport model)
+        ahead (- (double time-ms) (double (or (:time-ms model) time-ms)))
+        beat (double (or beat 0.0))]
+    {:time-ms (- time-ms start)
+     :beat (if (and playing? (number? bpm) (pos? bpm) (pos? ahead)) (+ beat (* ahead (/ (double bpm) 60000.0))) beat)
+     :bpm bpm
+     :beats-per-bar (:beats-per-bar (try (musical-time/normalize-meter meter) (catch Exception _ nil)) 4)}))
+
+(defn- sample-rgbw
+  "rgbw of an animation now, or nil when it can't be sampled (a musical and
+  clock time mixed without a tempo): the button then keeps its last colour."
+  [button {:keys [animation frames]} ctx]
+  (try (rgbw (css/sample animation frames ctx))
+       (catch Exception error
+         (timbre/debug "Push button animation not sampled" button (.getMessage error))
+         nil)))
 
 (defn- address [layout button]
   (let [a (get-in layout [:buttons button])
@@ -111,10 +138,11 @@
                        ctx (context model time start)
                        written (::written current {})
                        due? (or (nil? (::written-at current)) (>= (- time (::written-at current)) min-write-ms))
-                       desired (into {} (map (fn [[_ {:keys [slot animation frames]}]]
-                                               [slot (rgbw (css/sample animation frames ctx))]))
-                                     animated)
-                       changed (when due? (into (sorted-map) (remove (fn [[slot v]] (= v (get written slot)))) desired))
+                       desired (when due?
+                                 (into {} (keep (fn [[button {:keys [slot] :as a}]]
+                                                  (some->> (sample-rgbw button a ctx) (vector slot))))
+                                       animated))
+                       changed (into (sorted-map) (remove (fn [[slot v]] (= v (get written slot)))) desired)
                        writes (vec (concat (map (fn [[slot v]] (first (roles/palette-write slot v))) changed)
                                            (when (seq changed) [apply-palette])))
                        assigned (::assigned current #{})
