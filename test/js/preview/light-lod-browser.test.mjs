@@ -79,8 +79,9 @@ test('light LOD skips static work, cross-fades handovers and covers meshless fix
     t.diagnostic(JSON.stringify({...result, weights: result.weights.length}));
     assert.deepEqual(errors, []);
     assert.deepEqual(result.staticFrames, {relights: 0, redraws: 0});
-    // Desktop: 8 full lights; the other 4 lit fixtures are faked with footprints.
-    assert.equal(result.desktop.budget, 8); assert.equal(result.desktop.fakedBeams, 4); assert.equal(result.desktop.footprints, 4);
+    // Desktop: 8 full lights; the other 4 lit fixtures have footprints. All 12
+    // beams are in the analytic pass, which draws what the march does not.
+    assert.equal(result.desktop.budget, 8); assert.equal(result.desktop.fakedBeams, 12); assert.equal(result.desktop.footprints, 4);
     assert.equal(result.restoredDirty, true); assert.equal(result.restoredRedraw, 1);
     // The promoted light faded in; no slot weight jumped from 0 to 1 or 1 to 0 in one frame.
     assert.ok(result.promoted && result.promoted.weight >= 1, JSON.stringify(result.promoted));

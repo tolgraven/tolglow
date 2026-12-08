@@ -27,7 +27,7 @@ async function probe(worker) {
     // could hide a one-frame delay in the budget reported to Studio.
     engine.update(snapshot()); await engine.draw();
     const {lightLod, lightCap, thread} = engine.getTelemetry();
-    return {thread, budget: lightLod?.budget, full: lightLod?.full, faked: lightLod?.fakedBeams, lightCap};
+    return {thread, budget: lightLod?.budget, full: lightLod?.full, faked: lightLod?.faked, beams: lightLod?.fakedBeams, lightCap};
   };
   const detail = () => {const t = engine.getTelemetry(); return {effective: t.lightBudget, quality: t.quality, builds: t.lightPoolBuilds};};
   try {
@@ -80,7 +80,9 @@ test('the full-light budget reaches the worker and main-thread renderers, includ
       const result = await page.evaluate(probe, worker);
       t.diagnostic(JSON.stringify({worker, ...result}));
       if (worker) assert.equal(result.auto.thread, 'worker');
-      // 20 lit heads: the desktop default is 8 full lights and 12 faked beams.
+      // 20 lit heads: the desktop default is 8 full lights and 12 beyond the
+      // budget. Every lit beam is in the analytic pass, which draws what the march does not.
+      assert.equal(result.auto.beams, 20);
       assert.deepEqual(result.auto, {...result.auto, budget: 8, full: 8, faked: 12, lightCap: 8});
       assert.deepEqual(result[12], {...result.auto, budget: 12, full: 12, faked: 8, lightCap: 12});
       assert.deepEqual(result[4], {...result.auto, budget: 4, full: 4, faked: 16, lightCap: 4});

@@ -3,6 +3,26 @@ import {fogTransmissionGLSL} from './fog-optics.generated.js';
 import {DEFAULT_EXTINCTION_PER_M, ShowAtmosphere} from './show-atmosphere.js';
 import { FogField, FOG_PUMP, FOG_QUALITY, fogRasterScale } from './fog-field.js';
 
+// The march is needed only where fog is dense enough to have structure
+// (#1531). The fog owns a box around the cells that stand this far above the
+// room's even level; a view ray through it is marched with its lights, and
+// every other ray takes a short march without lights, its beams drawn
+// analytically by the owner's overlay (`beams.js`). Fog below this level is
+// smooth, and the analytic beams sample it.
+export const PLUME_DENSITY = .05, PLUME_FEATHER_M = .5;
+// The share of a view ray's beam light that the march draws: 1 through the
+// plume box, 0 clear of it, cross-faded over the box grown by the feather.
+// `plumeMin.x` below -1e8 means the whole room; min above max means no box.
+const feather = PLUME_FEATHER_M.toFixed(4);
+export const plumeShareGLSL = `uniform vec3 plumeMin, plumeMax;
+float plumeShare(vec3 origin,vec3 direction,float start,float finish){
+ if(plumeMin.x<-1e8)return 1.;
+ if(any(greaterThan(plumeMin,plumeMax)))return 0.;
+ vec3 safe=vec3(abs(direction.x)<1e-7?1e-7:direction.x,abs(direction.y)<1e-7?1e-7:direction.y,abs(direction.z)<1e-7?1e-7:direction.z);
+ vec3 a=(plumeMin-${feather}-origin)/safe,b=(plumeMax+${feather}-origin)/safe,lo=min(a,b),hi=max(a,b);
+ return smoothstep(0.,${feather},min(min(min(hi.x,hi.y),hi.z),finish)-max(max(max(lo.x,lo.y),lo.z),start));
+}`;
+
 const vertex = `out vec2 vUv;
 void main(){vUv=uv;gl_Position=vec4(position.xy,0.0,1.0);}`;
 
@@ -28,6 +48,7 @@ uniform highp sampler2DShadow shadow0, shadow1, shadow2, shadow3;
 uniform mat4 shadowMatrix[4];
 uniform vec2 shadowTexel[4];
 uniform float shadowBias[4];
+${plumeShareGLSL}
 
 float hash(vec3 p){p=fract(p*0.3183099+vec3(.11,.23,.37));p*=17.;return fract(p.x*p.y*p.z*(p.x+p.y+p.z));}
 float noise(vec3 p){vec3 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
@@ -137,7 +158,9 @@ float densityAt(vec3 position){
  }
  return (density+(structure-1.)*localDensity)*amount;
 }
-void integrateFog(out vec4 volumeOutput){
+// whole: light the entire ray whatever the plume box says. The composite
+// asks for it at a pixel that no reduced-raster sample stands for.
+void integrateFog(out vec4 volumeOutput,bool whole){
  if(amount<=0.){volumeOutput=vec4(0.,0.,0.,1.);return;}
  vec4 farView=inverseProjection*vec4(vUv*2.-1.,1.,1.);farView/=farView.w;
  vec3 farWorld=(cameraWorld*farView).xyz;vec3 ray=normalize(farWorld-eye);
@@ -146,9 +169,13 @@ void integrateFog(out vec4 volumeOutput){
  vec3 surfaceWorld=(cameraWorld*surfaceView).xyz;
  vec2 interval=roomHit(eye,ray);float start=max(0.,interval.x),finish=min(interval.y,length(surfaceWorld-eye));
  if(finish<=start){volumeOutput=vec4(0.,0.,0.,1.);return;}
+ // Clear of the plume box the beams are the overlay's: no light is marched,
+ // and a dozen steps carry the smooth fog's extinction and ambient light.
+ float share=whole?1.:plumeShare(eye,ray,start,finish);
+ int steps=share>0.?raySteps:min(raySteps,12);
  vec4 lightIntervals[16];int rayLights[16];int rayLightCount=0;
  for(int i=0;i<16;i++){
-  if(i>=lightCount)break;
+  if(i>=lightCount||share<=0.)break;
   if(dot(lightColor[i],lightColor[i])<=.000001 || lightShape[i].y<=0.)continue;
   vec4 spans=vec4(coneHit(i,lightShape[i].x,eye,ray,start,finish),
                   coneHit(i,lightProfile[i].w,eye,ray,start,finish));
@@ -157,27 +184,27 @@ void integrateFog(out vec4 volumeOutput){
   if(spans.y<=spans.x && spans.w<=spans.z)continue;
   lightIntervals[rayLightCount]=spans;rayLights[rayLightCount]=i;rayLightCount++;
  }
- float baseStep=(finish-start)/float(raySteps);
+ float baseStep=(finish-start)/float(steps);
  vec2 detailSpan=vec2(1.,0.);
  if(all(lessThan(detailMin,detailMax)))detailSpan=boxHit(eye,ray,detailMin,detailMax);
  // Desktop has fewer spare evaluations than dense base intervals can occupy.
  // Distribute those subdivisions along the whole plume instead of refining
  // only its near end. Integer differences keep the total at most 72.
  bool hasDetail=detailSpan.y>detailSpan.x;
- int detailFirst=hasDetail?int(clamp(floor((detailSpan.x-start)/baseStep),0.,float(raySteps))):0;
- int detailLast=hasDetail?int(clamp(ceil((detailSpan.y-start)/baseStep),0.,float(raySteps))):0;
+ int detailFirst=hasDetail?int(clamp(floor((detailSpan.x-start)/baseStep),0.,float(steps))):0;
+ int detailLast=hasDetail?int(clamp(ceil((detailSpan.y-start)/baseStep),0.,float(steps))):0;
  int detailCount=max(0,detailLast-detailFirst);
- int regularExtra=max(0,72/raySteps-1);
- int extraLimit=max(0,72-raySteps);
- int distribute=raySteps>36?min(extraLimit,detailCount):regularExtra*detailCount;
+ int regularExtra=max(0,72/steps-1);
+ int extraLimit=max(0,72-steps);
+ int distribute=steps>36?min(extraLimit,detailCount):regularExtra*detailCount;
  // Keep density offsets local to each interval, with the optics sampled at
  // its midpoint. This avoids locking the lit plume texture to march planes.
  float jitter=mix(.25,.75,hash(vec3(gl_FragCoord.xy,13.)));
- vec3 radiance=vec3(0.);float transmission=1.;
+ vec3 radiance=vec3(0.),lit=vec3(0.);float transmission=1.;
  int baseIndex=0,subdivision=0,subdivisions=1;
  float stepSize=baseStep;
  for(int n=0;n<72;n++){
-  if(baseIndex>=raySteps||transmission<.002)break;
+  if(baseIndex>=steps||transmission<.002)break;
   float baseBegin=start+float(baseIndex)*baseStep;
   if(subdivision==0){
    int local=baseIndex-detailFirst;
@@ -224,7 +251,7 @@ void integrateFog(out vec4 volumeOutput){
     float localDensity=lo<=begin&&hi>=begin+stepSize?density:densityAt(eye+ray*(lo+(.2+.6*jitter)*(hi-lo)));
     if(localDensity<=0.)continue;
     float foreground=fogTransmission(extinctionPerM,density,lo-begin);
-    radiance+=transmission*foreground*(1.-fogTransmission(extinctionPerM,localDensity,hi-lo))*.92*
+    lit+=transmission*foreground*(1.-fogTransmission(extinctionPerM,localDensity,hi-lo))*.92*
        incident(i,samplePosition,localDensity,halo);
    }
   }
@@ -232,12 +259,12 @@ void integrateFog(out vec4 volumeOutput){
   subdivision++;
   if(subdivision>=subdivisions){baseIndex++;subdivision=0;}
  }
- volumeOutput=vec4(radiance,transmission);
+ volumeOutput=vec4(radiance+share*lit,transmission);
 }`;
 
 export const FOG_FRAGMENT = `${fogIntegrator}
 out vec4 volumeOutput;
-void main(){integrateFog(volumeOutput);}`;
+void main(){integrateFog(volumeOutput,false);}`;
 
 export const FOG_COMPOSITE_FRAGMENT = `${fogIntegrator}
 out vec4 compositeOutput;
@@ -259,8 +286,9 @@ void main(){
   fog+=texture(volume,uv)*weight;total+=weight;
  }
  // All neighboring samples can lie behind a thin foreground surface. Integrate
- // this pixel up to its actual depth instead of discarding the medium in front.
- if(total>.00001)fog/=total;else integrateFog(fog);
+ // this pixel up to its actual depth instead of discarding the medium in front,
+ // with its lights: the overlay's beams are only in the samples.
+ if(total>.00001)fog/=total;else integrateFog(fog,true);
  compositeOutput=vec4(color.rgb*fog.a+fog.rgb,color.a);
 }`;
 
@@ -353,11 +381,14 @@ export class VolumetricFog {
     this.target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, format: THREE.RGBAFormat,
       depthBuffer: false, stencilBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
     this.lights = []; this.updateMs = 0; this.uploads = 0; this.width = 1; this.height = 1;
+    // The box of cells that need the march (`upload`), and whether to use it.
+    this.plumeMin = new THREE.Vector3(1, 1, 1); this.plumeMax = new THREE.Vector3(-1, -1, -1); this.localMarch = true;
     const vectors = n => Array.from({ length: n }, () => new THREE.Vector3());
     this.uniforms = {
       sceneDepth: { value: null }, densityTexture: { value: this.density }, inverseProjection: { value: new THREE.Matrix4() },
       cameraWorld: { value: new THREE.Matrix4() }, eye: { value: new THREE.Vector3() }, room: { value: new THREE.Vector3(...this.field.room) },
       detailMin: {value: new THREE.Vector3()}, detailMax: {value: new THREE.Vector3()},
+      plumeMin: {value: new THREE.Vector3(-1e9, -1e9, -1e9)}, plumeMax: {value: new THREE.Vector3(1e9, 1e9, 1e9)},
       amount: { value: this.amount }, time: { value: 0 }, mixedDensity:{value:0}, extinctionPerM:{value:DEFAULT_EXTINCTION_PER_M}, raySteps: { value: this.budget.steps }, lightCount: { value: 0 },
       lightPosition: { value: vectors(16) }, lightDirection: { value: vectors(16) }, lightColor: { value: vectors(16) },
       lightShape: { value: vectors(16) }, lightShadow: { value: new Int32Array(16).fill(-1) },
@@ -390,26 +421,31 @@ export class VolumetricFog {
     const mixed = this.mixedDensity;
     // Positive half-floats retain numeric order. Comparing packed values also
     // conservatively includes cells rounded onto the detail threshold.
-    const threshold = THREE.DataUtils.toHalfFloat(mixed + .22);
-    let x0 = nx, y0 = ny, z0 = nz, x1 = -1, y1 = -1, z1 = -1;
+    const threshold = THREE.DataUtils.toHalfFloat(mixed + .22), plume = THREE.DataUtils.toHalfFloat(mixed + PLUME_DENSITY);
+    // Cell bounds of the detail box [0..5] and of the plume box [6..11].
+    const b = [nx, ny, nz, -1, -1, -1, nx, ny, nz, -1, -1, -1];
     for (let i = 0; i < this.packed.length; i++) {
       const packed = THREE.DataUtils.toHalfFloat(Math.min(65504,this.field.data[i]));
       this.packed[i] = packed;
-      if (packed < threshold) continue;
+      if (packed < plume) continue;
       const x = i % nx, y = Math.floor(i / nx) % ny, z = Math.floor(i / (nx * ny));
-      x0 = Math.min(x0, x); y0 = Math.min(y0, y); z0 = Math.min(z0, z);
-      x1 = Math.max(x1, x); y1 = Math.max(y1, y); z1 = Math.max(z1, z);
+      for (let o = packed < threshold ? 6 : 0; o <= 6; o += 6) {
+        if (x < b[o]) b[o] = x; if (y < b[o + 1]) b[o + 1] = y; if (z < b[o + 2]) b[o + 2] = z;
+        if (x > b[o + 3]) b[o + 3] = x; if (y > b[o + 4]) b[o + 4] = y; if (z > b[o + 5]) b[o + 5] = z;
+      }
     }
     // One whole cell of padding exceeds the trilinear filter's half-cell
-    // support beyond a cell boundary. Empty bounds disable subdivision.
-    const lower = this.uniforms.detailMin.value, upper = this.uniforms.detailMax.value;
-    if (x1 < 0) { lower.set(1, 1, 1); upper.set(-1, -1, -1); }
-    else {
-      lower.set((Math.max(0, x0 - 1) / nx - .5) * rx, Math.max(0, y0 - 1) / ny * ry,
-        (Math.max(0, z0 - 1) / nz - .5) * rz);
-      upper.set((Math.min(nx, x1 + 2) / nx - .5) * rx, Math.min(ny, y1 + 2) / ny * ry,
-        (Math.min(nz, z1 + 2) / nz - .5) * rz);
-    }
+    // support beyond a cell boundary. Empty bounds disable subdivision, and
+    // an empty plume box leaves no ray to march with lights.
+    const box = (o, lower, upper) => {
+      if (b[o + 3] < 0) { lower.set(1, 1, 1); upper.set(-1, -1, -1); return; }
+      lower.set((Math.max(0, b[o] - 1) / nx - .5) * rx, Math.max(0, b[o + 1] - 1) / ny * ry,
+        (Math.max(0, b[o + 2] - 1) / nz - .5) * rz);
+      upper.set((Math.min(nx, b[o + 3] + 2) / nx - .5) * rx, Math.min(ny, b[o + 4] + 2) / ny * ry,
+        (Math.min(nz, b[o + 5] + 2) / nz - .5) * rz);
+    };
+    box(0, this.uniforms.detailMin.value, this.uniforms.detailMax.value);
+    box(6, this.plumeMin, this.plumeMax);
     this.density.needsUpdate = true; this.uploads++;
   }
   setQuality(quality) {
@@ -509,6 +545,16 @@ export class VolumetricFog {
   // step, so an owner can light the frame to match first. A field that evens
   // out during the step is marched once more, which looks the same.
   choosePath() { return this.path = this.mode === 'haze' || (this.evenPath && this.even) ? 'haze' : 'raymarch'; }
+  // The box this frame marches with lights, for the march and for the
+  // overlay's beams (`plumeShareGLSL`): the plume's when the owner draws the
+  // beams outside it, none on the haze path, else the whole room.
+  marchBox() {
+    const lower = this.uniforms.plumeMin.value, upper = this.uniforms.plumeMax.value;
+    if (this.path === 'haze') { lower.set(1, 1, 1); upper.set(-1, -1, -1); }
+    else if (this.evenPath && this.localMarch) { lower.copy(this.plumeMin); upper.copy(this.plumeMax); }
+    else { lower.set(-1e9, -1e9, -1e9); upper.set(1e9, 1e9, 1e9); }
+    return {min: lower, max: upper};
+  }
   // `overlay(target)` may add radiance (faked beams) into the reduced-raster
   // fog target before the depth-aware composite; it returns true if it drew.
   render(sceneTarget, camera, outputTarget = null, overlay = null) {
@@ -518,6 +564,7 @@ export class VolumetricFog {
     const u = this.uniforms, c = this.compositeUniforms;
     u.sceneDepth.value = sceneTarget.depthTexture; u.inverseProjection.value.copy(camera.projectionMatrixInverse);
     u.cameraWorld.value.copy(camera.matrixWorld); u.eye.value.setFromMatrixPosition(camera.matrixWorld);
+    this.marchBox();
     const atmosphere = this.showAtmosphere;
     const visibleAmount = atmosphere && !atmosphere.plume && !atmosphere.sample?.['mixed-density'] ? 0 : this.amount;
     u.extinctionPerM.value = this.extinctionPerM;
@@ -569,7 +616,11 @@ export class VolumetricFog {
       }
     } finally { renderer.setRenderTarget(previousTarget); renderer.autoClear = autoClear; }
   }
-  stats() { return { quality: this.quality, mode: this.mode, path: this.path, targetSize: this.path === 'haze' ? [this.sceneWidth, this.sceneHeight] : [this.width, this.height], raySteps: this.path === 'haze' ? 8 : this.budget.steps,
+  stats() {
+    const {min, max} = this.marchBox();
+    return { quality: this.quality, mode: this.mode, path: this.path,
+    // What is marched with lights: the whole room, a plume's box, or nothing.
+    march: min.x > max.x ? 'none' : min.x < -1e8 ? 'room' : {min: min.toArray(), max: max.toArray()}, targetSize: this.path === 'haze' ? [this.sceneWidth, this.sceneHeight] : [this.width, this.height], raySteps: this.path === 'haze' ? 8 : this.budget.steps,
     lightCount: this.lights.length, shadowCount: this.shadowCount ?? 0, cpuUpdateMs: this.updateMs, uploads: this.uploads, atmosphere:this.showAtmosphere?.stats(), ...this.field.stats() }; }
   dispose() {
     if (this.disposed) return; this.disposed = true;

@@ -184,11 +184,19 @@ preview field, or a host venue with no visible plume) has nothing to march, so
 there every beam is analytic and the fog draws through the haze composite
 (`fog.path === 'haze'`, also on the raymarch tiers); the spots keep lighting
 surfaces and casting shadows, and a beam's shadow fades in with its light's
-slot. A plume switches the frame back to the march. A host venue counts as
-even again once what is left of a plume is too thin to see
-(`FAINT_DENSITY`), about half a minute after a short burst; while a fog hold
-tops the room up more often than that it stays on the march (the built-in
-show: about two thirds of the time).
+slot. A plume switches the frame back to the march, but only where the plume
+is: the fog keeps a box around the cells that stand more than `PLUME_DENSITY`
+(0.05) above the room's even level, and only view rays through that box are
+marched with their lights (`marchBox()`, cross-faded over
+`PLUME_FEATHER_M`). Every other ray takes twelve steps without lights for the
+smooth fog's extinction and ambient light, and its beams are the analytic
+ones, which sample the density grid there. The beam pass gets every lit beam
+with its full-light weight and draws what the march does not: all of a beam
+clear of the box, a fading light's slotless share inside it. A plume that has
+thinned below `PLUME_DENSITY` everywhere leaves no box at all. A host venue
+counts as even again once what is left of a plume is too thin to see
+(`FAINT_DENSITY`), about half a minute after a short burst. `fog.localMarch =
+false` marches the whole room, as before #1531.
 `SceneRenderer` picks the path before it lights the frame, and builds every
 program of both paths up front and after a context restore (`warm()`), so
 the switch costs no compile.

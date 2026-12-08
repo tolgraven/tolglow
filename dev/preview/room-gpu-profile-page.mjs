@@ -113,6 +113,11 @@ function applyConfig(config) {
     // Settled, as a room at rest is: that is what lets it skip the march.
     engine.fog.field.evenOut?.();
   }
+  if (config.puff) {
+    const field = engine.fog.field;
+    field.clear(field.standing ?? 0); field.burst({duration: .5});
+    for (let i = 0; i < 60; i++) field.advance(.05);
+  }
   engine.fog.upload();
   engine.setFilm({bloom: config.bloom === false ? 0 : .28});
   const shadows = config.shadows ?? engine.options.shadows;
@@ -181,7 +186,9 @@ window.profileRoom = async config => {
   return {config, room: engine.room, atlasRedraws: engine.footprints?.redraws ?? 0, atlasTileDraws: engine.footprints?.tileDraws ?? 0, meshes: engine.fixtures.length, fakedBeams: engine.beams?.count ?? 0, frameMs: median(batches), batches, cpuDrawMs: median(cpu), drawCalls, triangles, quality: t.quality,
     scene: t.pixels, display: t.displayPixels, samples: engine.sceneTarget.samples,
     fog: {target: t.fog.targetSize, steps: engine.fog.uniforms.raySteps?.value, mode: t.fog.path || t.fog.mode || 'raymarch',
-      lights: t.fog.lightCount, shadows: t.fog.shadowCount, meanDensity: t.fog.meanDensity},
+      lights: t.fog.lightCount, shadows: t.fog.shadowCount, meanDensity: t.fog.meanDensity,
+      // What the march lights: 'room', 'none', or the plume box it is held to.
+      march: t.fog.march ?? null},
     lights: {spotsVisible: engine.spots.filter(l => l.visible).length,
       shadowMaps: t.shadowCount, active: t.activeLights, lod: t.lightLod || null},
     programs: renderer.info.programs.length, textures: renderer.info.memory.textures, geometries: renderer.info.memory.geometries};

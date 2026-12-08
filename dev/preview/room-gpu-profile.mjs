@@ -49,6 +49,10 @@ export const CONFIGS = {
   'fog-even': {fog: 1, even: true},
   // The same room at rest, marched: what the even path saves.
   'fog-even-march': {fog: 1, even: true, fogMode: 'raymarch'},
+  // A fog machine's top-up burst three seconds old in the standing haze: the
+  // march lights only the rays through its box. `-march` marches the room.
+  'fog-puff': {fog: 1, puff: true},
+  'fog-puff-march': {fog: 1, puff: true, fogMode: 'raymarch'},
   'no-bloom': {bloom: false, delta: 'bloom'},
   'no-shadows': {shadows: 0, delta: 'shadow maps + shadow sampling'},
   'no-spots': {spots: 0, delta: 'forward spotlights in opaque shading'},
@@ -59,13 +63,14 @@ export const CONFIGS = {
   'fog-1mp': {fogPixels: 1000000},
   'fog-2mp': {fogPixels: 2000000},
   'lights-0': {fullLights: 0},
-  'no-faked-beams': {fakedBeams: false, delta: 'faked beam cones'},
+  'no-faked-beams': {fakedBeams: false, delta: 'analytic beams'},
   'no-footprints': {footprints: false, delta: 'footprint atlas + material sampling'},
   'moving-no-footprints': {moving: true, footprints: false},
   'lights-8': {fullLights: 8},
   'lights-16': {fullLights: 16},
   'moving-lights-8': {moving: true, fullLights: 8},
   haze: {fogMode: 'haze'},
+  // The developed cloud with the whole room marched: this minus `full` is what the local march saves.
   raymarch: {fogMode: 'raymarch'},
   'tier-low': {tier: 'low'},
   'tier-mobile': {tier: 'mobile'},

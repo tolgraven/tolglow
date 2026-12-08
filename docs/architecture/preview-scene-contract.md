@@ -126,7 +126,9 @@ single-scattering integral over the view ray's interval in the cone, reading the
 same density field and opaque depth (operator decision on #782; see
 `js/preview/fog.md`). A room whose fog is even has no density structure to
 march, so there every beam is that integral, with the light's shadow map, and it
-must match the march (#1531, `beam-match-browser.test.mjs`).
+must match the march (#1531, `beam-match-browser.test.mjs`). The same holds for
+view rays clear of a plume's box while a plume is in the room; rays through the
+box are marched.
 
 ### Live spatial volumes
 

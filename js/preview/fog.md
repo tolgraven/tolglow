@@ -144,6 +144,40 @@ every beam analytically. `warm()` links the programs of both paths, so a plume
 that appears mid-show compiles nothing. Call it again after a context restore
 or a tier change.
 
+### The local march
+
+A plume does not fill the frame. `upload()` already scans every cell for the
+detail box; the same pass keeps a second box around the cells that stand more
+than `PLUME_DENSITY` (0.05) above the room's even level, padded by a cell.
+Below that level the fog has no detail noise (it starts at 0.10) and is smooth
+enough for the analytic beams' few samples. With `evenPath` and `localMarch`
+(default on) `marchBox()` hands that box to the march and to the owner's beam
+pass, and both evaluate `plumeShare` for a view ray: 1 through the box, 0 clear
+of it, a smoothstep over the chord through the box grown by `PLUME_FEATHER_M`
+(0.5 m).
+
+- The march culls every light and takes `min(steps, 12)` steps where the share
+  is zero: the same loop, so the smooth fog's extinction and ambient light are
+  the march's own. Elsewhere it runs as before and scales the light it gathers
+  by the share.
+- The beam pass receives every lit beam at full colour with its light's
+  full-light weight `W`. At a point it draws `1 - W` unshadowed (the slotless
+  share), plus `W × (1 - share)` under the light's shadow map. The march draws
+  `W × share`. A fragment with `W × share = 1` is discarded before any work.
+- The composite's own integration, for a pixel that no reduced-raster sample
+  stands for (a thin foreground object), lights its whole ray whatever the
+  box: the beam pass's light is only in those samples. That keeps a full
+  light's beam in front of a thin object during a plume. The haze path has no
+  such integration, so in an even room that beam is still missing there
+  (#1531).
+
+So a full light's beam cross-fades from analytic to marched at the box, and a
+slot handover is continuous on both sides of it. A plume that has thinned below
+`PLUME_DENSITY` everywhere has no box: the frame is twelve steps and analytic
+beams until the room is even and takes the haze path. Without `evenPath`, or
+with `localMarch` off, the box is the whole room. `stats().march` reports
+`'room'`, `'none'` or the box.
+
 A light span that covers a whole march interval reuses that interval's density
 sample. The jittered sample point is identical, so this saves detail-noise
 evaluations without changing the result. The

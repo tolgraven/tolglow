@@ -1,11 +1,13 @@
 import * as THREE from 'three';
 import {fogTransmissionGLSL} from './fog-optics.generated.js';
-import {emptyShadow} from './fog.js';
+import {emptyShadow, plumeShareGLSL} from './fog.js';
 
 // Analytic beams: the fog a spot lights, drawn without marching the room.
-// Lights outside the full-light budget use them, and so does every light when
-// the fog draws through the haze path (the low tier, and any room whose fog is
-// even: see `VolumetricFog.path`). One closed frustum is instanced per light as
+// Every lit beam is here, and the pass draws what the march does not: lights
+// outside the full-light budget, every light when the fog draws through the
+// haze path (the low tier, and any room whose fog is even: see
+// `VolumetricFog.path`), and a full light on each view ray clear of the
+// plume's box (`VolumetricFog.marchBox()`). One closed frustum is instanced per light as
 // a bounding volume and drawn additively into the fog's reduced raster, before
 // the depth-aware composite and bloom. Each covered pixel solves its view ray
 // against the light's cone and integrates the raymarch's own single-scattering
@@ -20,9 +22,9 @@ import {emptyShadow} from './fog.js';
 const vertexShader = `precision highp float;
 in vec3 position;
 in vec3 beamPosition, beamDirection;
-in vec4 beamColor; // linear rgb × intensity × faked weight, penumbra
+in vec4 beamColor; // linear rgb × intensity, penumbra
 in vec4 beamShape; // aperture radius, tan(half-angle), reach, apex distance
-in vec2 beamShadow; // shadow slot (or -1), how much of the shadow applies
+in vec2 beamShadow; // shadow slot (or -1), the light's full-light weight
 uniform mat4 viewMatrix, projectionMatrix;
 uniform vec3 room;
 out vec3 vWorld;
@@ -69,6 +71,10 @@ uniform float nearPlane, farPlane, amount, extinctionPerM, evenDensity;
 uniform highp sampler2DShadow shadow0, shadow1, shadow2, shadow3;
 uniform mat4 shadowMatrix[4];
 uniform float shadowBias[4];
+${plumeShareGLSL}
+// The march's share of this view ray (plumeShare). A full light's weight
+// times it is drawn by the march; the rest of the beam is drawn here.
+float share;
 out vec4 beamOutput;
 const float bulkPhase=1./12.5663706;
 float viewDepth(float z){return (nearPlane*farPlane)/(farPlane-(farPlane-nearPlane)*z);}
@@ -86,12 +92,19 @@ float shadowCompare(int slot,vec3 coordinate){
   if(slot==2)return texture(shadow2,coordinate);
   return texture(shadow3,coordinate);
 }
-// One comparison tap: the dithered samples along the ray soften the edge.
+// What this pass draws of the light at a point, of 1. A light of full-light
+// weight W is split three ways: 1 - W has no slot and is drawn here
+// unshadowed, W × share is the march's, and W × (1 - share) is drawn here
+// under the light's shadow map (one comparison tap: the dithered samples
+// along the ray soften the edge).
 float visibility(int slot,vec3 position){
-  if(slot<0)return 1.;
-  vec4 coordinate=shadowMatrix[slot]*vec4(position,1.);coordinate.xyz/=coordinate.w;
-  if(coordinate.w<=0.||coordinate.z<0.||coordinate.z>1.||any(lessThan(coordinate.xy,vec2(0.)))||any(greaterThan(coordinate.xy,vec2(1.))))return 1.;
-  return mix(1.,shadowCompare(slot,vec3(coordinate.xy,coordinate.z+shadowBias[slot])),vShade);
+  float open=1.;
+  if(slot>=0){
+    vec4 coordinate=shadowMatrix[slot]*vec4(position,1.);coordinate.xyz/=coordinate.w;
+    if(!(coordinate.w<=0.||coordinate.z<0.||coordinate.z>1.||any(lessThan(coordinate.xy,vec2(0.)))||any(greaterThan(coordinate.xy,vec2(1.)))))
+      open=shadowCompare(slot,vec3(coordinate.xy,coordinate.z+shadowBias[slot]));
+  }
+  return 1.-vShade*(1.-(1.-share)*open);
 }
 // The view ray's interval inside a cone of this light, clipped to [lo, hi],
 // to the lens plane and to the light's range (the raymarch's coneHit).
@@ -186,6 +199,9 @@ void main(){
   float opaque=viewDepth(texture(sceneDepth,gl_FragCoord.xy/resolution).r)/max(1e-4,dot(ray,forward));
   float start=max(0.,max(max(enter.x,enter.y),enter.z)),finish=min(min(min(leave.x,leave.y),leave.z),opaque);
   if(finish<=start)discard;
+  share=plumeShare(cameraPosition,ray,start,finish);
+  // A full light inside the plume box is all the march's.
+  if(vShade*share>=1.)discard;
   vec2 core=coneHit(vCone.x,cameraPosition,ray,start,finish),halo=coneHit(vHalo.x,cameraPosition,ray,start,finish);
   if(halo.y<=halo.x)discard;
   bool lit=core.y>core.x;
@@ -258,7 +274,7 @@ export class FakedBeams {
     this.uniforms = {sceneDepth: {value: null}, densityTexture: {value: null},
       room: {value: new THREE.Vector3(12, 5, 10)}, resolution: {value: new THREE.Vector2(1, 1)},
       nearPlane: {value: .08}, farPlane: {value: 100}, amount: {value: 0}, extinctionPerM: {value: 1.25},
-      evenDensity: {value: 0}, shadowMatrix: {value: Array.from({length: 4}, () => new THREE.Matrix4())},
+      evenDensity: {value: 0}, plumeMin: {value: new THREE.Vector3(1, 1, 1)}, plumeMax: {value: new THREE.Vector3(-1, -1, -1)}, shadowMatrix: {value: Array.from({length: 4}, () => new THREE.Matrix4())},
       shadowBias: {value: new Float32Array(4)}};
     for (let slot = 0; slot < 4; slot++) this.uniforms[`shadow${slot}`] = {value: this.dummyShadow};
     // Only back faces: each covered pixel gets exactly one fragment of the
@@ -274,10 +290,11 @@ export class FakedBeams {
   }
 
   /**
-   * beams: [{position, direction, color (linear rgb × intensity), penumbra, radius, tangent, reach, apexDistance, shadow, shadowWeight}]
+   * beams: [{position, direction, color (linear rgb × intensity), penumbra, radius, tangent, reach, apexDistance, shadow, weight}]
    * `reach` bounds the cone along its axis (`roomReach`). `shadow` is the
    * light's own shadow, when it has one; the first `shadowLimit` are used.
-   * `shadowWeight` (default 1) fades the shadow in with the light's slot.
+   * `weight` is the light's full-light weight (default 1 with a shadow, else
+   * 0): that share is shadowed here, and is the march's inside the plume box.
    */
   update(beams) {
     const n = Math.min(this.capacity, beams.length), a = this.attributes;
@@ -289,20 +306,25 @@ export class FakedBeams {
       a.color.setXYZW(i, beam.color[0], beam.color[1], beam.color[2], beam.penumbra ?? .5);
       a.shape.setXYZW(i, beam.radius, beam.tangent, beam.reach, beam.apexDistance);
       const slot = beam.shadow && this.shadows.length < Math.min(4, this.shadowLimit) ? this.shadows.push(beam.shadow) - 1 : -1;
-      a.shadow.setXY(i, slot, slot < 0 ? 0 : Math.max(0, Math.min(1, beam.shadowWeight ?? 1)));
+      a.shadow.setXY(i, slot, Math.max(0, Math.min(1, beam.weight ?? (beam.shadow ? 1 : 0))));
     }
     for (const value of Object.values(a)) { value.clearUpdateRanges(); value.addUpdateRange(0, n * value.itemSize); value.needsUpdate = true; }
     this.mesh.geometry.instanceCount = this.count = n;
   }
 
-  /** `evenDensity`: the room's one fog density when it is even, else null (the grid is sampled). */
-  render(renderer, camera, target, sceneTarget, {room, amount, extinctionPerM, densityTexture, evenDensity = null}) {
+  /**
+   * `evenDensity`: the room's one fog density when it is even, else null (the grid is sampled).
+   * `march`: the box the fog marches with lights (`VolumetricFog.marchBox()`); none by default.
+   */
+  render(renderer, camera, target, sceneTarget, {room, amount, extinctionPerM, densityTexture, evenDensity = null, march = null}) {
     if (!this.count || !(amount > 0)) return false;
     const u = this.uniforms;
     u.sceneDepth.value = sceneTarget.depthTexture; u.densityTexture.value = densityTexture;
     u.room.value.fromArray(room); u.resolution.value.set(target.width, target.height);
     u.nearPlane.value = camera.near; u.farPlane.value = camera.far; u.amount.value = amount;
     u.extinctionPerM.value = extinctionPerM; u.evenDensity.value = (evenDensity ?? 0) * amount;
+    if (march) { u.plumeMin.value.copy(march.min); u.plumeMax.value.copy(march.max); }
+    else { u.plumeMin.value.set(1, 1, 1); u.plumeMax.value.set(-1, -1, -1); }
     for (let slot = 0; slot < 4; slot++) {
       const shadow = this.shadows[slot], depth = shadow?.map?.depthTexture;
       // The same forward-depth comparison textures the raymarch requires.

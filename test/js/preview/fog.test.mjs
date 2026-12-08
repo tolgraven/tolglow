@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { performance } from 'node:perf_hooks';
 import { FogField, FOG_PUMP, FOG_QUALITY, FLOW_PER_STRENGTH, STANDING_HAZE, intersectRoom, intersectCone, integrateHomogeneous } from '../../../js/preview/fog-field.js';
-import {VolumetricFog} from '../../../js/preview/fog.js';
+import {VolumetricFog, PLUME_DENSITY} from '../../../js/preview/fog.js';
 
 const near = (a, b, tolerance = 1e-6) => assert.ok(Math.abs(a - b) < tolerance, `${a} != ${b}`);
 
@@ -354,3 +354,58 @@ test('a settled field stays settled on another grid, so a tier change keeps the 
   } finally {fog.dispose();}
 });
 
+
+test('the march lights only a plume\'s box once its owner draws the beams outside it', () => {
+  const fog = new VolumetricFog({}, {quality: 'desktop'});
+  const march = () => { fog.upload(); fog.choosePath(); return fog.stats().march; };
+  try {
+    fog.field.clear(STANDING_HAZE); fog.field.evenOut();
+    // Alone the fog marches the whole room; an even room on the haze path marches nothing.
+    assert.equal(march(), 'room');
+    fog.evenPath = true;
+    assert.deepEqual([march(), fog.path], ['none', 'haze']);
+    // A two-second plume at the default machine: a box around it, far smaller than the room.
+    fog.burst();
+    for (let i = 0; i < 40; i++) fog.field.advance(.05);
+    const box = march(), [rx, ry, rz] = fog.field.room, source = [-rx * .34, .22, -rz * .24];
+    assert.equal(fog.path, 'raymarch');
+    assert.ok(source.every((v, axis) => box.min[axis] <= v && v <= box.max[axis]), JSON.stringify(box));
+    const size = box.max.map((v, axis) => v - box.min[axis]);
+    assert.ok(size[0] * size[1] * size[2] < .25 * rx * ry * rz, `box ${size}`);
+    fog.localMarch = false;
+    assert.equal(march(), 'room');
+    fog.localMarch = true;
+    // A tier without a march has no box to hand the beams, plume or not.
+    fog.mode = 'haze';
+    assert.deepEqual([march(), fog.path, fog.plumeMin.x < fog.plumeMax.x], ['none', 'haze', true]);
+    fog.mode = 'raymarch';
+    // A soft cloud that fades into the room: the box is the cells above the
+    // plume level and one cell around them, so every cell outside it is
+    // within that level of the room.
+    const [nx, ny, nz] = fog.field.grid, cell = [rx / nx, ry / ny, rz / nz], centre = [10, 8, 12];
+    const at = i => [i % nx, Math.floor(i / nx) % ny, Math.floor(i / (nx * ny))];
+    fog.field.clear(STANDING_HAZE);
+    for (let i = 0; i < fog.field.data.length; i++) fog.field.data[i] += .3 * Math.exp(-at(i).reduce((d, v, axis) => d + (v - centre[axis]) ** 2, 0) / 18);
+    const cloud = march(), dense = [[nx, ny, nz], [-1, -1, -1]];
+    for (let i = 0; i < fog.field.data.length; i++) {
+      const position = at(i);
+      if (fog.field.data[i] >= fog.mixedDensity + PLUME_DENSITY) position.forEach((v, axis) => { dense[0][axis] = Math.min(dense[0][axis], v); dense[1][axis] = Math.max(dense[1][axis], v); });
+      else if (position.some((v, axis) => (v + .5) * cell[axis] - (axis === 1 ? 0 : fog.field.room[axis] / 2) < cloud.min[axis] || (v + .5) * cell[axis] - (axis === 1 ? 0 : fog.field.room[axis] / 2) > cloud.max[axis]))
+        assert.ok(fog.field.data[i] < fog.mixedDensity + PLUME_DENSITY, `cell ${position} holds ${fog.field.data[i]}`);
+    }
+    const origin = axis => axis === 1 ? 0 : fog.field.room[axis] / 2;
+    for (let axis = 0; axis < 3; axis++) {
+      assert.ok(Math.abs(cloud.min[axis] - ((dense[0][axis] - 1) * cell[axis] - origin(axis))) < 1e-6, `lower ${axis}: ${cloud.min[axis]}`);
+      assert.ok(Math.abs(cloud.max[axis] - ((dense[1][axis] + 2) * cell[axis] - origin(axis))) < 1e-6, `upper ${axis}: ${cloud.max[axis]}`);
+    }
+    assert.ok(dense[1][0] - dense[0][0] > 4 && dense[1][0] - dense[0][0] < 16, 'the cloud fades out inside the room');
+    // Fog that is uneven but nowhere dense is still marched, without lights.
+    const inner = 5 + nx * (5 + ny * 5);
+    fog.field.clear(STANDING_HAZE); fog.field.data[inner] += .5 * PLUME_DENSITY;
+    assert.deepEqual([march(), fog.path, fog.even], ['none', 'raymarch', false]);
+    // One dense cell: its box is that cell and one cell on every side.
+    fog.field.data[inner] += PLUME_DENSITY;
+    const one = march();
+    assert.ok(one.max.every((v, axis) => Math.abs(v - one.min[axis] - 3 * cell[axis]) < 1e-6), JSON.stringify(one));
+  } finally {fog.dispose();}
+});
