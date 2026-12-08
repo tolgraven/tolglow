@@ -465,8 +465,9 @@ jobs:
     if: >-
       needs.native-changes.outputs.audience == 'true' &&
       vars.LOCAL_MAC_NATIVE_APPS != 'disabled' &&
-      (github.event_name == 'push' ||
-       github.event.pull_request.head.repo.full_name == github.repository)
+      ((github.event_name == 'push' && github.ref == 'refs/heads/master') ||
+       (github.event.pull_request.head.repo.full_name == github.repository &&
+        github.event.pull_request.user.login == 'tolgraven'))
     runs-on: ubuntu-latest
     permissions: {contents: read, statuses: read}
     timeout-minutes: 52
@@ -500,7 +501,7 @@ jobs:
   native:
     needs: [native-changes, choose-mac]
     if: >-
-      always() && needs.native-changes.result == 'success' &&
+      !cancelled() && needs.native-changes.result == 'success' &&
       needs.native-changes.outputs.audience == 'true' &&
       needs.choose-mac.outputs.runner != 'local' && needs.choose-mac.outputs.runner != 'local-failure'
     runs-on: macos-15
