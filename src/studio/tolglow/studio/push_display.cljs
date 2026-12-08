@@ -171,8 +171,8 @@
     (aset api "frameReady" scene/rendered!)
     (aset api "update" (fn [view]
                          (rf/dispatch-sync [:push-display/update (js->clj view :keywordize-keys true)])
-                         ;; Flush Reagent's pending render; the capture worker waits
-                         ;; two animation frames before reading the composited image.
+                         ;; Flush Reagent's pending render so the capture worker's next
+                         ;; screenshot composites this view without waiting a frame.
                          (r/flush)))
     (aset js/globalThis "tolglowPushDisplay" api)))
 

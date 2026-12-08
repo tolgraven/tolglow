@@ -50,6 +50,19 @@ test("capture uses an isolated exact-size page and the supplied re-frame update 
   assert.equal(h.calls.filter(x => x === "close").length, 1);
 });
 
+test("a DOM page costs one round trip before its screenshot; the venue scene waits for frames", async () => {
+  const h = harness(), worker = await createWorker(options, h.launch);
+  try {
+    const before = () => h.calls.filter(x => x[0] === "evaluate").length;
+    let start = before();
+    await worker.capture({ "display-mode": "parameters" });
+    assert.equal(before() - start, 1);
+    start = before();
+    await worker.capture({ "display-mode": "simulator", scene: { objects: [] } });
+    assert.equal(before() - start, 3);
+  } finally { await worker.close(); }
+});
+
 test("capture has one in-flight request, a deadline and deterministic browser cleanup", async () => {
   const h = harness({ screenshot: () => new Promise(() => {}) });
   const worker = await createWorker({ ...options, captureTimeoutMs: 20 }, h.launch);

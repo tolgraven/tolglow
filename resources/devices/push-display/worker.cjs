@@ -69,9 +69,19 @@ async function createWorker(options, launch) {
       const budget = scene ? (previousScene ? sceneCapture : Math.max(sceneStartup, sceneCapture)) : timeout;
       try {
         const png = await deadline((async () => {
-          await page.evaluate(value => globalThis.tolglowPushDisplay.update(value), view);
-          await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-          await page.evaluate(() => globalThis.tolglowPushDisplay.frameReady?.());
+          // update flushes Reagent synchronously and a screenshot composites a
+          // fresh frame, so DOM pages need one round trip. The venue scene draws
+          // its canvas on animation frames and still waits for two of them.
+          if (scene) {
+            await page.evaluate(value => globalThis.tolglowPushDisplay.update(value), view);
+            await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+            await page.evaluate(() => globalThis.tolglowPushDisplay.frameReady?.());
+          } else {
+            await page.evaluate(value => {
+              globalThis.tolglowPushDisplay.update(value);
+              return globalThis.tolglowPushDisplay.frameReady?.();
+            }, view);
+          }
           return page.screenshot({ type: "png", timeout: budget, animations: "disabled", clip: { x: 0, y: 0, width: WIDTH, height: HEIGHT } });
         })(), budget, "Display capture");
         previousScene = scene;

@@ -379,4 +379,7 @@
                         :push-3 (do (warm-push-3-usb! usb) (push-3/sink usb))))]
     (when (and (:device sink) (not= device (:device sink)))
       (throw (ex-info "Display and sink select different devices" {:device device :sink (:device sink)})))
-    (assoc (transport (assoc options :capture (process-capture options) :sink sink)) :device device :input :view)))
+    ;; A DOM capture takes about 17 ms; 30 fps matches the Push 3 sink's resend rate.
+    (assoc (transport (assoc options :capture (process-capture options) :sink sink
+                             :max-fps (:max-fps options 30)))
+           :device device :input :view)))
