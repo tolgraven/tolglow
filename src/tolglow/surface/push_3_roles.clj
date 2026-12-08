@@ -259,7 +259,15 @@
         ready? (and (:ready? current true) (nil? (:fault current)))
         messages (when ready? (mapv val (filter (fn [[id m]] (not= m (get sent id))) (sort-by key desired))))]
     (-> base
-        (assoc :state (cond-> (assoc current ::sent (if ready? (merge sent desired) sent))
+        (assoc :state (cond-> (assoc current ::sent (if ready? (merge sent desired) sent)
+                                     ;; Studio's mirror shows blinking buttons steady (#1439).
+                                     ::blinking (into #{} (keep (fn [[id role]]
+                                                                  (let [r (get roles role)]
+                                                                    (when (or (contains? (::recording state) id)
+                                                                              (and (:learn? r) (:learning? options) ((:learning? options) (:time-ms envelope)))
+                                                                              ((:blink? r (constantly false)) model))
+                                                                      id))))
+                                                       roles-by-button))
                         ready? (assoc ::palette-written true)))
         (update :midi (fnil into []) (concat (when ready? palette-messages) messages)))))
 
@@ -277,13 +285,13 @@
 (defn- role-stop [_ state result disconnected?]
   (let [dark (keep (fn [[_ [status controller value]]] (when-not (zero? value) [status controller 0]))
                    (sort-by key (::sent state)))]
-    (cond-> (update result :state dissoc ::sent ::asked ::palette-written ::taps ::recording ::record-result)
+    (cond-> (update result :state dissoc ::sent ::asked ::palette-written ::taps ::recording ::record-result ::blinking)
       (not disconnected?) (update :midi (fnil into []) dark))))
 
 (def own-keys
   "The state keys of the role LEDs sent, the toggles asked for and whether
   the backlight slot is written."
-  [::sent ::asked ::palette-written ::taps ::recording ::record-result])
+  [::sent ::asked ::palette-written ::taps ::recording ::record-result ::blinking])
 
 (defn with-roles
   "Wrap a Push 3 profile with factory roles. options: :roles-by-button
@@ -296,7 +304,7 @@
            :input (partial role-input options input)
            :feedback (partial role-feedback options feedback)
            :ack (partial role-ack ack)
-           :stop (push/guarded-stop stop (partial role-stop options) #(dissoc % ::sent ::asked ::palette-written ::taps ::recording ::record-result)))))
+           :stop (push/guarded-stop stop (partial role-stop options) #(dissoc % ::sent ::asked ::palette-written ::taps ::recording ::record-result ::blinking)))))
 
 (defn button-at
   "The layout's name for the button at channel-0 CC cc, or nil."

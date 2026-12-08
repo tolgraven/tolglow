@@ -789,6 +789,10 @@ Some buttons have a fixed role out of the box:
 | Session (CC 51) | Open the cue grid in Select (Duplicate, CC 88: Reorder; Page Left/Right: page) | the grid's button LEDs |
 | Browse (CC 111) | Open the Push Studio mode; the upper display row switches views | lit while open |
 
+The show reports the colour each Push 3 button shows at `[:status :push-buttons]`
+as `{session-id {button-id "#rrggbb"}}` (#1439), for a Studio mirror. Dark buttons
+are left out, and a blinking role button reads as its lit colour.
+
 The cue grid default applies only when the session has no other pad user
 (`:macro-editor`, `:step-editor`, `:staged-cue-launch`, `:cue-variation-pads?`).
 The Studio mode default applies only in an aftertouch expression mode. When

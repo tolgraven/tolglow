@@ -45,7 +45,12 @@
           (is (= [0xb0 85 (if (playing? runtime) 126 (push/nearest-palette-index palette [0 0.35 0]))] (last-cc sent 85))
               "Play in green, bright while playing")
           (is (= [0xb0 92 idle] (last-cc sent 92)) "New, unassigned, is backlit")
-          (is (= [0xb0 81 (push/nearest-palette-index palette [0.35 0.35 0.35])] (last-cc sent 81)) "Learn waits in dim white"))
+          (is (= [0xb0 81 (push/nearest-palette-index palette [0.35 0.35 0.35])] (last-cc sent 81)) "Learn waits in dim white")
+        (testing "Studio's mirror reads the colours the buttons show"
+          (let [shown (get-in (show/snapshot runtime) [:status :push-buttons "p3"])]
+            (is (= "#ff0000" (:lock shown)))
+            (is (= "#14191e" (:new shown)) "The backlight as written (20 25 30)")
+            (is (nil? (:pad-1 shown))))))
         (testing "Lock toggles blackout, blinking red while on"
           (apply input! "p3" (press 83)) (tick!)
           (is (true? (blackout? runtime)))
@@ -53,6 +58,7 @@
                 phase (fn [odd?] (reset! (:time h) (+ (* 2 roles/blink-ms (inc (quot t (* 2 roles/blink-ms)))) (if odd? roles/blink-ms 0))))]
             (phase true) (refresh!)
             (is (= 0 (peek (last-cc (#'capture/take-sent! h "p3") 83))) "Dark half of the blink")
+            (is (= "#ff0000" (get-in (show/snapshot runtime) [:status :push-buttons "p3" :lock])) "The mirror stays steady")
             (phase false) (refresh!)
             (is (= 127 (peek (last-cc (#'capture/take-sent! h "p3") 83))) "Red half"))
           (apply input! "p3" (press 83)) (tick!)
