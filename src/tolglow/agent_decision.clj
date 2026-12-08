@@ -160,7 +160,7 @@
 
 (def ^:private group-extension-fields
   "Group header fields that wait on the scheduler extensions of #645."
-  [:rank :optional :check :guard])
+  [:rank :optional])
 
 (def ^:private cancel-extension-fields [:after :before])
 
@@ -190,6 +190,30 @@
      (let [f (field g :on_failure)]
        (when-not (contains? #{nil "continue" "cancel-rest" :continue :cancel-rest} f)
          [{:path [:post i :on_failure] :code :invalid-decision :message "on_failure is continue or cancel-rest"}]))
+     (let [check (field g :check)]
+       (cond
+         (contains? #{"continuous" :continuous} check)
+         [{:path [:post i :check] :code :needs-scheduler-extension
+           :message "check continuous waits on a measured owner cost (#645); guards are checked when due"}]
+         (and (present? check) (not (contains? #{"due" :due} check)))
+         [{:path [:post i :check] :code :invalid-decision :message "check is due or continuous"}]))
+     (let [guard (field g :guard)]
+       (if (and (present? guard) (not (and (sequential? guard) (<= (count guard) 4))))
+         [{:path [:post i :guard] :code :invalid-decision :message "guard is one to four predicates"}]
+         (for [[j p] (map-indexed vector (when (sequential? guard) guard))
+               r (if-not (map? p)
+                   [{:path [:post i :guard j] :code :invalid-decision :message "A guard predicate is a map"}]
+                   (concat
+                    (for [k [:no_event :since :budget :section :human_idle :for_bars] :when (some? (field p k))]
+                      {:path [:post i :guard j k] :code :needs-scheduler-extension
+                       :message (str (name k) " guards wait on owner state the scheduler does not keep yet (#645); var guards work")})
+                    (for [k (keys p)
+                          :when (not (#{:var :op :value :no_event :since :budget :section :human_idle :for_bars} k))]
+                      {:path [:post i :guard j k] :code :invalid-decision :message (str (name k) " is not a guard field")})
+                    (when-not (and (some? (field p :var)) (some? (field p :op)) (contains? p :value))
+                      (when-not (some #(some? (field p %)) [:no_event :since :budget :section :human_idle])
+                        [{:path [:post i :guard j] :code :invalid-decision :message "A var guard is {var, op, value}"}]))))]
+           r)))
      (let [until (field g :until)]
        (when-not (or (nil? until)
                      (and (map? until) (seq until) (every? #{:beat :bar :phrase} (keys until))
@@ -201,18 +225,21 @@
        [{:path [:post i :intent] :code :invalid-decision
          :message "intent is a list of up to four lowercase tags, such as build or section:c"}])
      (for [[j e] (map-indexed vector (when (sequential? events) events))
-           k [:group :intent :on_failure :until]
-           :when (and (map? e) (present? (field g k)) (some? (field e k)))]
+           k [:group :intent :on_failure :until :guard]
+           :when (and (map? e) (some? (field e k)) (or (present? (field g k)) (= :guard k)))]
        {:path [:post i :events j k] :code :invalid-decision
-        :message (str "This event's group sets " (name k) "; give it on the group, not the event")}))))
+        :message (if (present? (field g k))
+                   (str "This event's group sets " (name k) "; give it on the group, not the event")
+                   "A guard goes on the group, not the event")}))))
 
 (defn- lower-event
   "An act/1 event in the schedule_events vocabulary: now drops its timing,
   and the group header's ID, intent tags, failure policy and expiry go on
   each of its events."
-  [group intent on-failure until e]
+  [group intent on-failure until guard e]
   (if (map? e)
     (cond-> (dissoc e :now)
+      (and (sequential? guard) (seq guard)) (assoc :guard (mapv #(if (map? %) (select-keys % [:var :op :value]) %) guard))
       (present? group) (assoc :group group)
       (contains? #{"cancel-rest" :cancel-rest} on-failure) (assoc :on-failure :cancel-rest)
       (map? until) (assoc :until until)
@@ -230,8 +257,8 @@
   {:event-id ..}, configure
   {kind configuration at|at_line} becomes {:kind :request :at}, author
   passes through. What lowers to nothing today is refused by name rather than
-  dropped: group guards, check, rank and optional, and cancel by
-  position, wait on #645 (:needs-scheduler-extension); look-views, audition,
+  dropped: rank, optional, check continuous, guards other than var
+  comparisons, and cancel by position, wait on #645 (:needs-scheduler-extension); look-views, audition,
   transient definitions and atomic false are :unsupported-part. inspect
   {what id offset limit} passes as :inspect, for decide-act! to answer. Returns
   {:decision .. :errors [{:path :code :message}]}, paths in the act form."
@@ -305,7 +332,7 @@
         group-id (fn [i g] (or (field g :group)
                                (when (and decision-id (contains? #{"cancel-rest" :cancel-rest} (field g :on_failure)))
                                  (str decision-id "/" i))))
-        group-events (fn [[i g]] (mapv #(lower-event (group-id i g) (field g :intent) (field g :on_failure) (field g :until) %)
+        group-events (fn [[i g]] (mapv #(lower-event (group-id i g) (field g :intent) (field g :on_failure) (field g :until) (field g :guard) %)
                                        (field g :events)))
         decision (cond-> {}
                    ;; JSON normalization makes an :id a keyword; a decision ID is text.
