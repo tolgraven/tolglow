@@ -4,6 +4,7 @@
   (:require [tolglow.studio.ui.knob :as knob]
             [tolglow.studio.ui.row :as row]
             [tolglow.surface.step-gate :as step-gate]
+            [tolglow.transit :as transit]
             [clojure.string :as str]
             [tolglow.studio.surfaces]
             [clojure.set :as set]
@@ -379,18 +380,46 @@
          [envelope-stage s key target :attack instances disabled?]
          [envelope-stage s key target :release instances disabled?]]])]))
 
+(defn exact-length
+  "length with a fractional beat count as an exact fraction, so a 1/8 step
+  Studio sends stays the ratio Push labels and compares (snapshots present
+  fractions as decimals)."
+  [length]
+  (if-let [[unit amount] (when (map? length) (first length))]
+    (let [n (transit/fraction-value amount)
+          d (when (and (number? n) (not (integer? n)))
+              (some #(when (< (js/Math.abs (- (* n %) (js/Math.round (* n %)))) 1e-9) %) [2 3 4 6 8 12 16 24 32 48 64]))]
+      (if d {unit (transit/->BeatFraction (str (js/Math.round (* n d))) (str d))} length))
+    length))
+
+(defn- exact-gate [gate] (cond-> gate (:step gate) (update :step exact-length)))
+
 (def step-lengths
   "Step lengths Studio offers for a new step gate, as on Push's scene buttons."
-  [["1/16" {:beats 0.25}] ["1/8" {:beats 0.5}] ["1/4" {:beats 1}] ["1/2" {:beats 2}] ["1 bar" {:bars 1}]])
+  [["1/16" {:beats (transit/->BeatFraction "1" "4")}] ["1/8" {:beats (transit/->BeatFraction "1" "2")}]
+   ["1/4" {:beats 1}] ["1/2" {:beats 2}] ["1 bar" {:bars 1}]])
 
-(def default-step-length {:beats 0.5})
+(def default-step-length (second (second step-lengths)))
 
 (defn- same-length? [a b]
-  (and (map? a) (map? b) (= (set (keys a)) (set (keys b))) (== (val (first a)) (val (first b)))))
+  (and (map? a) (map? b) (= (set (keys a)) (set (keys b)))
+       (== (transit/fraction-value (val (first a))) (transit/fraction-value (val (first b))))))
+
+(defn- length-label [length]
+  (if-let [[unit amount] (when (map? length) (first length))]
+    (let [amount (widgets/number-label (transit/fraction-value amount))
+          unit (name unit)]
+      (str amount " " (if (= "1" amount) (subs unit 0 (dec (count unit))) unit)))
+    "—"))
 
 (defn step-length-label [step]
   (or (some (fn [[label length]] (when (same-length? length step) label)) step-lengths)
-      (widgets/duration-label step)))
+      (length-label step)))
+
+(defn- run-length-text [{:keys [duration duration-ms]}]
+  (cond duration (length-label duration)
+        duration-ms (str (/ (js/Math.round (/ duration-ms 100)) 10) " s")
+        :else "Open"))
 
 (defn run-summary
   "The Run row's values for a running instance: its run length and how many
@@ -398,49 +427,77 @@
   [instance]
   (let [gate (get-in instance [:system :steps])
         pattern (step-gate/step-pattern gate)]
-    [["Length" (if-let [duration (:duration instance)] (widgets/duration-label duration) "Open")]
+    [["Length" (run-length-text instance)]
      ["Steps" (if gate (str (count (filter true? pattern)) "/" step-gate/step-count) "All")]]))
+
+(def ^:private sent-ms
+  "How long a sent gate stands in for the snapshot's before it is dropped
+  (the command failed or another edit won)."
+  2000)
+
+(defn edited-gate
+  "The gate the next step edit builds on: the one this control last sent
+  while the snapshot still shows the gate it was built from, so quick
+  presses chain instead of undoing each other (Push's :sent-steps)."
+  [snapshot-gate sent now]
+  (if (and sent (= snapshot-gate (:from sent)) (< (- now (:at sent)) sent-ms))
+    (:gate sent)
+    snapshot-gate))
+
+(defonce ^:private run-ids (atom 0))
 
 (defn- run-controls
   "Run length and step gate for one running instance (#1433): the Push 3
   spread mode's length and step rows, in the cue detail."
   [instance target disabled?]
-  (r/with-let [length (r/atom nil)]
-    (let [gate (get-in instance [:system :steps])
+  (r/with-let [length (r/atom nil)
+               sent (r/atom nil)
+               uid (str "run-" (swap! run-ids inc))]
+    (let [snapshot-gate (get-in instance [:system :steps])
+          gate (edited-gate snapshot-gate @sent (js/Date.now))
           pattern (step-gate/step-pattern gate)
           step (or (:step gate) @length default-step-length)
+          step-label (step-length-label step)
           duration (:duration instance)
-          send! #(rf/dispatch [:performance/action target %1 %2])]
-      [row/row {:id (str "effect/run/" (wire (:id instance))) :title "Run" :values (run-summary instance)}
+          open? (and (nil? duration) (nil? (:duration-ms instance)))
+          send! #(rf/dispatch [:performance/action target %1 %2])
+          send-gate! (fn [next]
+                       (reset! sent {:from snapshot-gate :gate next :at (js/Date.now)})
+                       (send! "instance/steps-set" {:steps (some-> next exact-gate)}))]
+      [row/row {:id "effect/run" :title "Run" :values (run-summary instance)}
        [:div.performance-run
         [:div.performance-run-line
-         [:span.performance-run-label {:id (str "run-length-" (wire (:id instance)))} "Bars"]
-         [:div.button-group.performance-run-ladder {:role "group" :aria-labelledby (str "run-length-" (wire (:id instance)))}
-          [:button.button {:type "button" :disabled disabled? :aria-pressed (nil? duration)
+         [:span.performance-run-label {:id (str uid "-length")} "Bars"]
+         [:div.button-group.performance-run-ladder {:role "group" :aria-labelledby (str uid "-length")}
+          [:button.button {:type "button" :disabled disabled? :aria-pressed open?
                            :title "Run until released" :on-click #(send! "instance/set-duration" {:duration nil})} "Open"]
-          (for [bars step-gate/duration-ladder :let [value {:bars bars}]]
+          (for [bars step-gate/duration-ladder :let [value {:bars bars} on? (same-length? duration value)]]
             ^{:key bars}
-            [:button.button {:type "button" :disabled disabled? :aria-pressed (same-length? duration value)
-                             :aria-label (str bars (if (= 1 bars) " bar" " bars"))
-                             :title (str "Release " bars (if (= 1 bars) " bar" " bars") " from now")
-                             :on-click #(send! "instance/set-duration" {:duration value})} bars])]]
+            [:button.button {:type "button" :disabled disabled? :aria-pressed on?
+                             :aria-label (length-label value)
+                             :title (if on? "Run until released" (str "Release " (length-label value) " from now"))
+                             ;; As on Push: the lit length again clears it.
+                             :on-click #(send! "instance/set-duration" {:duration (when-not on? value)})} bars])]]
         [:div.performance-run-line
-         [:span.performance-run-label {:id (str "run-steps-" (wire (:id instance)))} "Steps"]
-         [:div.performance-run-steps {:role "group" :aria-labelledby (str "run-steps-" (wire (:id instance)))}
+         [:span.performance-run-label {:id (str uid "-steps")} "Steps"]
+         [:div.performance-run-steps {:role "group" :aria-labelledby (str uid "-steps")}
           (doall
            (for [x (range step-gate/step-count) :let [on? (nth pattern x)]]
              ^{:key x}
              [:button.performance-run-step {:type "button" :disabled disabled? :aria-pressed on?
                                             :aria-label (str "Step " (inc x))
-                                            :on-click #(send! "instance/steps-set" {:steps (step-gate/toggle-step gate x step)})}]))]
-         [:select {:value (step-length-label step) :disabled disabled? :aria-label "Step length"
+                                            :on-click #(send-gate! (step-gate/toggle-step gate x step))}]))]
+         [:select {:value step-label :disabled disabled? :aria-label "Step length"
                    :on-change (fn [e]
                                 (let [chosen (some (fn [[label value]] (when (= label (.. e -target -value)) value)) step-lengths)]
                                   (reset! length chosen)
-                                  (when gate (send! "instance/steps-set" {:steps (assoc gate :step chosen)}))))}
+                                  (when gate (send-gate! (assoc gate :step chosen)))))}
+          ;; A length set elsewhere (Push triplets, a cue's own) shows as itself.
+          (when-not (some #(= step-label (first %)) step-lengths)
+            [:option {:value step-label :disabled true} step-label])
           (for [[label] step-lengths] ^{:key label} [:option {:value label} label])]
          [:button.text-button {:type "button" :disabled (or disabled? (nil? gate))
-                               :on-click #(send! "instance/steps-set" {:steps nil})} "All on"]]
+                               :on-click #(send-gate! nil)} "All on"]]
         (when (and gate (> (count (:pattern gate)) step-gate/step-count))
           [:p.small.muted (str "The gate has " (count (:pattern gate)) " steps; the first " step-gate/step-count " show here.")])]])))
 

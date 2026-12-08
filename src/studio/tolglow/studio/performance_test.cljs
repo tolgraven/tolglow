@@ -1,5 +1,6 @@
 (ns tolglow.studio.performance-test
-  (:require [cljs.test :refer-macros [deftest is]]
+  (:require [cljs.test :refer-macros [deftest is testing]]
+            [tolglow.transit :as transit]
             [re-frame.db :as rf-db]
             [tolglow.authoring.parameter-layout :as layout]
             [re-frame.interceptor :as interceptor]
@@ -381,4 +382,18 @@
       "A short pattern counts as the gate repeats it")
   (is (= "1/8" (performance/step-length-label {:beats 0.5})))
   (is (= "1 bar" (performance/step-length-label {:bars 1})))
-  (is (= "3 beats" (performance/step-length-label {:beats 3}))))
+  (is (= "3 beats" (performance/step-length-label {:beats 3})))
+  (is (= [["Length" "1 bar"] ["Steps" "All"]] (performance/run-summary {:duration {:bars 1}})))
+  (is (= [["Length" "2.5 s"] ["Steps" "All"]] (performance/run-summary {:duration-ms 2500}))
+      "A launch timed in milliseconds still ends")
+  (testing "fractional steps go back as exact fractions"
+    (is (= {:beats (transit/->BeatFraction "1" "2")} (performance/exact-length {:beats 0.5})))
+    (is (= {:beats (transit/->BeatFraction "1" "3")} (performance/exact-length {:beats (/ 1 3)})))
+    (is (= {:beats 2} (performance/exact-length {:beats 2}))))
+  (testing "quick presses build on the gate last sent until the snapshot moves"
+    (let [old {:pattern [true true] :step {:beats 1}}
+          sent {:from old :gate {:pattern [false true] :step {:beats 1}} :at 1000}]
+      (is (= (:gate sent) (performance/edited-gate old sent 1500)))
+      (is (= old (performance/edited-gate old sent 4000)) "a lost command stops standing in")
+      (let [moved {:pattern [false true true true] :step {:beats 1}}]
+        (is (= moved (performance/edited-gate moved sent 1500)))))))
