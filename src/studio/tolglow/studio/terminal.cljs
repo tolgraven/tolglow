@@ -259,7 +259,7 @@
 (defn native-pane?
   "Does the Mac app hosting this page offer a native Ghostty pane (#1335)?"
   []
-  (true? (some-> (aget js/window "tolglowStudioWindow") (aget "nativeTerminal"))))
+  (true? (some-> (aget js/globalThis "tolglowStudioWindow") (aget "nativeTerminal"))))
 
 (rf/reg-fx :terminal/show-native (fn [session-id] (show-window/post! {:type "native-terminal" :sessionId session-id})))
 
@@ -282,7 +282,7 @@
 ;; The listener lives as long as the page: the app's window owns both.
 (defonce ^:private native-listener
   (when (native-pane?)
-    (.addEventListener js/window "tolglow-native-terminal"
+    (.addEventListener js/globalThis "tolglow-native-terminal"
                        (fn [^js event]
                          (let [^js detail (.-detail event)]
                            (rf/dispatch [:terminal/native (aget detail "sessionId") (true? (aget detail "open"))]))))))
