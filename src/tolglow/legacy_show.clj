@@ -19,6 +19,7 @@
             [clojure.java.io :as io]
             [tolglow.data :as data]
             [tolglow.legacy-show.effects :as effects]
+            [tolglow.legacy-show.chases :as chases]
             [tolglow.legacy-show.movement :as movement]
             [tolglow.registry :as registry]
             [tolglow.venues.gig-2023 :as gig]))
@@ -34,7 +35,8 @@
       (into (for [[kind {:keys [page prefix]}] (sort-by (comp :page val) movement/pointing-kinds)]
               {:id (keyword (str "pointing-" (name kind))) :name (str "Pointing " prefix) :page page
                :cells (movement/pointing-page kind)}))
-      (conj {:id :effects :name "Effects" :page [0 2] :cells effects/effects-page})))
+      (conj {:id :effects :name "Effects" :page [0 2] :cells effects/effects-page}
+            {:id :effects-2 :name "Effects 2" :page [1 2] :cells chases/effects-2-page})))
 
 (defn- cue-id [page {:keys [effect cue-suffix]}]
   (keyword (str (name (:id effect)) cue-suffix)))

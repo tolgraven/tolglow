@@ -8,8 +8,10 @@ pages land in slices, and this page lists what each slice brought.
 [Source](../src/tolglow/legacy_show.clj) ·
 [Movement and pointing](../src/tolglow/legacy_show/movement.clj) ·
 [Effects](../src/tolglow/legacy_show/effects.clj) ·
+[Effects 2](../src/tolglow/legacy_show/chases.clj) ·
 [Test](../test/tolglow/legacy_show_test.clj) ·
-[Effects test](../test/tolglow/legacy_show_effects_test.clj)
+[Effects test](../test/tolglow/legacy_show_effects_test.clj) ·
+[Effects 2 test](../test/tolglow/legacy_show_chases_test.clj)
 
 ## Run it
 
@@ -274,8 +276,86 @@ Differences from the legacy cues:
 - Pads sharing a legacy effect key (all sparkles, all confetti, both stripes)
   ended each other on launch. That is not carried over.
 
+## Effects 2 page
+
+Legacy page `[1 2]` (`tolglow.page/effects-2`): colour chases, one-shot
+"shoot" cues and Joen's strobe chase tests. Pads are legacy `[x y]`.
+
+| Pad | Cue | Legacy source |
+| --- | --- | --- |
+| 4, 6 | `chase-blanker-blacker` blanker-blacker | tolglow.page/effects-2 :chase-fade "blanker-blacker" |
+| 6, 5 | `chase-shoot-bloom` Shoot bloom | tolglow.cue/one-shot :shoot tolfx/bloom all :width 0.2 :fraction (param/quick-lfo "sine") |
+| 4, 4 | `chase-osc` Chase osc | tolglow.page/effects-2 :chase-osc "Chase osc" |
+| 6, 4 | `chase-shoot-sparkle` Shoot sparkle | tolglow.cue/one-shot :shoot tolfx/sparkle all :chance 0.3 :fade-time 200 |
+| 4, 3 | `chase-test-3` Chase Test 3 | tolglow.page/effects-2 :chase "Chase Test 3" |
+| 5, 3 | `chase-color-gap` Color chase gap | tolglow.cue/auto-chase :color-chase :pad? true :pad [(fx/blank)] |
+| 6, 3 | `chase-shoot-black` Shoot black | tolglow.cue/one-shot :shoot tolfx/color :black :htp? false |
+| 4, 2 | `chase-test-2` Chase Test 2 | tolglow.page/effects-2 :chase "Chase Test 2" |
+| 5, 2 | `chase-color-pad` Color chase pad | tolglow.cue/auto-chase :color-chase :pad? true |
+| 6, 2 | `chase-shoot-blue` Shoot blue | tolglow.cue/one-shot :shoot tolfx/color :blue |
+| 4, 1 | `chase-test-1` Chase Test 1 | tolglow.page/effects-2 :chase "Chase Test 1" |
+| 5, 1 | `chase-color` Color chase | tolglow.cue/auto-chase :color-chase |
+| 6, 1 | `chase-shoot-blue-htp` Shoot blue (HTP) | tolglow.cue/one-shot :shoot tolfx/color :blue :htp? true |
+| 0, 0 | `chase-random` Chase rand | tolglow.page/effects-2 :chase-random "Chase rand" |
+| 6, 0 | `chase-shoot-orange` Shoot orange | tolglow.cue/one-shot :shoot tolfx/color :orange |
+
+Each legacy `chase` is one native effect, not a sequence composition: a pad
+holds a cue, and the chase positions here are a fading step count, a sine and
+a random walk, which an index expression reproduces and a sequence of slots
+cannot. The position is Afterglow's step parameter restated: a phase
+accumulator that starts on launch, with the fade (`fade`, `fade-fraction`)
+centred on each step boundary and eased by the legacy sine curve. Each step's
+outputs are weighted by its distance from the position, so neighbouring steps
+crossfade, `:bounce` plays the elements and back through the middle ones, and
+an unlooped chase (Chase osc and rand) is blank outside its elements.
+
+- **Strobes.** The page's `strobe` (`tolfx/color-strobe`) drove each
+  fixture's strobe channel. Here it gates the colour on the transport beat:
+  `level`/100 of `:strobe-rate` flashes per beat (default 8), on for
+  `:strobe-duty` of each flash. `:strobe-color` (purple, the legacy
+  `:strobe-color` show variable) is whitened by lightness above 50 %. The
+  dimmer goes to full, highest-takes-precedence, as `dimmer-effect` did.
+- **Colours.** Colour steps replace, as Afterglow colour effects did. Blank
+  steps, and steps for the strips, the tube and `:moving-beam` (never a
+  fixture name, in the legacy config either), keep their place and timing but
+  leave the chase's colour targets black: a native colour write cannot pass
+  a fixture through to the cues beneath.
+- **blanker-blacker** only darkens, so its colour output is a grey mask that a
+  layer transform multiplies the colour beneath by: blank steps do pass
+  through and black steps fade it to black. Its second step, a global dimmer
+  at 0, was highest-takes-precedence and changed nothing; it is blank here.
+- **Shoot pads** launch as four-beat one-shots (`:launch-mode :one-shot`, the
+  effect's `:duration`), fading in over a beat. `tolglow.cue/one-shot` ran a
+  fade-in, four beats and a fade-out as a chase; its fade-out was cut short
+  when the chase ended, as the one-shot's release is here.
+
+Differences from the legacy cues:
+
+- Chase Test 2 used a step parameter shared by the page and created when the
+  page was built, so its steps were locked to an arbitrary transport origin.
+  Here it starts on its first element when launched.
+- Chase Test 3's position was `param/rng` per beat; `:beats`, `:cycles` and
+  `:fade-fraction` never reached it. They do here, and their defaults give
+  the legacy beat and fade. Each step's value hashes the step and `:seed`;
+  `min-change` is not carried over.
+- Chase osc and Chase rand drew their bloom fraction once per launch (and
+  Chase osc a hue shift that `color/like` ignored). The fraction hashes
+  `:seed` here. Their sparkle and bloom are restated as below.
+- The auto-chase pads' `fade-fraction` variable (and its `min`, `max`,
+  `phase` and `min-change`) reached nothing; the fade was fixed at 0.25.
+  `fade-fraction` sets the fade here, at the same default.
+- blanker-blacker's `sine-curve` variable reached nothing; the fade is always
+  eased.
+- `color/like` added a random spread to each named colour; the import uses the
+  colour itself.
+- Shoot bloom passed a 0–255 sine as the bloom fraction (0–1), so it only
+  showed near the bottom of each 4-beat swing. Here the sine spans 0–1.
+- Sparkles drew per frame; here each head draws once per `fade-time` (at its
+  own offset) with the chance of at least one legacy spark in that time,
+  hashed from the head, the slot and `:seed`.
+
 ## Not yet imported
 
-The main dimmer, colour, effects-2, modulator and channel-control
-pages follow in later slices of #1483. The 19 saved compound cues in the
-legacy `macros.clj` live in Joen's private archive, not in this repository.
+The main dimmer, colour, modulator and channel-control pages follow in later
+slices of #1483. The 19 saved compound cues in the legacy
+`macros.clj` live in Joen's private archive, not in this repository.

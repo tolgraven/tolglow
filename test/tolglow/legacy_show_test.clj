@@ -31,7 +31,7 @@
 
 (deftest pages-put-each-cue-on-its-legacy-pad
   (let [pages (:pages @model)]
-    (is (= #{:movement :pointing-aim :pointing-dir :pointing-pt :pointing-pt-raw :effects} (set (keys pages))))
+    (is (= #{:movement :pointing-aim :pointing-dir :pointing-pt :pointing-pt-raw :effects :effects-2} (set (keys pages))))
     (is (= :aim-fan (get-in pages [:movement :cells [3 6]])) "Legacy [3 1], counted from the top")
     (is (= :gather-orbit (get-in pages [:movement :cells [7 7]])))
     (is (= :aim-moving-mini-1-a-flip (get-in pages [:pointing-aim :cells [3 5]])))
