@@ -20,6 +20,7 @@
             [tolglow.data :as data]
             [tolglow.legacy-show.effects :as effects]
             [tolglow.legacy-show.chases :as chases]
+            [tolglow.legacy-show.dimmer :as dimmer]
             [tolglow.legacy-show.movement :as movement]
             [tolglow.registry :as registry]
             [tolglow.venues.gig-2023 :as gig]))
@@ -31,7 +32,9 @@
 (def pages
   "Imported pages in legacy grid order: id, name, legacy page position and
   cells."
-  (-> [{:id :movement :name "Movement" :page [4 1] :cells movement/movement-page}]
+  (-> [{:id :main-dimmer :name "Main Dimmer" :page [0 0] :cells dimmer/main-page}
+       {:id :main-dimmer-units :name "Main Dimmer (units)" :page [1 0] :cells dimmer/units-page}
+       {:id :movement :name "Movement" :page [4 1] :cells movement/movement-page}]
       (into (for [[kind {:keys [page prefix]}] (sort-by (comp :page val) movement/pointing-kinds)]
               {:id (keyword (str "pointing-" (name kind))) :name (str "Pointing " prefix) :page page
                :cells (movement/pointing-page kind)}))

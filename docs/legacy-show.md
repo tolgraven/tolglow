@@ -6,12 +6,14 @@ as native cues on the [2023 gig rig](gig-2023-venue.md).
 pages land in slices, and this page lists what each slice brought.
 
 [Source](../src/tolglow/legacy_show.clj) ·
+[Main dimmer](../src/tolglow/legacy_show/dimmer.clj) ·
 [Movement and pointing](../src/tolglow/legacy_show/movement.clj) ·
 [Effects](../src/tolglow/legacy_show/effects.clj) ·
 [Effects 2](../src/tolglow/legacy_show/chases.clj) ·
 [Test](../test/tolglow/legacy_show_test.clj) ·
 [Effects test](../test/tolglow/legacy_show_effects_test.clj) ·
-[Effects 2 test](../test/tolglow/legacy_show_chases_test.clj)
+[Effects 2 test](../test/tolglow/legacy_show_chases_test.clj) ·
+[Dimmer test](../test/tolglow/legacy_show_dimmer_test.clj)
 
 ## Run it
 
@@ -69,6 +71,83 @@ the import runs it: each builder family is restated as a portable effect
 - **Chases.** Step chases start on their first step at launch and crossfade
   over `:fade-fraction` centred on each step boundary, as Afterglow's step
   params did. Oscillators stay locked to the transport.
+
+## Main dimmer pages
+
+Legacy pages `[0 0]` and `[1 0]`, both built by `tolglow.page/main-dimmer`.
+Page `[0 0]` has a column per group: all fixtures, then `:moving`,
+`:moving-mini`, `:wash`, `:cob`, `:strip` and `:tube`. Page `[1 0]` has a
+column per main fixture unit: `:moving-1` to `-4`, then `:moving-mini-1` to
+`-4`. Cue IDs on page `[1 0]` end in `-units`. The `:cob`, `:strip`, `:tube`,
+`:moving-3` and `:moving-4` columns are skipped because the gig never patched
+those fixtures.
+
+| Pad | Cue | Legacy source |
+| --- | --- | --- |
+| x, 0 | `dimmer-strobe-<group>` *Group* Strobe, held, priority 11000 | tolglow.cue/strobe, :velocity-target :level |
+| 7, 0 | skipped: the strobe-colour pad (see below) | tolglow.page/main-dimmer :strobe-color cue |
+| x, 1 | `dimmer-held-<group>` *Group* Held, held | tolglow.cue/param-page "held" dimmer-effect |
+| x, 2 | `dimmer-level-<group>` *Group* Level | "level" |
+| x, 3 | `dimmer-random-<group>` *Group* Random | "random" |
+| x, 4 | `dimmer-sawtooth-<group>` *Group* Sawtooth | "sawtooth" |
+| x, 5 | `dimmer-triangle-<group>` *Group* Triangle | "triangle" |
+| x, 6 | `dimmer-sine-<group>` *Group* Sine | "sine" |
+| x, 7 | `dimmer-square-<group>` *Group* Square | "square" |
+| 7, 1–7 | `dimmer-<type>-all-2` (page `[1 0]`: `dimmer-<type>-all-units`) | tolglow.cue/param-column nil |
+
+`<group>` is `all` for the all-fixture column, otherwise the legacy name.
+The oscillator pads have priority 10 and keep the colours of
+`tolglow.param/types`.
+
+- **Strobes.** Full dimmers, a grey of `:lightness` (0.9), and each fixture's
+  own strobe channel set to `:level` percent of its strobe range, as
+  Afterglow's `function-effect` scaled it. On the 60 W beam that range is in
+  the shutter channel. Pad velocity sets `:level` at launch and pad pressure
+  moves it while held: the parameter carries `:velocity true` for the Push 2
+  pad path and `:control/axis [:strike :pressure]` for expressive mappings.
+  Launched without a velocity, `:level` is 100.
+- **Dimmer oscillators.** Each keeps its legacy variables: `beats`/`cycles`,
+  `min`/`max` (legacy DMX, here unit levels), `phase`, `gain`/`offset` on the
+  sawtooth, triangle and sine, `down` on the sawtooth (1 falls, 0 rises),
+  `width` on the square (on for 1/`width` of a cycle), `min-change` and
+  `fade-fraction` on random, and `alpha` on all of them. The level is
+  `offset × max + gain × value`, clamped to `min`..`max`, as
+  `param/auto-vm-dev` computed it, then times `alpha`. Oscillators stay
+  locked to the transport. Random draws a hashed value (`:seed`) per step from
+  launch and eases to the next with Afterglow's sine fade curve.
+- **Held and level.** The held row's `level` follows pad velocity (full when
+  launched without one) and the pad is momentary, as the legacy velocity
+  variable made it. The level row starts at the legacy 200 of 255.
+- **HTP.** Dimmer outputs blend by maximum, so a dimmer cue never pulls a
+  brighter cue beneath it down, as Afterglow's HTP `dimmer-effect` did.
+
+Differences from the legacy cues:
+
+- The legacy strobe's colour parameter passed the colour under `:color`
+  where `tolglow.param/color` reads `:base-color`, so the light was always a
+  neutral grey of `:lightness`, and the shared `:strobe-color` show variable
+  only tinted the strobe pads. The import keeps the grey. Pad `[7 0]`, a blank
+  cue whose colour variable edited `:strobe-color`, is skipped: a cue cannot
+  write a show variable or tint other pads yet.
+- `main-dimmer` put an override `cue/dimmer` (priority 11000) on `[7 1]`, then
+  `param-column` replaced it on the same pad, so it never reached the grid.
+  `param-column` also passed `:args [:priority 11000]` in a form `cue/auto`
+  did not read, so column 7 ran at priority 10 like the other columns. The
+  import does the same.
+- Page `[1 0]` was configured with `:globals false`, but `main-dimmer` reads
+  `:globals?`, so the all-fixture column still took column 7 there, replacing
+  `:moving-mini-4`'s dimmer pads; the strobe-colour pad replaced its strobe.
+  The import reproduces the page as it was. `:moving-mini-4` has no pad on
+  either page, but the all-fixture and `:moving-mini` columns reach it.
+- `min-change` compared an absolute DMX difference against 0.15, so it never
+  constrained a draw; it is kept as a parameter and still has no effect.
+  `phase` now also offsets random steps; legacy random ignored it.
+- `cue/auto` wrapped each dimmer in a 600 ms fade in and 1000 ms fade out.
+  The gig's output response (150 ms and 200 ms) plays that role here, as for
+  every imported cue.
+- The global `:lfo-metro-mul`/`:lfo-metro-div` rate multipliers, the
+  `:strobe-dimmers` show variable (always 255 here) and the oscillators' pad
+  colour animation are not carried over.
 
 ## Movement page
 
@@ -356,6 +435,6 @@ Differences from the legacy cues:
 
 ## Not yet imported
 
-The main dimmer, colour, modulator and channel-control pages follow in later
-slices of #1483. The 19 saved compound cues in the legacy
-`macros.clj` live in Joen's private archive, not in this repository.
+The colour, modulator and channel-control pages follow in later slices of
+#1483. The 19 saved compound cues in the legacy `macros.clj` live in Joen's
+private archive, not in this repository.
