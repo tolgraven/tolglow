@@ -41,10 +41,9 @@
   }
 }
 /* A kept link's editing controls, inside its link-row detail (link-row.css). */
+/* The status note at rest (inside the row summary, see link-row.css). */
 .knob-link-status {
   color: var(--muted);
-  flex-basis: 100%;
-  margin: 0;
 }
 
 .knob-link[data-status=dangling] .knob-link-status {

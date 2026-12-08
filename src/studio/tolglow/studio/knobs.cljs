@@ -656,7 +656,7 @@
                    :note (let [status (status-text link)
                                now (when (:diverged? link) (some->> (get-in link [:current :text]) (str "now ")))]
                            (when (or (seq status) now)
-                             [:p.knob-link-status.small (str/join " · " (remove str/blank? [now status]))]))}
+                             [:span.knob-link-status.small (str/join " · " (remove str/blank? [now status]))]))}
      [:div.knob-link-controls
       (if numeric?
         [:<> [range-input knob-id link-id link 0] [:span.small.muted "→"] [range-input knob-id link-id link 1]]

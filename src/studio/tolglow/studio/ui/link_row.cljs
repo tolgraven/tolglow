@@ -128,17 +128,22 @@
        [:line.link-glyph__floor {:x1 0 :y1 (- glyph-h 2) :x2 glyph-w :y2 (- glyph-h 2)}]
        [:polyline {:points (str/join " " (map #(str/join "," (map (fn [v] (.toFixed v 2)) (glyph-xy %))) points))}]
        [:line.link-glyph__sweep {:x1 mx :y1 0 :x2 mx :y2 glyph-h}]
-       [:circle {:cx mx :cy my :r 1.6}]])))
+       ;; A zero-length round-capped line, not a circle: the glyph stretches to
+       ;; the row's height (preserveAspectRatio none) and a circle would squash.
+       [:line.link-glyph__dot {:x1 mx :y1 my :x2 mx :y2 my}]])))
 
 
 (defn row
   "A link line. opts: :id (DOM id stem), :label, :link (a link view with
   :range :direction :curve :input :schema :steps :resolved :status), :sweep
   (knob value 0–1), :open?, :on-toggle, :value-label (the value's accessible
-  name), :class (an extra class on the li), :note (shown under the line at
-  rest, for status that must not hide). children render in the detail."
+  name), :class (an extra class on the li), :note (a span shown at rest, for
+  status that must not hide: beside the label when the row is wide, under
+  it with the glyph spanning both lines when narrow). children render in the
+  detail."
   [{:keys [id class label link sweep open? on-toggle value-label note]} & children]
   (let [detail-id (str id "-detail")
+        note-id (str id "-note")
         {:keys [text value]} (:resolved link)
         shown (or (not-empty text) "—")]
     (cond-> [:li {:class ["link-row" class] :data-link-id (events/wire-id (:id link))
@@ -148,6 +153,8 @@
                   ;; data-peek is set on the element itself; Reagent never owns it.
                   :on-pointer-leave #(.removeAttribute (.-currentTarget %) "data-peek")}
              [:button.link-row__summary {:type "button" :aria-expanded open? :aria-controls detail-id
+                                         :aria-describedby (when note note-id)
+                                         :class (when note "link-row__summary--noted")
                                          :aria-label (str label ": " shown) :title label
                                          :on-click (fn [e]
                                                      (some-> (.closest (.-currentTarget e) ".link-row")
@@ -161,5 +168,7 @@
                  ;; numbers only crowd the row (they are in the title).
                  [:span.link-row__swatch {:style {:background (css-colour value)}}]
                  shown)]]]
-      note (conj note)
+      ;; The note sits inside the summary, so one grid lays out label, note,
+      ;; glyph and value (index 2 is the summary button).
+      note (update 2 conj [:span.link-row__note {:id note-id} note])
       true (conj (into [:div.link-row__detail {:id detail-id}] children)))))
