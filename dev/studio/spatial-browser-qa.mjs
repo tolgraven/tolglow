@@ -11,6 +11,8 @@ const browser = await chromium.launch({executablePath:process.env.CHROMIUM_PATH 
 try {
   const page = await browser.newPage({viewport:{width:1024,height:768},hasTouch:true});
   const errors = []; page.on('pageerror', e => errors.push(e.message));
+  // Rig's panels are rows (ui/row): pinned open, their controls are reachable.
+  await page.addInitScript(() => localStorage.setItem('tolglow.rows-open', '{"*":true}'));
   await page.goto(origin + '/rig');
   const panel = page.getByRole('region',{name:'Spatial controls'}), id = 'qa-orbit-' + Date.now();
   await panel.getByLabel('New volume ID').fill(id);

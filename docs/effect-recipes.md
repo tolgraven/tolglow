@@ -287,7 +287,7 @@ authoring. Use fresh IDs or a new definition version for an existing entry.
 
 The scope is fixture-independent color and dimmer expressions. Use a distinct,
 fully patched layout for each source head. In the REPL, pass the target’s
-exported show model to `fallback/candidates`. Studio’s **Rig & space → Fixture
+exported show model to `fallback/candidates`. Studio’s **Rig & space → Other rigs → Fixture
 fallback order** edits the Aim and Zoom preferences. The Studio workflow for
 assigning target layouts belongs to [cross-rig translation #883](https://github.com/tolgraven/tolglow/issues/883).
 

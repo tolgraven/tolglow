@@ -49,6 +49,13 @@
   (is (= "row-connections-midi" (row/dom-id "connections/midi")))
   (is (= "row-a-b" (row/dom-id "a b"))))
 
+(deftest a-group-heading-ends-with-its-action
+  (let [head #(nth % 2)]
+    (is (= [:span.row-group__action [:button "Add truss"]]
+           (last (head (row/group {:id "rig/room" :title "Room" :action [:button "Add truss"]} :a)))))
+    (is (nil? (last (head (row/group {:id "rig/room" :title "Room"} :a)))) "no action, no slot")
+    (is (= :a (last (row/group {:id "rig/room" :title "Room"} :a))) "rows follow the heading")))
+
 (deftest columns-stack-their-groups
   (is (= [:div.row-columns [:div.row-column :a :b] [:div.row-column :c]]
          (row/columns [:a :b] [:c]))))

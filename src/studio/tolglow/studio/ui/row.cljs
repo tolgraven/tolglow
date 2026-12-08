@@ -138,7 +138,10 @@
           [:button.row__head {:type "button" :aria-expanded (when body? open) :aria-controls (when body? body-id)
                               :disabled (not body?)
                               :on-click (fn [e]
-                                          (when open (some-> (.-currentTarget e) (.closest ".row") (.setAttribute "data-shut" "")))
+                                          (when open
+                                            ;; Closing ends a lazy body too, though the pointer is still here.
+                                            (reset! peeked false)
+                                            (some-> (.-currentTarget e) (.closest ".row") (.setAttribute "data-shut" "")))
                                           (rf/dispatch [:row/pin id (not open)]))}
            [:span.row__square {:class (when status (str "row__square--" (name status)))
                                :style (when swatch {"--row-swatch" swatch}) :aria-hidden true}]
@@ -166,10 +169,13 @@
   (into [:div.row-columns] (map-indexed (fn [i groups] ^{:key i} (into [:div.row-column] groups))) cols))
 
 (defn group
-  "A titled run of rows. `meta` is a short line beside the title."
-  [{:keys [id title meta]} & rows]
+  "A titled run of rows. `meta` is a short line beside the title; `action`
+  is hiccup for the one thing the group can add (\"Add truss\"), at the
+  end of its heading."
+  [{:keys [id title meta action]} & rows]
   (into [:section.row-group {:data-row-group id :aria-label title}
-         [:header.row-group__head [:h2.row-group__title title] (when meta [:span.row-group__meta meta])]]
+         [:header.row-group__head [:h2.row-group__title title] (when meta [:span.row-group__meta meta])
+          (when action [:span.row-group__action action])]]
         rows))
 
 ;; ---------------------------------------------------------------------------
