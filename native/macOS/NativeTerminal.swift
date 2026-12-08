@@ -176,6 +176,9 @@ struct NativeTerminalPane: NSViewRepresentable {
         private var client: ShellSessionClient?
         #if canImport(GhosttyTerminal)
         private var session: InMemoryTerminalSession?
+        /// Until this time, replies the emulator writes are answers to queries in
+        /// replayed history (the shell asked an earlier view), so they are dropped.
+        private var replayUntil = Date.distantPast
         #endif
 
         func attach(_ next: ShellSessionClient?, in container: NSView) {
@@ -186,7 +189,13 @@ struct NativeTerminalPane: NSViewRepresentable {
             guard let client else { return }
             #if canImport(GhosttyTerminal)
             let session = InMemoryTerminalSession(
-                write: { [weak client] data in client?.send(data) },
+                write: { [weak self, weak client] data in
+                    // Called from the surface; replay suppression is read on the main actor.
+                    DispatchQueue.main.async {
+                        guard let self, Date() >= self.replayUntil else { return }
+                        client?.send(data)
+                    }
+                },
                 resize: { [weak client] viewport in client?.resize(columns: Int(viewport.columns), rows: Int(viewport.rows)) })
             self.session = session
             let view = TerminalView(frame: container.bounds)
@@ -197,10 +206,14 @@ struct NativeTerminalPane: NSViewRepresentable {
             view.configuration = TerminalSurfaceOptions(backend: .inMemory(session))
             container.addSubview(view)
             container.window?.makeFirstResponder(view)
-            client.follow({ [weak session] delivery in
-                guard let session else { return }
+            client.follow({ [weak self, weak session] delivery in
+                guard let self, let session else { return }
+                // libghostty-spm 1.5.2's Swift session has no replay entry point, so
+                // history goes through receive and its query replies are dropped
+                // for a moment after the last replayed page.
+                if delivery.replay { self.replayUntil = Date().addingTimeInterval(0.25) }
                 if delivery.dropped { session.receive("\r\n\u{1b}[33m[Earlier terminal output expired]\u{1b}[0m\r\n") }
-                if delivery.replay { session.receiveReplay(delivery.bytes) } else { session.receive(delivery.bytes) }
+                session.receive(delivery.bytes)
             }, ended: { [weak session] _ in session?.finish(exitCode: 0, runtimeMilliseconds: 0) })
             #else
             let label = NSTextField(labelWithString: "This build has no native Ghostty surface. The shell stays in Studio's Terminal pane.")
