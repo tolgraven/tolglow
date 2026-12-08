@@ -181,7 +181,12 @@ accepted, the pads show that launch. Push rows count from the bottom:
 - Row 2 sets how long the launch runs from now: 1, 2, 4, 6, 8, 12, 16 or 32
   bars, or beats while Shift is held. Pressing the lit pad again clears it
   and the launch runs on.
-- Row 1 is kept for the cue's step pattern (#1433, next).
+- Row 1 is the launch's step pattern: eight steps, each an eighth note
+  unless a period button (the note values printed on the right, when the
+  session has `:period-buttons`) picks another length while the overlay is
+  open. A lit pad plays that step, a dark one mutes it through opacity, and
+  the white pad is the step playing now. Steps run on the beat grid, so
+  they line up with bars. Lighting every step again removes the gate.
 
 The display names the cue and each row's parameter and value, with ticks
 that mirror the lit pads. The pad that launched the cue keeps its release,
@@ -195,6 +200,11 @@ The run length is a show command any adapter can send:
 `{:op :instance/set-duration :instance-id id :duration {:bars 6}}` releases
 the launch six bars from now, on its own clock and meter; `:duration nil`
 clears it. Beats, bars and phrases are accepted.
+
+The step pattern is Afterglow's step gate:
+`{:op :instance/steps-set :instance-id id :steps {:pattern [true false true true] :step {:beats 1/2}}}`
+mutes the launch on the dark steps, `:steps nil` removes it, and a cue or
+launch can carry `:system {:steps ...}` from the start.
 
 ## Edit a running LFO period
 

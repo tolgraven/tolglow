@@ -16,14 +16,22 @@
   - row 2: how long the launch runs from now, 1 2 4 6 8 12 16 32 bars
     (beats while Shift is held), through :instance/set-duration. The lit
     pad pressed again clears it, and the launch runs on.
-  - row 1 is kept for the cue's step pattern (#1433 slice 2).
+  - row 1: the launch's step pattern, eight steps on Afterglow's step gate
+    (:instance/steps-set). A lit pad plays that step, a dark one mutes it
+    through opacity, so the cue's own timing runs on. Every step lit clears
+    the gate. Steps are an eighth note long; a session's period buttons
+    (the printed note values on the right) pick another length while the
+    overlay is open.
 
   The overlay closes when spread mode ends, the launch stops running, or
   another overlay or mode takes the pads; the cue keeps running as set."
   (:require [afterglow.control.parameter-edit :as parameter-edit]
             [afterglow.control.params :as params]
             [clojure.string :as str]
+            [afterglow.control.system :as system]
+            [afterglow.time :as musical-time]
             [tolglow.surface.mixer :as mixer]
+            [tolglow.surface.period-buttons :as period-buttons]
             [tolglow.surface.pad-takeover :as takeover]
             [tolglow.surface.push :as push]))
 
@@ -43,14 +51,22 @@
 (def duration-row 2)
 
 (def step-row
-  "Kept free for the step pattern (#1433 slice 2)."
+  "The step pattern's pad row."
   1)
+
+(def step-count
+  "Steps on the row, one per pad."
+  8)
+
+(def default-step
+  "Step length until a period button picks another: an eighth note."
+  {:beats 1/2})
 
 (def duration-ladder
   "Run lengths on the duration row, left to right, in bars (beats with Shift)."
   [1 2 4 6 8 12 16 32])
 
-(def initial-state {:on? false :down-at nil :was-on? false :instance-id nil :page 0 :pending #{}
+(def initial-state {:on? false :down-at nil :was-on? false :instance-id nil :page 0 :pending #{} :step default-step
                     :takeover takeover/initial :sent {} :shown nil})
 
 (defn open? [state] (some? (get-in state [::spread :instance-id])))
@@ -151,6 +167,50 @@
 (defn duration-intent [instance x beats?]
   {:color (if (= (:duration instance) (duration-for x beats?)) [1 1 1] (dim duration-color 0.3))})
 
+(defn step-pattern
+  "The launch's eight steps on the row: its gate's pattern (the first eight,
+  open past its end), or every step open without one."
+  [instance]
+  (let [pattern (get-in instance [:system :steps :pattern])]
+    (mapv #(if pattern (get pattern % true) true) (range step-count))))
+
+(defn toggle-step
+  "The :instance/steps-set :steps after pressing step x: that step flipped,
+  nil (no gate) once every step is open."
+  [instance x step]
+  (let [gate (get-in instance [:system :steps])
+        pattern (assoc (vec (or (:pattern gate) (repeat step-count true))) x
+                       (not (get (step-pattern instance) x)))]
+    (when-not (every? true? pattern)
+      {:pattern pattern :step (or (:step gate) step)})))
+
+(defn playing-step
+  "The step the gate plays at the model's beat, or nil."
+  [instance model]
+  (when-let [{:keys [pattern step]} (get-in instance [:system :steps])]
+    (let [beat (get-in model [:transport :beat])
+          clock (system/private-clock instance (musical-time/frame-clock {:time-ms (:time-ms model 0) :transport (:transport model)}))
+          beat (or (:beat clock) beat)]
+      (when (number? beat)
+        (let [length (double (:value (musical-time/normalize-duration step (:timing-meter instance))))]
+          (mod (long (Math/floor (/ (double beat) length))) (count pattern)))))))
+
+(def ^:private step-labels
+  (into {} (map (fn [[label beats]] [beats label])) period-buttons/note-value-beats))
+
+(defn step-label [{:keys [beats bars] :as step}]
+  (cond bars (str bars (if (= 1 bars) " bar" " bars"))
+        (step-labels beats) (step-labels beats)
+        :else (str beats (if (= 1 beats) " beat" " beats"))))
+
+(defn step-intent [instance model x color]
+  (let [on? (get (step-pattern instance) x)
+        playing (playing-step instance model)]
+    {:color (cond (and on? (= x playing)) [1 1 1]
+                  on? color
+                  (= x playing) (dim [1 1 1] 0.3)
+                  :else (dim color 0.12))}))
+
 (defn- param-at
   "The parameter on row y of page, or nil."
   [params page y]
@@ -179,8 +239,9 @@
 
 (defn display-overlay
   "The display's :pad-overlay while the spread overlay is open: the cue,
-  each parameter row's name and value top first, and the run length."
-  [model instance page beats?]
+  each parameter row's name and value top first, the run length and the
+  step pattern."
+  [model instance page beats? step]
   (let [definition (:definition instance)
         ps (spread-params definition)
         cue (get-in model [:registry :cues (:cue-id instance)])
@@ -197,12 +258,14 @@
                       (= :color (:type schema)) (assoc :color value)))))
      :duration (duration-text instance)
      :duration-pad (first (keep #(when (= (:duration instance) (duration-for % beats?)) %) (range (count duration-ladder))))
-     :unit (if beats? "beats" "bars")}))
+     :unit (if beats? "beats" "bars")
+     :steps {:pattern (step-pattern instance) :gated? (some? (get-in instance [:system :steps]))
+             :length (step-label (or (get-in instance [:system :steps :step]) step))}}))
 
 (defn- close [state]
   (update state ::spread assoc :instance-id nil :page 0))
 
-(defn- spread-input [{:keys [button page-buttons shift?]} underlying state event model envelope]
+(defn- spread-input [{:keys [button page-buttons shift? period-buttons]} underlying state event model envelope]
   (let [{:keys [type control-id pressed?]} event
         spread (::spread state)
         open? (some? (:instance-id spread))
@@ -221,6 +284,16 @@
                     (-> state (update ::spread assoc :on? false :down-at nil :pending #{}) close)
                     (update state ::spread assoc :down-at nil))))
        :commands []}
+
+      ;; Open, a period button sets the step length (and a gate's, at once).
+      (and open? (= :button type) (contains? period-buttons control-id))
+      (let [instance (running model (:instance-id spread))
+            step {:beats (get period-buttons control-id)}
+            gate (get-in instance [:system :steps])]
+        {:state (cond-> state pressed? (assoc-in [::spread :step] step))
+         :commands (if (and pressed? instance gate (not= step (:step gate)))
+                     (push/fence model [{:op :instance/steps-set :instance-id (:id instance) :steps (assoc gate :step step)}])
+                     [])})
 
       page-i
       {:state (cond-> state
@@ -246,6 +319,9 @@
                                (cond
                                  param [{:op :param/set :instance-id (:id instance) :param param
                                          :value (pad-value (get-in instance [:definition :params param]) x)}]
+                                 (and press? (= step-row y))
+                                 [{:op :instance/steps-set :instance-id (:id instance)
+                                   :steps (toggle-step instance x (:step spread default-step))}]
                                  (and press? (= duration-row y))
                                  (let [duration (duration-for x beats?)]
                                    [{:op :instance/set-duration :instance-id (:id instance)
@@ -272,7 +348,7 @@
           spread (sort-by str (:pending spread))))
 
 (defn- spread-feedback [{:keys [layout leds button page-buttons pad-message button-message pad-caches shared-buttons
-                                inner-live? shift? launch-receipt]}
+                                inner-live? shift? launch-receipt period-buttons]}
                         underlying state model envelope]
   (let [base (if underlying (or (underlying state model envelope) {:state state}) {:state state})
         current (:state base state)
@@ -293,6 +369,7 @@
                  (when open?
                    (cond
                      (= duration-row y) (duration-intent instance x beats?)
+                     (= step-row y) (step-intent instance model x color)
                      :else (when-let [param (param-at ps page y)]
                              (param-intent (get-in instance [:definition :params param])
                                            (get-in instance [:params param]) x color)))))
@@ -312,9 +389,14 @@
                                (when (or open? (contains? sent [:pad xy]))
                                  [[:pad xy] (pad-message leds note (intent xy))]))
                              (:pads layout))
-                       (for [[id lit? own?] [[button (:on? spread) true]
-                                             [previous (and open? (pos? page)) open?]
-                                             [next (and open? (< page (dec pages))) open?]]
+                       (for [[id lit? own?] (into [[button (:on? spread) true]
+                                                   [previous (and open? (pos? page)) open?]
+                                                   [next (and open? (< page (dec pages))) open?]]
+                                                  ;; Open, the step length's period button lights.
+                                                  (for [[id beats] (sort-by key period-buttons)]
+                                                    [id (and open? (= {:beats beats} (or (get-in instance [:system :steps :step])
+                                                                                         (:step spread default-step))))
+                                                     open?]))
                              :when (and id (or own? (not (contains? shared-buttons id))))]
                          [[:button id] (button-message leds (get-in layout [:buttons id]) (boolean lit?))])))
         messages (mapv val (filter (fn [[k m]] (not= m (get sent k))) (sort-by (comp pr-str key) desired)))
@@ -331,7 +413,7 @@
         kept (if closing? (into {} (remove (comp #{:pad} first key)) (merge sent desired)) (merge sent desired))
         view (or (:display base) (get-in current [:controls :last-display]) (:last-display current))
         shown (:shown spread)
-        decorated (when (and open? view) (assoc view :pad-overlay (display-overlay model instance page beats?)))
+        decorated (when (and open? view) (assoc view :pad-overlay (display-overlay model instance page beats? (:step spread default-step))))
         display (cond decorated (when (or (:display base) (not= decorated shown)) decorated)
                       shown view)]
     (cond-> (-> base
@@ -372,8 +454,10 @@
   the device namespace, :pad-caches (LED caches below to clear on closing),
   :shared-buttons (buttons other parts light while the overlay is closed),
   :inner-live? (state -> true while no other overlay is open), :shift?
-  (state -> Shift held) and :launch-receipt (model command-id -> the
-  receipt of a launch waiting for its grid boundary)."
+  (state -> Shift held), :launch-receipt (model command-id -> the
+  receipt of a launch waiting for its grid boundary) and :period-buttons
+  ({button-id beats}: open, they set the step length; include them in
+  :shared-buttons)."
   [profile options]
   (let [{:keys [input feedback stop reset-model stale-input ack] base-state :initial-state} profile]
     (assoc profile
@@ -385,7 +469,7 @@
            ;; A new show closes the overlay; the mode, LED cache and held pads' owners stay.
            :reset-model (fn [state]
                           (assoc (if reset-model (reset-model state) state)
-                                 ::spread (merge initial-state (select-keys (::spread state) [:on? :down-at :was-on? :sent :takeover :shown]))))
+                                 ::spread (merge initial-state (select-keys (::spread state) [:on? :down-at :was-on? :step :sent :takeover :shown]))))
            :stale-input (fn [state event envelope]
                           (let [state (if (= :pad (:type event)) (update-in state [::spread :takeover] takeover/stale event) state)]
                             (if stale-input (stale-input state event envelope) state))))))
