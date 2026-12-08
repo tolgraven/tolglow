@@ -35,29 +35,34 @@
 (defn mode-label
   "The Push mode a session reports (tolglow.studio.actions/modes), as text."
   [mode]
-  (when mode (get mode-labels (name mode) (name mode))))
+  (when mode (let [k (name (keyword (str/replace (str (if (keyword? mode) (subs (str mode) 1) mode)) #"^:" "")))]
+               (get mode-labels k k))))
 
 (defn- wire-key [k] (if (keyword? k) k (keyword (str k))))
 
 (defn sessions
-  "[[session-id {button-id color} mode-text]] for the connected Push 3s,
+  "[[session-id {button-id color} mode-text #{bindable-button}]] for the
+  connected Push 3s,
   sorted, with button IDs as keywords whichever way the projection carried
   them."
   [db]
   (let [kinds (get-in db [:server-projection :view :status :controller-sessions])
         colors (get-in db [:server-projection :view :status :push-buttons])
+        bindable (get-in db [:server-projection :view :status :push-bindable])
         modes (get-in db [:server-projection :view :status :push-modes])
         at (fn [m id] (or (get m id) (get m (keyword (str id))) (get m (str id))))]
     (vec (for [[id kind] (sort-by (comp str key) kinds)
                :when (= "push-3" (if (keyword? kind) (name kind) (str kind)))]
            [(str (if (keyword? id) (name id) id))
             (into {} (map (fn [[k v]] [(wire-key k) v])) (at colors id))
-            (mode-label (at modes id))]))))
+            (mode-label (at modes id))
+            (into #{} (map wire-key) (at bindable id))]))))
 
 (rf/reg-sub ::sessions (fn [db _] (sessions db)))
 
-(defn- keycap [colors id]
+(defn- keycap [colors bindable id]
   (let [color (get colors id)
+        free? (contains? bindable id)
         text (label id)
         ;; Display and scene buttons read by position: their number is enough.
         shown (or (second (re-matches #"(?:upper|lower|scene)-(\d)" (name id))) text)]
@@ -65,36 +70,43 @@
      {:type "button" :data-button (name id)
       :class (when color "push-mirror__key--lit")
       :style (when color {"--key-color" color})
-      :title (str text (if color (str ", lit " color) ", dark") ". Click to pick its action.")
-      :aria-label (str text (if color ", lit" ", dark") ": pick its action")
-      :on-click #(rf/dispatch [:palette/open-bind {:device-kind :push-3 :control id :at (.now js/Date)}])}
+      ;; Only a button no other part owns can take a binding, as on the Push.
+      :disabled (not free?)
+      :title (str text (if color (str ", lit " color) ", dark")
+                  (if free? ". Click to pick its action." ". Its role is fixed."))
+      :aria-label (str text (if color ", lit" ", dark") (when free? ": pick its action"))
+      :on-click (fn []
+                  ;; The palette opens in Studio's main window, also from a detached panel.
+                  (.focus js/window)
+                  (rf/dispatch [:palette/open-bind {:device-kind :push-3 :control id :at (.now js/Date)}]))}
      [:span.push-mirror__label shown]]))
 
-(defn- row [colors ids class]
-  (into [:div {:class class}] (map (fn [id] ^{:key id} [keycap colors id])) ids))
+(defn- row [colors bindable ids class]
+  (into [:div {:class class}] (map (fn [id] ^{:key id} [keycap colors bindable id])) ids))
 
 (defn panel
-  "The Push panel's content for a layout tile of tier (:compact shows the
-  function buttons only)."
+  "The Push panel's content for a layout tile of tier (:compact and
+  :single show the function buttons only)."
   [_db tier]
-  (let [shown @(rf/subscribe [::sessions])]
+  (let [shown @(rf/subscribe [::sessions])
+        small? (contains? #{:compact :single} tier)]
     (if (empty? shown)
       [:p.small.muted.tile-empty "Connect a Push 3 to see its buttons here."]
       (into [:div.push-mirror]
-            (for [[session colors mode] shown]
+            (for [[session colors mode bindable] shown]
               ^{:key session}
               [:section.push-mirror__device {:aria-label (str "Push 3 " session)}
                (when (> (count shown) 1) [:h3.push-mirror__session session])
                [:div.push-mirror__main
-                (when-not (= :compact tier)
+                (when-not small?
                   [:div.push-mirror__display
-                   [row colors (mapv #(keyword (str "upper-" %)) (range 1 9)) "push-mirror__display-row"]
+                   [row colors bindable (mapv #(keyword (str "upper-" %)) (range 1 9)) "push-mirror__display-row"]
                    ;; The display strip names the mode the Push is in.
-                   [:p.push-mirror__screen (or mode "Live")]
-                   [row colors (mapv #(keyword (str "lower-" %)) (range 1 9)) "push-mirror__display-row"]])
+                   [:p.push-mirror__screen (or mode "")]
+                   [row colors bindable (mapv #(keyword (str "lower-" %)) (range 1 9)) "push-mirror__display-row"]])
                 (into [:div.push-mirror__functions]
-                      (map-indexed (fn [i ids] ^{:key i} [row colors ids "push-mirror__group"]))
+                      (map-indexed (fn [i ids] ^{:key i} [row colors bindable ids "push-mirror__group"]))
                       function-buttons)]
                ;; The scene column sits right of everything, as on the hardware.
-               (when-not (= :compact tier)
-                 [row colors (mapv #(keyword (str "scene-" %)) (range 1 9)) "push-mirror__scenes"])])))))
+               (when-not small?
+                 [row colors bindable (mapv #(keyword (str "scene-" %)) (range 1 9)) "push-mirror__scenes"])])))))

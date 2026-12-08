@@ -120,10 +120,11 @@
 
 (defn- with-led-mirror
   "Wrap a profile so its state keeps the last value it sent each button
-  LED (#1439), whichever layer sent it, for button-colors."
-  [profile]
-  (let [{:keys [feedback stop]} profile]
-    (cond-> profile
+  LED (#1439), whichever layer sent it, for button-colors, and the buttons
+  a stored binding would take (bindable, a set), for bindable-buttons."
+  [profile bindable]
+  (let [{:keys [feedback stop initial-state]} profile]
+    (cond-> (assoc profile :initial-state (assoc (or initial-state {}) ::bindable bindable))
       feedback (assoc :feedback (fn [state model envelope]
                                   (let [result (feedback state model envelope)]
                                     (cond-> result
@@ -158,6 +159,13 @@
                            [id backlight]
                            (when-let [rgb (get palette value)] (when (some pos? rgb) [id (hex rgb)])))))))
              (get state button-leds-key))))))
+
+(defn bindable-buttons
+  "The buttons of a Push 3 session's state that a stored binding takes:
+  free of every other part, and not its Learn button. Studio's mirror
+  offers only these to bind (#1439)."
+  [state]
+  (::bindable state))
 
 (defn mode-buttons
   "{mode [press release]} raw CC messages of the overlay buttons a Push 3
@@ -1093,7 +1101,10 @@
                              :button (fn [{:keys [type control-id pressed?]}]
                                        (when (= :button type) [control-id (boolean pressed?)]))})
           ;; Outermost: what each button LED shows, whichever layer lit it (#1439).
-          with-led-mirror))))
+          (with-led-mirror (into (sorted-set)
+                                 (filter #(and (binding-free? %) (not (contains? action-bindings %))
+                                               (not= :learn (get roles-by-button %))))
+                                 (keys (get-in options [:layout :buttons]))))))))
 
 (def grid-state
   "This session's cue grid state: :mode, :source, :shown and held pads."

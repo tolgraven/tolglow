@@ -50,7 +50,11 @@
           (let [shown (get-in (show/snapshot runtime) [:status :push-buttons "p3"])]
             (is (= "#ff0000" (:lock shown)))
             (is (= "#14191e" (:new shown)) "The backlight as written (20 25 30)")
-            (is (nil? (:pad-1 shown))))))
+            (is (nil? (:pad-1 shown)))
+            (let [bindable (get-in (show/snapshot runtime) [:status :push-bindable "p3"])]
+              (is (contains? bindable :lock) "A role button can take a binding")
+              (is (not (contains? bindable :learn)) "Learn keeps its role")
+              (is (not (contains? bindable :undo)) "Undo keeps history")))))
         (testing "Lock toggles blackout, blinking red while on"
           (apply input! "p3" (press 83)) (tick!)
           (is (true? (blackout? runtime)))

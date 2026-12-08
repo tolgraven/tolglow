@@ -12,16 +12,13 @@
   column-gap: var(--space-s);
 }
 
-.push-mirror__session {
-  grid-column: 1 / -1;
-}
-
 .push-mirror__main {
   display: grid;
   gap: var(--space-s);
 }
 
 .push-mirror__session {
+  grid-column: 1 / -1;
   margin: 0;
   font-size: var(--font-xs);
   color: var(--fg-4);
@@ -93,7 +90,11 @@
   color: var(--fg-0);
 }
 
-.push-mirror__key:hover {
+.push-mirror__key:disabled {
+  cursor: default;
+}
+
+.push-mirror__key:not(:disabled):hover {
   border-color: var(--fg-4);
 }
 
