@@ -517,6 +517,12 @@ variant to the primitive.
     converted panel keeps its feature sheet; its old card class goes on
     `:body-class`, and the view's sheet (`perform-rows.css`,
     `rig-rows.css`) removes the card's margin, padding and heading.
+    When the feature sheet lays the card out itself (`display: grid`, a
+    gap, rules hanging off its id), keep that class or id on a wrapper
+    inside the body instead: a row body is a block that the row shows,
+    hides and scrolls, so its `display` and `overflow` are the row's.
+  - A group with no rows says so in one `p.row-group__empty` line that
+    names how to add the first one.
   - A row can be one item of a list (a fixture, a truss): its id carries
     the item's id (`rig/fixture/<id>`), its line the facts you scan the
     list for (address span, position), its body the item's fields. What

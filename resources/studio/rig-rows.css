@@ -18,10 +18,26 @@
   margin-inline-start: auto;
 }
 
-/* A converted panel no longer draws its own card or keeps its own margin. */
-#view-rig .row .row__body:is(.fixture-library, .rdm-panel, .spatial-panel, .zoom-preferences, .rig-translation, .translation-review) {
+/* A converted panel no longer keeps its own margin. Its overflow stays the
+   row's: a peek scrolls inside its box, a pinned body grows. */
+#view-rig .row .row__body:is(.fixture-library, .rdm-panel, .zoom-preferences, .rig-translation, .translation-review) {
+  margin: 0;
+}
+
+/* Some feature sheets clip their old card; a peek has to scroll instead. */
+#view-rig .row:not([data-open]) > .row__body {
+  overflow: auto;
+}
+
+/* The video panels keep their id on a wrapper so their sheets still lay
+   out the form inside; the wrapper no longer clips focus rings. */
+#view-rig .row__body > :is(#video-strips, #shader-cues, #video-surfaces) {
   margin: 0;
   overflow: visible;
+}
+
+#view-rig .row__body > :is(#video-strips, #shader-cues, #video-surfaces) > .form-body {
+  padding: 0;
 }
 
 #view-rig .row__body > :first-child {
@@ -58,6 +74,13 @@
 }
 
 /* One fixture or truss: its name, then its numbers on one line. */
+/* Touch: what adds or removes an item is a full control, like a row head. */
+@media (any-pointer: coarse) {
+  #view-rig .row__body .fixture-remove {
+    min-block-size: var(--control-h);
+  }
+}
+
 #view-rig .row__body > .fixture-card {
   background: none;
   border: 0;
@@ -104,4 +127,9 @@
     flex: 1 1 100%;
     order: 1;
   }
+}
+
+/* Inside a form grid the gap already spaces the top line. */
+#view-rig .row__body .form-body > .panel-top {
+  padding-block-end: 0;
 }

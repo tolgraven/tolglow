@@ -218,7 +218,8 @@
               :values [["surfaces" (count surfaces)]
                        ["in contact" (when (seq surfaces)
                                        (reduce + (map #(get-in status [:surfaces :authored % :count] 0) (keys surfaces))))]]}
-     [:div#video-surfaces.form-body
+     [:div#video-surfaces
+      [:div.form-body
       [:div.panel-top
        [:span.small.muted "Project a source onto a plane, wavy sheet or sphere in the room"]
        [tools/history-bar (:history status)]]
@@ -237,4 +238,4 @@
                                               (rf/dispatch [::select id]))}
             caption])]
         [:p.small.muted "Add a video source above first."])
-      (when current [surface-editor current (get-in status [:surfaces :authored (:id current)])])]]))
+      (when current [surface-editor current (get-in status [:surfaces :authored (:id current)])])]]]))

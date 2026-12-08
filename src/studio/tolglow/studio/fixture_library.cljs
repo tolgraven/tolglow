@@ -117,7 +117,9 @@
       (request db :importing "/api/fixtures/import"
                (cond-> body (seq (:mode s)) (assoc :mode (:mode s))) [:fixtures/imported]))))
 
-(defn- channel-offsets [value]
+(defn channel-offsets
+  "The DMX offsets one channel spec occupies: a number, a vector, or a map with a fine offset."
+  [value]
   (cond (number? value) [value] (vector? value) value
         (map? value) (remove nil? [(:offset value) (:fine-offset value)]) :else []))
 

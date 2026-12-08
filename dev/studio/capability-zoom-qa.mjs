@@ -46,6 +46,8 @@ async function waitForReplCommit() {
 
 async function checkLayout(page, panel) {
   const geometry = await panel.evaluate(node => {
+    // Only the body's controls: the row head is one line by design and has
+    // its own size checks in rows-qa.
     const controls = [...node.querySelectorAll('.row__body select, .row__body button')];
     return {
       contentFits: node.scrollWidth <= node.clientWidth,

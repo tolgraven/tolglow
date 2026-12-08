@@ -359,7 +359,8 @@
               :values [["sources" (count (:sources settings))]
                        ["strips" (count (mapcat :strips (vals (:mappings settings))))]
                        ["" (when (:frozen? status) "frames held")]]}
-     [:div#video-strips.form-body
+     [:div#video-strips
+      [:div.form-body
       [:div.panel-top
        [:span.small.muted (if (:frozen? status) "Transport stopped · frames held" "Sampled from the latched frame")]
        [tools/history-bar (:history status)]]
@@ -396,4 +397,4 @@
          (let [unresolved (filter :unresolved? (:strips samples))]
            (when (seq unresolved)
              [:p.small.muted (str "No patched pixels for " (str/join ", " (map (comp wire-id :id) unresolved)) ".")]))])
-      (when-let [error (:error ui)] [:p.performance-error {:role "alert"} error])]]))
+      (when-let [error (:error ui)] [:p.performance-error {:role "alert"} error])]]]))

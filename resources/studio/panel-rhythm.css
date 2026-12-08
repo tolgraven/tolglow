@@ -38,16 +38,6 @@
   gap: var(--panel-stack-gap);
 }
 
-/* Spatial controls' body had no inset and touched the card edges. The
-   sculpt form reuses the class without a header and has its own padding. */
-.spatial-panel.panel>:not(.panel-top) {
-  padding-inline: var(--panel-inset);
-}
-
-.spatial-panel.panel>:last-child {
-  padding-block-end: var(--panel-inset);
-}
-
 .agent-goals-panel>.agent-event-limit-settings {
   padding: 0 1.1429rem var(--space-m);
 }

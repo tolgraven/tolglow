@@ -215,7 +215,8 @@
               :status (cond (get-in status [:error :message]) :error (seq (:instances status)) :active :else :faint)
               :values [["cues" (count effects)]
                        ["rendering" (when (seq (:instances status)) (count (:instances status)))]]}
-     [:div#shader-cues.form-body
+     [:div#shader-cues
+      [:div.form-body
       [:div.panel-top
        [:span.small.muted (if-let [r (get-in status [:renderer :renderer])]
                             (str "GPU · " r)
@@ -238,4 +239,4 @@
          [:option {:value ""} "Choose…"]
          [:option {:value "plasma"} "2D plasma · 640×360"]
          [:option {:value "scene"} "3D ray-marched scene · 640×360"]]]]
-      (when-let [feed (:enlarged ui)] [enlarged feed (get rows feed)])]]))
+      (when-let [feed (:enlarged ui)] [enlarged feed (get rows feed)])]]]))

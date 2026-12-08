@@ -22,7 +22,13 @@
   (is (= "013–024" (@#'views/address-range head)))
   (is (= "001–002" (@#'views/address-range {:address 1 :channels {:fog 1 :fan 2}})))
   (is (= "512" (@#'views/address-range {:address 512 :channels {:dimmer 1}})) "one channel is one address")
-  (is (= "007" (@#'views/address-range {:address 7})) "a fixture without a channel map still shows its start"))
+  (is (= "007" (@#'views/address-range {:address 7})) "a fixture without a channel map still shows its start")
+  (is (= "101–116" (@#'views/address-range {:address 101 :footprint 16 :channels {:dimmer 1}}))
+      "a declared footprint wins over the channel map")
+  (is (= "001–004" (@#'views/address-range {:address 1 :channels {:pan {:offset 1 :fine-offset 2} :tilt {:offset 3 :fine-offset 4}}}))
+      "a fine channel counts")
+  (is (= "010–012" (@#'views/address-range {:address 10 :channels {:color [1 2 3]}})))
+  (is (nil? (@#'views/address-range {:channels {:dimmer 1}})) "an unpatched fixture shows no made-up address"))
 
 (deftest a-fixture-row-shows-patch-and-position-closed
   (let [closed (html [@#'views/fixture-row 0 head])

@@ -1,5 +1,5 @@
 // Compact rows, hover peek, pinning and the view filter (ui/row.cljs), on
-// Connections and on Perform below the board.
+// Connections, on Perform below the board and on Rig.
 //
 //   node dev/studio/rows-qa.mjs http://127.0.0.1:8773 target/qa/rows
 //
@@ -290,6 +290,18 @@ try {
   await plan.locator('#rig-plan').waitFor();
   await plan.locator('.row__head').click();
   await plan.locator('#rig-plan').waitFor({state: 'detached'});
+  // A peek keeps to its box and scrolls inside it; a lazy row mounts on hover.
+  const rdmRow = rig.locator('#row-rig-rdm');
+  await rdmRow.locator('.row__head').hover();
+  await rdmRow.locator('.row__body').waitFor();
+  const peek = await rdmRow.locator('.row__body').evaluate(body => ({
+    overflow: getComputedStyle(body).overflowY, height: body.getBoundingClientRect().height, limit: innerHeight * 0.6}));
+  assert.equal(peek.overflow, 'auto', 'a Rig peek scrolls inside its box');
+  assert.ok(peek.height <= peek.limit + 1, `a Rig peek stays within 60vh (${peek.height} of ${peek.limit})`);
+  await plan.locator('.row__head').hover();
+  await plan.locator('#rig-plan').waitFor();
+  await rig.mouse.move(2, 2);
+  await plan.locator('#rig-plan').waitFor({state: 'detached'});
   // The group's action adds an item as a row.
   const trussRows = rig.locator('#view-rig .row[data-row^="rig/truss/"]');
   const trusses = await trussRows.count();
@@ -317,6 +329,12 @@ try {
     if (name === 'phone') {
       const headTouch = await small.locator('#row-rig-room-size .row__head').evaluate(el => el.getBoundingClientRect().height);
       assert.ok(headTouch >= 40, `a Rig row is a touch target on a phone (${headTouch}px)`);
+    }
+    // Touch: what adds or removes an item is as tall as any other control.
+    const control = await small.evaluate(() => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--control-h')) * parseFloat(getComputedStyle(document.documentElement).fontSize));
+    for (const selector of ['#view-rig [data-row-group="rig/room"] .row-group__action button', '#view-rig .row[data-open] .fixture-remove']) {
+      const size = await small.locator(selector).first().evaluate(el => el.getBoundingClientRect().height);
+      assert.ok(size >= control - 0.5, `${selector} is a full touch control on a ${name} (${size}px of ${control}px)`);
     }
     await small.setViewportSize({width, height: Math.min(12000, await small.evaluate(() => document.documentElement.scrollHeight))});
     await small.screenshot({path: join(directory, `rig-${name}-pinned.png`)});

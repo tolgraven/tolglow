@@ -1164,12 +1164,14 @@
 (defn- metres [n] (str (js/Number (.toFixed (js/Number (or n 0)) 2))))
 
 (defn- address-range
-  "A fixture's DMX span as \"001–012\": its start address and the highest
-  channel offset its map uses."
-  [{:keys [address channels]}]
-  (let [pad #(.padStart (str %) 3 "0")
-        footprint (apply max 1 (filter number? (flatten (vals channels))))]
-    (if (< 1 footprint) (str (pad address) "–" (pad (+ address footprint -1))) (pad address))))
+  "A fixture's DMX span as \"001–012\": its start address and its footprint,
+  declared or the highest offset its channel map uses. Nil while unpatched."
+  [{:keys [address channels footprint]}]
+  (when (number? address)
+    (let [pad #(.padStart (str %) 3 "0")
+          footprint (or footprint
+                        (reduce max 1 (filter number? (mapcat fixture-library/channel-offsets (vals channels)))))]
+      (if (< 1 footprint) (str (pad address) "–" (pad (+ address footprint -1))) (pad address)))))
 
 (defn- fixture-row [index fixture]
   ;; Lazy: a big rig keeps only the open fixtures' fields in the page.
@@ -1274,7 +1276,9 @@
                          :meta (str (count fixtures) " in the rig"
                                     (when (pos? pixel-count) (str " · " pixel-count " pixels, edited in Pixel layouts above")))
                          :action [button "add-fixture" "Add RGBW head" [:studio/rig-add] "text-button"]}]
-             (for [[index fixture] fixtures] ^{:key (:id fixture)} [fixture-row index fixture]))
+             (if (seq fixtures)
+               (for [[index fixture] fixtures] ^{:key (:id fixture)} [fixture-row index fixture])
+               [[:p.row-group__empty "No fixtures yet. Add a head here, or bring one in from the fixture library."]]))
        (into [row/group {:id "rig/room" :title "Room" :action [button "add-truss" "Add truss" [:studio/truss-add] "text-button"]}
               [room-size-row rig]
               [atmosphere-row rig]]
