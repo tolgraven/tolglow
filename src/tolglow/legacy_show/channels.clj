@@ -70,6 +70,9 @@
        (skip at legacy reason)
        (cell at (channel-effect page channel type)
              (cond-> {:name (str (str/capitalize (name channel)) " " (str/capitalize type)) :color color
-                      :tags [:channel] :priority 10}
+                      :tags [:channel] :priority 10
+                      ;; cue/auto keyed by channel and the printed tolglow.fx/channel
+                      ;; function, so a channel's rows (and both :white columns) shared it.
+                      :effect-key (dimmer/effect-key channel "channel")}
                (= "held" type) (assoc :launch-mode :held))
              legacy)))))

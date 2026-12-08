@@ -61,7 +61,7 @@
      (if (seq (rig/resolve-name group))
        (cell at (color-effect group color suffix)
              {:name (str (group-label group) " " (name color)) :color color :tags [:color]
-              :priority (* i j)}
+              :priority (* i j) :effect-key (dimmer/effect-key group "color")}
              legacy)
        (skip at legacy (unpatched group))))))
 
@@ -168,11 +168,11 @@
 
 (def modulator-page
   "Cells of `tolglow.page/modulator` (page [2 2] of the legacy grid)."
-  [(cell [3 4] saturation-saw {:name "Saturation saw" :color :white :tags [:color] :priority 10000}
+  [(cell [3 4] saturation-saw {:name "Saturation saw" :color :white :tags [:color] :priority 10000 :effect-key :transform-saturation-saw}
          "tolglow.page/modulator :transform-saturation-saw (sat-transformer, sawtooth)")
-   (cell [3 2] saturation-square {:name "Saturation square" :color :white :tags [:color] :priority 10000}
+   (cell [3 2] saturation-square {:name "Saturation square" :color :white :tags [:color] :priority 10000 :effect-key :transform-saturation-square}
          "tolglow.page/modulator :transform-saturation-square (sat-transformer, square)")
-   (cell [3 1] hsl {:name "HSL" :color :white :tags [:color] :priority 30000}
+   (cell [3 1] hsl {:name "HSL" :color :white :tags [:color] :priority 30000 :effect-key :transform-hsl}
          "tolglow.page/modulator :transform-hsl (color-transformer :h :s :l)")
-   (cell [3 0] hue-sine {:name "Hue sine" :color :mediumpurple4 :tags [:color] :priority 30000}
+   (cell [3 0] hue-sine {:name "Hue sine" :color :mediumpurple4 :tags [:color] :priority 30000 :effect-key :transform-hue}
          "tolglow.page/modulator :transform-hue (color-transformer :h sine)")])

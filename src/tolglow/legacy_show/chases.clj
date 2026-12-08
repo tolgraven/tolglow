@@ -325,29 +325,29 @@
                       "tolfx/color :black :htp? false" "tolfx/sparkle all :chance 0.3 :fade-time 200"
                       "tolfx/bloom all :width 0.2 :fraction (param/quick-lfo \"sine\")"]]
     (into
-     [(cell [0 0] chase-random (prio 10000 {:name "Chase rand" :color :yellow :tags [:color]})
+     [(cell [0 0] chase-random (prio 10000 {:name "Chase rand" :color :yellow :tags [:color] :effect-key :chase-random})
             "tolglow.page/effects-2 :chase-random \"Chase rand\"")
-      (cell [4 1] chase-test-1 (prio 1000 {:name "Chase Test 1" :color :magenta :tags [:color :strobe]})
+      (cell [4 1] chase-test-1 (prio 1000 {:name "Chase Test 1" :color :magenta :tags [:color :strobe] :effect-key :chase})
             "tolglow.page/effects-2 :chase \"Chase Test 1\"")
-      (cell [4 2] chase-test-2 (prio 10000 {:name "Chase Test 2" :color :magenta :tags [:color :strobe]})
+      (cell [4 2] chase-test-2 (prio 10000 {:name "Chase Test 2" :color :magenta :tags [:color :strobe] :effect-key :chase})
             "tolglow.page/effects-2 :chase \"Chase Test 2\"")
-      (cell [4 3] chase-test-3 (prio 20000 {:name "Chase Test 3" :color :magenta :tags [:color :strobe]})
+      (cell [4 3] chase-test-3 (prio 20000 {:name "Chase Test 3" :color :magenta :tags [:color :strobe] :effect-key :chase})
             "tolglow.page/effects-2 :chase \"Chase Test 3\"")
-      (cell [4 4] chase-osc (prio 10000 {:name "Chase osc" :color :yellow :tags [:color]})
+      (cell [4 4] chase-osc (prio 10000 {:name "Chase osc" :color :yellow :tags [:color] :effect-key :chase-osc})
             "tolglow.page/effects-2 :chase-osc \"Chase osc\"")
-      (cell [4 6] blanker-blacker (prio 30000 {:name "blanker-blacker" :color :orange :tags [:color]})
+      (cell [4 6] blanker-blacker (prio 30000 {:name "blanker-blacker" :color :orange :tags [:color] :effect-key :chase-fade})
             "tolglow.page/effects-2 :chase-fade \"blanker-blacker\"")
       (cell [5 1] (color-chase :chase-color "Color chase" [])
-            (prio 0 {:name "Color chase" :color :white :tags [:color]})
+            (prio 0 {:name "Color chase" :color :white :tags [:color] :effect-key :color-chase})
             "tolglow.cue/auto-chase :color-chase")
       (cell [5 2] (color-chase :chase-color-pad "Color chase pad" [[] [] [blackout]])
-            (prio 0 {:name "Color chase pad" :color :white :tags [:color]})
+            (prio 0 {:name "Color chase pad" :color :white :tags [:color] :effect-key :color-chase})
             "tolglow.cue/auto-chase :color-chase :pad? true")
       (cell [5 3] (color-chase :chase-color-gap "Color chase gap" [[]])
-            (prio 0 {:name "Color chase gap" :color :white :tags [:color]})
+            (prio 0 {:name "Color chase gap" :color :white :tags [:color] :effect-key :color-chase})
             "tolglow.cue/auto-chase :color-chase :pad? true :pad [(fx/blank)]")]
      (for [[i effect legacy] (map vector (range) shoots shoot-legacy)]
        (cell [6 i] effect
              {:name (:name effect) :color :white :tags [:color] :priority 100000
-              :launch-mode :one-shot}
+              :launch-mode :one-shot :effect-key :shoot}
              (str "tolglow.cue/one-shot :shoot " legacy))))))
