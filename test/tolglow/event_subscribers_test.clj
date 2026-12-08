@@ -14,6 +14,7 @@
             [tolglow.event-subscribers :as sub]
             [tolglow.events.callbacks :as callbacks]
             [tolglow.human-holds :as holds]
+            [tolglow.timeline :as timeline]
             [tolglow.persistence :as files]
             [tolglow.transit :as wire])
   (:import [java.util.concurrent Callable CountDownLatch FutureTask ThreadPoolExecutor TimeUnit]))
@@ -1033,3 +1034,20 @@
       (let [m (-> (post written "cleared" {:beat 2}) (holds/clear nil) (assoc-in [:transport :beat] 2.0) (sub/advance 0 {}))]
         (is (= [:cancelled :guard {:idle-beats 2.0}] (status m "cleared")))
         (is (empty? (holds/projection m)) "nothing holds the destination")))))
+
+(deftest breakdown-guards-and-carried-rank
+  (let [agent {:adapter :agent :session-id "s"}
+        post (fn [m events] (:model (sub/apply-operation m {:op :schedule/post :source agent :command-id "b" :events events :time-ms 0})))
+        model (-> (demo/model) (assoc-in [:transport :beat] 0.0)
+                  (timeline/remember-breakdowns [{:type :audio/breakdown-start :sequence 1 :time-ms 5}]))
+        m (post model [{:op :variable/set :id "hold" :variable :mood :value 1 :at {:bar 1} :rank 2 :optional true
+                        :guard [{:no-event :audio/breakdown-end}]}])
+        status #(get (into {} (map (juxt :event-id (juxt :status :reason))) (get-in %1 [:event-subscribers :recent])) %2)]
+    (is (= [2 true] ((juxt :rank :optional) (first (sub/upcoming m :variable/set)))))
+    (is (= :fired (first (status (sub/advance (assoc-in m [:transport :beat] 4.0) 0 {}) "hold")))
+        "an earlier breakdown start is not an end")
+    (is (= [:cancelled :guard]
+           (status (sub/advance (-> m (timeline/remember-breakdowns [{:type :audio/breakdown-start :sequence 2 :time-ms 9}
+                                                                     {:type :audio/breakdown-end :sequence 3 :time-ms 10}])
+                                    (assoc-in [:transport :beat] 4.0)) 0 {})
+                   "hold")))))

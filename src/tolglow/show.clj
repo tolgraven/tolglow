@@ -3331,6 +3331,7 @@
             m (:events captured)))
         (seq (:events captured)) (assoc-in [:variables :audio :events] (:events captured))
         (seq (:events captured)) (timeline/remember-sections (:events captured))
+        (seq (:events captured)) (timeline/remember-breakdowns (:events captured))
         (seq (:events captured)) (update-in [:variables :audio :event-count] (fnil + 0) (count (:events captured))))) model)))
 
 (defn section-reference-callbacks

@@ -293,6 +293,21 @@
 
 ;; Sections ------------------------------------------------------------------------
 
+(def ^:private breakdown-limit 32)
+
+(defn remember-breakdowns
+  "Keep a bounded history of breakdown starts and ends under
+  [:variables :audio :breakdowns], newest last, so a scheduler guard can ask
+  whether one committed since its post (#645)."
+  [model events]
+  (let [changes (into [] (comp (filter #(#{:audio/breakdown-start :audio/breakdown-end} (:type %)))
+                               (map #(select-keys % [:type :sequence :time-ms])))
+                      events)]
+    (if (seq changes)
+      (update-in model [:variables :audio :breakdowns]
+                 #(vec (take-last breakdown-limit (into (vec %) changes))))
+      model)))
+
 (defn remember-sections
   "Keep a bounded history of confirmed causal section changes under
   [:variables :audio :sections], newest last. The analyzer publishes each
