@@ -7,7 +7,7 @@ Node and Leiningen into `subsystems/`; `bin/test` uses them (and installs a
 missing one) through `bin/lib/env.sh`.
 
 A git worktree needs no `make init` of its own: `bin/lib/env.sh` uses the main
-checkout's `subsystems/<tool>/current` when the worktree has none. It can be
+checkout's `subsystems/<tool>/current` for each tool the worktree has not installed itself. It can be
 sourced from bash or zsh (`source bin/lib/env.sh`, or `eval "$(bin/get-path)"`).
 `bin/test`, `bin/studio` and anything else that calls `ensure lein` or
 `ensure java` run only on Java 25: if the `java` on PATH is another version,
