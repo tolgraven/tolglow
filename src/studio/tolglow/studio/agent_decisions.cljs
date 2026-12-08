@@ -42,15 +42,24 @@
              "post" "post group" "inspect" "inspect"} k k)
            (when (integer? i) (str " " (inc i)))))))
 
+(defn- split-part
+  "The owner names a refused part at the front of its message, zero-based
+  (\"move 0: …\"); the row names it from the path, counted from one."
+  [message path]
+  (if-let [[_ k i rest] (when (string? message) (re-matches #"(?s)(event|author|configure|cancel|move) (\d+): (.*)" message))]
+    [(or (seq path) [(keyword (if (= "event" k) "events" k)) (js/parseInt i 10)]) rest]
+    [path message]))
+
 (defn outcome-text
   "One sentence on what became of a decision."
   [{:keys [status code message path]}]
+  (let [[path message] (split-part message path)]
   (case (some-> status name)
     "accepted" "Applied."
     "pending" "Queued: the show has not answered yet."
     "rejected" (str "Refused" (when-let [p (part-name path)] (str " at " p)) ": "
                     (or message (some-> code name) "no reason given"))
-    (str (some-> status name))))
+    (str (some-> status name)))))
 
 (defn- bar-of [beat meter]
   (when (number? beat)

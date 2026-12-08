@@ -410,7 +410,8 @@
                                         (:frame-revision audition) (assoc :frame-revision (:frame-revision audition)))))
             :knob-presets (knob-presets/projection model) ; knob looks (#547)
             :agent-goals (agent-goals/projection model) ; operator goals for the agent (#857)
-            :agent-decisions (some-> (:agent-decisions runtime) deref) ; agent decisions and outcomes (#853)
+            ;; Agent decisions and outcomes (#853), this show session's only.
+            :agent-decisions (into [] (filter #(= (:epoch model) (:epoch %))) (some-> (:agent-decisions runtime) deref))
             :agent-rate-limits (retargets/projection model)
             :agent-event-limits (event-limits/projection model) ; per-bar events, pending, cancels (#831)
             :agent-launches-per-beat (launch-budget/setting-value model)
@@ -6830,6 +6831,25 @@
             (refused (ex-message error) reason)
             (throw error)))))))
 
+(defn- decide-tool-id
+  "The ID of a decide tool call's decision when it names none: its run-scoped
+  command ID, as a decision ID may be written."
+  [metadata]
+  (some-> (or (:command-id metadata) (:tool-call-id metadata)) str
+          (str/replace #"[^A-Za-z0-9_.:-]" "_")
+          (as-> id (if (> (count id) 64)
+                     (str (subs id 0 47) "-" (format "%016x" (hash id)))
+                     id))))
+
+(defn- record-unresolved-decision!
+  "List a decision whose IDs did not resolve, as agent-decision/record! lists
+  every other outcome (agent-decision requires this namespace)."
+  [runtime session act decision-id refusal]
+  (let [{:keys [decision]} ((requiring-resolve 'tolglow.agent-decision/lower-act) act)
+        decision (cond-> decision (nil? (:id decision)) (assoc :id decision-id))]
+    (when (and session (:id decision))
+      ((requiring-resolve 'tolglow.agent-decision/record!) runtime session decision refusal))))
+
 (defn- dispatch-resolved-tool!
   "Agent and REPL tool boundary; all mutation uses the same owner queue as UI."
   [runtime {:keys [model] :as state} tool arguments metadata]
@@ -6910,11 +6930,7 @@
                         :scopes @(requiring-resolve 'tolglow.agent-decision/chat-scopes)
                         :expected-epoch (:expected-epoch envelope)
                         :timeout-ms 5000
-                        :decision-id (some-> (or (:command-id metadata) (:tool-call-id metadata)) str
-                                             (str/replace #"[^A-Za-z0-9_.:-]" "_")
-                                             (as-> id (if (> (count id) 64)
-                                                        (str (subs id 0 47) "-" (format "%016x" (hash id)))
-                                                        id)))}
+                        :decision-id (decide-tool-id metadata)}
                  (get-in payload [:basis :obs]) (assoc :expected-revision (:revision model))))
       :inspect-lighting (agent-inspection runtime state
                           (fn [] (venue-tools/inspect state payload #(measure-sources runtime state %))))
@@ -6980,7 +6996,11 @@
                                                                             :store (:agent-observations runtime)))
                                      :else (agent-observation/resolve-tool model tool arguments))]
         (if (seq errors)
-          (unresolved-refusal errors)
+          (let [refusal (unresolved-refusal errors)]
+            (when (= "decide" tool)
+              (record-unresolved-decision! runtime (or (:conversation-id metadata) (:run-id metadata))
+                                           arguments (decide-tool-id metadata) refusal))
+            refusal)
           ;; The owner must use the epoch that supplied the references even if the
           ;; caller did not pass a chat admission epoch (for example, in the REPL).
           (dispatch-resolved-tool! runtime state tool value
@@ -7010,9 +7030,10 @@
 (defn record-agent-decision!
   "Keep one agent decision's outcome for Studio's decision list (#853): the
   latest agent-decision-limit, oldest first, in the runtime (not the show,
-  not saved). entry is {:command-id :decision-id :session :note :parts
-  :status :code :message :event-ids :authored :configured :at-beat}; a
-  later entry with the same command ID replaces the earlier one."
+  not saved). entry is {:command-id :decision-id :session :epoch :note
+  :parts :status :code :message :event-ids :authored :configured :at-beat};
+  a later entry with the same command ID replaces the earlier one. The
+  projection lists only the current epoch's."
   [runtime entry]
   (when-let [store (:agent-decisions runtime)]
     (swap! store (fn [entries]
@@ -7080,7 +7101,9 @@
                                 model (data/normalize-json act)
                                 {:store (:agent-observations runtime) :session session})]
     (if (seq errors)
-      (unresolved-refusal errors)
+      (let [refusal (unresolved-refusal errors)]
+        (record-unresolved-decision! runtime session act nil refusal)
+        refusal)
       ((requiring-resolve 'tolglow.agent-decision/decide-act!)
        runtime value (cond-> (merge {:scopes @(requiring-resolve 'tolglow.agent-decision/chat-scopes)}
                                     (select-keys opts [:session :scopes :timeout-ms]))

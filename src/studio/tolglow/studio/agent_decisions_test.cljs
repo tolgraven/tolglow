@@ -10,4 +10,9 @@
     (is (= "Refused at event 1: Decisions use musical time"
            (decisions/outcome-text {:status :rejected :path [:events 0] :message "Decisions use musical time"})))
     (is (= "Refused at setting 2: no lights" (decisions/outcome-text {:status :rejected :path [:configure 1] :message "no lights"})))
-    (is (= "Refused: stale-basis" (decisions/outcome-text {:status :rejected :code :stale-basis})))))
+    (is (= "Refused: stale-basis" (decisions/outcome-text {:status :rejected :code :stale-basis})))
+    (is (= "Refused at move 1: No pending event has that ID"
+           (decisions/outcome-text {:status :rejected :message "move 0: No pending event has that ID"}))
+        "the owner's zero-based prefix becomes the part, counted from one")
+    (is (= "Refused at look 1: Unknown op"
+           (decisions/outcome-text {:status :rejected :path [:author 0] :message "author 0: Unknown op"})))))

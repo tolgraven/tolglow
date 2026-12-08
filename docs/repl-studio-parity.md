@@ -2076,9 +2076,12 @@ Autonomy group's "Agent decisions" row: the agent's note (or what the
 decision did), its parts, the session and the bar, and, opened, what became
 of it (applied, queued, or refused at a named part with the reason), the
 events it posted and the looks it published. The row's square is the latest
-outcome, amber while an earlier one in the list was refused. Host refusals are
-listed too, since `agent-decision/decide!` records every outcome with
-`show/record-agent-decision!` into the runtime (not the show; not saved). The
+outcome, amber while an earlier one in the list was refused. Every outcome is
+listed, host and lowering refusals and unresolved IDs included, except an
+inspect-only decision: `agent-decision/record!` keeps it with
+`show/record-agent-decision!` in the runtime (not the show; not saved), and
+the projection shows only the current show session's. A queued decision that
+is sent again after the owner answered shows the answer. The
 REPL reads the same list as `(:agent-decisions (show/snapshot runtime))`. An
 agent's `inspect_show` leaves it out: it has its own receipts, and another
 session's are not its business. The list is read only: what a decision posted
