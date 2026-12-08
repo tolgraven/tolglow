@@ -75,7 +75,7 @@ fixture IDs are those of the legacy show.
 | --- | --- | --- | --- |
 | `:moving-1` | HY12x12, rotated Y 180° | 1-16 | 1.5, 1.2, -2.5 |
 | `:moving-2` | 60 W beam, 13-channel | 17-29 | 0.2, 0.2, -2.0 |
-| `:moving-mini-1` to `-3` | 7x12 W moving head | 100, 114, 128 | x -3, 0, 3 at 3.0, -2.0 |
+| `:moving-mini-1` to `-3` | 7x12 W moving head, inverted (Z 180°) | 100, 114, 128 | x -3, 0, 3 at 3.0, -2.0 |
 | `:moving-mini-4` | 7x12 W, rotated Y 180° | 142 | 0.2, 0.0, -4.0 |
 | `:wash-1` to `:wash-8` | Thunder Wash 600 RGBW | 301, 308 ... 350 | x -4.2 to 4.2 every 1.2 at 4.0, -2.0 |
 | `:wash-2-1`, `:wash-2-2` | Thunder Wash 600 RGB | 357, 363 | 0, 4.0, -2.0 and -0.5, 4.0, -1.5 |
@@ -95,7 +95,10 @@ The room is 10 m wide, 4 m high and 8 m deep, with the legacy main truss at
 | RGB strobe a plain channel; RGBW strobe from 11 (`:end 250` was ignored by the builder) | The manuals' strobe map | The legacy builders had no open/closed bands. Channel offsets are unchanged. |
 
 The legacy map did not rotate the washes, so they hang pointing straight down.
-The legacy patch also did not say how the 3 m mini heads were hung.
+The legacy patch also did not say how the 3 m mini heads were hung. They hang
+inverted from the truss (`:rotation-deg [0 0 180]`), so their 0 to 180 degree
+tilt reaches the floor; upright, no cue could point them below the horizon
+([#1483](https://github.com/tolgraven/tolglow/issues/1483)).
 
 ## Checks
 
