@@ -342,27 +342,36 @@ The generator also runs without a show owner:
 
 ## Using it from Studio
 
-**Perform → Live → Generate a knob**, under Knobs. Choose a **Character** (or
-Any), type a **Seed** (or leave it blank), optionally press cue chips to limit
-the selection, and select **Generate**. The candidate shows its seed,
-character and score, and each link's label, role, value at the sweep position,
-range in sweep order (with swatches for colours), curve, knob window and why it
-was chosen, including its correlated partner. Move **Sweep in the Room** to
-audition it; the Room banner then reads **Knob candidate** with **Stop
-audition** instead of the scene Apply buttons. **Reroll**, **Drop** (a link),
-**Keep as knob** (with the name field) and **Discard** send the commands above.
-A kept knob with a recipe appears under **Repeat a kept knob**. A selection with
-too few parameters shows the explanation and every excluded parameter.
+Studio calls a linked knob a **multi-param**, since anything can drive it, not
+only a knob. **Perform → Live → Multi-params** has **+ Multi-param** in its
+header: one click sends `:knob-candidate/generate` with nothing else, so the
+show picks the seed and the character from the running cues and the track
+feel. The three icon buttons beside it (Energy, Colour, Motion) pin
+`:character`. Studio sends no cue selection, seed or types: those are REPL and
+agent options (above), and Studio shows whatever candidate they make.
 
-Type chips (**Numbers**, **Integers**, **Colours**, **Vectors**, **Choices**,
-**Switches**) restrict the destination types, sent as `:types`; none pressed
-means every type. **Add a destination to the candidate** under the links is
-the knobs panel's typed picker: choose any running destination, its endpoints
-in its own type (declared values for a choice, off/on for a switch, components
-for a colour or vector), steps, attack and release, and select **Link**. It
-sends `:knob-candidate/link`, so the link is validated by the knob API and
-recorded in the recipe, and the sweep then auditions it in the Room with the
-rest. A link row shows its envelope.
+The candidate appears as a dashed draft card at the top of the list: an
+editable name, its character (the seed and score are in its tooltip),
+**Keep**, **Reroll** and **Discard**, a sweep slider, and one line per link.
+A line shows the label, a shape glyph and the value at the sweep position (a
+swatch for a colour). The glyph draws the destination from knob 0 to knob 1
+inside its schema bounds, through the link's knob window, curve, direction
+and steps, with the sweep position marked, so a link that uses a sliver of
+its range looks flat; a colour draws its gradient. Hovering or focusing a line
+opens its range in sweep order, curve, envelope, knob window, why it was
+chosen (with its correlated partner) and **Drop**. Moving the slider auditions
+the candidate in the Room; the Room banner then reads **Suggested
+multi-param** with **Stop audition** instead of the scene Apply buttons. A
+kept knob with a recipe gets a **Regenerate** button on its own card. A
+selection with too few parameters shows the explanation, the excluded
+parameters behind a disclosure, and **Dismiss**.
+
+**Add a destination** under the links is the panel's typed picker: choose any
+running destination, its endpoints in its own type (declared values for a
+choice, off/on for a switch, components for a colour or vector), steps,
+attack and release, and select **Link**. It sends `:knob-candidate/link`, so
+the link is validated by the knob API and recorded in the recipe, and the
+sweep then auditions it in the Room with the rest.
 
 The audition shows where the candidate settles at the sweep value: links
 resolve at once there, envelopes left out, which is the step a kept knob

@@ -653,10 +653,10 @@
         preview
         ;; A generated knob candidate (#667) auditions here; it is kept or discarded from its panel.
         [:div.scene-draft-banner {:role "status" :aria-label "Room draft audition" :data-draft-id id}
-         [:div [:strong "Knob candidate"]
+         [:div [:strong "Suggested multi-param"]
           [:span.small.muted (str " · " (:name preview) " at " (.toFixed (js/Number (:value preview)) 2)
                                   (events/scene-draft-note control))]
-          [:p.small.muted "The Room shows the candidate. Keep or discard it in Generate a knob; live output is unchanged."]]
+          [:p.small.muted "The Room shows the suggested multi-param. Keep or discard it under Multi-params; live output is unchanged."]]
          [:div.button-row
           [:button.text-button {:data-icon "square" :type "button" :disabled busy?
                                 :on-click #(send! [:studio/scene-draft-discard])} "Stop audition"]]]
@@ -943,8 +943,10 @@
                                     [db-slice/view cue-staging-paths cue-staging/panel parameter-control]] ; staged cues (#477)
        :live [:div.performance-live [section-pattern-panel] [personality/panel]
               [db-slice/view board-paths performance/board parameter-control]
-              [effect-group-mixer/panel] [knobs/panel] [db-slice/view knob-presets-paths knob-presets/panel] ; knob looks (#547)
-              [db-slice/view knob-candidates-paths knob-candidates/panel]
+              [effect-group-mixer/panel]
+              [knobs/panel {:actions [db-slice/view knob-candidates-paths knob-candidates/actions]
+                            :draft [db-slice/view knob-candidates-paths knob-candidates/draft]}]
+              [db-slice/view knob-presets-paths knob-presets/panel] ; knob looks (#547)
               ;; Setup that nobody changes mid-show folds into one closed
               ;; panel, so the live surfaces are not buried (Joen, #1449).
               [:details.panel.automation-panel

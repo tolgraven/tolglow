@@ -1,8 +1,9 @@
 (ns tolglow.qa.knob-candidates-browser
   "Run the optimized Studio against the showcase rig and exercise generated
-  knob candidates (#667) in headless Chrome: generate, sweep in the Room,
-  reroll twice, keep, a selection with too few parameters, then a REPL
-  generation and audition the open page follows. Usage:
+  knob candidates (#667, + Multi-param in Studio) in headless Chrome:
+  suggest, sweep in the Room, reroll twice, keep, pin a character; a REPL
+  selection with too few parameters; then a REPL generation and audition the
+  open page follows. Usage:
   lein with-profile +dev run -m tolglow.qa.knob-candidates-browser [directory] [port]"
   (:require [clojure.java.io :as io]
             [clojure.java.shell :as shell]
@@ -40,6 +41,10 @@
         (accepted! @(show/submit! host :modulation-bind {:instance-id id :param param :binding binding})
                    (str "bind " cue " " param)))
       (browser! origin directory "browser")
+      ;; Studio no longer picks cues: a REPL selection of only the cues without
+      ;; parameters shows the explanation.
+      (repl! {:op :knob-candidate/generate :cue-ids ["gather-path" "colour-drift"]})
+      (browser! origin directory "insufficient")
       ;; REPL -> Studio: the open page follows a REPL generation and audition.
       ;; The kept Lift knob drives the colour destinations, which a fresh
       ;; candidate leaves out since #737; share them so a Colour candidate exists.

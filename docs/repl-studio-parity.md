@@ -1608,9 +1608,9 @@ tool or the `knob` tool. [Generated knobs](generated-knobs.md)
 
 Candidates draw numbers, integers, colours, vectors, choices and switches
 (#667). `:types` restricts them from the REPL
-(`{:op :knob-candidate/generate :seed 3 :types ["choice" "switch" "number"]}`),
-the type chips from Studio and `types` from the `knob` tool, and the recipe
-records it. Studio's **Add a destination to the candidate** sends the same
+(`{:op :knob-candidate/generate :seed 3 :types ["choice" "switch" "number"]}`)
+and `types` from the `knob` tool, and the recipe records it; Studio shows the
+result. Studio's **Add a destination** sends the same
 `:knob-candidate/link` a REPL edit does, and the sweep then auditions it. The
 Room shows where the candidate settles at the sweep value, envelopes left
 out, and the projection and the open panel show the same value.
@@ -1626,10 +1626,12 @@ From the REPL, generate one, sweep it in the Room, reroll and keep it:
 @(show/submit! runtime :command {:op :knob-candidate/generate :from-knob "generated-1"})
 ```
 
-In Studio, **Perform → Live → Generate a knob** has **Character**, **Seed**,
-cue chips and **Generate**, a **Sweep in the Room** slider, the links with
-their explanations, **Reroll**, **Drop**, **Keep as knob**, **Discard** and
-**Repeat a kept knob**. The Room banner reads **Knob candidate** while one is
+In Studio, where linked knobs are called multi-params, **Perform → Live →
+Multi-params** has **+ Multi-param** and three character buttons in its
+header, and a draft card with a sweep slider, one line per link (shape glyph,
+value; hover for range, curve, explanation and **Drop**), **Keep**,
+**Reroll** and **Discard**. A kept knob's card has **Regenerate** for its
+recipe. The Room banner reads **Suggested multi-param** while one is
 auditioned. A REPL generation or audition moves the open panel and slider. A
 refusal reads the same from both sides: auditioning with no candidate returns
 `:status :rejected :code :no-candidate`, and applying the candidate's Room
@@ -1644,7 +1646,8 @@ audition whose cues were all released is refused with `:no-running-cues`.
 linked-knob Push binding, which waits on an Afterglow adapter change). Close
 this gap when a Push encoder sweeps the same candidate in the Room
 ([issue #667](https://github.com/tolgraven/tolglow/issues/667)). Studio has no
-`:include-knob-driven?` control and does not show a link's `:shared-with`, and
+cue, seed, type or `:include-knob-driven?` control (chosen here after Joen asked
+on 2026-12-08 that settings be inferred or left to agents) and does not show a link's `:shared-with`, and
 its Room view does not yet compare `:frame-revision` with `:draft-revision`, so
 it can show the previous value's frame for a frame or two during a sweep
 ([issue #737](https://github.com/tolgraven/tolglow/issues/737)).
