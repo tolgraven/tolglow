@@ -33,6 +33,8 @@
 
 (defn- upcoming [rt] (mapv :event-id (:upcoming (show/schedule rt))))
 
+(defn- upcoming-ids [rt] (mapv (comp str :event-id) (:upcoming (show/schedule rt))))
+
 (defn- set-mood [id bar value] {:op :variable/set :id id :at {:bar bar} :variable :mood :value value})
 
 (deftest a-decision-applies-cancel-move-and-post-in-order
@@ -299,20 +301,19 @@
 (deftest act-decisions-lower-to-the-parts-decide-takes
   (testing "what lowers to nothing today is refused by name, not dropped"
     (let [codes (fn [file] (set (map (juxt :path :code) (:errors (decision/lower-act (example file))))))]
-      (is (= #{[[:author 0 :audition] :unsupported-part] [[:post 0 :intent] :needs-scheduler-extension]}
-             (codes "action.author-effect.json")))
-      (is (contains? (codes "action.plan-phrase.json") [[:cancel 0 :intent] :needs-scheduler-extension]))
+      (is (= #{[[:author 0 :audition] :unsupported-part]} (codes "action.author-effect.json")))
+      (is (not-any? #(= :intent (last (first %))) (codes "action.plan-phrase.json")) "intents lower (#645)")
       (is (contains? (codes "action.plan-phrase.json") [[:post 0 :guard] :needs-scheduler-extension]))))
   (testing "parts map one to one"
     (is (= {:decision {:id "d1" :note "n"
-                       :events [{:op "variable/set" :variable "mood" :value 1 :label "g"}
+                       :events [{:op "variable/set" :variable "mood" :value 1 :group "g" :intent ["build"]}
                                 {:op "param/set" :label "mine" :value 1}]
-                       :cancel [{:event-ids ["a"]} {:label "g2"} {:mine? true}]
+                       :cancel [{:event-ids ["a"]} {:group "g2"} {:mine? true}]
                        :move [{:event-id "b" :grid {:bars 1}}]
                        :configure [{:kind :auto :request {:enabled? true} :at "next-bar"}]}
             :errors []}
            (decision/lower-act {:schema "tolglow-agent-act/1" :id :d1 :note "n"
-                                :post [{:group "g" :events [{:op "variable/set" :variable "mood" :value 1 :now true}]}
+                                :post [{:group "g" :intent ["build"] :events [{:op "variable/set" :variable "mood" :value 1 :now true}]}
                                        {:events [{:op "param/set" :label "mine" :value 1}]}]
                                 :cancel [{:ids ["a"]} {:group "g2"} {:mine true}]
                                 :move [{:id "b" :grid {:bars 1}}]
@@ -320,11 +321,16 @@
 
 (deftest act-lowering-refuses-what-it-cannot-carry-faithfully
   (let [codes #(set (map (juxt :path :code) (:errors (decision/lower-act %))))]
-    (is (= #{[[:post 0 :events 0 :label] :invalid-decision]}
-           (codes {:post [{:group "g" :events [{:op "param/set" :label "own" :value 1}]}]}))
-        "a grouped event's own label would escape cancel by group")
-    (is (= #{[[:cancel 0] :invalid-decision]} (codes {:cancel [{:group "g" :label "l"}]})))
     (is (= #{[[:cancel 0 :ids] :invalid-decision]} (codes {:cancel [{:ids "lift-1"}]})))
+    (testing "a group's intent is a list of tags, and its events don't set their own (#645)"
+      (let [e {:op "variable/set" :variable "mood" :value 1 :at {:bar 8}}]
+        ;; JSON normalization reads a lone intent string as a keyword.
+        (is (= #{[[:post 0 :intent] :invalid-decision]} (codes {:post [{:intent :build :events [e]}]})))
+        (is (= #{[[:post 0 :intent] :invalid-decision]} (codes {:post [{:intent ["a" "b" "c" "d" "e"] :events [e]}]})))
+        (is (= #{[[:post 0 :events 0 :intent] :invalid-decision] [[:post 0 :events 0 :group] :invalid-decision]}
+               (codes {:post [{:group "g" :intent ["build"] :events [(assoc e :intent ["accent"] :group "h")]}]})))
+        (is (= ["build"] (get-in (decision/lower-act {:post [{:intent [:build] :events [e]}]}) [:decision :events 0 :intent])))
+        (is (empty? (codes {:post [{:intent [] :events [(assoc e :intent ["accent"])]}]})))))
     (testing "string keys reach the host checks as keywords"
       (let [{:keys [decision]} (decision/lower-act {"post" [{"events" [{"op" "cue/launch" "cue-id" "wash" "at" {"ms" 500}}]}]})]
         (is (= #{:milliseconds}
@@ -406,7 +412,7 @@
           (is (= ["lift-1"] (mapv name (:cancelled mine))) "mine reaches this conversation's own events")
           (is (= ["lift-2"] (mapv name (:event-ids next-turn))) (pr-str next-turn))))
       (testing "Studio's list keeps each decision's latest outcome; an agent's inspection leaves it out"
-        (decision/decide-act! rt {:id "bad-group" :post [{:group "g" :events [{:op "param/set" :label "own" :value 1}]}]}
+        (decision/decide-act! rt {:id "bad-group" :post [{:group "g" :rank 2 :events [{:op "param/set" :label "own" :value 1}]}]}
                               {:session "repl"})
         (show/dispatch-tool! rt "decide" {:id "ghost" :post [{:events [{:op "cue/launch" :cue-id "~deadbeef0000" :at {:bar 30}}]}]}
                              {:run-id "r" :conversation-id "chat-9" :command-id "r/ghost"})
@@ -416,8 +422,52 @@
           (is (= [:effect :cue] (mapv :kind (:authored (get entries "violet")))))
           (is (= [:rejected :out-of-scope [:events 0]] ((juxt :status :code :path) (get entries "now-2"))))
           (is (= "repl" (:session (get entries "now-2"))))
-          (is (= :invalid-decision (:code (get entries "bad-group"))) "a lowering refusal is listed")
+          (is (= :needs-scheduler-extension (:code (get entries "bad-group"))) "a lowering refusal is listed")
           (is (= [:rejected "chat-9"] ((juxt :status :session) (get entries "ghost"))) "an unresolved ID is listed")
           (is (contains? (show/snapshot rt) :agent-decisions))
           (is (not (contains? (show/dispatch-tool! rt "inspect_show" {} {:run-id "r"}) :agent-decisions)))))
       (finally (show/stop! rt)))))
+
+(deftest groups-and-intents-select-what-to-cancel
+  ;; #645: a group ID and intent tags ride on each event, its outcome and the
+  ;; projection; cancel takes them as criteria, an agent reaching only its own.
+  (let [rt (runtime)]
+    (try
+      (let [plan {:id "plan" :post [{:group "g-break" :intent ["breakdown" "section:break"]
+                                     :events [{:op "variable/set" :id "b1" :variable "mood" :value 1 :at {:bar 8}}
+                                              {:op "variable/set" :id "b2" :variable "mood" :value 2 :at {:bar 9}}]}
+                                    {:group "g-return" :intent ["return"]
+                                     :events [{:op "variable/set" :id "r1" :variable "mood" :value 3 :at {:bar 10}}]}]}
+            ack (ticking rt 10 #(show/agent-decide! rt plan {:session "s"}))
+            upcoming (into {} (map (juxt :event-id identity)) (:upcoming (show/schedule rt)))]
+        (is (= :accepted (:status ack)) (pr-str ack))
+        (is (= ["g-break" ["breakdown" "section:break"]] ((juxt :group :intent) (get upcoming "b1"))))
+        (testing "another session's cancel by intent reaches nothing of this one"
+          (let [other (ticking rt 100 #(show/agent-decide! rt {:id "o" :cancel [{:intent "breakdown"}]} {:session "other"}))]
+            (is (= [] (:cancelled other)) (pr-str other))
+            (is (= #{"b1" "b2" "r1"} (set (upcoming-ids rt))))))
+        (testing "cancel by intent, then by group"
+          (let [by-intent (ticking rt 200 #(show/agent-decide! rt {:id "c1" :cancel [{:intent "section:break"}]} {:session "s"}))]
+            (is (= #{"b1" "b2"} (set (:cancelled by-intent))) (pr-str by-intent))
+            (is (= ["r1"] (upcoming-ids rt))))
+          (let [by-group (ticking rt 300 #(show/dispatch-tool! rt "cancel_scheduled" {:group "g-return"}
+                                                               {:run-id "r" :conversation-id "s" :command-id "r/c2"}))]
+            (is (= ["r1"] (mapv name (:event-ids by-group))) (pr-str by-group))
+            (is (empty? (upcoming-ids rt)))))
+        (testing "outcomes keep the group and tags"
+          (let [recent (into {} (map (juxt :event-id identity)) (:recent (show/schedule rt)))]
+            (is (= ["g-break" ["breakdown" "section:break"]] ((juxt :group :intent) (get recent "b1")))))))
+      (testing "a REPL cancel may name the group as a keyword"
+        (ticking rt 350 #(show/agent-decide! rt {:id "kw" :post [{:group "g-kw" :events [{:op "variable/set" :id "k1" :variable "mood" :value 1 :at {:bar 30}}]}]} {:session "repl"}))
+        (is (= ["k1"] (upcoming-ids rt)))
+        (let [r (ticking rt 360 #(deref (show/cancel-events! rt {:group :g-kw}) 3000 ::timeout))]
+          (is (= ["k1"] (mapv name (:event-ids r))) (pr-str r)))
+        (is (empty? (upcoming-ids rt))))
+      (testing "a malformed tag is refused with the event's path"
+        (let [bad (ticking rt 400 #(show/agent-decide! rt {:id "bad" :post [{:intent ["Not A Tag"]
+                                                                          :events [{:op "variable/set" :variable "mood" :value 1 :at {:bar 20}}]}]}
+                                                      {:session "s"}))]
+          (is (= :rejected (:status bad)))
+          (is (re-find #"lowercase tags" (str (:message bad))) (pr-str bad))))
+      (finally (show/stop! rt)))))
+

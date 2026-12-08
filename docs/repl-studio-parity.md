@@ -2057,12 +2057,12 @@ chat agent's `decide` tool and `show/agent-decide!` in the REPL. Both resolve
 textual and observed IDs as the other tools do, check `basis.obs` against the
 session's observations (any later commit but the decision's own
 publications refuses it as stale), and lower with `agent-decision/lower-act`:
-a group ID labels its events (an event in a group brings no label of its
-own), `cancel {group}` cancels that label, `{mine true}` this
-session's own events, and `configure` takes `configuration` with `at` or
-`at_line`. What has no owner message yet is refused by name, never dropped:
-group `intent`, `rank`, `guard`, `until`, `check` and `on_failure`, and cancel
-by `intent` or position, are `:needs-scheduler-extension` (#645);
+a group's ID and intent tags go on each of its events (the scheduler's
+`:group` and `:intent`), `cancel {group}` and `cancel {intent}` select by them,
+`{mine true}` this session's own events, and `configure` takes
+`configuration` with `at` or `at_line`. What has no owner message yet is
+refused by name, never dropped: group `rank`, `optional`, `guard`, `until`, `check` and
+`on_failure`, and cancel by position, are `:needs-scheduler-extension` (#645);
 `look-views`, `audition`, `transient` and `atomic false` are
 `:unsupported-part`. `inspect [{what id offset limit}]` (fixtures, effect,
 cue, instance, schedule, lighting; at most 4) changes nothing: the receipt

@@ -142,7 +142,7 @@
 
 (defn- pending-event [entry]
   (let [scheduled? (= :scheduled (:origin entry))]
-    (-> (select-keys entry [:event-id :op :category :label :origin :source :due-beat :anchor :posted-beat
+    (-> (select-keys entry [:event-id :op :category :label :group :intent :origin :source :due-beat :anchor :posted-beat
                             :subscriber-id :step :steps :target :param :variable :value :select :macro-id
                             :at :in :grid :delay])
         (assoc :key (str "pending/" (:event-id entry) "/" (:step entry 0))
@@ -151,7 +151,7 @@
                :cancellable? scheduled?))))
 
 (defn- outcome-event [entry]
-  (-> (select-keys entry [:event-id :op :category :label :source :due-beat :at-beat :time-ms :subscriber-id
+  (-> (select-keys entry [:event-id :op :category :label :group :intent :source :due-beat :at-beat :time-ms :subscriber-id
                           :message :reason :by :destination :to :value :rebased-beats])
       ;; Keyed by the owner time it happened at, which a loop or seek never
       ;; moves, so Studio keeps the same element (and its focus) across one.
@@ -223,7 +223,7 @@
 (defn- ramp-bar [model transport beat now-ms state entry]
   (when-let [[start-beat end-beat] (ramp-span transport beat now-ms state entry)]
     (let [curve (:curve entry :linear)]
-      (cond-> (-> (select-keys entry [:event-id :label :source :destination :from :to :handover :handover-decay :over :unit
+      (cond-> (-> (select-keys entry [:event-id :label :group :intent :source :destination :from :to :handover :handover-decay :over :unit
                                   :reason :by])
                   ;; :started-ms (the frame time it started) survives a rebase, unlike :start.
                   (assoc :key (str (:event-id entry) "/" (pr-str (:destination entry)) "/"
@@ -249,7 +249,7 @@
                  (if (= :ms unit) (* amount (beats-per-ms transport)) (time/duration->beats (:over entry) meter)))
         curve (:curve entry :linear)]
     (when (and length (pos? length))
-      (-> (select-keys entry [:event-id :label :source :to :over :origin :due-beat :anchor :select :param :variable :target])
+      (-> (select-keys entry [:event-id :label :group :intent :source :to :over :origin :due-beat :anchor :select :param :variable :target])
           (assoc :key (str "pending/" (:event-id entry)) :state :pending :category :ramp :op :param/ramp
                  :title (title entry) :unit (if (= :ms unit) :ms :beats)
                  :start-beat (:due-beat entry) :end-beat (+ (:due-beat entry) (double length))

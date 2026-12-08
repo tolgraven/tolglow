@@ -489,6 +489,8 @@ receipt.
 {:op :schedule/cancel :event-ids ["swell"]}
 {:op :schedule/cancel :posted-by {:adapter :agent :session-id "run-7"}}
 {:op :schedule/cancel :label "Drop"}
+{:op :schedule/cancel :group "g-break"}          ; every event of a group
+{:op :schedule/cancel :intent "lift"}            ; every event carrying the tag
 {:op :schedule/cancel :destination {:target :param :instance-id "1:3" :param :level}}
 
 ;; Reschedule one pending event. The receipt has its new :due-beats.
@@ -498,6 +500,15 @@ receipt.
 {:op :variable/set :variable :section :value 3}
 {:op :macro/run :macro-id :build-up}
 ```
+
+An event may carry a `:group` (text up to 256 characters, shared by events
+that mean one thing: a drop, a build, a return) and an `:intent`, up to four
+lowercase tags of at most 48 characters such as `build`, `section:c` or
+`palette:violet` (#645). Both stay on the pending event, its ramp and its
+outcome in `:recent`, and the projection shows them. `:schedule/cancel` takes
+`:group` and one `:intent` tag as criteria, with the usual ownership rule: an
+agent matches only what its session posted. Groups have no failure policy,
+expiry or guards yet; moves still go by event ID.
 
 An event ID is text. A keyword or a JSON string gives the same ID. If you omit
 it, the ID is `"<command-id>/<index>"`. An ID cannot be reused while its event
