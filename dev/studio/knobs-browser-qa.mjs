@@ -63,6 +63,12 @@ async function browserPhase(page, browser) {
                            'ember · level LFO to': '0.500', 'ember · level LFO duty': '0.500'});
 
   // A link edit changes the resolution but writes nothing until the knob moves.
+  // A link is one line; its summary opens the editing controls.
+  const sweepRow = card.locator('li.knob-link[data-link-id="link-1"]');
+  assert.equal(await sweepRow.getByLabel('sweep · width direction').isVisible(), false, 'controls folded at rest');
+  await sweepRow.locator('button.link-row__summary').click();
+  // Reagent renders on the next frame: wait for the open state.
+  await sweepRow.locator('button.link-row__summary[aria-expanded="true"]').waitFor();
   await card.getByLabel('sweep · width direction').selectOption('down');
   await page.waitForFunction(() =>
     document.querySelector('[aria-label="sweep · width resolved value"]')?.textContent === '0.257');

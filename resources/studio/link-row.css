@@ -1,0 +1,194 @@
+/* One line per knob link: src/studio/tolglow/studio/ui/link_row.cljs, used by
+   Multi-params cards and the + Multi-param draft. */
+
+.link-rows {
+  display: grid;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.link-row {
+  border-top: var(--line-width-hair) solid var(--line);
+  font-size: var(--font-xs);
+}
+
+.link-row:hover,
+.link-row[data-open=true] {
+  background: var(--bg-4);
+}
+
+/* The summary is a full-row button: label, glyph, value. */
+
+.link-row__summary {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  color: inherit;
+  cursor: pointer;
+  display: grid;
+  font: inherit;
+  gap: .6rem;
+  grid-template-columns: minmax(0,1fr) 4.5rem minmax(3.5rem,max-content);
+  padding: .3rem .25rem;
+  text-align: left;
+  width: 100%;
+}
+
+.link-row__summary:focus-visible {
+  outline: var(--line-width) solid var(--accent);
+  outline-offset: -.1rem;
+}
+
+.link-row__label {
+  color: var(--text);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.link-row__value {
+  color: var(--muted);
+  font-size: var(--font-xxs);
+  font-variant-numeric: tabular-nums;
+  justify-self: end;
+  max-width: 8rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.link-row__swatch {
+  border: var(--line-width-hair) solid var(--line);
+  border-radius: var(--radius);
+  display: inline-block;
+  height: .75rem;
+  vertical-align: middle;
+  width: 1.5rem;
+}
+
+.link-row[data-status=dangling] .link-row__label,
+.link-row[data-status=inactive] .link-row__label {
+  color: var(--muted);
+}
+
+/* Hover previews the detail (Joen asked for expand on hover); the summary
+   button opens it for keyboard, touch and screen readers. Rows grow while
+   open on purpose: the detail is the expansion. */
+
+.link-row__detail {
+  align-items: center;
+  color: var(--muted);
+  display: none;
+  flex-wrap: wrap;
+  font-size: var(--font-xxs);
+  font-variant-numeric: tabular-nums;
+  gap: .25rem .75rem;
+  padding: 0 .25rem .35rem;
+}
+
+.link-row:hover>.link-row__detail,
+.link-row[data-open=true]>.link-row__detail {
+  display: flex;
+}
+
+.link-row__why {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+
+.link-row__pair {
+  color: var(--accent);
+}
+
+.link-row__detail>.text-button {
+  margin-left: auto;
+}
+
+/* Shape glyph: the destination from knob 0 to 1 inside its bounds. */
+
+.link-glyph {
+  display: block;
+  height: 1.25rem;
+  overflow: visible;
+  width: 4.5rem;
+}
+
+svg.link-glyph polyline {
+  fill: none;
+  stroke: var(--accent);
+  stroke-linejoin: round;
+  stroke-width: 1.25;
+  vector-effect: non-scaling-stroke;
+}
+
+.link-glyph__floor {
+  stroke: var(--line);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+.link-glyph__sweep {
+  stroke: var(--muted);
+  stroke-dasharray: 2 2;
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+svg.link-glyph circle {
+  fill: var(--text);
+}
+
+.link-glyph--colour {
+  border: var(--line-width-hair) solid var(--line);
+  border-radius: var(--radius);
+  height: .75rem;
+  position: relative;
+}
+
+.link-glyph__tick {
+  background: var(--text);
+  bottom: -.2rem;
+  left: var(--sweep,50%);
+  margin-left: -.0625rem;
+  position: absolute;
+  top: -.2rem;
+  width: .125rem;
+}
+
+.link-row[data-status=dangling] .link-row__label::before,
+.link-row[data-status=inactive] .link-row__label::before {
+  border: var(--line-width) solid var(--muted);
+  content: '';
+  display: inline-block;
+  height: .5rem;
+  margin-right: .4rem;
+  vertical-align: baseline;
+  width: .5rem;
+}
+
+.link-row[data-status=dangling] .link-row__label::before {
+  border-color: var(--danger);
+}
+
+.link-row:focus-within>.link-row__detail {
+  display: flex;
+}
+
+@media(pointer:coarse) {
+  .link-row__summary {
+    min-height: var(--control-h);
+  }
+  .link-row__detail>.text-button {
+    min-height: var(--control-h);
+    min-width: var(--control-h);
+  }
+}
+
+@media(prefers-reduced-motion:no-preference) {
+  .link-row {
+    transition: background-color .12s;
+  }
+}

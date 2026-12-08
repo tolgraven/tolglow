@@ -61,7 +61,7 @@ async function browserPhase(page) {
   const existing = generated.candidate.links.find(link => link.destination.param === 'shape');
   if (existing) {
     // Drop sits in the row's detail, which opens on hover or focus.
-    await card.locator('li.suggestion-link', {hasText: existing.label}).hover();
+    await card.locator('li.link-row', {hasText: existing.label}).hover();
     await card.getByRole('button', {name: `Drop ${existing.label} from the suggestion`}).click();
   }
   if (existing) await eventually(async () => !(await state(page))['knob-candidates'].candidate.links
@@ -73,7 +73,7 @@ async function browserPhase(page) {
   assert.equal(await picker.getByLabel('Attack').inputValue(), '1');
   assert.equal(await picker.getByLabel('Release').inputValue(), '1');
   await picker.getByRole('button', {name: 'Link'}).click();
-  const shapeRow = card.locator('li.suggestion-link', {hasText: 'typed · shape'});
+  const shapeRow = card.locator('li.link-row', {hasText: 'typed · shape'});
   await shapeRow.waitFor();
   // The range and envelope sit in the row's detail, which opens on hover.
   await shapeRow.hover();

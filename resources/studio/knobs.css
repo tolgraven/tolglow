@@ -21,15 +21,32 @@
 .knob-head strong{font-size:.9286rem;font-weight:500;margin-right:auto}
 .knob-value{font-variant-numeric:tabular-nums;font-size:var(--font-s);color:var(--accent)}
 .knob-slider{width:100%;min-height:3.1429rem}
-.knob-links{list-style:none;margin:0;padding:0;display:grid;gap:.5715rem}
-.knob-link{border-top:var(--line-width-hair) solid var(--line);padding-top:.5715rem;display:grid;gap:.2858rem}
-.knob-link-head{display:flex;justify-content:space-between;gap:.7143rem;font-size:var(--font-xs)}
-.knob-link-label{color:#bbc6b5;min-width:0;overflow-wrap:anywhere}
-.knob-link-value{font-variant-numeric:tabular-nums;color:var(--text);white-space:nowrap}
-.knob-link[data-status=dangling] .knob-link-value,.knob-link[data-status=inactive] .knob-link-value{color:var(--muted)}
-.knob-link-status{margin:0;color:var(--muted)}
-.knob-link[data-status=dangling] .knob-link-status{color:var(--danger)}
-.knob-link-controls{display:flex;flex-wrap:wrap;align-items:center;gap:.4286rem}
+
+/* A fine pointer doesn't need a touch-height track; more cards fit. */
+@media (pointer: fine) {
+  .knob-card .knob-slider {
+    min-height: 1.75rem;
+  }
+}
+/* A kept link's editing controls, inside its link-row detail (link-row.css). */
+.knob-link-status {
+  color: var(--muted);
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.knob-link[data-status=dangling] .knob-link-status {
+  color: var(--danger);
+}
+
+.knob-link-controls {
+  align-items: center;
+  display: flex;
+  flex-basis: 100%;
+  flex-wrap: wrap;
+  gap: .4286rem;
+}
+
 .knob-link-controls select,.knob-range-input{font-size:var(--font-xs);padding:.4286rem var(--space-xs);min-height:2.5715rem}
 .knob-range-input{width:4.5715rem}
 .knob-envelope-summary{overflow-wrap:anywhere;min-width:0}

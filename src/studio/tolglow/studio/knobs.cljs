@@ -8,6 +8,7 @@
             [tolglow.studio.db-slice :as db-slice]
             [tolglow.studio.events :as events]
             [tolglow.studio.projection :as projection]
+            [tolglow.studio.ui.link-row :as link-row]
             [tolglow.transit :as transit]))
 
 (def ^:private ui-path [:ui :knobs])
@@ -613,19 +614,21 @@
           [:button.text-button {:data-icon "check" :type "button" :on-click #(rf/dispatch [::use-current-envelope row])}
            "Use current envelope"])]])))
 
-(defn- link-row [db knob typed-link connected?]
+(defn- link-row [db knob typed-link sweep connected?]
   (let [knob-id (:id knob) link-id (:id typed-link)
         row [knob-id link-id]
         editor (envelope-editor db row)
-        open? (boolean (:open? editor))
+        envelope-open? (boolean (:open? editor))
         link (projection/presentation typed-link)
         id (events/wire-id link-id)
+        open? (true? (get-in db (into ui-path [:open-links (events/wire-id knob-id) id])))
         numeric? (every? number? (:range link))]
-    [:li.knob-link {:data-link-id id :data-status (events/wire-id (:status link))}
-     [:div.knob-link-head
-      [:span.knob-link-label (:label link)]
-      [:output.knob-link-value {:aria-label (str (:label link) " resolved value")}
-       (or (get-in link [:resolved :text]) "—")]]
+    ;; One line (label, shape, value); hover previews the editing controls and
+    ;; the summary pins them open, so a card shows every destination at once.
+    [link-row/row {:id (str "knob-" (events/wire-id knob-id) "-" id) :class "knob-link" :label (:label link)
+                   :link link :sweep sweep :open? open?
+                   :on-toggle #(rf/dispatch [::edit [:open-links (events/wire-id knob-id) id] (not open?)])
+                   :value-label (str (:label link) " resolved value")}
      (when-let [current (get-in link [:current :text])]
        (when (:diverged? link) [:span.small.muted (str "now " current)]))
      (let [status (status-text link)]
@@ -646,11 +649,12 @@
                   :aria-label (str (:label link) " curve")
                   :on-change #(rf/dispatch [::edit-link knob-id link-id [:curve] (keyword (input-value %))])}
          (for [[curve title] curves] ^{:key curve} [:option {:value (name curve)} title])])
-      [:button.text-button {:type "button" :aria-expanded open?
+      [:button.text-button {:type "button" :aria-expanded envelope-open?
                             :on-click #(rf/dispatch [::toggle-envelope row])} "Envelope"]
       [:button.text-button {:data-icon "trash-2" :type "button" :disabled (not connected?) :aria-label (str "Remove link " (:label link))
-                            :on-click #(rf/dispatch [::unlink knob-id link-id])} "Remove"]]
-     (when open? [saved-envelope-form row typed-link editor connected?])]))
+                            :title "Remove this destination"
+                            :on-click #(rf/dispatch [::unlink knob-id link-id])}]]
+     (when envelope-open? [saved-envelope-form row typed-link editor connected?])]))
 
 (defn- endpoint-input
   "From or To for the chosen destination's type: a value list for a choice,
@@ -724,14 +728,15 @@
                               :title "Suggest this multi-param again from its recipe"
                               :on-click #(rf/dispatch [:tolglow.studio.knob-candidates/repeat (:id knob)])}])
       [:button.text-button {:data-icon "trash-2" :type "button" :disabled (not connected?) :aria-label (str "Remove knob " (:name knob))
-                            :on-click #(rf/dispatch [::remove (:id knob)])} "Remove"]]
+                            :title "Remove this multi-param"
+                            :on-click #(rf/dispatch [::remove (:id knob)])}]]
      [:input.knob-slider {:type "range" :min 0 :max 1 :step 0.001 :value value :disabled (not connected?)
                           :aria-label (str (:name knob) " knob")
                           ;; Synchronous, so a render for an earlier owner receipt cannot put the
                           ;; previous draft back under a fast drag.
                           :on-change #(rf/dispatch-sync [::set-value (:id knob) (js/parseFloat (input-value %)) (slider-owner db)])}]
      (if (seq (:links knob))
-       [:ul.knob-links (for [link (:links knob)] ^{:key (events/wire-id (:id link))} [link-row db knob link connected?])]
+       [:ul.link-rows.knob-links (for [link (:links knob)] ^{:key (events/wire-id (:id link))} [link-row db knob link value connected?])]
        [:p.small.muted "No destinations yet. Add one below."])
      [add-link-form db (knob-link-target knob) connected? "Add destination"]]))
 
@@ -739,7 +744,7 @@
   ;; Destination choices follow the running launches, and a draft is checked
   ;; against the show's identity and revision.
   [[:show] [:server-projection :view :runtime-id] [:server-projection :view :show-id] [:server-projection :view :epoch]
-   [:ui :knobs :drafts] [:ui :knobs :forms] envelope-editor-path])
+   [:ui :knobs :drafts] [:ui :knobs :forms] [:ui :knobs :open-links] envelope-editor-path])
 
 (def ^:private panel-paths
   [[:server-projection :view :knobs :knobs] [:connection :connected?] [:ui :knobs :error] [:ui :knobs :new-name]])
