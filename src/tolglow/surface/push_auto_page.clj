@@ -128,6 +128,17 @@
          (assoc-in model [:pages page-id] {:id page-id :name "Auto" :rows side :columns side
                                            :cells (cells cues page)})]))))
 
+(def ^:private filter-nouns
+  {:all "cues" :one-shots "one-shot cues" :toggles "toggle cues" :held "held cues"
+   :active "running cues" :recent "recent cues"})
+
+(defn- empty-message [filter type]
+  (str "No " (filter-nouns filter "cues") (when type (str " control " (str/lower-case (type-labels type)))) "."))
+
+(defn- cue-name [cue]
+  (or (not-empty (:name cue))
+      (let [id (:id cue)] (if (keyword? id) (subs (str id) 1) (str id)))))
+
 (defn display-overlay
   "The display's :pad-overlay while open: the filter and type the upper
   buttons choose (labels over the buttons that exist), the page, and the
@@ -141,7 +152,8 @@
     {:layout :auto-page :title (filter-labels (:filter auto)) :type (type-labels (:type auto))
      :page (inc page) :pages pages :count (count cues)
      :filters (mapv (fn [f] {:label (filter-labels f) :current? (= f (:filter auto))}) (take filter-count filters))
-     :cells (mapv (fn [cue] {:name (or (:name cue) (name (:id cue))) :color (mixer/cue-color model (:id cue))
+     :empty (when (empty? cues) (empty-message (:filter auto) (:type auto)))
+     :cells (mapv (fn [cue] {:name (cue-name cue) :color (mixer/cue-color model (:id cue))
                              :running? (contains? running (:id cue))})
                   (take page-size (drop (* page-size page) cues)))}))
 

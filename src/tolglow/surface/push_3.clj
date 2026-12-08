@@ -1191,7 +1191,10 @@
       (auto-page/with-auto-page (assoc auto-page :layout (:layout options) :leds default-leds :button-message button-message
                                        :shared-buttons (set (concat (keys (:buttons (:cue-grid options))) (step-editor-buttons step-editor)
                                                                     (studio-buttons studio-mode)))
-                                       :inner-live? #(contains? #{:push/live :push/auto-page} (mode %))))
+                                       ;; Afterglow's own pad overlay or target picker takes the pads, so it closes this.
+                                       :inner-live? #(let [controls (:controls % %)]
+                                                       (and (contains? #{:push/live :push/auto-page} (mode %))
+                                                            (nil? (:pad-overlay controls)) (not (:target-picker controls))))))
       history-button
       (history/with-navigation (partial history-event options history-button)
                                (partial button-message default-leds (get-in options [:layout :buttons history-button]))

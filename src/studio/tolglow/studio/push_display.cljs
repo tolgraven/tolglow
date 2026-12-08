@@ -114,7 +114,7 @@
                                                       (take 8 (:columns overlay))))
                                 ;; The auto page (#1437): filter, type, page and the visible cues by pad.
                                 (#{:auto-page "auto-page"} (:layout overlay))
-                                (assoc (select-keys overlay [:layout :title :type :page :pages :count :type-buttons?])
+                                (assoc (select-keys overlay [:layout :title :type :page :pages :count :empty :type-buttons?])
                                        :filters (mapv #(select-keys % [:label :current?]) (take 6 (:filters overlay)))
                                        :cells (mapv #(select-keys % [:name :color :running?]) (take 64 (:cells overlay))))
                                 ;; Knob looks (#547): the top pad row's eight saved knob positions.
@@ -703,7 +703,7 @@
   "The Push auto page (#1437): the filter and type buttons' labels under
   the buttons above the screen, then the cues by pad, top row first, each
   marked in its colour and filled while it runs, and a pager on the right."
-  [{:keys [title type page pages count filters cells type-buttons?]}]
+  [{:keys [title type page pages count filters cells type-buttons?] empty-text :empty}]
   [:section.push-auto-page {:aria-label (str "Auto page: " title ", " type)}
    [:div.push-auto-buttons
     (for [i (range 6) :let [{:keys [label current?]} (get filters i)]]
@@ -711,12 +711,14 @@
     (when type-buttons?
       [:span.push-auto-type [:b "◀"] [:span type] [:b "▶"]])]
    (if (zero? count)
-     [:p.push-auto-empty (str "No " (str/lower-case title) " cues" (when-not (= "Every type" type) (str " control " (str/lower-case type))) ".")]
+     [:p.push-auto-empty (or empty-text "No cues.")]
      [:ol.push-auto-cells
       (for [[i {:keys [name color running?]}] (map-indexed vector cells)]
-        ^{:key i} [:li {:class (when running? "running") :style {"--cell-color" (widgets/color-css color)}} name])])
+        ^{:key i} [:li {:class (when running? "running") :aria-current (when running? "true")
+                        :style {"--cell-color" (widgets/color-css color)}}
+                   [:span name]])])
    (when (> pages 1)
-     [:div.push-auto-pager {:aria-label (str "Page " page " of " pages)}
+     [:div.push-auto-pager {:role "img" :aria-label (str "Page " page " of " pages)}
       (for [p (range 1 (inc pages))] ^{:key p} [:i {:class (when (= p page) "current")}])])])
 
 (defn- step-editor-overlay
