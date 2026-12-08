@@ -39,7 +39,25 @@ Conventional level/dimmer/brightness/intensity names map to Pressure,
 velocity/strike to Strike, pan/azimuth/rotation to Glide,
 tilt/elevation/focus/zoom to Slide, and lift to Lift when available.
 `:control/semantic` and words in a schema's display `:name` also express intent.
-Unknown names remain unmapped. Explicit annotation can use any supported type.
+Explicit annotation can use any supported type.
+
+Every cue gets some expression (#1431). After manual, annotated and named
+matches, each free Pressure, Glide (X) and Slide (Y) axis takes the next
+unmapped bounded number or integer parameter. Parameters are taken in the
+effect's `:param-order`, else by name. These mappings show as **Fallback** in
+Studio's preview. A parameter whose name matches an axis the device lacks
+(pan on Push 2) stays unmapped. Turning a fallback parameter off passes its
+axis to the next parameter. `:auto? false` or `:enabled? false` turns fallback
+off with the rest of automatic mapping.
+
+Fallback mappings never change how a pad launches. A cue whose only mappings
+are fallbacks keeps the tap/hold choice: a tap toggles it on or off and a hold
+plays it momentarily. Its fallback parameters follow the pad only while the pad
+is held, so hold a toggled-on cue's pad to shape it with pressure, X and Y. It
+keeps running when you let go. A launch, including an MPE note-on with resting
+axes, keeps the cue's authored values. Push 2 has Strike and Pressure only.
+There, Pressure goes to a fallback parameter unless legacy `:velocity` flags
+already use it.
 
 ## Choose what velocity drives from Push
 
