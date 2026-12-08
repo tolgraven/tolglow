@@ -6566,9 +6566,15 @@
     result))
 
 (defn- agent-snapshot
-  "The Studio projection without the pictures a text agent cannot use."
+  "The Studio projection without the pictures a text agent cannot use, nor the
+  session ids of the agents that set up auto, the autopilot or a subscriber
+  (#1517): Studio names them for the operator, but one agent never reads
+  another's conversation id (agent_observation aliases them the same way)."
   [runtime state]
-  (update (project-snapshot runtime state) :personalities personalities/without-icons))
+  (-> (project-snapshot runtime state)
+      (update :personalities personalities/without-icons)
+      (as-> s (reduce (fn [s [k mark]] (cond-> s (map? (get s k)) (update k dissoc mark))) s
+                      [[:auto :configured-by] [:autopilot :configured-by] [:event-subscribers :agent-owners]]))))
 
 (defn- agent-actor? [actor]
   (and (string? actor) (not (str/blank? actor)) (<= (count actor) 128)))

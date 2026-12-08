@@ -554,6 +554,8 @@
         (is (= :accepted (:status (tool! h "configure_energy_autopilot" bright-autopilot))))
         (is (= agent-source (get-in (model h) [:extensions :tolglow.autopilot/configured-by])))
         (is (= agent-source (get-in (show/snapshot (:rt h)) [:autopilot :configured-by])) "Studio sees who configured it")
+        (is (not (str/includes? (pr-str (show/dispatch-tool! (:rt h) "inspect_show" {} {:conversation-id "conversation-2"})) "conversation-1"))
+            "another agent's inspection does not carry this agent's conversation id")
         (is (= 0.3 (autopilot-peak h)))
         (is (empty? (autopilot-launches h)))
         (is (= :agent-budget-loosening (get-in (model h) [:extensions :tolglow.autopilot/run :last-action :code]))

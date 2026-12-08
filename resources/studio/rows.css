@@ -171,11 +171,12 @@
   white-space: nowrap;
 }
 
-/* The first line of an agent-configured row's body (#1517). */
+/* Phones keep only the tag's first word, so the row keeps its values. */
 @media (max-width: 37.5rem) {
   .row__agent-who { display: none; }
 }
 
+/* The first line of an agent-configured row's body (#1517). */
 .row__agent-note {
   border-left: var(--line-width-hair) solid var(--status-info-line);
   color: var(--status-info);
