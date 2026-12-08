@@ -940,7 +940,7 @@
                (into [] (filter #(and (role-free? %) (not (contains? roles-by-button %)))) (sort (keys (get-in options [:layout :buttons])))))
         afterglow-options (cond-> (-> (dissoc options :vector-encoders :staged-cue-launch :history-button :timeline-zoom-encoder
                                              :period-button :period-buttons :step-editor :macro-editor :studio-mode :action-bindings
-                                             :velocity-button :button-roles :factory-buttons? action-bindings/learning-key)
+                                             :velocity-button :button-roles :factory-buttons? :save-status action-bindings/learning-key)
                                       (assoc :effect-selection-reserved-buttons
                                              (cond-> (into reserved (keys action-bindings)) velocity-button (conj velocity-button))))
                             host (assoc :pad-overlay host)
@@ -1024,7 +1024,8 @@
       ;; Inside the bindings, so a stored or session binding replaces a role.
       (or (seq roles-by-button) (seq idle))
       (roles/with-roles {:roles-by-button roles-by-button :idle idle :layout (:layout options)
-                         :palette (:palette (merge default-leds (:pad-leds options)))})
+                         :palette (:palette (merge default-leds (:pad-leds options)))
+                         :save-status (:save-status options)})
       ;; Outermost: a bound button runs its registry action and nothing else.
       ;; The show's stored bindings apply live, so the wrap is always there.
       true

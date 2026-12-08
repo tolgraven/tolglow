@@ -782,6 +782,7 @@ Some buttons have a fixed role out of the box:
 | Lock (CC 83) | Blackout on and off | red, blinking while blacked out |
 | Play (CC 85) | Play and pause the transport | green while playing, grey when stopped |
 | Tap Tempo (CC 3) | Three or more taps, each within 2 s of the last, set the tempo from the last four | amber pulse on each beat |
+| Save (CC 82) | Save the show again where it was last saved by hand (refused before the first such save) | green for 1 s when saved, red when refused |
 | Stop Clip (CC 29) | End every running launch; each releases as authored | orange while anything runs |
 | Session (CC 51) | Open the cue grid in Select (Duplicate, CC 88: Reorder; Page Left/Right: page) | the grid's button LEDs |
 | Browse (CC 111) | Open the Push Studio mode; the upper display row switches views | lit while open |
