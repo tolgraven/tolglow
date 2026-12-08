@@ -22,6 +22,14 @@
         (is (not (timbre/may-log? :debug "tolglow.show")))
         (is (not (timbre/may-log? :debug "org.eclipse.jetty.io.ManagedSelector"))))
       (testing "an existing per-namespace vector keeps its entries after the floor"
-        (is (= [logging/jetty-floor [#{"taoensso.*"} :error] [#{"*"} :warn]]
-               (:min-level (logging/with-jetty-floor {:min-level [[#{"taoensso.*"} :error] [#{"*"} :warn]]})))))
+        (is (= [logging/jetty-floor [#{"taoensso.*"} :error] [#{"*"} :debug]]
+               (:min-level (logging/with-jetty-floor {:min-level [[#{"taoensso.*"} :error] [#{"*"} :debug]]})))))
+      (testing "a stricter global level is not loosened for Jetty"
+        (is (= {:min-level :warn} (logging/with-jetty-floor {:min-level :warn}))))
+      (testing "the application's own Jetty rule wins"
+        (let [config {:min-level [[#{"org.eclipse.jetty.*"} :error] [#{"*"} :debug]]}]
+          (is (= config (logging/with-jetty-floor config)))))
+      (testing "the floor is not stacked when it sits behind other rules"
+        (let [config {:min-level [[#{"tolglow.*"} :trace] logging/jetty-floor [#{"*"} :debug]]}]
+          (is (= config (logging/with-jetty-floor config)))))
       (finally (timbre/set-config! saved)))))

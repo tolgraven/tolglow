@@ -12,12 +12,18 @@
   "Jetty loggers log at :info and above; every other namespace keeps its level."
   [#{"org.eclipse.jetty.*"} :info])
 
+(def ^:private noisy-logger
+  "The logger whose per-frame debug calls the floor exists to silence."
+  "org.eclipse.jetty.websocket.core.WebSocketCoreSession")
+
 (defn with-jetty-floor
-  "A Timbre config whose :min-level puts `jetty-floor` first. A keyword or nil
-  level becomes the catch-all after it; an existing vector keeps its entries."
+  "A Timbre config whose :min-level puts `jetty-floor` first, or `config`
+  unchanged when it already keeps Jetty's websocket debug calls off (a stricter
+  global level, its own Jetty rule, or the floor itself). A keyword or nil level
+  becomes the catch-all after the floor; an existing vector keeps its entries."
   [{:keys [min-level] :as config}]
   (cond
-    (and (vector? min-level) (= jetty-floor (first min-level))) config
+    (not (timbre/may-log? :debug noisy-logger config)) config
     (vector? min-level) (assoc config :min-level (into [jetty-floor] min-level))
     :else (assoc config :min-level [jetty-floor [#{"*"} (or min-level :trace)]])))
 
