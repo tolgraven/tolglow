@@ -521,3 +521,46 @@
           (is (re-find #"lowercase tags" (str (:message bad))) (pr-str bad))))
       (finally (show/stop! rt)))))
 
+
+(deftest every-act-example-is-accepted-by-the-real-owner
+  ;; #853 acceptance: the documented examples, on a rig that has what they name.
+  (let [effect {:id :look :version 1 :category :intensity
+                :params {:level {:type :number :default 0.5 :bounds [0.0 1.0]}
+                         :period {:type :number :default 1.0 :bounds [0.1 16.0]}
+                         :width {:type :number :default 1.0 :bounds [0.0 4.0]}
+                         :drive {:type :number :default 1.0 :bounds [0.0 2.0]}}
+                :outputs {:dimmer {:op :param :key :level}}}
+        rt (show/create-runtime
+            {:model (control/new-show
+                     {:show-id :examples
+                      :transport {:beat 0.0 :bpm 120.0 :playing? true :meter {:beats-per-bar 4 :bars-per-phrase 4}}
+                      :registry {:effects {:look effect}
+                                 :cues {:breath {:id :breath :effect-id :look :version 1}
+                                        :chase {:id :chase :effect-id :look :version 1}}}
+                      :rig {:fixtures [{:id :left :universe 1 :address 1 :channels {:dimmer 1}}
+                                       {:id :right :universe 1 :address 2 :channels {:dimmer 1}}]}})
+             :sink {:send! (fn [_ _])} :workspace-options nil :serial-effects? true})
+        launch! (fn [t cue] (:instance-id (ticking rt t #(deref (show/submit! rt {:op :cue/launch :cue-id cue :command-id (str "seed-" t)
+                                                                                     :source {:adapter :repl :session-id "op"}
+                                                                                     :launch {:mode :persistent}})
+                                                                    1000 nil))))]
+    (try
+      (let [narrow (launch! 10 :breath)
+            chase (launch! 20 :chase)
+            plan (-> (example "action.plan-phrase.json")
+                     (dissoc :basis) (assoc :id "plan-phrase")
+                     (update :post (fn [groups] (mapv (fn [g] (update g :events (fn [es] (mapv #(cond-> %
+                                                                                                (= "2:21" (:instance-id %)) (assoc :instance-id narrow)
+                                                                                                (= "2:22" (:instance-id %)) (assoc :instance-id chase))
+                                                                                             es))))
+                                                      groups))))
+            author (-> (example "action.author-effect.json") (dissoc :basis) (assoc :id "author-effect"))]
+        (is (and narrow chase))
+        (doseq [[t act] [[100 author] [300 plan]]]
+          (let [ack (ticking rt t #(show/agent-decide! rt act {:session "examples"}))]
+            (is (= :accepted (:status ack)) (str (:id act) " " (pr-str (select-keys ack [:status :code :message :errors]))))
+            (is (= (count (mapcat :events (:post act))) (count (:event-ids ack))) (str (:id act) " posts every event"))))
+        (is (= #{"br-dim" "br-chase-out" "br-breath" "br-narrow" "ret-wash" "ret-chase" "violet-in"}
+               (set (map (comp name :event-id) (:upcoming (show/schedule rt)))))
+            "all of them wait on the music"))
+      (finally (show/stop! rt)))))
