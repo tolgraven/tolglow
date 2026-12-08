@@ -3,6 +3,7 @@
   order or not at all, a repeated delivery returns the first receipt, and
   scope, millisecond and stale-basis refusals happen before the owner."
   (:require [afterglow.control.model :as control]
+            [clojure.data.json :as json]
             [clojure.test :refer [deftest is testing]]
             [tolglow.agent-decision :as decision]
             [tolglow.agent-observation :as observation]
@@ -118,10 +119,10 @@
     (try
       (is (= #{:out-of-scope} (codes (decide-at! rt 10 {:id "s1" :events [(set-mood "a" 4 1)]} {:session "s" :scopes #{}}))))
       (is (= #{:out-of-scope}
-             (codes (decide-at! rt 20 {:id "s2" :events [{:op :variable/set :id "now" :variable :mood :value 1}]}
+             (codes (decide-at! rt 20 {:id "s2" :events [{:op :cue/launch :id "now" :cue-id :wash}]}
                                 {:session "s" :scopes control})))
-          "an untimed event needs the immediate scope")
-      (is (= :accepted (:status (decide-at! rt 30 {:id "s3" :events [{:op :variable/set :id "now" :variable :mood :value 1}]}
+          "an untimed launch needs the immediate scope")
+      (is (= :accepted (:status (decide-at! rt 30 {:id "s3" :events [{:op :cue/launch :id "now" :cue-id :wash}]}
                                             {:session "s" :scopes #{:control :immediate}}))))
       (is (= #{:milliseconds}
              (codes (decide-at! rt 40 {:id "s4" :events [{:op :param/ramp :id "r" :at {:bar 4} :cue-id :wash :param :level
@@ -283,4 +284,70 @@
                                                        {:session "s" :scopes author}))))
           (is (= #{:invalid-author} (codes (decide-at! rt 70 {:id "a6" :author [{:kind :cue :cue {}}]}
                                                        {:session "s" :scopes author}))))))
+      (finally (show/stop! rt)))))
+
+(defn- ticking [rt time-ms f]
+  (let [result (future (f))]
+    (loop [n 0]
+      (when (and (not (realized? result)) (< n 400))
+        (show/tick! rt (+ time-ms n)) (Thread/sleep 2) (recur (inc n))))
+    (deref result 4000 ::timeout)))
+
+(defn- example [file]
+  (json/read-str (slurp (str "docs/research/native-agent/examples/" file)) :key-fn keyword))
+
+(deftest act-decisions-lower-to-the-parts-decide-takes
+  (testing "what lowers to nothing today is refused by name, not dropped"
+    (let [codes (fn [file] (set (map (juxt :path :code) (:errors (decision/lower-act (example file))))))]
+      (is (= #{[[:author 0 :audition] :unsupported-part] [[:post 0 :intent] :needs-scheduler-extension]}
+             (codes "action.author-effect.json")))
+      (is (contains? (codes "action.plan-phrase.json") [[:cancel 0 :intent] :needs-scheduler-extension]))
+      (is (contains? (codes "action.plan-phrase.json") [[:post 0 :guard] :needs-scheduler-extension]))))
+  (testing "parts map one to one"
+    (is (= {:decision {:id "d1" :note "n"
+                       :events [{:op "variable/set" :variable "mood" :value 1 :label "g"}
+                                {:op "param/set" :label "mine" :value 1}]
+                       :cancel [{:event-ids ["a"]} {:label "g2"} {:mine? true}]
+                       :move [{:event-id "b" :grid {:bars 1}}]
+                       :configure [{:kind :auto :request {:enabled? true} :at "next-bar"}]}
+            :errors []}
+           (decision/lower-act {:schema "tolglow-agent-act/1" :id :d1 :note "n"
+                                :post [{:group "g" :events [{:op "variable/set" :variable "mood" :value 1 :now true}
+                                                            {:op "param/set" :label "mine" :value 1}]}]
+                                :cancel [{:ids ["a"]} {:group "g2"} {:mine true}]
+                                :move [{:id "b" :grid {:bars 1}}]
+                                :configure [{:kind "auto" :configuration {:enabled? true} :at_line "next-bar"}]})))))
+
+(deftest act-decisions-apply-through-the-repl-and-the-decide-tool
+  (let [rt (runtime)]
+    (try
+      (testing "the author example, without audition and intents, publishes and launches on the real owner"
+        (let [act (-> (example "action.author-effect.json")
+                      (assoc :id "violet")
+                      (dissoc :basis)
+                      (update-in [:author 0] dissoc :audition)
+                      (update-in [:post 0] dissoc :intent))
+              ack (ticking rt 10 #(show/agent-decide! rt act {:session "repl"}))]
+          (is (= :accepted (:status ack)) (pr-str ack))
+          (is (= [:effect :cue] (mapv :kind (:authored ack))))
+          (is (= ["violet-in"] (mapv name (:event-ids ack))))))
+      (testing "sets apply now without the immediate scope; launches do not"
+        (let [act {:id "now-1" :post [{:events [{:op "variable/set" :variable "mood" :value 2 :now true}]}]}
+              ack (ticking rt 200 #(show/agent-decide! rt act {:session "repl" :scopes #{:control}}))
+              launch (ticking rt 400 #(show/agent-decide! rt {:id "now-2" :post [{:events [{:op "cue/launch" :cue-id "wash" :now true}]}]}
+                                                          {:session "repl" :scopes #{:control}}))]
+          (is (= :accepted (:status ack)) (pr-str ack))
+          (is (= [:rejected :out-of-scope [:events 0]] ((juxt :status :code (comp :path first :errors)) launch)))))
+      (testing "the decide tool resolves textual IDs, and a redelivered call returns its first receipt"
+        (let [args {:post [{:group "lift" :events [{:op "cue/launch" :cue-id "wash" :id "lift-1" :at {:bar 12}}]}]}
+              meta {:run-id "run-1" :conversation-id "chat-9" :tool-call-id "toolu_01abc" :command-id "run-1/toolu_01abc"}
+              ack (ticking rt 600 #(show/dispatch-tool! rt "decide" args meta))
+              again (ticking rt 800 #(show/dispatch-tool! rt "decide" args meta))
+              mine (ticking rt 1000 #(show/dispatch-tool! rt "decide" {:id "drop-mine" :cancel [{:mine true}]}
+                                                          (assoc meta :tool-call-id "toolu_02")))]
+          (is (= :accepted (:status ack)) (pr-str ack))
+          (is (= (:event-ids ack) (:event-ids again)))
+          (is (= ["lift-1"] (mapv name (:event-ids again))))
+          (is (= :accepted (:status mine)) (pr-str mine))
+          (is (= ["lift-1"] (mapv name (:cancelled mine))) "mine reaches this conversation's own events")))
       (finally (show/stop! rt)))))

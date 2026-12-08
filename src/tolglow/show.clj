@@ -6861,6 +6861,7 @@
           "cancel_scheduled" [:command (merge envelope (select-keys arguments [:event-ids :label :destination])
                                               (when (:mine? arguments) {:posted-by (select-keys (:source envelope) [:adapter :session-id])})
                                               {:op :schedule/cancel})]
+          "decide" [:decide arguments]
           "inspect_schedule" [:inspect-schedule nil]
           "inspect_connections" [:inspect-connections nil]
           "configure_connections" [:configure-connections arguments]
@@ -6885,6 +6886,16 @@
       :inspect-schedule (agent-inspection runtime state #(subscribers/compact-view model))
       :inspect-connections (agent-inspection runtime state #(inspect-connections runtime model))
       :configure-connections (configure-connections! runtime payload envelope)
+      ;; agent-decision requires this namespace, so it is resolved at call time.
+      ;; A decision without an id is named by its tool call, so a redelivered
+      ;; call returns its first receipt.
+      :decide ((requiring-resolve 'tolglow.agent-decision/decide-act!)
+               runtime payload
+               {:session (get-in envelope [:source :session-id])
+                :scopes @(requiring-resolve 'tolglow.agent-decision/chat-scopes)
+                :decision-id (some-> (or (:tool-call-id metadata) (:command-id metadata))
+                                     str (str/replace #"[^A-Za-z0-9_.:-]" "_")
+                                     (as-> id (subs id 0 (min 64 (count id)))))})
       :inspect-lighting (agent-inspection runtime state
                           (fn [] (venue-tools/inspect state payload #(measure-sources runtime state %))))
       :preview-look (let [{:keys [cue-id params offsets] :or {offsets []}} payload]
@@ -6933,11 +6944,17 @@
     (if (seq problems)
       {:status :rejected :code :invalid-look-preview :message (:message (first problems)) :errors problems}
       (let [observation (:observation metadata)
-            {:keys [value errors]} (if observation
+            {:keys [value errors]} (cond
+                                     ;; A decision names its own basis (basis.obs), observed by this conversation.
+                                     (= "decide" tool)
+                                     (agent-observation/resolve-decision
+                                      model arguments {:store (:agent-observations runtime)
+                                                       :session (or (:session observation) (:conversation-id metadata) (:run-id metadata))})
+                                     observation
                                      (agent-observation/resolve-tool model tool arguments
                                                                      (assoc (select-keys observation [:session :basis])
                                                                             :store (:agent-observations runtime)))
-                                     (agent-observation/resolve-tool model tool arguments))]
+                                     :else (agent-observation/resolve-tool model tool arguments))]
         (if (seq errors)
           (unresolved-refusal errors)
           ;; The owner must use the epoch that supplied the references even if the
@@ -6963,6 +6980,27 @@
                                    (if (= "set_lighting_scene" tool) arguments (data/normalize-json arguments))
                                    (assoc (select-keys options [:session :basis])
                                           :store (:agent-observations runtime)))))
+
+(defn agent-decide!
+  "Apply one agent decision from the REPL as the decide tool does (#853):
+  act is a `tolglow-agent-act/1` decision (post, cancel, move, configure,
+  author), its IDs resolved as tool calls resolve theirs, then lowered and
+  applied all or nothing by tolglow.agent-decision. opts: :session
+  (required, the agent session the decision speaks for), :scopes (default
+  agent-decision/chat-scopes), :timeout-ms. A decision needs an :id; the same
+  id again returns the first receipt.
+
+    (show/agent-decide! runtime {:id \"d1\" :post [{:events [{:op \"cue/launch\" :cue-id \"wash\" :grid {:bars 1}}]}]}
+                        {:session \"repl\"})"
+  [runtime act {:keys [session] :as opts}]
+  (let [{:keys [value errors]} (agent-observation/resolve-decision
+                                (:model @(:state runtime)) (data/normalize-json act)
+                                {:store (:agent-observations runtime) :session session})]
+    (if (seq errors)
+      (unresolved-refusal errors)
+      ((requiring-resolve 'tolglow.agent-decision/decide-act!)
+       runtime value (merge {:scopes @(requiring-resolve 'tolglow.agent-decision/chat-scopes)}
+                            (select-keys opts [:session :scopes :timeout-ms]))))))
 
 (defn start-chat!
   "Start a chat on this show. The initial snapshot and tool calls are bound to
