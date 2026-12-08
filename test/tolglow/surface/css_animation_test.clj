@@ -58,13 +58,20 @@
 
 (deftest writes-css-back
   (let [frames (get (css/parse-keyframes "@keyframes a { 0% { color: #ff0000; animation-timing-function: ease-in } 100% { opacity: .5; color: rgba(0,0,255,.5) } }") "a")]
-    (is (= "@keyframes a {\n  0.0% { color: rgb(255, 0, 0); animation-timing-function: cubic-bezier(0.42, 0.0, 1.0, 1.0); }\n  100.0% { color: rgba(0, 0, 255, 0.5); opacity: 0.5; }\n}"
+    (is (= "@keyframes a {\n  0.0% { color: rgb(255, 0, 0); animation-timing-function: ease-in; }\n  100.0% { color: rgba(0, 0, 255, 0.5); opacity: 0.5; }\n}"
            (css/keyframes-css "a" frames)))
     (is (= frames (get (css/parse-keyframes (css/keyframes-css "a" frames)) "a")) "Round trip")
-    (is (= "2.0s linear 0.25s infinite alternate none running a"
+    (is (= "2s linear 0.25s infinite alternate none running a"
            (css/animation-css (css/parse-animation "a 1bar linear .5beat infinite alternate") {:bpm 120.0})))
     (is (= "reverse" (:name (css/parse-animation (css/animation-css (assoc (css/parse-animation "x 1s") :name "reverse")))))
-        "A name like a keyword survives the round trip")))
+        "A name like a keyword survives the round trip")
+    (is (= "1bar ease 0s infinite normal none running a" (css/animation-css (css/parse-animation "a 1bar infinite") {:musical-units? true}))
+        "Musical units kept on request")
+    (is (= "2beats ease 1s 3 alternate b" (css/animation-css (css/parse-animation "b 2beats 1s 3 alternate") {:musical-units? true :short? true}))
+        "Short form leaves out CSS defaults")
+    (is (= "1s ease 0s 1 normal none running reverse" (css/animation-css (assoc (css/parse-animation "x 1s") :name "reverse") {:short? true}))
+        "A name that reads as a keyword keeps the full form")
+    (is (= "cubic-bezier(0.1, 0.2, 0.3, 0.4)" (css/timing-css (css/parse-timing "cubic-bezier(.1,.2,.3,.4)"))))))
 
 (deftest edge-cases
   (is (= {:progress 1.0 :iteration ##Inf :before? false} (css/progress (css/parse-animation "z 0s infinite both") {:time-ms 10}))

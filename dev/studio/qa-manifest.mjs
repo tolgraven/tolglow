@@ -93,6 +93,8 @@ export const entries = [
   onHost('device-retirement', 'device-retirement-qa.mjs', {ns: 'tolglow.qa.device-retirement-studio', args: ['{port}', '{work}'],
                                                          ready: 'device-retirement-qa blocked'},
          {scriptArgs: ['{origin}', '{work}']}),
+  onHost('push-light', 'push-light-qa.mjs', {ns: 'tolglow.qa.push-light-studio', args: ['{port}', '{work}'], ready: 'push-light-qa ready'},
+         {scriptArgs: ['{origin}', '{work}']}),
   onHost('live-capture', 'live-capture-browser-qa.mjs', {ns: 'tolglow.qa.live-capture-studio', args: ['{port}', '{work}'], ready: 'live-capture-qa ready'},
          {scriptArgs: ['{origin}', '{work}']}),
   onHost('live-launcher', 'live-launcher-browser-qa.mjs', {ns: 'tolglow.qa.live-launcher-studio', args: ['{port}', '{work}'], ready: 'live-launcher-qa ready'},

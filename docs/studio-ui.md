@@ -425,7 +425,18 @@ vector and colour parameters. **+ Push** adds one panel that mirrors each
 connected Push 3: its display, scene and function buttons in the colours
 their LEDs show now (`[:status :push-buttons]`, #1439), with the Push's mode
 in the display strip. Clicking a button opens the palette to pick the action
-it runs, as the Push's Learn button does. Added panels have **Remove** in their frame. A
+it runs, as the Push's Learn button does. The panel's **Light** switch makes a
+click open the button's light editor instead (#1441):
+- presets (Off, Blink, Pulse, Breathe, Custom);
+- a strip showing one cycle of the colour, with stops you click to add, drag or
+  arrow to move, and delete;
+- each stop's colour and the CSS timing to the next stop;
+- length in beats, bars or ms, repeat count and direction;
+- a CSS view of the same animation, editable both ways.
+
+**Save to show** stores it in the `:controllers` settings (below), where
+connected Push 3s pick it up. Animated keys run the same CSS in the panel,
+at the show's tempo. Added panels have **Remove** in their frame. A
 tile binds to a cue ID and a parameter name, not to an instance, so it follows
 the cue's latest launch, says when the cue is not running and survives
 reloads. Tiles write through the same `:studio/param-set` command and shared
@@ -867,7 +878,8 @@ plan in #1447.
 `tolglow-breathe`. Durations and delays may be in beats or bars (`2beats`,
 `1bar`) and then follow the transport. Each animated button gets a palette
 slot (100-120) whose exact colour is rewritten at most every 40 ms. The
-Studio mirror shows the brightest keyframe colour, steady. A show can store
+mirror's status reports the brightest keyframe colour; the Studio Push panel
+runs the stored animations natively. A show can store
 animations for every Push 3 in the `:controllers` settings scope,
 `{:button-animations {:push-3 {:lock "..."}} :animation-css "@keyframes ..."}`;
 connected sessions with any Tolglow part (factory buttons count) pick them
