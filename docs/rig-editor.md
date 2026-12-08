@@ -27,11 +27,12 @@ checkpoint. **Discard draft** restores the currently committed rig and clears
 path authoring. Changing shows or server runtime clears old editor drafts and
 pending publication receipts.
 
-The existing fixture library below the editor supplies search/import/add/patch,
-and the collapsible top-down placement view remains available. Room dimensions,
-fixture patch fields and truss creation remain in their existing panels. These
-panels use the same rig draft; their independent edits are not added to the 3D
-editor's undo history.
+Under the editor, the page is a sheet of rows (see
+[Studio UI](studio-ui.md#rig--space-below-the-editor)): one row per fixture
+and truss with its patch and position fields, **Size** and **Atmosphere** for
+the room, the **Floor plan** (the top-down placement view), and the **Fixture
+library** for search/import/add/patch. They use the same rig draft; their
+independent edits are not added to the 3D editor's undo history.
 
 ## Place fixtures from the library
 
@@ -236,7 +237,7 @@ rejects cycles, unpatched heads and links whose direction leaves the plane.
 
 ## Room clearance
 
-Open **Rig → Room & fixtures** to inspect the phone calibration. **Measured fog
+Open **Rig & space → Room → Atmosphere** to inspect the phone calibration. **Measured fog
 clearance** gives the total half-life in seconds, extinction per metre, sightline
 length and the fit's R². A clearing-tail measurement can leave extinction
 unmeasured. The total already includes ventilation. The configured air changes

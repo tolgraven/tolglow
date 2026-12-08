@@ -4,7 +4,8 @@
   colours it sampled. Edits use the same `tolglow.video.mapping` operations
   as the REPL (`show/video-action! runtime :edit op`) through
   /api/video-mapping; the committed settings come back on the state stream."
-  (:require [clojure.string :as str]
+  (:require [tolglow.studio.ui.row :as row]
+            [clojure.string :as str]
             [re-frame.core :as rf]
             [reagent.core :as r]
             [tolglow.studio.events :as events]
@@ -353,11 +354,15 @@
                 (some #(when (= (:strip ui) (:id %)) %) (:strips mapping)))
         used (set (keep :layout (:strips mapping)))
         layouts (remove #(used (:id %)) (layout-choices rig))]
-    [:section#video-strips.panel {:aria-label "Video strip mapping"}
-     [:div.panel-top [:span.section-label "VIDEO STRIPS"]
-      [:span.small.muted (if (:frozen? status) "Transport stopped · frames held" "Sampled from the latched frame")]
-      [tools/history-bar (:history status)]]
-     [:div.form-body
+    [row/row {:id "rig/video-strips" :title "Video strips" :body-class "video-strips-panel"
+              :status (cond (:error ui) :error (seq (:strips mapping)) :active :else :faint)
+              :values [["sources" (count (:sources settings))]
+                       ["strips" (count (mapcat :strips (vals (:mappings settings))))]
+                       ["" (when (:frozen? status) "frames held")]]}
+     [:div#video-strips.form-body
+      [:div.panel-top
+       [:span.small.muted (if (:frozen? status) "Transport stopped · frames held" "Sampled from the latched frame")]
+       [tools/history-bar (:history status)]]
       [sources-panel settings status (assoc ui :source source)]
       (cond
         (nil? source) [:p.small.muted "Add a test grid, or a Syphon source from Resolume or another app on this Mac."]

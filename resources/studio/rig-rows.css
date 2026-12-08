@@ -1,0 +1,107 @@
+/* Rig & space as rows (ground-up redesign, #1488 step 4): the 3D editor on
+   top, then every fixture, truss, room setting and panel as one row of
+   the shared sheet (rows.css). The feature sheets keep styling the forms
+   inside; this sheet removes the card each of them used to draw. */
+
+/* Title, filter and Save on one line; the filter takes its own line where
+   they don't fit. */
+#view-rig .view-heading {
+  align-items: center;
+  flex-direction: row;
+}
+
+#view-rig .view-heading > .view-filter {
+  flex: 0 1 28rem;
+}
+
+#view-rig .view-heading > .button {
+  margin-inline-start: auto;
+}
+
+/* A converted panel no longer draws its own card or keeps its own margin. */
+#view-rig .row .row__body:is(.fixture-library, .rdm-panel, .spatial-panel, .zoom-preferences, .rig-translation, .translation-review) {
+  margin: 0;
+  overflow: visible;
+}
+
+#view-rig .row__body > :first-child {
+  margin-block-start: 0;
+}
+
+#view-rig .row__body > :is(.form-body, .rig-translation-fields, .zoom-preference-fields, .translation-review) {
+  padding: 0;
+}
+
+#view-rig .row__body .panel-top {
+  background: none;
+  block-size: auto;
+  border: 0;
+  min-block-size: 0;
+  padding: 0 0 var(--space-s);
+}
+
+/* The RDM and library forms brought their own section padding. */
+#view-rig .row__body.rdm-panel :is(.rdm-connection, .rdm-jobs, .rdm-footer) {
+  padding-inline: 0;
+}
+
+#view-rig .row__body.rdm-panel .rdm-show-fixtures {
+  padding-inline: 0 var(--space-m);
+}
+
+#view-rig .row__body.rdm-panel .rdm-device {
+  padding-inline: var(--space-m) 0;
+}
+
+#view-rig .row__body.rdm-panel > :is(.rdm-error, .rdm-notice) {
+  padding-inline: 0;
+}
+
+/* One fixture or truss: its name, then its numbers on one line. */
+#view-rig .row__body > .fixture-card {
+  background: none;
+  border: 0;
+  display: grid;
+  gap: var(--space-s);
+  padding: 0;
+}
+
+#view-rig .row__body .fixture-card-head {
+  margin: 0;
+}
+
+#view-rig .row__body .fixture-card-head > label {
+  color: var(--fg-4);
+  display: grid;
+  flex: 1 1 auto;
+  font-size: var(--font-3xs);
+  gap: var(--space-xxs);
+}
+
+#view-rig .row__body .fixture-card-head input {
+  background: var(--bg-1);
+  border-color: var(--line-color);
+  font-size: var(--font-xs);
+  padding: var(--space-xs);
+}
+
+#view-rig .row__body .fixture-card-head > .fixture-id {
+  align-self: end;
+  padding-block-end: var(--space-xs);
+}
+
+#view-rig .row__body .fixture-remove {
+  justify-self: start;
+}
+
+/* The floor plan inside its row. */
+#view-rig .row__body > .rig-plan-panel {
+  margin: 0;
+}
+
+@media (max-width: 37.5rem) {
+  #view-rig .view-heading > .view-filter {
+    flex: 1 1 100%;
+    order: 1;
+  }
+}

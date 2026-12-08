@@ -14,10 +14,16 @@ const footprint = ['preserve-footprint', 'preserve-degrees', 'fixed-beam'];
 async function open(page) {
   await page.goto(`${origin}/rig`);
   await page.locator('#connection-dot.connected').waitFor({ state: 'attached' });
-  const panel = page.locator('.zoom-preferences');
-  const summary = panel.locator('summary');
-  assert.equal(await panel.locator('.zoom-preference-fields').count(), 0, 'Collapsed controls do not mount');
-  await summary.click();
+  // Rig → Other rigs → Fixture fallback order is a lazy row (ui/row): its
+  // editor mounts when the row is pinned.
+  const panel = page.locator('#row-rig-fallback-order');
+  const summary = panel.locator('.row__head');
+  await panel.waitFor();
+  // A pinned row stays pinned across reloads, so a later open finds it open.
+  if (await panel.getAttribute('data-open') === null) {
+    assert.equal(await panel.locator('.zoom-preference-fields').count(), 0, 'Collapsed controls do not mount');
+    await summary.click();
+  }
   await panel.getByLabel('Source fixture type').selectOption(source);
   await panel.getByLabel('Target fixture type').selectOption(target);
   return panel;
@@ -40,7 +46,7 @@ async function waitForReplCommit() {
 
 async function checkLayout(page, panel) {
   const geometry = await panel.evaluate(node => {
-    const controls = [...node.querySelectorAll('summary, select, button')];
+    const controls = [...node.querySelectorAll('.row__body select, .row__body button')];
     return {
       contentFits: node.scrollWidth <= node.clientWidth,
       fitsViewport: node.getBoundingClientRect().right <= document.documentElement.clientWidth,
@@ -82,7 +88,7 @@ try {
         assert.ok(await panel.getByRole('button', { name: 'Restore default' }).isDisabled());
         await writeFile(join(handshake, 'browser-ready'), 'ready\n');
         await checkOrder(panel, replOrder);
-        const summary = panel.locator('summary');
+        const summary = panel.locator('.row__head');
         await summary.click();
         await panel.locator('.zoom-preference-fields').waitFor({ state: 'detached' });
         await writeFile(join(handshake, 'browser-closed'), 'closed\n');

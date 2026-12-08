@@ -3,7 +3,8 @@
   reference rig, read every decision by cue with its class, choice, actor and
   flags, and pin, drop, confirm or re-choose one. Sends the operation maps
   `tolglow.rig.translation-review` takes at the REPL."
-  (:require [clojure.string :as str]
+  (:require [tolglow.studio.ui.row :as row]
+            [clojure.string :as str]
             [re-frame.core :as rf]
             [reagent.core :as r]
             [tolglow.studio.db-slice :as db-slice]
@@ -445,8 +446,5 @@
      (when (= :ready phase) [results state])]))
 
 (defn panel []
-  (r/with-let [open? (r/atom false)]
-    [:details.panel.translation-review
-     {:on-toggle #(reset! open? (.. % -currentTarget -open))}
-     [:summary "Translation review"]
-     (when @open? [db-slice/view panel-paths fields])]))
+  [row/row {:id "rig/translation-review" :title "Translation review" :body-class "translation-review" :status :faint :lazy? true}
+   [db-slice/view panel-paths fields]])

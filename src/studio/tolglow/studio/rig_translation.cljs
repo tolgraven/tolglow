@@ -1,6 +1,7 @@
 (ns tolglow.studio.rig-translation
   "Inspect source-head assignments against the target rig from a saved show export."
-  (:require [clojure.string :as str]
+  (:require [tolglow.studio.ui.row :as row]
+            [clojure.string :as str]
             [re-frame.core :as rf]
             [reagent.core :as r]
             [tolglow.studio.db-slice :as db-slice]
@@ -373,13 +374,13 @@
        (when error [:p.small {:role "alert"} error])
        (when-not (online? db) [:p.small.muted "Connect to the target show to preview assignments."])])))
 
-(defn panel []
-  (r/with-let [open? (r/atom false)]
-    [:details.panel.rig-translation
-     {:on-toggle (fn [event]
-                   (let [show? (.. event -currentTarget -open)]
-                     (reset! open? show?)
-                     (when-not show? (rf/dispatch [::close]))))}
-     [:summary "Fixture translation preview"]
-     (when @open? [db-slice/view panel-paths fields])]
+(defn- preview
+  "The preview while its row is looked at; closing the row ends it."
+  []
+  (r/with-let []
+    [db-slice/view panel-paths fields]
     (finally (rf/dispatch [::close]))))
+
+(defn panel []
+  [row/row {:id "rig/translation-preview" :title "Fixture translation preview" :body-class "rig-translation" :status :faint :lazy? true}
+   [preview]])

@@ -5,7 +5,8 @@
   /api/video-mapping. The Room draws each surface with
   `tolglow.video.surface/mesh` from the pose the show evaluated, and marks
   the heads the show reports in contact."
-  (:require [clojure.string :as str]
+  (:require [tolglow.studio.ui.row :as row]
+            [clojure.string :as str]
             [re-frame.core :as rf]
             [tolglow.studio.events :as events]
             [tolglow.studio.spatial-fields :as fields]
@@ -212,11 +213,15 @@
         surfaces (:surfaces settings)
         current (or (get surfaces selected) (second (first (sort-by (comp str key) surfaces))))
         source (first (sort-by str (keys (:sources settings))))]
-    [:section#video-surfaces.panel {:aria-label "Video surfaces"}
-     [:div.panel-top [:span.section-label "VIDEO SURFACES"]
-      [:span.small.muted "Project a source onto a plane, wavy sheet or sphere in the room"]
-      [tools/history-bar (:history status)]]
-     [:div.form-body
+    [row/row {:id "rig/video-surfaces" :title "Video surfaces" :body-class "video-surfaces-panel"
+              :status (if (seq surfaces) :active :faint)
+              :values [["surfaces" (count surfaces)]
+                       ["in contact" (when (seq surfaces)
+                                       (reduce + (map #(get-in status [:surfaces :authored % :count] 0) (keys surfaces))))]]}
+     [:div#video-surfaces.form-body
+      [:div.panel-top
+       [:span.small.muted "Project a source onto a plane, wavy sheet or sphere in the room"]
+       [tools/history-bar (:history status)]]
       [:div.form-row
        (for [[id s] (sort-by (comp str key) surfaces)]
          ^{:key (str id)}

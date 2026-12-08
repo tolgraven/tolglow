@@ -259,6 +259,71 @@ try {
   await tablet.evaluate(() => localStorage.removeItem('tolglow.rows-open'));
   await tablet.close();
 
+  // Rig & space: the 3D editor on top, then one row per fixture and truss,
+  // the room, and every panel, in two columns.
+  const rig = await browser.newPage({viewport: {width: 1440, height: 900}});
+  rig.on('pageerror', error => errors.push(String(error)));
+  await rig.goto(origin + '/rig');
+  await rig.locator('#row-rig-room-size').waitFor();
+  const fixtureRows = rig.locator('#view-rig .row[data-row^="rig/fixture/"]');
+  await fixtureRows.first().waitFor();
+  const fixtureCount = await fixtureRows.count();
+  assert.ok(fixtureCount >= 2, `one row per fixture (${fixtureCount})`);
+  assert.equal(await rig.locator('#view-rig .row[data-open]').count(), 0, 'Rig rows start closed');
+  assert.equal(await rig.locator('#view-rig :is(.rig-layout, .rig-help, details.rig-plan-alternative, .truss-editor, section.fixture-library, section.rdm-panel)').count(), 0,
+               'no leftover cards under the editor');
+  for (const id of ['room-size', 'atmosphere', 'plan', 'fixture-library', 'rdm', 'spatial', 'video-strips', 'shader-cues', 'video-surfaces',
+                    'fallback-order', 'translation-preview', 'translation-review'])
+    assert.equal(await rig.locator(`#row-rig-${id}`).count(), 1, `Rig has the ${id} row`);
+  const firstFixture = fixtureRows.first();
+  assert.match(await firstFixture.locator('.row__values').innerText(), /U\d+\s*\d{3}(–\d{3})?/, 'a fixture row shows its address span');
+  // Pinning a fixture and editing its address updates the row line (a draft: nothing is saved).
+  await firstFixture.locator('.row__head').click();
+  const address = firstFixture.getByRole('spinbutton', {name: / Address$/});
+  await address.fill('200');
+  await rig.waitForFunction(row => /200/.test(row.querySelector('.row__values').innerText), await firstFixture.elementHandle());
+  await firstFixture.locator('.row__head').click();
+  // A lazy row mounts its editor only while open, and lets go of it when closed.
+  const plan = rig.locator('#row-rig-plan');
+  assert.equal(await plan.locator('#rig-plan').count(), 0, 'the floor plan is not rendered while its row is closed');
+  await plan.locator('.row__head').click();
+  await plan.locator('#rig-plan').waitFor();
+  await plan.locator('.row__head').click();
+  await plan.locator('#rig-plan').waitFor({state: 'detached'});
+  // The group's action adds an item as a row.
+  const trussRows = rig.locator('#view-rig .row[data-row^="rig/truss/"]');
+  const trusses = await trussRows.count();
+  await rig.locator('#view-rig [data-row-group="rig/room"] .row-group__action button').click();
+  await rig.waitForFunction(n => document.querySelectorAll('#view-rig .row[data-row^="rig/truss/"]').length === n + 1, trusses);
+  // The heading filter narrows fixtures, trusses and panels alike.
+  await rig.locator('#view-rig .view-filter__input').fill('rdm');
+  await rig.locator('#view-rig .view-filter__count').waitFor();
+  assert.deepEqual(await rig.locator('#view-rig .row:not([data-filtered])').evaluateAll(all => all.map(row => row.dataset.row)), ['rig/rdm']);
+  await rig.locator('#view-rig .view-filter__input').fill('');
+  await rig.screenshot({path: join(directory, 'rig-closed.png'), fullPage: true});
+  await rig.evaluate(() => localStorage.removeItem('tolglow.rows-open'));
+  await rig.close();
+
+  for (const [name, width, height] of [['tablet', 820, 1180], ['phone', 390, 844]]) {
+    const small = await browser.newPage({viewport: {width, height}, hasTouch: true, isMobile: name === 'phone'});
+    small.on('pageerror', error => errors.push(String(error)));
+    await small.goto(origin + '/rig');
+    await small.locator('#row-rig-room-size').waitFor();
+    assert.equal(await small.evaluate(() => document.documentElement.scrollWidth), width, `no sideways scroll on Rig on a ${name}`);
+    await small.locator('#row-rig-room-size .row__head').tap();
+    await small.locator('#row-rig-room-size[data-open] #room-width').waitFor();
+    await small.locator('#view-rig .row[data-row^="rig/fixture/"] .row__head').first().tap();
+    assert.equal(await small.evaluate(() => document.documentElement.scrollWidth), width, `open Rig rows do not widen a ${name}`);
+    if (name === 'phone') {
+      const headTouch = await small.locator('#row-rig-room-size .row__head').evaluate(el => el.getBoundingClientRect().height);
+      assert.ok(headTouch >= 40, `a Rig row is a touch target on a phone (${headTouch}px)`);
+    }
+    await small.setViewportSize({width, height: Math.min(12000, await small.evaluate(() => document.documentElement.scrollHeight))});
+    await small.screenshot({path: join(directory, `rig-${name}-pinned.png`)});
+    await small.evaluate(() => localStorage.removeItem('tolglow.rows-open'));
+    await small.close();
+  }
+
   assert.deepEqual(errors, [], 'no page errors');
   console.log('rows-qa ok');
 } finally {

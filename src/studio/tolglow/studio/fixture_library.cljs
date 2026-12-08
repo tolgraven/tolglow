@@ -1,6 +1,7 @@
 (ns tolglow.studio.fixture-library
   "Re-frame fixture discovery, import review, publication and explicit rig patching."
-  (:require [clojure.string :as str] [cljs.reader :as reader] [re-frame.core :as rf] [reagent.core :as r]
+  (:require [tolglow.studio.ui.row :as row]
+            [clojure.string :as str] [cljs.reader :as reader] [re-frame.core :as rf] [reagent.core :as r]
             [tolglow.studio.events :as events]
             [tolglow.studio.pretty :as pretty]
             [tolglow.studio.fog-fields :as fog]
@@ -521,11 +522,11 @@
     :reagent-render
     (fn [db]
       (let [s @(rf/subscribe [:fixtures/state])]
-        [:section.panel.fixture-library {:aria-label "Fixture library and import"}
-         [:div.panel-top [:span.section-label "FIXTURE LIBRARY"]
-          [:span.small.muted (str (get-in s [:metadata :document-count] 0) " definitions available offline")]]
-         [:div.fixture-library-intro [:h2 "Build your rig from real fixture definitions"]
-          [:p "Find a fixture, choose its mode, and review its channels before adding it to the room."]]
+        [row/row {:id "rig/fixture-library" :title "Fixture library" :body-class "fixture-library"
+                  :status (cond (:error s) :error (:busy s) :running :else :faint)
+                  :values [["definitions offline" (get-in s [:metadata :document-count] 0)]
+                           ["" (when (:busy s) (str (name (:busy s)) "…"))]]}
+         [:p.small.muted "Find a fixture, choose its mode, and review its channels before adding it to the room."]
          (when (:busy s) [:div.fixture-status {:role "status"} (str/capitalize (name (:busy s))) "…"])
          (when (:error s) [:div.fixture-status.fixture-invalid {:role "alert"} (:error s)])
          (when (:notice s) [:div.fixture-status {:role "status"} (:notice s)])

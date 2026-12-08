@@ -28,6 +28,19 @@
   font-size: var(--font-xs);
 }
 
+/* The one thing a group can add ("Add truss"), at the end of its heading
+   without making the heading taller than a plain one. */
+.row-group__action {
+  margin-block: calc(-1 * var(--space-xs));
+  margin-inline-start: auto;
+}
+
+.row-group__action > :is(button, .button) {
+  font-size: var(--font-xs);
+  min-block-size: 0;
+  padding-block: var(--space-xxs);
+}
+
 .row {
   --row-peek-delay: 250ms;
   border-block-end: var(--line-width-hair) solid var(--line-color);
