@@ -76,13 +76,13 @@
   (let [output (atom nil)
         frames (atom [])
         {:keys [submit run!]} (held-tasks)
-        rt (show/create-runtime (merge options
-                                       {:model (or model (show-model)) :workspace-options nil :effect-log! (fn [_]) :workers 2
-                                 :prepare-launches (cond (fn? prepare?) prepare?
-                                                         (= :sync prepare?) (fn [task] (task))
-                                                         prepare? submit)
-                                 :sink {:send! (fn [universes _]
-                                                 (reset! output (into (sorted-map) (map (fn [[u b]] [u (mapv #(bit-and 255 %) b)])) universes)))}}))]
+        rt (show/create-runtime (merge {:model (or model (show-model)) :workspace-options nil :effect-log! (fn [_]) :workers 2
+                                        :prepare-launches (cond (fn? prepare?) prepare?
+                                                                (= :sync prepare?) (fn [task] (task))
+                                                                prepare? submit)
+                                        :sink {:send! (fn [universes _]
+                                                        (reset! output (into (sorted-map) (map (fn [[u b]] [u (mapv #(bit-and 255 %) b)])) universes)))}}
+                                       options))]
     (try
       (script rt
               (fn [t]
@@ -163,7 +163,9 @@
                      (step! 25)
                      (when (:launch-prep rt) (is (= 1 (prepare!))))
                      (ticks step! 50 1500))
-                   nil {:grid-lookahead-frames 4})]
+                   nil {:grid-lookahead-frames 4})
+            [frame] (launch-frame prepared)]
+        (is (< (:beat frame) 1.0) "the burst was admitted ahead of its beat")
         (is (same-frames? inline prepared) (pr-str (first-diff inline prepared)))
         (is (= {:prepared 11 :installed 9 :rejected 2} (:counts prepared)))))))
 
