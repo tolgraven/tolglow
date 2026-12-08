@@ -7209,10 +7209,11 @@
                                        now #((::push-mode device) (:local @(:state device)))
                                        press! #(doseq [message %] (device-session/receive! device message))]]
                              (locking (:lock device)
-                               ;; A cue grid opened with Reorder needs Select twice to close.
+                               ;; The deepest stack is Studio over the step editor over a Reorder grid:
+                               ;; Browse, Clip, then Select twice.
                                (loop [n 0]
                                  (let [current (now)]
-                                   (when (and (< n 3) (not= :push/live current) (not= mode current))
+                                   (when (and (< n 4) (not= :push/live current) (not= mode current))
                                      (when-let [b (get buttons current)] (press! b) (recur (inc n))))))
                                (when (and (not= :push/live mode) (not= mode (now)))
                                  (press! (get buttons mode)))
@@ -7419,6 +7420,8 @@
                                                         :step-editor push-3-surface/validate-step-editor!
                                                         :studio-mode push-3-surface/validate-studio-mode!}
                                                        (get-in (:model @(:state runtime)) (conj action-bindings/settings-path :push-3))))
+            ;; :step-editor false keeps the default step editor off (#1447).
+            options (cond-> options (false? (:step-editor options)) (dissoc :step-editor))
             ;; The Push 3 Select/Reorder pad grid (#545), validated before any port opens.
             push-3-grid? (and (= :push-3 kind) (some? (:cue-grid options)))
             _ (when push-3-grid? (push-3-surface/validate-options! options))

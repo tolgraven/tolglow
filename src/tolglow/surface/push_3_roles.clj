@@ -14,8 +14,9 @@
     the transport, green while playing; :stop-clip ends every running
     launch, orange while anything runs; :tap-tempo sets the tempo from
     three or more taps and pulses amber on the beat.
-  - with-default-modes gives Session the cue grid and Browse the Studio
-    mode when the session sets neither and the buttons are free. :button-roles {id role-or-false} on the
+  - with-default-modes gives Session the cue grid, Clip the step editor
+    over it and Browse the Studio mode when the session sets none of them
+    (false turns one off) and the buttons are free. :button-roles {id role-or-false} on the
     session replaces or turns off a default; a button an action binding
     (#1326) or another part takes is not given its role.
 
@@ -315,10 +316,14 @@
   "Buttons a session already gives to a part or binding, which the
   defaults leave alone."
   [{:keys [capture-button period-button period-buttons velocity-button studio-mode vector-encoders
-           staged-cue-launch pad-overlay action-bindings history-button cue-grid step-editor macro-editor]} stored]
+           staged-cue-launch pad-overlay action-bindings history-button cue-grid step-editor macro-editor
+           button-roles button-bindings temporary-encoder-modifier]} stored]
   (into #{} (filter keyword?)
         (concat [capture-button period-button velocity-button history-button (:host-button pad-overlay)
-                 (when (map? studio-mode) (:button studio-mode))]
+                 temporary-encoder-modifier (when (map? studio-mode) (:button studio-mode))]
+                ;; A role or Afterglow binding the session sets by hand wins over a default mode.
+                (keep (fn [[id role]] (when role id)) button-roles)
+                (when (map? button-bindings) (keys button-bindings))
                 (when (map? step-editor) (concat (vals (dissoc step-editor :page-buttons :sequence-id :duration-encoder))
                                                  (:page-buttons step-editor)))
                 (when (map? macro-editor) (vals macro-editor))
@@ -335,8 +340,11 @@
   row switching its views, and User the User page of Learn-bound pads. A
   button the session gives to another part, or
   that the show's stored bindings (stored, {button binding}) take, is left
-  out. validate maps :cue-grid and :studio-mode to fns that throw ex-info
-  on options they refuse."
+  out. Clip opens the step editor over the grid: Mute, Delete and
+  Duplicate held edit steps, Page Left/Right page them, all left to the grid
+  and effect selection while it is closed. validate maps :cue-grid,
+  :step-editor and :studio-mode to fns that throw ex-info on options they
+  refuse; a part without one is not defaulted."
   ([options validate] (with-default-modes options validate nil))
   ([options validate stored]
    (if (or (false? (:factory-buttons? options)) (not (map? (:layout options))))
@@ -360,7 +368,11 @@
            ;; Page Left/Right paging, all left to the grid while it is closed.
            taken (taken-buttons options stored)
            shared (set (keys (get-in options [:cue-grid :buttons])))
-           free (fn [cc] (let [id (button-at (:layout options) cc)] (when (and id (or (contains? shared id) (not (contains? taken id)))) id)))
+           free (fn [cc] (let [id (button-at (:layout options) cc)]
+                           (when (and id (or (contains? shared id) (not (contains? taken id)))
+                                      (not (contains? (:button-bindings options) id))
+                                      (not= id (:temporary-encoder-modifier options)))
+                             id)))
            steps (when-let [clip (at taken 113)]
                    (when-let [mute (at taken 60)]
                      (cond-> {:button clip :mute-button mute}

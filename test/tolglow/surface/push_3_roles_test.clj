@@ -168,6 +168,11 @@
       (apply input! "p3" (press 113)) (tick!)
       (apply input! "p3" (press 113)) (tick!)
       (is (= :push/cue-grid (mode)) "Closed, the step editor leaves Duplicate to the grid")
+      (apply input! "p3" (press 113)) (apply input! "p3" (press 111)) (tick!)
+      (is (= :push/studio (mode)))
+      (is (= :accepted (:status (show/push-mode-set! runtime {:mode :push/live})))
+          "Live is reachable from Studio over the step editor over a Reorder grid")
+      (is (= :push/live (mode)))
       (finally (show/stop! runtime))))
   (testing "the default shares grid buttons and skips taken ones"
     (let [ok {:cue-grid (constantly nil) :step-editor (constantly nil) :studio-mode (constantly nil)}
@@ -177,7 +182,13 @@
       (is (nil? (:step-editor (roles/with-default-modes {:layout named} ok {:clip :show/pause})))
           "A stored binding keeps Clip")
       (is (nil? (:step-editor (roles/with-default-modes {:layout named :macro-editor {:button :new}} ok)))
-          "Another pad user keeps the pads"))))
+          "Another pad user keeps the pads")
+      (is (nil? (:step-editor (roles/with-default-modes {:layout named :button-roles {:clip :record}} ok)))
+          "A role set by hand keeps Clip")
+      (is (false? (:step-editor (roles/with-default-modes {:layout named :step-editor false} ok))) "false turns it off")
+      (is (= {:button :clip :mute-button :mute :copy-button :duplicate :page-buttons [:page-left :page-right]}
+             (:step-editor (roles/with-default-modes {:layout named :button-bindings {:delete :blackout}} ok)))
+          "An unusable optional button is left out, not the whole editor"))))
 
 (deftest tap-tempo-sets-the-tempo-from-three-taps
   (is (= [[0] nil] (roles/tap [] 0)))

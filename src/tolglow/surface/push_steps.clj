@@ -273,14 +273,13 @@
         ;; Closed, the overlay keeps only its toggle; Mute, Delete, Copy and
         ;; paging go to the layers below (which may share them, #1447), except
         ;; the release of one held while open.
-        held? (or (and (= mute-button control-id) (:mute-held? steps))
-                  (and (= delete-button control-id) (:delete-held? steps))
-                  (and (= copy-button control-id) (:copy-held? steps)))
-        modifier? (contains? (set (remove nil? [mute-button copy-button delete-button])) control-id)
+        modifier? (and (= :button type) (contains? (set (remove nil? [mute-button copy-button delete-button])) control-id))
+        ;; A modifier pressed while closed is still held for the overlay, but its
+        ;; press and release go below.
+        below-held? (contains? (:below-held steps) control-id)
         own-button? (and (= :button type)
                          (or (= button control-id)
-                             ;; A held button's release follows its press.
-                             (and modifier? (if pressed? (:open? steps) held?))
+                             (and modifier? (if pressed? (:open? steps) (not below-held?)))
                              (and (:open? steps) (contains? (set (remove nil? [previous next])) control-id))))
         ;; Open, a close button (the cue grid's Session) closes the overlay.
         close? (and (= :button type) pressed? (:open? steps) (contains? close-buttons control-id)
@@ -293,6 +292,14 @@
                   ;; Only this overlay writes ::steps; keep it whatever the layers below return.
                   (cond-> result (contains? result :state) (assoc-in [:state ::steps] steps))))]
     (cond
+      (and modifier? (not own-button?))
+      (let [flag (condp = control-id mute-button :mute-held? delete-button :delete-held? copy-button :copy-held?)
+            steps (cond-> (-> steps (assoc flag (boolean pressed?))
+                              (update :below-held (fnil (if pressed? conj disj) #{}) control-id))
+                    ;; Copy's source and paste live only while it is held.
+                    (= flag :copy-held?) (assoc :copy-source nil :copy-sequence nil :pasted? false))]
+        (below steps))
+
       close?
       (let [closed (update state ::steps assoc :open? false :selected nil :selected-sequence nil :param-draft nil :param-sent nil)
             commands (draft-command model (:param-draft steps))
@@ -446,6 +453,10 @@
         messages (mapv val (filter (fn [[k message]] (not= message (get sent k))) (sort-by (comp pr-str key) desired)))
         pad-notes (set (map :note (vals (:pads layout))))
         pad-led? (fn [[status note]] (and (#{0x80 0x90} (bit-and status 0xf0)) (contains? pad-notes note)))
+        shared-addresses (into #{} (keep #(when-let [{:keys [channel controller]} (get-in layout [:buttons %])]
+                                             [(bit-or 0xb0 channel) controller]))
+                               shared-buttons)
+        shared-led? (fn [[status controller]] (contains? shared-addresses [status controller]))
         closing? (and (not open?) (some #(= :pad (first %)) (keys sent)))
         current (cond-> current
                   ;; The layers below repaint what this overlay covered.
@@ -473,8 +484,8 @@
         display (cond decorated (when (or (:display base) (not= decorated shown)) decorated)
                       shown view)]
     (cond-> (-> base
-        ;; While open the overlay owns every pad LED.
-        (cond-> open? (update :midi #(into [] (remove pad-led?) %)))
+        ;; While open the overlay owns every pad LED and the buttons it shares.
+        (cond-> open? (update :midi #(into [] (remove (some-fn pad-led? shared-led?)) %)))
         (assoc :state (assoc current ::steps (assoc steps :page page :pages pages
                                                     :sent (merge sent (cond->> desired closing? (remove (comp #{:pad} first key))
                                                                                 closing? (into {})))
@@ -483,7 +494,7 @@
         (update :midi (fnil into []) messages))
       display (assoc :display display))))
 
-(def initial-state {:open? false :page 0 :pages 1 :mute-held? false :delete-held? false :copy-held? false
+(def initial-state {:open? false :page 0 :pages 1 :mute-held? false :delete-held? false :copy-held? false :below-held #{}
                     :param-draft nil :param-sent nil :encoders-held #{}
                     :copy-source nil :copy-sequence nil
                     :pasted? false :selected nil :selected-sequence nil :shown nil
@@ -492,7 +503,7 @@
 (defn- reset-steps
   "A new show closes the overlay. Its LED cache and held pads' owners stay."
   [state]
-  (assoc state ::steps (merge initial-state (select-keys (::steps state) [:sent :takeover :shown :encoders-held]))))
+  (assoc state ::steps (merge initial-state (select-keys (::steps state) [:sent :takeover :shown :encoders-held :below-held]))))
 
 (defn- step-stop [{:keys [leds button-message]} state result disconnected?]
   (let [lit (keep (fn [[k message]]
@@ -522,6 +533,9 @@
            :stale-input (fn [state event envelope]
                           ;; A mute release lost while stale must not leave Mute held.
                           (let [{:keys [type control-id pressed?]} event
+                                state (cond-> state
+                                        (and (= :button type) (not pressed?))
+                                        (update-in [::steps :below-held] (fnil disj #{}) control-id))
                                 state (cond
                                         (and (= :button type) (= (:mute-button options) control-id) (not pressed?))
                                         (assoc-in state [::steps :mute-held?] false)
