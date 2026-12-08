@@ -3,8 +3,9 @@
   section 11). Turning, dragging, arrow keys and the wheel move between the
   steps; Shift (held while dragging, or with an arrow key) moves in whole
   `:fine` units so odd values like 5 or 7 bars stay one gesture away, and the
-  readout in the dial's centre takes any typed value. An off-step value is kept
-  exactly and the next turn moves to the neighbouring step."
+  readout in the dial's centre takes any typed value, decimal or a fraction
+  such as 1/3. An off-step value is kept exactly and the next turn moves to
+  the neighbouring step."
   (:require [reagent.core :as r]
             [tolglow.studio.numeric-display :as numeric]
             [tolglow.studio.parameter-widgets :as widgets]
@@ -82,15 +83,61 @@
       "End" (peek steps)
       nil)))
 
-(defn value-label
-  "Compact text for a value: quarters as fractions, otherwise the number."
-  [value]
+(defn fraction-parts
+  "`[numerator denominator]` for a positive value below 64 that is a whole
+  number of 64ths or less (triplets included), smallest denominator first."
+  [x]
+  (when (and (number? x) (js/isFinite x) (pos? x) (< x 64))
+    (some (fn [d]
+            (let [n (js/Math.round (* x d))]
+              (when (and (pos? n) (< (js/Math.abs (- (* x d) n)) 1e-9)) [n d])))
+          (range 1 65))))
+
+(def ^:private musical-denominators #{2 3 4 6 8 12 16 24 32 48 64})
+
+(def ^:private triplet-denominators #{3 6 12 24 48})
+
+(defn amount-text
+  "Readout text: \"1/3\" or \"3/8\" for musical fractions below one and for
+  triplets (\"4/3\"), otherwise the number (\"1.5\"). Milliseconds are
+  never fractions."
+  ([x] (amount-text x nil))
+  ([x unit]
+   (if-not (number? x)
+     ""
+     (let [[n d] (when-not (= "ms" unit) (fraction-parts x))]
+       (if (and (musical-denominators d) (or (< x 1) (triplet-denominators d)))
+         (str n "/" d)
+         (numeric/number-label x))))))
+
+(defn parse-amount
+  "The number in typed text: a decimal (\"0.5\", \".5\") or a fraction
+  (\"1/3\"); nil for anything else."
+  [s]
+  (let [s (.trim (str s))]
+    (if-let [[_ top bottom] (re-matches #"(\d+(?:\.\d+)?)\s*/\s*(\d+(?:\.\d+)?)" s)]
+      (let [d (js/Number bottom) n (/ (js/Number top) d)] (when (and (pos? d) (js/isFinite n)) n))
+      (when (re-matches #"\d*\.?\d+" s) (let [n (js/Number s)] (when (js/isFinite n) n))))))
+
+(defn number-value
+  "A musical amount as a number: numbers, typed text, or a
+  `{:numerator :denominator}` fraction; nil otherwise."
+  [v]
   (cond
-    (not (number? value)) ""
-    (== value 0.25) "¼"
-    (== value 0.5) "½"
-    (== value 0.75) "¾"
-    :else (widgets/number-label value)))
+    (number? v) v
+    (string? v) (parse-amount v)
+    (and (some? (:numerator v)) (some? (:denominator v)))
+    (let [d (js/Number (:denominator v))] (when (pos? d) (/ (js/Number (:numerator v)) d)))
+    :else nil))
+
+(def ^:private glyphs
+  {"1/4" "¼" "1/2" "½" "3/4" "¾" "1/3" "⅓" "2/3" "⅔" "1/8" "⅛" "3/8" "⅜" "5/8" "⅝" "7/8" "⅞"
+   "1/6" "⅙" "5/6" "⅚"})
+
+(defn value-label
+  "Compact text for a value: common fractions as glyphs, otherwise the readout text."
+  [value]
+  (let [text (amount-text value)] (get glyphs text text)))
 
 (defn- capture! [^js event]
   (when (or (= "touch" (.-pointerType event)) (= 0 (.-button event)))
@@ -116,18 +163,22 @@
      (let [[x y] (widgets/dial-point a 32)] [:circle.step-knob__position {:cx x :cy y :r 4.5}])]))
 
 (defn <step-knob>
-  "A stepped knob with a typed readout. Options: `:value`, `:on-change`
-  (called with a number), `:steps` (ascending; default from `:unit`),
+  "A stepped knob with a typed readout. Options: `:value` (a number, text or
+  fraction), `:on-change` (called with the number and its text: what was typed,
+  or the readout text for a turn, so a consumer can store typed precision),
+  `:steps` (ascending; default from `:unit`),
   `:unit` (\"beats\" \"bars\" \"phrases\" \"ms\"), `:fine` (the Shift step),
-  `:min`/`:max` (typed-value bounds), `:label` (accessible name),
+  `:min`/`:max` (typed-value bounds; an empty entry means `:min` when that is
+  0 or less), `:positive?` (typed values must be above 0), `:label` (accessible name),
   `:entry-label` (the readout's name, default \"<label> exact value\"),
   `:id` (the readout input's id) and `:class`."
-  [{:keys [value on-change steps unit fine min max label entry-label id class]}]
+  [{:keys [value on-change steps unit fine min max positive? label entry-label id class]}]
   (r/with-let [node (atom nil)
                latest (atom nil)
+               draft (r/atom nil)
                remainder (atom 0)
                on-wheel (fn [^js event]
-                          (let [{:keys [steps value on-change]} @latest
+                          (let [{:keys [steps value emit!]} @latest
                                 pixels (geometry/wheel-pixels (.-deltaX event) (.-deltaY event) (.-deltaMode event))]
                             (when (and pixels @node (.contains @node (.. @node -ownerDocument -activeElement)))
                               (.preventDefault event)
@@ -136,16 +187,22 @@
                                 (when-not (zero? n)
                                   (let [next (nth (iterate #(step-from steps % (if (pos? n) 1 -1)) value)
                                                   (js/Math.abs n))]
-                                    (when (not= next value) (on-change next))))))))
+                                    (when (not= next value) (emit! next))))))))
                attach! (fn [element]
                          (some-> @node (.removeEventListener "wheel" on-wheel))
                          (reset! node element)
                          (some-> element (.addEventListener "wheel" on-wheel #js {:passive false})))]
-    (let [steps (or (seq steps) (get musical-steps unit) (get musical-steps "beats"))
+    (let [value (number-value value)
+          steps (or (seq steps) (get musical-steps unit) (get musical-steps "beats"))
           steps (vec steps)
           fine (or fine (get fine-steps unit) 1)
-          _ (reset! latest {:steps steps :value value :on-change on-change})
+          emit! (fn [n] (on-change n (amount-text n unit)))
+          _ (reset! latest {:steps steps :value value :emit! emit!})
           text (str (value-label value) (when unit (str " " unit)))
+          ;; A typed draft shows only while the value is still the one it set,
+          ;; so a turn or an outside change while focused replaces it.
+          {draft-text :text draft-value :value} @draft
+          shown (if (and draft-text (= draft-value value)) draft-text (amount-text value unit))
           turn! (fn [^js event]
                   (let [bounds (.getBoundingClientRect (.-currentTarget event))
                         scale (/ 100 (cljs.core/max 1 (.-width bounds)))
@@ -153,7 +210,7 @@
                         y (* scale (- (.-clientY event) (.-top bounds) (* (.-height bounds) (/ 44 94))))]
                     (when-let [a (geometry/dial-amount x y :drag)]
                       (let [next (value-at steps a (when (.-shiftKey event) fine))]
-                        (when (not= next value) (on-change next))))))]
+                        (when (not= next value) (emit! next))))))]
       [:div.step-knob {:class class :ref attach!}
        [:div.step-knob__control
         {:role "slider" :tab-index 0
@@ -163,7 +220,7 @@
          :on-key-down (fn [^js event]
                         (when-let [next (key-value steps value (.-key event) (.-shiftKey event) {:fine fine :max max})]
                           (.preventDefault event)
-                          (when (not= next value) (on-change next))))
+                          (when (not= next value) (emit! next))))
          ;; Inside a <label>, a click would focus the readout instead.
          :on-click (fn [^js event] (.preventDefault event))
          :on-pointer-down (fn [event] (when (capture! event) (turn! event)))
@@ -171,12 +228,23 @@
          :on-pointer-up release!
          :on-lost-pointer-capture release!}
         [dial steps value unit]]
-       [numeric/number-input
-        {:id id :type "number" :class "step-knob__entry" :step "any"
-         :min min :max max :value value
+       [:input
+        {:id id :type "text" :class "step-knob__entry" :auto-complete "off" :spell-check false
+         :input-mode (when (every? integer? steps) "decimal")
+         :value shown
+         :data-chars (cljs.core/min 5 (cljs.core/max 2 (count shown)))
          :aria-label (or entry-label (str (or label "Value") " exact value"))
+         :on-focus #(reset! draft {:text (amount-text value unit) :value value})
+         ;; Leaving the field reverts invalid text, so clear its error too:
+         ;; a stale one would block the surrounding form's submit.
+         :on-blur (fn [^js event] (.setCustomValidity (.-target event) "") (reset! draft nil))
+         :on-key-down (fn [^js event] (when (= "Enter" (.-key event)) (.preventDefault event) (.blur (.-target event))))
          :on-change (fn [^js event]
-                      (let [n (js/parseFloat (.. event -target -value))]
-                        (when (and (js/isFinite n) (or (nil? min) (>= n min)) (or (nil? max) (<= n max)))
-                          (on-change n))))}]])
+                      (let [typed (.. event -target -value)
+                            trimmed (.replace typed (js/RegExp. "\\s+" "g") "")
+                            n (if (and (= "" trimmed) (some? min) (<= min 0)) min (parse-amount trimmed))
+                            ok? (and n (or (nil? min) (>= n min)) (or (nil? max) (<= n max)) (or (not positive?) (pos? n)))]
+                        (reset! draft {:text typed :value (if ok? n value)})
+                        (.setCustomValidity (.-target event) (if ok? "" "Enter a number or fraction in range"))
+                        (when ok? (on-change n (if (= "" trimmed) (amount-text n unit) trimmed)))))}]])
     (finally (some-> @node (.removeEventListener "wheel" on-wheel)))))

@@ -23,13 +23,19 @@ const {chromium} = require('playwright-core');
     await root.getByLabel('Event',{exact:true}).selectOption('clock/beat');
     await root.getByLabel('Candidate IDs').selectOption('ember');
     await root.getByLabel('Launch',{exact:true}).selectOption('one-shot');
-    await root.getByLabel('Duration',{exact:true}).fill('1/4');
+    await root.getByLabel('Duration value',{exact:true}).fill('1/4');
     await root.getByRole('button',{name:'Add step'}).click();
     const step = root.locator('.debug-action').nth(1);
     await step.getByLabel('Action',{exact:true}).selectOption('instance/opacity');
     await step.getByLabel('Opacity',{exact:true}).fill('1');
     await step.getByLabel('Run after',{exact:true}).selectOption('beats');
-    await step.getByLabel('Interval',{exact:true}).fill('1/8');
+    await step.getByLabel('Interval value',{exact:true}).fill('1/8');
+    // Invalid text reverts on blur and leaves no error to block Save.
+    await step.getByLabel('Interval value',{exact:true}).fill('abc');
+    await step.getByLabel('Interval value',{exact:true}).blur();
+    await step.getByLabel('Interval value',{exact:true}).evaluate(e=>new Promise(done=>{
+      const check=()=>e.value==='1/8'?done():requestAnimationFrame(check); check();}));
+    assert.equal(await step.getByLabel('Interval value',{exact:true}).evaluate(e=>e.validity.valid),true);
     await step.getByRole('button',{name:'Move up step 2'}).click();
     await root.getByLabel('Enabled',{exact:true}).click();
     await page.waitForFunction(()=>!document.querySelector('.debug-check input').checked);

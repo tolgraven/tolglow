@@ -47,11 +47,7 @@
   line-height: 1.2;
   font-variant-numeric: tabular-nums;
   text-align: center;
-  appearance: textfield;
-  -moz-appearance: textfield;
 }
-.step-knob__entry::-webkit-inner-spin-button,
-.step-knob__entry::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 .step-knob input.step-knob__entry:hover { border-color: var(--line-color); }
 .step-knob input.step-knob__entry:focus { border-color: var(--knob-accent); background: var(--bg-2); outline: none; }
 /* Composition steps keep one row on a tablet. */
@@ -62,3 +58,8 @@
   align-items: center;
   gap: var(--space-s);
 }
+/* Fractions and long numbers shrink to stay inside the ring. */
+.step-knob input.step-knob__entry[data-chars="3"] { font-size: calc(var(--knob-size) * .21); }
+.step-knob input.step-knob__entry[data-chars="4"] { font-size: calc(var(--knob-size) * .17); }
+.step-knob input.step-knob__entry[data-chars="5"] { font-size: calc(var(--knob-size) * .14); }
+.step-knob input.step-knob__entry:focus:invalid { border-color: var(--status-error); }

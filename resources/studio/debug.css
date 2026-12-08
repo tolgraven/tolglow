@@ -151,3 +151,4 @@
   .debug-row time { font-size:.7858rem }
   .debug-channel { display:flex; flex-direction:column; padding:.2858rem .0715rem .4286rem }
 }
+.subscriber-interval { display:grid; justify-items:start; align-content:start; gap:.2858rem; min-width:0; color:var(--muted); font-size:.8572rem }

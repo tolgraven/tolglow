@@ -39,4 +39,30 @@
 (deftest labels-show-quarters-as-fractions
   (is (= "¼" (knob/value-label 0.25)))
   (is (= "½" (knob/value-label 0.5)))
+  (is (= "⅓" (knob/value-label (/ 1 3))))
   (is (= "" (knob/value-label nil))))
+
+(deftest readout-text-keeps-triplets-and-small-fractions-exact
+  (is (= "1/3" (knob/amount-text (/ 1 3))))
+  (is (= "4/3" (knob/amount-text (/ 4 3))))
+  (is (= "1/8" (knob/amount-text 0.125)))
+  (is (= "1.5" (knob/amount-text 1.5)))
+  (is (= "2" (knob/amount-text 2)))
+  (is (= "250" (knob/amount-text 250)))
+  (is (= "0" (knob/amount-text 0)))
+  (is (= "1.1" (knob/amount-text 1.1)))
+  (is (= "0.1" (knob/amount-text 0.1)))
+  (is (= "0.5" (knob/amount-text 0.5 "ms"))))
+
+(deftest typed-amounts-accept-decimals-and-fractions
+  (is (= 0.5 (knob/parse-amount " .5 ")))
+  (is (= 0.25 (knob/parse-amount "1/4")))
+  (is (= 1.5 (knob/parse-amount "3 / 2")))
+  (is (nil? (knob/parse-amount "1/0")))
+  (is (nil? (knob/parse-amount "1/")))
+  (is (nil? (knob/parse-amount "-2")))
+  (is (nil? (knob/parse-amount "1/0.0")))
+  (is (nil? (knob/parse-amount (apply str (repeat 400 "9")))))
+  (is (= 0.125 (knob/number-value {:numerator "1" :denominator "8"})))
+  (is (= 2 (knob/number-value "2")))
+  (is (nil? (knob/number-value {:beats 1}))))

@@ -5,9 +5,17 @@
             [clojure.string :as str]
             [reagent.core :as r]
             [tolglow.transit :as transit]
-            [tolglow.studio.checkbox :as checkbox]))
+            [tolglow.studio.checkbox :as checkbox]
+            [tolglow.studio.ui.knob :as knob]))
 
 (def defaults {:interval {:beats 1} :curve :linear})
+
+(def sample-steps
+  "Keyframe sampling intervals: finer than the duration defaults, triplets included."
+  {:beats [(/ 1 16) (/ 1 8) (/ 1 6) (/ 1 4) (/ 1 3) (/ 1 2) 1 2 4 8]
+   :bars [1 2 4 8 16]
+   :phrases [1 2 4]
+   :ms [10 20 25 50 100 250 500 1000]})
 
 (def curve-types [:linear :smoothstep :sine :ease-in :ease-out :ease-in-out :step :cubic-bezier :spring])
 
@@ -141,12 +149,10 @@
      (when unit
        [:div.keyframe-fields
         [:label [:span label]
-         ^{:key (str unit amount)}
-         [:input {:aria-label label :default-value (duration-text amount)
-                  :on-blur #(if-let [value (parse-interval (text %))]
-                              (do (.setCustomValidity (.-target %) "") (change (assoc spec key {unit value})))
-                              (do (.setCustomValidity (.-target %) "Use a positive duration or fraction.")
-                                  (.reportValidity (.-target %))))}]]
+         [knob/<step-knob> {:value (knob/number-value amount) :unit (name unit)
+                            :steps (get sample-steps unit) :positive? true
+                            :label label :entry-label (str label " value")
+                            :on-change (fn [_ text] (when-let [v (parse-interval text)] (change (assoc spec key {unit v}))))}]]
         [select unit-label unit [:beats :bars :phrases :ms] #(change (assoc spec key {% amount}))]])]))
 
 (defn editor [spec params change]
