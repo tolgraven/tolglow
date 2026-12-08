@@ -179,6 +179,87 @@
           (let [delta (- (aget values j) (aget values (unchecked-subtract j lag)))]
             (recur (unchecked-inc j) (+ sum (* delta delta))))))))
 
+(def ^:private fft-min-lag
+  "From this max-lag up, YIN's difference function comes from one FFT
+  cross-correlation (about 3 N log N) instead of the direct sum (up to
+  max-lag², and the unfiltered :full band searches 1,600 lags at 48 kHz).
+  Below it the direct sum is cheaper (#912)."
+  256)
+
+(defn- fft!
+  "In-place iterative radix-2 FFT of a complex signal of power-of-two length.
+  inverse? flips the sign of the exponent and leaves the result unscaled."
+  [^doubles re ^doubles im inverse?]
+  (let [n (alength re)]
+    ;; Bit-reversal permutation.
+    (loop [i 1 j 0]
+      (when (< i n)
+        (let [j (long (loop [bit (bit-shift-right n 1) j j]
+                        (if (pos? (bit-and j bit)) (recur (bit-shift-right bit 1) (bit-xor j bit)) (bit-or j bit))))]
+          (when (< i j)
+            (let [r (aget re i) m (aget im i)]
+              (aset re i (aget re j)) (aset im i (aget im j))
+              (aset re j r) (aset im j m)))
+          (recur (inc i) j))))
+    (loop [size 2]
+      (when (<= size n)
+        (let [half (bit-shift-right size 1)
+              angle (/ (* (if inverse? 2.0 -2.0) Math/PI) size)
+              w-re (Math/cos angle) w-im (Math/sin angle)]
+          (loop [start 0]
+            (when (< start n)
+              (loop [k 0 u-re 1.0 u-im 0.0]
+                (when (< k half)
+                  (let [a (+ start k) b (+ a half)
+                        t-re (- (* u-re (aget re b)) (* u-im (aget im b)))
+                        t-im (+ (* u-re (aget im b)) (* u-im (aget re b)))]
+                    (aset re b (- (aget re a) t-re)) (aset im b (- (aget im a) t-im))
+                    (aset re a (+ (aget re a) t-re)) (aset im a (+ (aget im a) t-im))
+                    (recur (inc k) (- (* u-re w-re) (* u-im w-im)) (+ (* u-re w-im) (* u-im w-re))))))
+              (recur (+ start size))))
+          (recur (bit-shift-left size 1)))))
+    nil))
+
+(defn- differences
+  "`difference` for every lag 0..max-lag with span max-lag, from one FFT
+  cross-correlation: d(τ) = Σa² + Σb(τ)² − 2·Σa·b(τ), where a is the last
+  max-lag samples and b(τ) the same span τ earlier. Needs 2 × max-lag samples.
+  Both real inputs share one forward transform (a real, the window imaginary)."
+  ^doubles [^doubles values ^long max-lag]
+  (let [L max-lag
+        n (alength values)
+        base (- n (* 2 L))
+        ;; The smallest power of two of at least 2L: the correlation then never wraps.
+        size (Long/highestOneBit (dec (* 4 L)))
+        z-re (double-array size) z-im (double-array size)
+        p-re (double-array size) p-im (double-array size)
+        ;; prefix[k]: energy of the first k samples of the last 2L.
+        prefix (double-array (inc (* 2 L)))
+        out (double-array (inc L))]
+    (dotimes [k (* 2 L)]
+      (let [x (aget values (+ base k))]
+        (aset z-im k x)
+        (aset prefix (inc k) (+ (aget prefix k) (* x x)))
+        (when (>= k L) (aset z-re (- k L) x))))
+    (fft! z-re z-im false)
+    ;; Split Z = A + iB into the two spectra; conj(A)·B, transformed back, is
+    ;; Σ a[m]·b[m + k].
+    (dotimes [k size]
+      (let [m (bit-and (- size k) (dec size))
+            zr (aget z-re k) zi (aget z-im k) mr (aget z-re m) mi (aget z-im m)
+            ar (* 0.5 (+ zr mr)) ai (* 0.5 (- zi mi))
+            br (* 0.5 (+ zi mi)) bi (* 0.5 (- mr zr))]
+        (aset p-re k (+ (* ar br) (* ai bi)))
+        (aset p-im k (- (* ar bi) (* ai br)))))
+    (fft! p-re p-im true)
+    (let [energy (- (aget prefix (* 2 L)) (aget prefix L))
+          scale (/ 1.0 size)]
+      (dotimes [lag (inc L)]
+        (let [shifted (- (aget prefix (- (* 2 L) lag)) (aget prefix (- L lag)))
+              cross (* scale (aget p-re (- L lag)))]
+          (aset out lag (max 0.0 (- (+ energy shifted) (* 2.0 cross))))))
+      out)))
+
 (def yin-threshold
   "A dip in the normalised difference below this picks the period; otherwise
   the deepest dip in range does."
@@ -194,13 +275,14 @@
   (let [min-lag (long (max 2 min-lag)) max-lag (long max-lag)]
     (when (and (< min-lag max-lag) (>= (alength values) (* 2 max-lag)))
       (let [cmnd (double-array (inc max-lag))
+            ^doubles table (when (>= max-lag (long fft-min-lag)) (differences values max-lag))
             dip? (fn [lag]
                    (let [center (aget cmnd lag)]
                      (and (<= center (aget cmnd (dec lag))) (<= center (aget cmnd (inc lag))))))
             qualifying-lag
             (loop [right-lag 1 total 0.0]
               (when (<= right-lag max-lag)
-                (let [d (difference values max-lag right-lag)
+                (let [d (if table (aget table right-lag) (difference values max-lag right-lag))
                       total (+ total d)
                       center-lag (dec right-lag)]
                   (aset cmnd right-lag (if (zero? total) 1.0 (/ (* d right-lag) total)))
