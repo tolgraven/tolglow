@@ -20,7 +20,7 @@ A manual launch can supply `:launch {:selector {:volume-id :throw}}`. Fixture ID
 
 The aggregate query `[:spatial/scene]` returns signals by volume. `[:spatial/body :throw]` and `[:spatial/members :throw]` serve individual consumers. Demand mode freezes simulated time after the last consumer leaves, provided no enabled binding or matching event subscriber needs it. Choose `:run-when :enabled` to continue simulating with the screen closed. Position, velocity, speed, direction, rotation, deformation, membership and action ownership are portable show data. Network leases belong to the connected client.
 
-Open **Rig → Spatial** to edit, throw and inspect. The subscriptions guide covers linked query lifetimes, immutable Transit projections and resynchronization. The cue inspector shows the affected instance and effect inputs. [Spatial Studio](spatial-studio.md) · [Studio subscriptions](studio-subscriptions.md) · [Cue inspector](cue-inspector.md)
+Open **Rig & space → Video and space → Spatial controls** to edit, throw and inspect. The subscriptions guide covers linked query lifetimes, immutable Transit projections and resynchronization. The cue inspector shows the affected instance and effect inputs. [Spatial Studio](spatial-studio.md) · [Studio subscriptions](studio-subscriptions.md) · [Cue inspector](cue-inspector.md)
 
 ## Light heads by where they point
 

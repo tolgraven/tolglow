@@ -1,7 +1,7 @@
 (ns tolglow.studio.zoom-preferences
   "Edit saved fixture fallback orders over Studio's typed show projection."
-  (:require [re-frame.core :as rf]
-            [reagent.core :as r]
+  (:require [tolglow.studio.ui.row :as row]
+            [re-frame.core :as rf]
             [tolglow.rig.capability-rules :as rules]
             [tolglow.studio.db-slice :as db-slice]
             [tolglow.studio.projection :as projection]))
@@ -218,8 +218,9 @@
        (when (empty? options)
          [:p.small.muted "Publish a fixture type in the library to start a preference."]))]))
 
-(defn panel []
-  (r/with-let [open? (r/atom false)]
-    [:details.panel.zoom-preferences {:on-toggle #(reset! open? (.. % -currentTarget -open))}
-     [:summary "Fixture fallback order"]
-     (when @open? [db-slice/view panel-paths editor-fields])]))
+(defn panel
+  "Rig → Other rigs: the saved fallback orders. The editor mounts only
+  while its row is looked at."
+  []
+  [row/row {:id "rig/fallback-order" :title "Fixture fallback order" :body-class "zoom-preferences" :status :faint :lazy? true}
+   [db-slice/view panel-paths editor-fields]])

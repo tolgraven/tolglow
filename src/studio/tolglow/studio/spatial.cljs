@@ -1,6 +1,7 @@
 (ns tolglow.studio.spatial
   "Studio controls for venue volumes and late-bound cue launches."
-  (:require [cljs.reader :as reader]
+  (:require [tolglow.studio.ui.row :as row]
+            [cljs.reader :as reader]
             [clojure.string :as str]
             [re-frame.core :as rf]
             [reagent.core :as r]
@@ -246,11 +247,17 @@
   (let [settings @(rf/subscribe [::settings]) current @(rf/subscribe [::state]) id @(rf/subscribe [::selected])
         connected? @(rf/subscribe [::connected]) disabled? (or (not connected?) (some? (:pending current)))
         volumes (:volumes settings)]
-    [:section.panel.spatial-panel {:aria-label "Spatial controls"}
-     [:div.panel-top [:h2 "Spatial controls"]
-      [:label.spatial-check [checkbox/input {:aria-label "Enable spatial controls" :checked (boolean (:enabled? settings))
-                                             :disabled disabled? :on-change #(rf/dispatch [::save {:enabled? (.. % -target -checked)} "Spatial controls updated."])}]
-       "Enabled"]]
+    [row/row {:id "rig/spatial" :title "Spatial controls" :body-class "spatial-row"
+              :status (if (:enabled? settings) :active :faint)
+              :values [["volumes" (count volumes)]
+                       ["" (when (= :enabled (:run-when settings)) "runs offscreen")]]
+              :control [:label.checkbox-label
+                        [checkbox/input {:aria-label "Enable spatial controls" :checked (boolean (:enabled? settings))
+                                         :disabled disabled? :on-change #(rf/dispatch [::save {:enabled? (.. % -target -checked)} "Spatial controls updated."])}]
+                        "Enable"]}
+     ;; The feature sheet lays out `.spatial-panel` as a grid; a row body is
+     ;; a block, so the panel class sits on a wrapper inside it.
+     [:div.spatial-panel
      [:div.spatial-toolbar [:div.spatial-volume-list {:aria-label "Venue volumes"}
                             (for [v (sorted-ids volumes)] ^{:key (pr-str v)}
                               [:button.button {:aria-pressed (= id v) :on-click #(rf/dispatch [::choose v])} (picker/label v)])]
@@ -259,4 +266,4 @@
                                                                        "Simulation lifetime updated."])}] "Keep running offscreen"]]
      [new-volume volumes disabled?] [world-fields settings disabled?]
      (when id ^{:key (pr-str [(:owner current) id])} [body-editor id (volumes id) settings current disabled?])
-     (when-let [message (:message current)] [:p.small {:role "status"} message])]))
+     (when-let [message (:message current)] [:p.small {:role "status"} message])]]))

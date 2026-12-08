@@ -43,11 +43,13 @@ try {
   const problems = [];
   page.on('pageerror', error => problems.push(error.message));
   page.on('console', m => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) problems.push(m.text()); });
+  // Rig's panels are rows (ui/row): pinned open, their controls are reachable.
+  await page.addInitScript(() => localStorage.setItem('tolglow.rows-open', '{"*":true}'));
   await page.goto(origin + '/rig');
   await page.addStyleTag({content: '.topbar{position:static !important}'});
 
   // --- #672: numeric placement, rectangle gesture, undo/redo, fixture group ---
-  const panel = page.getByRole('region', {name: 'Video strip mapping'});
+  const panel = page.getByRole('region', {name: 'Video strips', exact: true});
   await panel.waitFor();
   await panel.scrollIntoViewIfNeeded();
   await page.waitForFunction(() => document.querySelectorAll('#video-strips .video-strip polygon').length === 32);

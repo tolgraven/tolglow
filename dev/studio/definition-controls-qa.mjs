@@ -155,7 +155,11 @@ try {
   // A video strip's direction: the local strip draft (::edit-strip).
   if (videoOrigin) {
     await page.goto(videoOrigin + '/rig');
-    const panel = page.getByRole('region', {name: 'Video strip mapping'});
+    // Rig → Video and space → Video strips is a row (ui/row): pin it open.
+    const stripsRow = page.locator('#row-rig-video-strips');
+    await stripsRow.waitFor({timeout: 30000});
+    if (await stripsRow.getAttribute('data-open') === null) await stripsRow.locator('.row__head').click();
+    const panel = page.getByRole('region', {name: 'Video strips', exact: true});
     await panel.waitFor({timeout: 30000});
     await panel.scrollIntoViewIfNeeded();
     await page.waitForFunction(() => document.querySelectorAll('#video-strips .video-source').length >= 1);

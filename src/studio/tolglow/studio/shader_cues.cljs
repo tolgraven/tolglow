@@ -5,7 +5,8 @@
   the show's GPU worker before saving a new version. Saving and launching use
   the ordinary definition and cue commands, as the REPL does; the feed image
   is the frame the lighting latch holds."
-  (:require [clojure.string :as str]
+  (:require [tolglow.studio.ui.row :as row]
+            [clojure.string :as str]
             [re-frame.core :as rf]
             [reagent.core :as r]
             [tolglow.studio.events :as events]
@@ -210,12 +211,16 @@
         instances @(rf/subscribe [::instances]) status @(rf/subscribe [::status])
         ui @(rf/subscribe [::ui])
         rows (group-by :feed (:instances status))]
-    [:section#shader-cues.panel {:aria-label "Shader cues"}
-     [:div.panel-top [:span.section-label "SHADER CUES"]
-      [:span.small.muted (if-let [r (get-in status [:renderer :renderer])]
-                           (str "GPU · " r)
-                           (or (get-in status [:error :message]) "Rendered on the show's GPU worker"))]]
-     [:div.form-body
+    [row/row {:id "rig/shader-cues" :title "Shader cues" :body-class "shader-cues-panel"
+              :status (cond (get-in status [:error :message]) :error (seq (:instances status)) :active :else :faint)
+              :values [["cues" (count effects)]
+                       ["rendering" (when (seq (:instances status)) (count (:instances status)))]]}
+     [:div#shader-cues
+      [:div.form-body
+      [:div.panel-top
+       [:span.small.muted (if-let [r (get-in status [:renderer :renderer])]
+                            (str "GPU · " r)
+                            (or (get-in status [:error :message]) "Rendered on the show's GPU worker"))]]
       (when (seq (:refused status))
         [:p.shader-log {:role "status"}
          (str (count (:refused status)) " older shader instance" (when (< 1 (count (:refused status))) "s")
@@ -234,4 +239,4 @@
          [:option {:value ""} "Choose…"]
          [:option {:value "plasma"} "2D plasma · 640×360"]
          [:option {:value "scene"} "3D ray-marched scene · 640×360"]]]]
-      (when-let [feed (:enlarged ui)] [enlarged feed (get rows feed)])]]))
+      (when-let [feed (:enlarged ui)] [enlarged feed (get rows feed)])]]]))

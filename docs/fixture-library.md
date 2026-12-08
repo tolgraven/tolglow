@@ -13,7 +13,7 @@ proprietary console formats. The broader fixture roadmap remains in
 
 ## Operator workflow
 
-1. Open **Rig → Fixture library**. **Search saved** uses the local catalog.
+1. Open **Rig & space → Add and manage fixtures → Fixture library**. **Search saved** uses the local catalog.
    **Search OFL** makes an explicit network request and saves matching catalog
    entries. **Load manufacturers**, then **Save this catalog**, provides an
    alternative way to populate the offline index.

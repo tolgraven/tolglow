@@ -28,10 +28,12 @@ try {
   const problems = [];
   page.on('pageerror', error => problems.push(error.message));
   if (process.env.QA_DEBUG) page.on('request', r => { if (r.method() === 'POST') console.error('POST', r.postData()?.slice(0, 240)); });
+  // Rig's panels are rows (ui/row): pinned open, their controls are reachable.
+  await page.addInitScript(() => localStorage.setItem('tolglow.rows-open', '{"*":true}'));
   await page.goto(origin + '/rig');
   // Keep the sticky top bar out of element screenshots.
   await page.addStyleTag({ content: '.topbar{position:static !important}' });
-  const panel = page.getByRole('region', { name: 'Video strip mapping' });
+  const panel = page.getByRole('region', { name: 'Video strips', exact: true });
   await panel.waitFor();
   await panel.scrollIntoViewIfNeeded();
 

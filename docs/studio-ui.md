@@ -367,6 +367,24 @@ looks without knobs) are absent. See
 [the style guide](style-guide.md) for the row pattern. Checked by
 `bin/studio-qa rows`.
 
+### Rig & space below the editor
+
+**Rig & space** keeps the 3D editor on top. Everything else on the page is
+rows in two columns, with a filter (`/`) and **Save rig** in the heading:
+
+| Group | Rows |
+|---|---|
+| Fixtures | One row per fixture: universe and address span, position. Its body edits the name, position, universe and address, and removes it. **Add RGBW head** is in the group heading |
+| Room | Size, Atmosphere, one row per truss, Floor plan (drag fixtures and trusses in a top view). **Add truss** is in the group heading |
+| Add and manage fixtures | Fixture library, RDM fixture management |
+| Video and space | Spatial controls (with its enable switch), Video strips, Shader cues, Video surfaces |
+| Other rigs | Fixture fallback order, Fixture translation preview, Translation review |
+
+Pixel layout fixtures are edited with the editor's Pixel layouts tool and
+are counted in the Fixtures heading, not listed. Fixture and truss rows, the
+Floor plan and the three Other rigs rows mount their fields only while the
+row is open or under the pointer, so the filter matches them by their line. Checked by `bin/studio-qa rows`.
+
 ### Arranging the Perform panels
 
 **Edit layout** in the Perform heading enters an explicit layout edit mode for

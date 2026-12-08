@@ -1,6 +1,6 @@
 # RDM fixture discovery and configuration
 
-Rig → RDM Fixtures lists the show's fixtures beside a device inspector. Opening
+**Rig & space → Add and manage fixtures → RDM fixture management** lists the show's fixtures beside a device inspector. Opening
 the panel reads saved application state only. **Enable RDM** creates an explicit
 session; **Discover**, **Read device** and each control button send separate
 requests. Disabling the session cancels pending work. Loading a show or restarting
