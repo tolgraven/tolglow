@@ -164,6 +164,12 @@ of it, a smoothstep over the chord through the box grown by `PLUME_FEATHER_M`
   full-light weight `W`. At a point it draws `1 - W` unshadowed (the slotless
   share), plus `W × (1 - share)` under the light's shadow map. The march draws
   `W × share`. A fragment with `W × share = 1` is discarded before any work.
+- The composite's own integration, for a pixel that no reduced-raster sample
+  stands for (a thin foreground object), lights its whole ray whatever the
+  box: the beam pass's light is only in those samples. That keeps a full
+  light's beam in front of a thin object during a plume. The haze path has no
+  such integration, so in an even room that beam is still missing there
+  (#1531).
 
 So a full light's beam cross-fades from analytic to marched at the box, and a
 slot handover is continuous on both sides of it. A plume that has thinned below

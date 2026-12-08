@@ -70,7 +70,7 @@ export const CONFIGS = {
   'lights-16': {fullLights: 16},
   'moving-lights-8': {moving: true, fullLights: 8},
   haze: {fogMode: 'haze'},
-  // The developed cloud with the whole room marched: `full` minus this is what the local march saves.
+  // The developed cloud with the whole room marched: this minus `full` is what the local march saves.
   raymarch: {fogMode: 'raymarch'},
   'tier-low': {tier: 'low'},
   'tier-mobile': {tier: 'mobile'},

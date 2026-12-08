@@ -749,7 +749,7 @@ export class SceneRenderer {
     let relit = false;
     // The fog picks this frame's path before the frame is lit: when it changes,
     // the beams change hands between the march and the analytic cones.
-    const path = this.fog.choosePath(), repath = path !== this.fogPath;
+    const path = `${this.fog.choosePath()}${this.fog.evenPath && this.fog.localMarch ? '' : ' whole'}`, repath = path !== this.fogPath;
     this.fogPath = path;
     if (this.lighting.latest) {
       const values = this.lighting.values(this.lightingFixtures || this.fixtureSamples, started);

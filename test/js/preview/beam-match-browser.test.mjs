@@ -23,6 +23,20 @@ async function probe() {
     engine.setQuality('desktop'); engine.setFog(1); engine.setWorkLight(0); engine.setLightingMode('hold');
     engine.setFilm({bloom: 0, grain: 0});
     const fog = engine.fog, budget = fog.budget;
+    // A light's full-light weight, forced: null leaves the ranking's own.
+    let forced = null;
+    const assign = engine.assignLights.bind(engine);
+    engine.assignLights = lit => { assign(lit); if (forced != null) for (const entry of engine.fixtures) if (entry.light) entry.fullWeight = forced; };
+    const half = h => { const e = (h >> 10) & 31, f = h & 1023; return (h & 0x8000 ? -1 : 1) * (e === 0 ? f * 2 ** -24 : (1 + f / 1024) * 2 ** (e - 15)); };
+    // The fog's own raster, linear: [green, transmission] per pixel. It holds
+    // the march and the analytic beams before the composite and the tone map.
+    const readFog = () => {
+      const raw = new Uint16Array(fog.width * fog.height * 4), out = [new Float64Array(fog.width * fog.height), new Float64Array(fog.width * fog.height)];
+      engine.renderer.readRenderTargetPixels(fog.target, 0, 0, fog.width, fog.height, raw);
+      for (let i = 0; i < out[0].length; i++) { out[0][i] = half(raw[i * 4 + 1]); out[1][i] = half(raw[i * 4 + 3]); }
+      return out;
+    };
+    const sum = values => values.reduce((a, b) => a + b, 0);
     const read = () => {
       engine.renderer.setRenderTarget(null);
       const gl = engine.renderer.getContext(), pixels = new Uint8Array(gl.drawingBufferWidth * gl.drawingBufferHeight * 4);
@@ -30,24 +44,29 @@ async function probe() {
       return pixels;
     };
     // One beam's light: lit frame minus dark frame. `path` null draws no fog at all.
-    const shot = (scene, path, shadows = true) => {
+    const shot = (scene, path, shadows = true, weight = null) => {
       engine.camera.position.fromArray(scene.eye); engine.controls.target.fromArray(scene.target); engine.controls.update();
       engine.setFog(path ? 1 : 0);
       // `local` is production in a plume: the march lights only the rays through the plume's box.
       fog.evenPath = path !== 'raymarch'; fog.budget = shadows ? budget : {...budget, shadows: 0};
-      let stats = null;
+      let stats = null; forced = weight;
+      const rasters = [];
       const frames = [true, false].map(on => {
         engine.update(snapshot(scene, on));
         // The second frame draws the light at its settled detail.
         engine.draw(0); engine.applyLighting(engine.displayedValues); engine.draw(0);
         stats ||= {shadows: engine.beams.stats().shadows, marched: fog.lights.length};
+        if (path) rasters.push(readFog()[0]);
         return read();
       });
+      forced = null;
       if (path && fog.path !== (path === 'local' ? 'raymarch' : path)) throw Error(`drew ${fog.path}, wanted ${path}`);
       stats.march = fog.stats().march;
       const [lit, dark] = frames, light = new Float64Array(lit.length / 4);
       for (let i = 0; i < light.length; i++) light[i] = Math.max(0, linear(lit[i * 4 + 1]) - linear(dark[i * 4 + 1]));
-      return {light, ...stats};
+      // The beam's light in the fog raster: lit minus dark.
+      const air = path ? rasters[0].map((v, i) => v - rasters[1][i]) : null;
+      return {light, air, ...stats};
     };
     // Compare the light in the air: pixels where the beam lands on a surface
     // hold the same surface light on both paths and would hide a difference.
@@ -63,7 +82,8 @@ async function probe() {
         if (surface[i] > .002) continue;
         air++; marched += march.light[i]; drawn += analytic.light[i];
       }
-      return {march: marched, analytic: drawn, ratio: drawn / marched, apart: apart / surface.length, holes, air: air / surface.length,
+      return {march: marched, analytic: drawn, ratio: drawn / marched, raster: sum(analytic.air) / sum(march.air), marchAir: march.air,
+        apart: apart / surface.length, holes, air: air / surface.length,
         marched: [march.marched, analytic.marched], shadows: analytic.shadows, box: analytic.march, whole: march.march,
         light: analytic.light, marchLight: march.light, surface};
     };
@@ -98,7 +118,36 @@ async function probe() {
     fog.burst({duration: .6}); fog.field.calm = false;
     for (let i = 0; i < 40; i++) fog.field.advance(.05);
     fog.upload();
-    const local = compare({position: [0, 3.5, 0], direction: [-4.08, -3.2, -2.4], eye: [-1, 1.8, 3.4], target: [-2.6, 1.5, -1.4]}, 'local');
+    const plume = {position: [0, 3.5, 0], direction: [-4.08, -3.2, -2.4], eye: [-1, 1.8, 3.4], target: [-2.6, 1.5, -1.4]};
+    const local = compare(plume, 'local');
+    // A light fading into its slot, and one with no share of it: the analytic
+    // pass draws what the march does not, on a march of the room and of the box.
+    // (About two thirds of this raster's light is the floor bounce in the
+    // plume, which no weight changes: a lost beam share moves `whole` by a third of it.)
+    const fades = [.5, 0].map(weight => {
+      const whole = shot(plume, 'raymarch', true, weight).air, split = shot(plume, 'local', true, weight).air;
+      const peak = whole.reduce((a, b) => Math.max(a, b), 0);
+      return {weight, whole: sum(whole) / sum(local.marchAir), local: sum(split) / sum(whole),
+        apart: whole.reduce((n, v, i) => n + (Math.abs(v - split[i]) > .25 * peak), 0) / whole.length};
+    });
+    // A thin bar two metres behind a beam that is clear of the box. No sample
+    // of the reduced raster stands for the bar's pixels, so the composite
+    // integrates them itself, and the beam in front of the bar is still there.
+    const Mesh = fog.quad.constructor, Plane = fog.quad.geometry.constructor;
+    const bar = new Mesh(new Plane(.03, 3.2), engine.materials.wall); bar.position.set(0, 1.75, -2); engine.scene.add(bar);
+    const thin = compare({...down, eye: [0, 1.75, 3], target: [0, 1.75, 0]}, 'local');
+    engine.scene.remove(bar); bar.geometry.dispose();
+    // Under the work light with the beam dark: the rays that are not marched
+    // with lights carry the same ambient light and transmission as the rest.
+    engine.setWorkLight(1);
+    const ambient = ['raymarch', 'local'].map(path => {
+      fog.evenPath = path !== 'raymarch'; engine.update(snapshot(plume, false));
+      engine.draw(0); engine.applyLighting(engine.displayedValues); engine.draw(0);
+      return readFog();
+    });
+    const far = (a, b) => a.reduce((most, v, i) => Math.max(most, Math.abs(v - b[i])), 0);
+    const lightless = {peak: ambient[0][0].reduce((a, b) => Math.max(a, b), 0), light: far(ambient[0][0], ambient[1][0]), transmission: far(ambient[0][1], ambient[1][1])};
+    engine.setWorkLight(0);
     even(engine);
     // The path follows the fog: even air is analytic, a plume is marched.
     engine.setFog(1); fog.evenPath = true;
@@ -109,8 +158,11 @@ async function probe() {
     even(engine); engine.draw(0);
     paths.push([fog.path, fog.lights.length, engine.beams.count]);
     engine.setQuality('low'); engine.update(snapshot(down, true)); engine.draw(0);
-    fog.burst(); engine.draw(0);
-    const low = [fog.mode, fog.path, fog.lights.length];
+    // The low tier marches nothing, a plume's box or not: every beam is the analytic pass's.
+    fog.burst(); fog.field.calm = false;
+    for (let i = 0; i < 40; i++) fog.field.advance(.05);
+    fog.upload(); engine.draw(0);
+    const low = [fog.mode, fog.path, fog.lights.length, fog.plumeMin.x < fog.plumeMax.x, fog.stats().march];
     // A renderer that has drawn nothing but even air already holds the
     // programs of the march, and of beams that sample a plume.
     const fresh = create(), programs = [];
@@ -126,9 +178,9 @@ async function probe() {
       fresh.fog.burst(); fresh.draw(0);
       programs.push([fresh.fog.path, fresh.fog.even, count()]);
     } finally { fresh.dispose(); }
-    const strip = ({light, marchLight, surface, ...rest}) => rest;
+    const strip = ({light, marchLight, marchAir, surface, ...rest}) => rest;
     return {side: strip(side), along: strip(along), inside: strip(inside), flood: strip(flood), shadowed: strip(shadowed), local: strip(local),
-      shaft, leak, unshadowedShadows: unshadowed.shadows, paths, low, programs};
+      fades, thin: strip(thin), lightless, shaft, leak, unshadowedShadows: unshadowed.shadows, paths, low, programs};
   } finally { engine.dispose(); }
 }
 
@@ -156,7 +208,16 @@ test('analytic beams match the raymarch from outside and inside the cone, shadow
     }
     // The plume: the local march against a march of the whole room.
     assert.ok(r.local.march > 1 && r.local.air > .05, 'the beam and the plume are visible');
-    assert.ok(Math.abs(r.local.ratio - 1) < .05, `local / whole march ${r.local.ratio}`);
+    assert.ok(Math.abs(r.local.ratio - 1) < .08, `local / whole march ${r.local.ratio}`);
+    // In the fog's own linear raster, before the tone map compresses it.
+    assert.ok(Math.abs(r.local.raster - 1) < .03, `local / whole march in the fog raster ${r.local.raster}`);
+    for (const fade of r.fades) {
+      assert.ok(Math.abs(fade.whole - 1) < .04, `at weight ${fade.weight} the beam keeps its light: ${fade.whole}`);
+      assert.ok(Math.abs(fade.local - 1) < .03 && fade.apart < .001, `at weight ${fade.weight} local / whole march ${fade.local}, ${fade.apart} apart`);
+    }
+    assert.ok(typeof r.thin.box === 'object' && r.thin.holes <= 10 && Math.abs(r.thin.ratio - 1) < .08, `in front of a thin bar: ${r.thin.holes} holes, ratio ${r.thin.ratio}`);
+    assert.ok(r.lightless.peak > .001, 'the work light is in the fog');
+    assert.ok(r.lightless.light < .005 * r.lightless.peak && r.lightless.transmission < .005, `lightless rays differ: ${JSON.stringify(r.lightless)}`);
     assert.ok(r.local.apart < .0005 && r.local.holes <= 10, `local march differs: ${r.local.apart}, ${r.local.holes} holes`);
     assert.deepEqual([r.local.marched, r.local.whole], [[1, 1], 'room']);
     const size = [0, 1, 2].map(axis => r.local.box.max[axis] - r.local.box.min[axis]);
@@ -166,7 +227,7 @@ test('analytic beams match the raymarch from outside and inside the cone, shadow
     assert.ok(r.shaft > .005 * r.shadowed.march, `without its shadow map the beam passes through the stack (${r.shaft})`);
     assert.ok(r.leak < .25 * r.shaft, `the analytic shadow stops the beam where the march does (${r.leak} of ${r.shaft})`);
     assert.deepEqual(r.paths, [['haze', 0, 1], ['raymarch', 1], ['haze', 0, 1]]);
-    assert.deepEqual(r.low, ['haze', 'haze', 0]);
+    assert.deepEqual(r.low, ['haze', 'haze', 0, true, 'none']);
     const [evenRoom, plume, lowEven, lowPlume] = r.programs;
     assert.deepEqual([evenRoom[0], plume[0]], ['haze', 'raymarch']);
     assert.equal(plume[1], evenRoom[1], 'the march is compiled before the first plume');

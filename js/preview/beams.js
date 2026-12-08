@@ -3,9 +3,11 @@ import {fogTransmissionGLSL} from './fog-optics.generated.js';
 import {emptyShadow, plumeShareGLSL} from './fog.js';
 
 // Analytic beams: the fog a spot lights, drawn without marching the room.
-// Lights outside the full-light budget use them, and so does every light when
-// the fog draws through the haze path (the low tier, and any room whose fog is
-// even: see `VolumetricFog.path`). One closed frustum is instanced per light as
+// Every lit beam is here, and the pass draws what the march does not: lights
+// outside the full-light budget, every light when the fog draws through the
+// haze path (the low tier, and any room whose fog is even: see
+// `VolumetricFog.path`), and a full light on each view ray clear of the
+// plume's box (`VolumetricFog.marchBox()`). One closed frustum is instanced per light as
 // a bounding volume and drawn additively into the fog's reduced raster, before
 // the depth-aware composite and bloom. Each covered pixel solves its view ray
 // against the light's cone and integrates the raymarch's own single-scattering
@@ -20,7 +22,7 @@ import {emptyShadow, plumeShareGLSL} from './fog.js';
 const vertexShader = `precision highp float;
 in vec3 position;
 in vec3 beamPosition, beamDirection;
-in vec4 beamColor; // linear rgb × intensity × faked weight, penumbra
+in vec4 beamColor; // linear rgb × intensity, penumbra
 in vec4 beamShape; // aperture radius, tan(half-angle), reach, apex distance
 in vec2 beamShadow; // shadow slot (or -1), the light's full-light weight
 uniform mat4 viewMatrix, projectionMatrix;

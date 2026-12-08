@@ -13,13 +13,14 @@ export const PLUME_DENSITY = .05, PLUME_FEATHER_M = .5;
 // The share of a view ray's beam light that the march draws: 1 through the
 // plume box, 0 clear of it, cross-faded over the box grown by the feather.
 // `plumeMin.x` below -1e8 means the whole room; min above max means no box.
+const feather = PLUME_FEATHER_M.toFixed(4);
 export const plumeShareGLSL = `uniform vec3 plumeMin, plumeMax;
 float plumeShare(vec3 origin,vec3 direction,float start,float finish){
  if(plumeMin.x<-1e8)return 1.;
  if(any(greaterThan(plumeMin,plumeMax)))return 0.;
  vec3 safe=vec3(abs(direction.x)<1e-7?1e-7:direction.x,abs(direction.y)<1e-7?1e-7:direction.y,abs(direction.z)<1e-7?1e-7:direction.z);
- vec3 a=(plumeMin-${PLUME_FEATHER_M}-origin)/safe,b=(plumeMax+${PLUME_FEATHER_M}-origin)/safe,lo=min(a,b),hi=max(a,b);
- return smoothstep(0.,${PLUME_FEATHER_M},min(min(min(hi.x,hi.y),hi.z),finish)-max(max(max(lo.x,lo.y),lo.z),start));
+ vec3 a=(plumeMin-${feather}-origin)/safe,b=(plumeMax+${feather}-origin)/safe,lo=min(a,b),hi=max(a,b);
+ return smoothstep(0.,${feather},min(min(min(hi.x,hi.y),hi.z),finish)-max(max(max(lo.x,lo.y),lo.z),start));
 }`;
 
 const vertex = `out vec2 vUv;
@@ -157,7 +158,9 @@ float densityAt(vec3 position){
  }
  return (density+(structure-1.)*localDensity)*amount;
 }
-void integrateFog(out vec4 volumeOutput){
+// whole: light the entire ray whatever the plume box says. The composite
+// asks for it at a pixel that no reduced-raster sample stands for.
+void integrateFog(out vec4 volumeOutput,bool whole){
  if(amount<=0.){volumeOutput=vec4(0.,0.,0.,1.);return;}
  vec4 farView=inverseProjection*vec4(vUv*2.-1.,1.,1.);farView/=farView.w;
  vec3 farWorld=(cameraWorld*farView).xyz;vec3 ray=normalize(farWorld-eye);
@@ -168,7 +171,7 @@ void integrateFog(out vec4 volumeOutput){
  if(finish<=start){volumeOutput=vec4(0.,0.,0.,1.);return;}
  // Clear of the plume box the beams are the overlay's: no light is marched,
  // and a dozen steps carry the smooth fog's extinction and ambient light.
- float share=plumeShare(eye,ray,start,finish);
+ float share=whole?1.:plumeShare(eye,ray,start,finish);
  int steps=share>0.?raySteps:min(raySteps,12);
  vec4 lightIntervals[16];int rayLights[16];int rayLightCount=0;
  for(int i=0;i<16;i++){
@@ -261,7 +264,7 @@ void integrateFog(out vec4 volumeOutput){
 
 export const FOG_FRAGMENT = `${fogIntegrator}
 out vec4 volumeOutput;
-void main(){integrateFog(volumeOutput);}`;
+void main(){integrateFog(volumeOutput,false);}`;
 
 export const FOG_COMPOSITE_FRAGMENT = `${fogIntegrator}
 out vec4 compositeOutput;
@@ -283,8 +286,9 @@ void main(){
   fog+=texture(volume,uv)*weight;total+=weight;
  }
  // All neighboring samples can lie behind a thin foreground surface. Integrate
- // this pixel up to its actual depth instead of discarding the medium in front.
- if(total>.00001)fog/=total;else integrateFog(fog);
+ // this pixel up to its actual depth instead of discarding the medium in front,
+ // with its lights: the overlay's beams are only in the samples.
+ if(total>.00001)fog/=total;else integrateFog(fog,true);
  compositeOutput=vec4(color.rgb*fog.a+fog.rgb,color.a);
 }`;
 
@@ -616,7 +620,7 @@ export class VolumetricFog {
     const {min, max} = this.marchBox();
     return { quality: this.quality, mode: this.mode, path: this.path,
     // What is marched with lights: the whole room, a plume's box, or nothing.
-    march: this.path === 'haze' || min.x > max.x ? 'none' : min.x < -1e8 ? 'room' : {min: min.toArray(), max: max.toArray()}, targetSize: this.path === 'haze' ? [this.sceneWidth, this.sceneHeight] : [this.width, this.height], raySteps: this.path === 'haze' ? 8 : this.budget.steps,
+    march: min.x > max.x ? 'none' : min.x < -1e8 ? 'room' : {min: min.toArray(), max: max.toArray()}, targetSize: this.path === 'haze' ? [this.sceneWidth, this.sceneHeight] : [this.width, this.height], raySteps: this.path === 'haze' ? 8 : this.budget.steps,
     lightCount: this.lights.length, shadowCount: this.shadowCount ?? 0, cpuUpdateMs: this.updateMs, uploads: this.uploads, atmosphere:this.showAtmosphere?.stats(), ...this.field.stats() }; }
   dispose() {
     if (this.disposed) return; this.disposed = true;

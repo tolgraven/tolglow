@@ -10,7 +10,7 @@ const timersAllowed = typeof ROOM_GPU_TIMERS === 'undefined' || ROOM_GPU_TIMERS;
 let mode = 'full', probe;
 
 export function withoutCompositeFallback(source, mask = false) {
-  const from = ' if(total>.00001)fog/=total;else integrateFog(fog);';
+  const from = ' if(total>.00001)fog/=total;else integrateFog(fog,true);';
   if (source.split(from).length !== 2) throw new Error('Room composite fallback probe source no longer matches.');
   if (!mask) return source.replace(from, ' if(total>.00001)fog/=total;else fog=vec4(0.,0.,0.,1.);');
   const output = ' compositeOutput=vec4(color.rgb*fog.a+fog.rgb,color.a);';
