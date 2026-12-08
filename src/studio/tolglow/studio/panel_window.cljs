@@ -87,9 +87,6 @@
       (set! (.-name viewport) "viewport")
       (set! (.-content viewport) "width=device-width, initial-scale=1")
       (.append head viewport))
-    ;; The field title placement is a root-element choice (ui/inputs).
-    (when-let [placement (.getAttribute (.-documentElement js/document) "data-field-label")]
-      (.setAttribute (.-documentElement doc) "data-field-label" placement))
     (doseq [sheet (array-seq (.querySelectorAll js/document "link[rel=stylesheet]"))]
       (let [link (.createElement doc "link")]
         (set! (.-rel link) "stylesheet")

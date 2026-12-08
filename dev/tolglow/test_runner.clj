@@ -102,6 +102,9 @@
     tolglow.preview.airplay-test
     tolglow.personalities-test tolglow.personalities.icon-test tolglow.personalities-host-test
     tolglow.showcase-test tolglow.showcase-cues-test tolglow.venues.gig-2023-test tolglow.legacy-show-test
+    tolglow.legacy-show-dimmer-test
+    tolglow.legacy-show-effects-test
+    tolglow.legacy-show-chases-test
     tolglow.video-editing-test tolglow.video-strips-test tolglow.studio.video-strips-host-test
     tolglow.video-surfaces-test tolglow.studio.video-surfaces-host-test tolglow.video-shader-test])
 
