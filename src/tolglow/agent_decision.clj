@@ -330,9 +330,10 @@
   passes through. What lowers to nothing today is refused by name rather than
   dropped: guard kinds the scheduler cannot evaluate
   (section, for_bars, no_event types it keeps no history for), and
-  cancel by position, wait on #645 (:needs-scheduler-extension); look-views, audition,
+  cancel by position, wait on #645 (:needs-scheduler-extension); look-views,
   transient definitions and atomic false are :unsupported-part. inspect
-  {what id offset limit} passes as :inspect, for decide-act! to answer. Returns
+  {what id offset limit} passes as :inspect, and audition true on an effect or
+  cue part as :audition [{:part :cue-id|:effect-id}], for decide-act! to answer. Returns
   {:decision .. :errors [{:path :code :message}]}, paths in the act form."
   ([act] (lower-act act nil))
   ([act default-id]
@@ -394,9 +395,16 @@
                           [{:path [:cancel i] :code :invalid-decision :message "A cancel selector is a map"}])]
                   e)
                 (for [[i a] (map-indexed vector (when (sequential? authors) authors))
-                      k [:audition :transient]
-                      :when (and (map? a) (present? (field a k)))]
-                  (unsupported [:author i k] (str "An " (name k) " definition")))
+                      :when (and (map? a) (present? (field a :transient)))]
+                  (unsupported [:author i :transient] "A transient definition"))
+                (for [[i a] (map-indexed vector (when (sequential? authors) authors))
+                      :let [audition (when (map? a) (field a :audition))]
+                      :let [kind (when (map? a) (field a :kind))
+                            id (if (#{"cue" :cue} kind) (get-in a [:cue :id]) (get-in a [:definition :id]))]
+                      :when (and (some? audition)
+                                 (not (and (boolean? audition)
+                                           (or (not audition) (and (#{"cue" "effect" :cue :effect} kind) (some? id))))))]
+                  {:path [:author i :audition] :code :invalid-decision :message "audition is true on an effect or cue part with an id"})
                 (for [[i c] (map-indexed vector (when (sequential? configures) configures))
                       :when (and (map? c) (some? (field c :at)) (some? (field c :at_line)))]
                   {:path [:configure i] :code :invalid-configure :message "A configure part waits for at or at_line, not both"}))
@@ -445,8 +453,23 @@
                                          (field act :inspect)))
                    (sequential? authors)
                    (assoc :author (mapv (fn [a] (if (map? a) (dissoc a :audition :transient) a))
-                                        authors)))]
-    {:decision (into {} (remove (fn [[k v]] (and (#{:events :cancel :move :configure :author :inspect} k) (empty? v)))) decision)
+                                        authors))
+                   ;; An auditioned effect is heard through a cue that launches it:
+                   ;; one this decision authors, else show/decision-audition finds one.
+                   (sequential? authors)
+                   (assoc :audition (vec (for [[i a] (map-indexed vector authors)
+                                               :when (and (map? a) (true? (field a :audition)))
+                                               :let [kind (keyword (tag-text (field a :kind)))
+                                                     id (if (= :cue kind) (get-in a [:cue :id]) (get-in a [:definition :id]))
+                                                     cue (if (= :cue kind) id
+                                                             (some #(when (and (map? %) (= :cue (keyword (tag-text (field % :kind))))
+                                                                               (= (tag-text id) (tag-text (get-in % [:cue :effect-id]))))
+                                                                      (get-in % [:cue :id]))
+                                                                   authors))]]
+                                           (cond-> {:part i}
+                                             cue (assoc :cue-id cue)
+                                             (nil? cue) (assoc :effect-id id))))))]
+    {:decision (into {} (remove (fn [[k v]] (and (#{:events :cancel :move :configure :author :inspect :audition} k) (empty? v)))) decision)
      :errors (vec errors)})))
 
 (defn record!
@@ -616,6 +639,7 @@
   (let [{:keys [decision errors]} (lower-act act decision-id)
         decision (cond-> decision (and (nil? (:id decision)) decision-id) (assoc :id decision-id))
         inspect (:inspect decision)
+        audition (:audition decision)
         acts? (some #(seq (get decision %)) [:author :configure :cancel :move :events])]
     (cond
       (seq errors)
@@ -633,8 +657,9 @@
           (when (and (:session opts) (:id decision)) (record! runtime (:session opts) decision refused))
           refused))
       :else
-      (let [ack (decide! runtime (dissoc decision :inspect) (dissoc opts :decision-id))]
-        ;; The views read the show as the decision left it.
+      (let [ack (decide! runtime (dissoc decision :inspect :audition) (dissoc opts :decision-id))]
+        ;; The views and auditions read the show as the decision left it.
         (cond-> ack
-          (and (seq inspect) (= :accepted (:status ack))) (assoc :inspect (show/decision-inspection runtime inspect)))))))
+          (and (seq inspect) (= :accepted (:status ack))) (assoc :inspect (show/decision-inspection runtime inspect))
+          (and (seq audition) (= :accepted (:status ack))) (assoc :audition (show/decision-audition runtime audition)))))))
 

@@ -73,6 +73,13 @@
           (is (= ["d"] (:event-ids again)) (pr-str again))
           (is (= [:rejected :command-id-conflict] ((juxt :status :code) reused)) "the same ID with other parts is refused")
           (is (= #{"b" "c" "d"} (set (upcoming rt))))))
+      (testing "an over-quota decision is refused by name and applies nothing"
+        (let [before (show/schedule rt)
+              many (decide-at! rt 1100 {:id "q1" :cancel [{:event-ids ["c"]}]
+                                        :events (mapv #(set-mood (str "q" %) 20 %) (range 9))}
+                               {:session "chat" :scopes control})]
+          (is (= [:rejected :rate-limited] ((juxt :status :code) many)) (pr-str many))
+          (is (= (:upcoming before) (:upcoming (show/schedule rt))) "the cancel part did not apply")))
       (testing "an agent cannot cancel another session's events in a decision"
         (let [other (decide-at! rt 1200 {:id "o1" :cancel [{:event-ids ["c"]}] :events [(set-mood "o" 9 1)]}
                                 {:session "other" :scopes control})]
@@ -301,7 +308,15 @@
 (deftest act-decisions-lower-to-the-parts-decide-takes
   (testing "what lowers to nothing today is refused by name, not dropped"
     (let [codes (fn [file] (set (map (juxt :path :code) (:errors (decision/lower-act (example file))))))]
-      (is (= #{[[:author 0 :audition] :unsupported-part]} (codes "action.author-effect.json")))
+      (is (empty? (codes "action.author-effect.json")) "audition lowers (#853)")
+      (is (= [{:part 0 :cue-id "agent/violet-drift"}] (:audition (:decision (decision/lower-act (example "action.author-effect.json")))))
+          "an auditioned effect is heard through the decision's cue")
+      (is (= #{[[:author 0 :audition] :invalid-decision]}
+             (set (map (juxt :path :code) (:errors (decision/lower-act {:author [{:kind "shader" :audition true :definition {}}]}))))))
+      (is (= #{[[:author 0 :audition] :invalid-decision]}
+             (set (map (juxt :path :code) (:errors (decision/lower-act {:author [{:kind "cue" :audition true :cue {:effect-id "x"}}]}))))))
+      (is (= #{[[:author 0 :transient] :unsupported-part]}
+             (set (map (juxt :path :code) (:errors (decision/lower-act {:author [{:kind "effect" :transient true :definition {}}]}))))))
       (is (not-any? #(= :intent (last (first %))) (codes "action.plan-phrase.json")) "intents lower (#645)")
       (is (empty? (codes "action.plan-phrase.json")) "every plan-phrase part lowers (#645)")
       (is (not-any? #(= [:post 0 :guard 0] (vec (take 4 (first %)))) (codes "action.plan-phrase.json")) "var guards lower (#645)")))
@@ -419,14 +434,15 @@
 (deftest act-decisions-apply-through-the-repl-and-the-decide-tool
   (let [rt (runtime)]
     (try
-      (testing "the author example, without audition and intents, publishes and launches on the real owner"
+      (testing "the author example publishes, auditions and launches on the real owner"
         (let [act (-> (example "action.author-effect.json")
                       (assoc :id "violet")
-                      (dissoc :basis)
-                      (update-in [:author 0] dissoc :audition)
-                      (update-in [:post 0] dissoc :intent))
+                      (dissoc :basis))
               ack (ticking rt 10 #(show/agent-decide! rt act {:session "repl"}))]
           (is (= :accepted (:status ack)) (pr-str ack))
+          (is (= [0] (mapv :part (:audition ack))))
+          (is (= [0.0 1.0 2.0 3.0] (mapv :beats (:samples (first (:audition ack))))) "four positions across the first bar")
+          (is (= #{"ok"} (set (map :status (:samples (first (:audition ack)))))) (pr-str (:audition ack)))
           (is (= [:effect :cue] (mapv :kind (:authored ack))))
           (is (= ["violet-in"] (mapv name (:event-ids ack))))))
       (testing "sets apply now without the immediate scope; launches do not"
@@ -512,3 +528,46 @@
           (is (re-find #"lowercase tags" (str (:message bad))) (pr-str bad))))
       (finally (show/stop! rt)))))
 
+
+(deftest every-act-example-is-accepted-by-the-real-owner
+  ;; #853 acceptance: the documented examples, on a rig that has what they name.
+  (let [effect {:id :look :version 1 :category :intensity
+                :params {:level {:type :number :default 0.5 :bounds [0.0 1.0]}
+                         :period {:type :number :default 1.0 :bounds [0.1 16.0]}
+                         :width {:type :number :default 1.0 :bounds [0.0 4.0]}
+                         :drive {:type :number :default 1.0 :bounds [0.0 2.0]}}
+                :outputs {:dimmer {:op :param :key :level}}}
+        rt (show/create-runtime
+            {:model (control/new-show
+                     {:show-id :examples
+                      :transport {:beat 0.0 :bpm 120.0 :playing? true :meter {:beats-per-bar 4 :bars-per-phrase 4}}
+                      :registry {:effects {:look effect}
+                                 :cues {:breath {:id :breath :effect-id :look :version 1}
+                                        :chase {:id :chase :effect-id :look :version 1}}}
+                      :rig {:fixtures [{:id :left :universe 1 :address 1 :channels {:dimmer 1}}
+                                       {:id :right :universe 1 :address 2 :channels {:dimmer 1}}]}})
+             :sink {:send! (fn [_ _])} :workspace-options nil :serial-effects? true})
+        launch! (fn [t cue] (:instance-id (ticking rt t #(deref (show/submit! rt {:op :cue/launch :cue-id cue :command-id (str "seed-" t)
+                                                                                     :source {:adapter :repl :session-id "op"}
+                                                                                     :launch {:mode :persistent}})
+                                                                    1000 nil))))]
+    (try
+      (let [narrow (launch! 10 :breath)
+            chase (launch! 20 :chase)
+            plan (-> (example "action.plan-phrase.json")
+                     (dissoc :basis) (assoc :id "plan-phrase")
+                     (update :post (fn [groups] (mapv (fn [g] (update g :events (fn [es] (mapv #(cond-> %
+                                                                                                (= "2:21" (:instance-id %)) (assoc :instance-id narrow)
+                                                                                                (= "2:22" (:instance-id %)) (assoc :instance-id chase))
+                                                                                             es))))
+                                                      groups))))
+            author (-> (example "action.author-effect.json") (dissoc :basis) (assoc :id "author-effect"))]
+        (is (and narrow chase))
+        (doseq [[t act] [[100 author] [300 plan]]]
+          (let [ack (ticking rt t #(show/agent-decide! rt act {:session "examples"}))]
+            (is (= :accepted (:status ack)) (str (:id act) " " (pr-str (select-keys ack [:status :code :message :errors]))))
+            (is (= (count (mapcat :events (:post act))) (count (:event-ids ack))) (str (:id act) " posts every event"))))
+        (is (= #{"br-dim" "br-chase-out" "br-breath" "br-narrow" "ret-wash" "ret-chase" "violet-in"}
+               (set (map (comp name :event-id) (:upcoming (show/schedule rt)))))
+            "all of them wait on the music"))
+      (finally (show/stop! rt)))))

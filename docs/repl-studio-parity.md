@@ -2060,16 +2060,23 @@ publications refuses it as stale), and lower with `agent-decision/lower-act`:
 a group's ID and intent tags go on each of its events (the scheduler's
 `:group` and `:intent`), `cancel {group}` and `cancel {intent}` select by them,
 `{mine true}` this session's own events, and `configure` takes
-`configuration` with `at` or `at_line`. What has no owner message yet is
-refused by name, never dropped: group `rank`, `optional`, `check
-continuous`, guard predicates other than `{var op value}`, and cancel by
-position, are `:needs-scheduler-extension` (#645); var guards lower to the
-scheduler's `:guard`;
-a group's `until` and `on_failure` lower to the scheduler's `:until` and
-`:on-failure` (docs/scheduler.md), a cancel-rest group without an ID taking
-`<decision>/<index>`;
-`look-views`, `audition`, `transient` and `atomic false` are
-`:unsupported-part`. `inspect [{what id offset limit}]` (fixtures, effect,
+`configuration` with `at` or `at_line`. A group's `until`, `on_failure`,
+`guard` (var, `no_event`, `human_idle` and `budget` predicates), `check`,
+`rank` and `optional` lower to the scheduler's keys (docs/scheduler.md), a
+cancel-rest group without an ID taking `<decision>/<index>`. What has no
+owner message yet is refused by name, never dropped: section and `for_bars`
+guards, other `no_event` types and cancel by position are
+`:needs-scheduler-extension` (#645); `look-views`, `transient` and `atomic
+false` are `:unsupported-part`. `audition true` on an authored effect or cue
+returns under `:audition` the look it adds, measured after the decision
+applied with `show/hypothetical-look` at four positions across its first bar
+(beat 0 and each quarter bar, from one committed state;
+`show/decision-audition`). An effect is heard through a cue that launches
+it, the decision's own or a registered one. A cue the decision already
+launched is in the baseline, so audition a cue before its launch is due. It
+runs on the caller's thread, about 25 ms for the author example; a reading
+that fails, or a receipt over 256 KiB, comes back `unavailable` with a
+reason. `inspect [{what id offset limit}]` (fixtures, effect,
 cue, instance, schedule, lighting; at most 4) changes nothing: the receipt
 carries the views under `:inspect`, read from the same projections as
 `inspect_show`, `inspect_schedule` and `inspect_lighting` after the rest of
