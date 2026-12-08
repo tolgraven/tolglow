@@ -63,7 +63,7 @@
 #view-perform .tile-head{display:flex;flex-wrap:wrap;align-items:center;gap:.4286rem .7143rem}
 #view-perform .tile-title{font-size:var(--font-s);font-weight:600;color:var(--text);margin-right:auto}
 #view-perform .tile-picker{min-height:2.8572rem;max-width:100%;font-size:var(--font-xs);padding:.2858rem .4286rem}
-#view-perform .tile-readout{font-size:1.5715rem;font-variant-numeric:tabular-nums;font-weight:600;color:var(--accent);line-height:1.1;overflow-wrap:anywhere}
+#view-perform .tile-readout{font-size:var(--font-xl);font-variant-numeric:tabular-nums;font-weight:600;color:var(--accent);line-height:1.1;overflow-wrap:anywhere}
 #view-perform .tile-single{flex:1;display:grid;place-items:center;text-align:center}
 #view-perform .tile-single .tile-readout{font-size:clamp(1.4286rem,4vw,2.8572rem)}
 #view-perform .tile-compact .param-row{margin:.4286rem 0}

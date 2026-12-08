@@ -1,7 +1,7 @@
 #audience-zones { margin-bottom:.8572rem; }
 .audience-heading, .audience-zone { display:flex; align-items:center; justify-content:space-between; gap:.5715rem; }
 .audience-heading { padding:.7143rem var(--space-m) .4286rem; }
-.audience-heading h2 { margin:0; font-size:1.2143rem; }
+.audience-heading h2 { margin:0; font-size:var(--font-l); }
 .audience-empty { margin:0; padding:.1429rem var(--space-m) .8572rem; color:var(--muted); font-size:.9286rem; }
 .audience-levels { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:.8572rem; margin:.2143rem var(--space-m) .5715rem; }
 .audience-level dt, .audience-level small, .audience-zone small { color:var(--muted); font-size:var(--font-xs); }

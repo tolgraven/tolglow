@@ -75,7 +75,7 @@
   border-radius: .5rem;
   background: none;
   color: var(--muted);
-  font-size: 1.2858rem;
+  font-size: var(--font-l);
   line-height: 1;
   cursor: pointer;
 }
