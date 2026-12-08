@@ -1,9 +1,9 @@
 name: Apple native images
 # The compiled macOS show host and the embedded iOS host share one Studio jar
-# build. The macOS link takes most of an hour on a 7 GB hosted runner; with the
-# LOCAL_MAC_NATIVE_IMAGE variable enabled, tolglow-ci's watcher can claim
-# same-repository runs and qualify the commit on the operator's Mac instead
-# (choose-mac below). Unclaimed runs fall back to the hosted package job.
+# build. The macOS link takes most of an hour on a 7 GB hosted runner, so
+# tolglow-ci's watcher claims same-repository runs and qualifies the commit on
+# one of the operator's Macs instead (choose-mac below), unless the variable
+# LOCAL_MAC_NATIVE_IMAGE is disabled. Unclaimed runs use the hosted package job.
 on:
   workflow_dispatch:
   push:
@@ -39,7 +39,7 @@ jobs:
     with: {embedded-host: true}
   choose-mac:
     if: >-
-      vars.LOCAL_MAC_NATIVE_IMAGE == 'enabled' &&
+      vars.LOCAL_MAC_NATIVE_IMAGE != 'disabled' &&
       github.event_name == 'pull_request' &&
       github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest

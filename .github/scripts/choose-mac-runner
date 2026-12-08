@@ -66,7 +66,9 @@ def select_runner(repository, sha, token, context, *, offer):
             return "hosted"
         if result == "unclaimed" and elapsed >= CLAIM_WAIT:
             return "hosted"
-        time.sleep(10)
+        # A claimed run can take most of an hour: poll gently so several at once stay
+        # inside the repository token's 1,000 requests an hour.
+        time.sleep(10 if offer else 30)
 
 
 if __name__ == "__main__":

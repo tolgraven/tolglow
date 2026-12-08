@@ -12,7 +12,9 @@ xcrun simctl bootstatus "$device" -b
 result="$output_dir/ui.xcresult"
 build=(xcodebuild -project "$native_root/Tolglow.xcodeproj" -scheme TolglowWatch
        -destination "platform=watchOS Simulator,id=$device" -parallel-testing-enabled NO
-       -derivedDataPath "$native_root/DerivedData" CODE_SIGNING_ALLOWED=NO)
+       -derivedDataPath "$native_root/DerivedData" CODE_SIGNING_ALLOWED=NO
+       # Nested toolchain sandboxes fail inside the tolglow-ci Mac runner's sandbox.
+       -IDEPackageSupportDisableManifestSandbox=YES 'OTHER_SWIFT_FLAGS=$(inherited) -disable-sandbox')
 "${build[@]}" build-for-testing
 xcrun simctl io "$device" recordVideo "$output_dir/watch-audience.mp4" >"$output_dir/screen-recording.log" 2>&1 &
 recorder=$!

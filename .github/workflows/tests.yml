@@ -455,9 +455,55 @@ jobs:
           path: ${{ runner.temp }}/stage-heartbeat.json
           if-no-files-found: error
           retention-days: 10
-  native:
+  # Offers the native job to Joen's Macs first (tolgraven/tolglow-ci lane
+  # tolglow-native-apps). This public repository never names a self-hosted
+  # runner: a Mac claims the exact commit through a commit status and runs it
+  # privately; with no claim within 90 s the hosted macos-15 job below runs.
+  # Turn the offer off with the repository variable LOCAL_MAC_NATIVE_APPS=disabled.
+  choose-mac:
     needs: native-changes
-    if: needs.native-changes.outputs.audience == 'true'
+    if: >-
+      needs.native-changes.outputs.audience == 'true' &&
+      vars.LOCAL_MAC_NATIVE_APPS != 'disabled' &&
+      ((github.event_name == 'push' && github.ref == 'refs/heads/master') ||
+       (github.event.pull_request.head.repo.full_name == github.repository &&
+        github.event.pull_request.user.login == 'tolgraven'))
+    runs-on: ubuntu-latest
+    permissions: {contents: read, statuses: read}
+    timeout-minutes: 52
+    outputs:
+      runner: ${{ steps.select.outputs.runner || steps.claim.outputs.runner }}
+    env:
+      MAC_CONTEXT: local-mac/native-apps
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Await Apple Silicon ${{ github.sha }}
+        id: claim
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/scripts/choose-mac-runner offer
+      - name: Accepted Apple Silicon ${{ github.sha }}
+        if: steps.claim.outputs.runner == 'claimed'
+        id: select
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/scripts/choose-mac-runner result
+      - name: Report failing native app checks on the Mac
+        if: steps.select.outputs.runner == 'local-failure' || steps.claim.outputs.runner == 'local-failure'
+        run: |
+          echo "::error::The Mac's native app checks failed; the log and captures are in its private tolglow-ci run."
+          exit 1
+      - name: Note that no local Mac claimed this commit
+        if: steps.select.outputs.runner == 'hosted' || steps.claim.outputs.runner == 'hosted'
+        run: echo "::notice::No local Apple Silicon worker claimed ${{ github.sha }}; the hosted native job runs it."
+  native:
+    needs: [native-changes, choose-mac]
+    if: >-
+      !cancelled() && needs.native-changes.result == 'success' &&
+      needs.native-changes.outputs.audience == 'true' &&
+      needs.choose-mac.outputs.runner != 'local' && needs.choose-mac.outputs.runner != 'local-failure'
     runs-on: macos-15
     permissions:
       contents: read
