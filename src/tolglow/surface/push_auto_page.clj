@@ -45,7 +45,8 @@
 (def ^:private page-size (* side side))
 
 (defn launch-mode
-  "The mode a pad press launches cue with, as Afterglow's pads choose it."
+  "The cue's own launch mode, which the kind filters go by (a session's
+  :launch-mode or held-launch rule can still change how a pad launches it)."
   [cue]
   (or (:launch-mode cue) (when (:held cue) :held) :persistent))
 
@@ -61,14 +62,15 @@
 
 (defn- title [cue] (str/lower-case (str (or (:name cue) (:id cue)))))
 
-(defn matching
-  "The cues the filter and type select, in layout order."
-  [model {:keys [filter type]}]
+(defn- compute-matching [model {:keys [filter type]}]
   (let [cues (get-in model [:registry :cues])
         running (into #{} (map :cue-id) (views/active-instances model))
         ordered (if (= :recent filter)
                   (keep #(get cues %) (pages/recent-page-source model))
-                  (sort-by (juxt (partial type-rank model) title (comp str :id)) (vals cues)))
+                  ;; Each key once per cue, not once per comparison.
+                  (->> (vals cues)
+                       (map (fn [cue] [[(type-rank model cue) (title cue) (str (:id cue))] cue]))
+                       (sort-by first) (map second)))
         kind? (fn [cue]
                 (case filter
                   (:all :recent) true
@@ -77,6 +79,22 @@
                   :held (= :held (launch-mode cue))
                   :active (contains? running (:id cue))))]
     (filterv #(and (kind? %) (or (nil? type) (contains? (cue-categories model %) type))) ordered)))
+
+(def ^:private last-matching (atom nil))
+
+(defn matching
+  "The cues the filter and type select, in layout order. The last answer is
+  kept while the registry, running launches and recent cues are the same
+  values, since every refresh asks twice."
+  [model selection]
+  (let [k [(get-in model [:registry :cues]) (:instances model) (pages/recent-page-source model)
+           (select-keys selection [:filter :type])]
+        [cached-k cached] @last-matching]
+    (if (and cached-k (every? true? (map identical? (pop cached-k) (pop k))) (= (peek cached-k) (peek k)))
+      cached
+      (let [result (compute-matching model selection)]
+        (reset! last-matching [k result])
+        result))))
 
 (defn page-count [n] (max 1 (long (Math/ceil (/ n (double page-size))))))
 
@@ -96,7 +114,9 @@
       [state model]
       (let [cues (matching model auto)
             page (min (:page auto 0) (dec (page-count (count cues))))]
-        [(assoc state :page-id page-id :origin [0 0])
+        [(if (contains? state :controls)
+           (update state :controls assoc :page-id page-id :origin [0 0])
+           (assoc state :page-id page-id :origin [0 0]))
          (assoc-in model [:pages page-id] {:id page-id :name "Auto" :rows side :columns side
                                            :cells (cells cues page)})]))))
 
@@ -118,8 +138,11 @@
                      (assoc-in [:state ::auto :open?] false))))
         below (fn [state model] (settle (or (underlying state event model envelope) {:state state})))]
     (cond
+      ;; Sets opens it only from Live mode; over another mode it does nothing.
       (and button? (= button control-id))
-      {:state (cond-> state pressed? (update ::auto assoc :open? (not open?) :page 0)) :commands []}
+      {:state (cond-> state
+                (and pressed? (or open? (nil? inner-live?) (inner-live? state))) (update ::auto assoc :open? (not open?) :page 0))
+       :commands []}
 
       filter-i
       {:state (cond-> state pressed? (update ::auto assoc :filter (nth filters filter-i) :page 0)) :commands []}
@@ -154,6 +177,11 @@
         open? (:open? auto)
         pages (when open? (page-count (count (matching model auto))))
         page (when open? (min (:page auto 0) (dec pages)))
+        ;; Closed, shared buttons go back to their owners: off once, then forgotten.
+        released (when-not open?
+                   (keep (fn [[[_ id] message]] (when (and (contains? shared-buttons id) (not= (:button-off leds) (peek message)))
+                                                  [(first message) (second message) (:button-off leds)]))
+                         (sort-by (comp pr-str key) (:sent auto {}))))
         sent (cond->> (:sent auto {})
                (not open?) (into {} (remove (fn [[[_ id]]] (contains? shared-buttons id)))))
         lit (fn [id on?] [[:button id] (button-message leds (get-in layout [:buttons id]) on?)])
@@ -176,7 +204,8 @@
         ;; While open the overlay lights the buttons it shares.
         (cond-> open? (update :midi #(into [] (remove (fn [[status controller]] (contains? shared-addresses [status controller]))) %)))
         (assoc :state (assoc-in current [::auto :sent] (merge sent desired)))
-        (update :midi (fnil into []) messages))))
+        ;; Released offs go first: a mode opening this frame lights its own buttons after them.
+        (update :midi #(into (vec released) (concat % messages))))))
 
 (defn- auto-stop [{:keys [leds]} state result disconnected?]
   (let [lit (keep (fn [[_ message]] (when-not (= (:button-off leds) (peek message))

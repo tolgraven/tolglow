@@ -65,7 +65,8 @@
   (let [base (or (underlying state model envelope) {:state state})
         current (:state base state)
         ;; An overlay may show its own page in place of the Push's (push-auto-page).
-        [controls model] (if view (view (:controls current current) model) [(:controls current current) model])
+        [viewed model] (if view (view current model) [current model])
+        controls (:controls viewed viewed)
         pads (:pads layout)
         slot-of (slots pads)
         sent (::sent current {})

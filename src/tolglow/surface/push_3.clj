@@ -1001,17 +1001,25 @@
   "Check :auto-page (#1437) before any port opens: a captured, unbound User
   Mode :button no other part owns, up to 6 :filter-buttons, optional
   :type-buttons and :page-buttons [previous next], all distinct and
-  free; the choosing and paging buttons may be ones the cue grid, step
-  editor or Studio mode use (the auto page takes them only while open).
-  Captured pads in an aftertouch mode, without cue variation pads."
+  free; the choosing and paging buttons may be the cue grid's paging,
+  the step editor's paging or Studio's view buttons (the auto page takes
+  them only while open), never a button that opens a mode. Captured pads
+  in an aftertouch mode, with the Live mode pad colours that light the page
+  (no cue variation pads, factory buttons on, a palette that leaves the pad
+  slots free) and without :cue-gestures?, whose holds read the Push's own
+  page."
   [{:keys [auto-page layout cue-grid step-editor studio-mode macro-editor expression-mode cue-variation-pads?
-           capture-button vector-encoders period-buttons] :as options}]
+           capture-button vector-encoders period-buttons pad-overlay factory-buttons? cue-gestures? pad-leds] :as options}]
   (when (some? auto-page)
     (let [{:keys [button filter-buttons type-buttons page-buttons]} (when (map? auto-page) auto-page)
           ids (auto-page-buttons (when (map? auto-page) auto-page))
-          shared (set (concat (keys (:buttons cue-grid)) (step-editor-buttons step-editor) (studio-buttons studio-mode)))
-          taken (set (remove nil? (concat [capture-button (history-button! options)] (vals (staging-options! options))
-                                          (:buttons vector-encoders) (keys period-buttons) (vals macro-editor))))
+          shared (set (concat (keep (fn [[id action]] (when (#{:cue-grid/page-up :cue-grid/page-down} action) id)) (:buttons cue-grid))
+                              (:page-buttons step-editor) (:view-buttons studio-mode)))
+          owned (set (concat (keys (:buttons cue-grid)) (step-editor-buttons step-editor) (studio-buttons studio-mode)))
+          taken (set (remove nil? (concat [capture-button (history-button! options) (:host-button pad-overlay)]
+                                          (vals (staging-options! options))
+                                          (:buttons vector-encoders) (keys period-buttons) (vals macro-editor)
+                                          (remove shared owned))))
           sized? (fn [v n] (or (nil? v) (and (vector? v) (<= (count v) n))))]
       (when-not (and (map? auto-page) (every? auto-page/option-keys (keys auto-page))
                      (keyword? button) (sized? filter-buttons 6)
@@ -1020,7 +1028,8 @@
                      (every? (partial free-button? options) ids) (not-any? taken ids)
                      (not (contains? shared button))
                      (seq (:pads layout)) (#{:poly-aftertouch :mono-aftertouch} expression-mode)
-                     (not (true? cue-variation-pads?)))
+                     (not (true? cue-variation-pads?)) (not (false? factory-buttons?)) (not (true? cue-gestures?))
+                     (live-pads/slots-free? (:palette pad-leds) (get-in cue-grid [:leds :palette])))
         (throw (ex-info (str "A Push 3 auto page needs a captured, unbound :button no other part owns, up to 6 "
                              ":filter-buttons, optional :type-buttons and :page-buttons [previous next], "
                              "distinct and free, and captured pads in an aftertouch mode")

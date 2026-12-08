@@ -7628,6 +7628,7 @@
                 (throw (ex-info "The macro editor is available on Push 3 only" {:kind kind :code :invalid-macro-editor})))
             _ (when (= :push-3 kind) (push-3-surface/validate-macro-editor! options))
             _ (when (= :push-3 kind) (push-3-surface/validate-studio-mode! options))
+            _ (when (= :push-3 kind) (push-3-surface/validate-auto-page! options))
             _ (when push-2-surface? (push-2-surface/validate-options! options))
             _ (when (and (= :push-3 kind) (some? (:capture-button options)))
                 (push-3-surface/validate-capture! options))
@@ -7636,7 +7637,7 @@
                                      (some? (:vector-encoders options)) (some? (:staged-cue-launch options))
                                      (some? (:period-buttons options)) (some? (:step-editor options))
                                      (some? (:macro-editor options)) (some? (:studio-mode options))
-                                     (some? (:action-bindings options))
+                                     (some? (:auto-page options)) (some? (:action-bindings options))
                                      ;; Bindings the show stores for Push 3 (#1326).
                                      (seq (get-in (:model @(:state runtime)) (conj action-bindings/settings-path :push-3)))
                                      (some? (:velocity-button options))

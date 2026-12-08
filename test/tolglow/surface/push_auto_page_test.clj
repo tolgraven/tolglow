@@ -68,3 +68,33 @@
     (is (= {[0 7] :i64} (auto/cells (mapv #(hash-map :id (keyword (str "i" %))) (range 65)) 1)) "Page two starts at the 65th")
     (is (= 2 (auto/page-count 65)))
     (is (= 1 (auto/page-count 0)))))
+
+(deftest sets-does-nothing-over-another-mode-and-shared-lights-go-out
+  (let [{:keys [input! runtime] :as h} (#'capture/harness (model))
+        mode #(get-in (show/snapshot runtime) [:status :push-modes "p3"])
+        cc (fn [sent n] (last (filter #(and (= 3 (count %)) (= 0xb0 (first %)) (= n (second %))) sent)))]
+    (try
+      (let [device (#'capture/connect-3! h "p3" {:layout layout :vector-encoders nil :encoder-bindings {}})
+            refresh! #(#'capture/refresh-3! h device)]
+        (refresh!)
+        (apply input! "p3" (press 111)) (refresh!)
+        (apply input! "p3" (press 80)) (refresh!)
+        (is (= :push/studio (mode)))
+        (is (not (auto/open? (:local @(:state device)))) "Sets over Studio leaves the auto page closed")
+        (apply input! "p3" (press 111)) (refresh!)
+        (#'capture/take-sent! h "p3")
+        (apply input! "p3" (press 80)) (refresh!)
+        (is (= 127 (peek (cc (#'capture/take-sent! h "p3") 102))) "All lights while open")
+        (apply input! "p3" (press 80)) (refresh!)
+        (is (= 0 (peek (cc (#'capture/take-sent! h "p3") 102))) "and goes out when the page closes"))
+      (finally (show/stop! runtime)))))
+
+(deftest refused-beside-cue-gestures-or-a-palette-on-the-pad-slots
+  (let [{:keys [runtime] :as h} (#'capture/harness (model))]
+    (try
+      (is (= :invalid-auto-page
+             (try (#'capture/connect-3! h "p3" {:layout layout :vector-encoders nil :encoder-bindings {}
+                                                 :auto-page {:button :sets} :cue-gestures? true})
+                  nil
+                  (catch clojure.lang.ExceptionInfo e (some #(:push-3/error (ex-data %)) (take-while some? (iterate ex-cause e)))))))
+      (finally (show/stop! runtime)))))
