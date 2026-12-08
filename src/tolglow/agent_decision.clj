@@ -229,6 +229,8 @@
                                  {:code :invalid-decision :message "inspect what is fixtures, effect, cue, instance, schedule or lighting"}
                                  (and (#{:cue :effect :instance} what) (nil? (:id part)))
                                  {:code :invalid-decision :message (str "Inspecting a " (name what) " needs its id")}
+                                 (and (= :schedule what) (some? (:id part)))
+                                 {:code :invalid-decision :message "The schedule view takes no id"}
                                  (not (or (nil? offset) (and (integer? offset) (<= 0 offset Integer/MAX_VALUE))))
                                  {:code :invalid-decision :message "offset is a whole number from 0"}
                                  (not (or (nil? limit) (and (integer? limit) (<= 1 limit 64))))
@@ -300,7 +302,7 @@
                                                c))
                                            configures))
                    (sequential? (field act :inspect))
-                   (assoc :inspect (mapv #(-> (select-keys % [:what :id :offset :limit]) (update :what keyword))
+                   (assoc :inspect (mapv #(if (map? %) (-> (select-keys % [:what :id :offset :limit]) (update :what keyword)) %)
                                          (field act :inspect)))
                    (sequential? authors)
                    (assoc :author (mapv (fn [a] (if (map? a) (dissoc a :audition :transient) a))
@@ -437,7 +439,9 @@
     (cond
       (seq errors)
       {:status :rejected :code (:code (first errors)) :message (:message (first errors)) :errors errors}
-      ;; Only asks: nothing reaches the owner, so no scope beyond reading.
+      ;; Only asks: nothing reaches the owner, so no scope beyond reading and
+      ;; no ID record (an inspect-only decision's id means nothing). Views
+      ;; are read live; a :pending decision carries none.
       (not acts?)
       (if (seq inspect)
         {:status :accepted :inspect (show/decision-inspection runtime inspect)}

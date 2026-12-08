@@ -6996,35 +6996,44 @@
   "The read-only views a decision's :inspect parts ask for (#853), from the
   same projections as inspect_show, inspect_schedule and inspect_lighting:
   each part {:what :id :offset :limit} gives {:what :id :view}, or {:what :id
-  :error} when the ID names nothing. :fixtures pages the rig (limit at most
-  64, default 16) and :lighting pages as inspect_lighting does. Changes
-  nothing."
+  :error} when the ID names nothing or the view cannot be read. :fixtures
+  pages the rig (limit at most 64, default 16) and :lighting pages as
+  inspect_lighting does. Views are read live, each time this is called.
+  Changes nothing."
   [runtime parts]
   (let [state @(:state runtime)
         model (:model state)
         snapshot (delay (agent-inspection runtime state #(agent-snapshot runtime state)))
         same? (fn [id x] (or (= id x) (and (some? x) (= (if (keyword? id) (name id) (str id)) (if (keyword? x) (name x) (str x))))))
         by-id (fn [k id] (some #(when (same? id (:id %)) %) (get @snapshot k)))]
-    (mapv (fn [{:keys [what id offset limit] :or {offset 0}}]
+    (mapv (fn [{:keys [what id offset limit]}]
             (let [what (keyword what)
+                  offset (or offset 0)
                   limit (or limit (if (= :lighting what) 24 16))
-                  view (case what
+                  ;; A part that cannot be read answers with its error: the
+                  ;; decision it rides on may already have committed.
+                  [view failure]
+                  (try
+                    [(case what
                          :cue (by-id :cues id)
                          :effect (by-id :effects id)
                          :instance (some #(when (or (same? id (:instance-id %)) (same? id (:id %))) %) (:instances @snapshot))
                          :fixtures (let [fixtures (cond->> (get-in @snapshot [:rig :fixtures])
                                                     (some? id) (filter #(same? id (:id %))))]
-                                     {:total (count fixtures) :offset offset
-                                      :fixtures (vec (take (min 64 limit) (drop offset fixtures)))})
+                                     (when (or (nil? id) (seq fixtures))
+                                       {:total (count fixtures) :offset offset
+                                        :fixtures (vec (take (min 64 limit) (drop offset fixtures)))}))
                          :schedule (agent-inspection runtime state #(subscribers/compact-view model))
                          :lighting (agent-inspection runtime state
                                      (fn [] (venue-tools/inspect state (cond-> {:offset offset :limit (min 64 limit)}
                                                                          (some? id) (assoc :group-id id))
-                                                                 #(measure-sources runtime state %)))))]
+                                                                 #(measure-sources runtime state %)))))
+                     nil]
+                    (catch clojure.lang.ExceptionInfo error [nil (ex-message error)]))]
               (cond-> {:what what}
                 (some? id) (assoc :id id)
                 (some? view) (assoc :view view)
-                (nil? view) (assoc :error (str "No " (name what) " " (pr-str id))))))
+                (nil? view) (assoc :error (or failure (str "No " (name what) " " (pr-str id)))))))
           parts)))
 
 (defn agent-decide!

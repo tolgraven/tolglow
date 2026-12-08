@@ -1680,7 +1680,7 @@
 
 (defn- inspect-kind [item]
   (case (some-> (some (fn [[k v]] (when (= "what" (field-name k)) v)) item) wire-name)
-    "cue" :cue "effect" :effect "instance" :instance "fixtures" :fixture nil))
+    "cue" :cue "effect" :effect "instance" :instance "fixtures" :fixture "lighting" :group nil))
 
 (def decision-references
   "Where a `tolglow-agent-act/1` decision carries references to show IDs."

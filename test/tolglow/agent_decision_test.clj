@@ -351,6 +351,17 @@
                                                        {:session "repl"}))]
           (is (= :accepted (:status ack)) (pr-str ack))
           (is (re-find #"m1" (pr-str (get-in ack [:inspect 0 :view]))))))
+      (testing "a view that cannot be read answers with its error, after the decision committed"
+        (let [ack (ticking rt 300 #(show/agent-decide! rt {:id "post-then-bad-look"
+                                                           :post [{:events [{:op "variable/set" :id "m2" :variable "mood" :value 2 :at {:bar 9}}]}]
+                                                           :inspect [{:what "lighting" :id "no-such-group"} {:what "fixtures" :offset nil}]}
+                                                       {:session "repl"}))]
+          (is (= :accepted (:status ack)) (pr-str ack))
+          (is (string? (get-in ack [:inspect 0 :error])))
+          (is (= 1 (get-in ack [:inspect 1 :view :total])))))
+      (testing "a malformed part is refused, not thrown"
+        (is (= [[:inspect 0] :invalid-decision]
+               ((juxt (comp :path first :errors) :code) (decision/decide-act! rt {:inspect ["cue"]} {:session "s"})))))
       (testing "look-views and an unknown ID are named"
         (is (= [[:inspect 0] :unsupported-part]
                ((juxt (comp :path first :errors) :code) (decision/decide-act! rt {:inspect [{:what "look-views"}]} {:session "s"}))))
