@@ -353,7 +353,10 @@
             :visualization-clock {:sample-period-ms (cue-pads/sample-period-ms (:cue-pad-previews runtime))}
             :spatial (get-in model [:variables :spatial])
             :reactive-faults (vec (concat (graph/faults (reactions runtime)) (get-in model [:variables :runtime :handler-faults])))
-            :autopilot (get-in model [:variables :lighting/autopilot] {:enabled? false})
+            ;; Who an agent-configured autopilot follows (#901, #1517), for Studio's tag.
+            :autopilot (cond-> (get-in model [:variables :lighting/autopilot] {:enabled? false})
+                         (get-in model autopilot/configured-by-path)
+                         (assoc :configured-by (get-in model autopilot/configured-by-path)))
             :audio/energy (get-in model [:variables :audio/energy])
             :lighting-scenes (lighting-scenes/snapshot model (scene-eligible-ids runtime fixtures))
             :video (let [shaders (when (shader-producer/active? (:shader-video runtime))
@@ -365,7 +368,7 @@
             :personalities (:projection (personality-views runtime model))
             :receiver-surfaces (:receivers optics)
             :surface-aim (get-in model [:variables :surface-aim] {})
-            :event-subscribers (select-keys (:event-subscribers model {:subscribers []}) [:subscribers :last-error :dropped])
+            :event-subscribers (select-keys (:event-subscribers model {:subscribers []}) [:subscribers :last-error :dropped :agent-owners])
             :parameter-waveforms (parameter-sources/waveform-options model)
             :waveform-revision (get-in model [:waveforms :revision] 0)
             :fixture-types (vec (sort-by (comp str :id) (vals (get-in model [:registry :fixtures]))))
@@ -6646,9 +6649,15 @@
     result))
 
 (defn- agent-snapshot
-  "The Studio projection without the pictures a text agent cannot use."
+  "The Studio projection without the pictures a text agent cannot use, nor the
+  session ids of the agents that set up auto, the autopilot or a subscriber
+  (#1517): Studio names them for the operator, but one agent never reads
+  another's conversation id (agent_observation aliases them the same way)."
   [runtime state]
-  (update (project-snapshot runtime state) :personalities personalities/without-icons))
+  (-> (project-snapshot runtime state)
+      (update :personalities personalities/without-icons)
+      (as-> s (reduce (fn [s [k mark]] (cond-> s (map? (get s k)) (update k dissoc mark))) s
+                      [[:auto :configured-by] [:autopilot :configured-by] [:event-subscribers :agent-owners]]))))
 
 (defn- agent-actor? [actor]
   (and (string? actor) (not (str/blank? actor)) (<= (count actor) 128)))

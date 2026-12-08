@@ -172,6 +172,7 @@
 .debug-registrations { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(15.3572rem,100%),1fr)); gap:.5715rem }
 .debug-registration { display:grid; gap:.3572rem; min-height:3.1429rem; padding:.8572rem; text-align:left; background:#213027; color:var(--text); border:var(--line-width-hair) solid var(--debug-line); border-radius:var(--radius); cursor:pointer; overflow-wrap:anywhere }
 .debug-registration small,.debug-registration span { color:var(--muted) }
+.debug-registration .row__agent { color:var(--status-info); justify-self:start }
 .debug-catalog { margin-top:1.1429rem }
 .debug-catalog summary { cursor:pointer; align-content:center }
 .debug-catalog ul { padding:0; list-style:none }

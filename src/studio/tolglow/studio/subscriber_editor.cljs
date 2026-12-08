@@ -4,7 +4,9 @@
             [re-frame.core :as rf]
             [tolglow.transit :as wire]
             [tolglow.studio.checkbox :as checkbox]
-            [tolglow.studio.ui.knob :as knob]))
+            [tolglow.studio.events :as events]
+            [tolglow.studio.ui.knob :as knob]
+            [tolglow.studio.ui.row :as row]))
 
 (def endpoint "/api/event-subscribers")
 
@@ -224,6 +226,9 @@
        :dispatch [:subscribers/load]})))
 
 (rf/reg-sub :subscribers/editor (fn [db _] (select-keys (:debug db) [:form :original :saving? :saved :catalog-error :catalog])))
+(rf/reg-sub :subscribers/agent-owners
+  (fn [db _] (get-in db [:server-projection :view :event-subscribers :agent-owners] {})))
+
 (rf/reg-sub :subscribers/list (fn [db _] (sort-by (comp title :id) (vals (registered db)))))
 (rf/reg-sub :subscribers/registry
   (fn [db _]
@@ -313,6 +318,7 @@
 (defn panel []
   (let [{:keys [form original saving? saved catalog-error catalog]} @(rf/subscribe [:subscribers/editor])
         registry @(rf/subscribe [:subscribers/registry]) registered @(rf/subscribe [:subscribers/list])
+        owners @(rf/subscribe [:subscribers/agent-owners])
         events (:events catalog) match (:match form)]
     [:section.debug-subscribers
      [:div.debug-feed-tools [:h2 "Event subscribers"] [:button.button.primary {:data-icon "plus" :disabled (or saving? (nil? catalog) (nil? (:runtime-id registry)))
@@ -323,7 +329,11 @@
        [:div.debug-registrations
         (for [{:keys [id enabled? match actions] :as sub} registered]
           ^{:key id} [:button.debug-registration {:disabled saving? :on-click #(dispatch [:subscribers/edit sub])}
-                      [:strong (title id)] [:span (or (some-> (:type match) title) "Any event")]
+                      [:strong (title id)]
+                      ;; An agent's binding runs as that agent (#901); the row tag's look (#1517).
+                      (when-let [agent (events/agent-label (get owners id))]
+                        [:span.row__agent {:title (row/agent-note agent)} agent])
+                      [:span (or (some-> (:type match) title) "Any event")]
                       [:small (str (count actions) " actions · " (if (false? enabled?) "Disabled" "Enabled"))]])]
        [:p.debug-empty (if catalog "No subscribers registered." "Loading subscriber catalog…")])
      (when form
