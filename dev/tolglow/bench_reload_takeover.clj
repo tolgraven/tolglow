@@ -147,7 +147,13 @@
     tolglow.prefabs/prepare-command tolglow.operator-owned/refusal tolglow.spatial/apply-command
     tolglow.spatial/prepared-launch tolglow.aim-paths/launch-problem tolglow.spatial.targets/resolve-command
     afterglow.control.model/apply-command afterglow.control.model/launch-instance
-    afterglow.control.quantization/settle afterglow.control.quantization/tick])
+    afterglow.control.quantization/settle afterglow.control.quantization/tick
+    ;; Finer steps inside the wrapper and Afterglow's admit.
+    tolglow.show/written-destinations tolglow.compiler.capability/admit-launch tolglow.spatial/note-prepared!
+    tolglow.aim-paths/stretch-launch tolglow.spatial.targets/remember tolglow.human-holds/touch
+    tolglow.event-subscribers/override tolglow.show/hold-manual-priority
+    afterglow.control.model/remember afterglow.control.model/receipt afterglow.control.model/time!
+    afterglow.control.model/track-external-write afterglow.control.quantization/remember])
 
 (defn- step-redefs
   "Timed redefinitions of `admission-steps` that count only inside grid
