@@ -2,7 +2,7 @@
 
 On Apple Silicon, the standalone Mac app runs Studio, its Ring server and its selected show folder in one installation. The release simulator companion includes the iPhone and iPad app, an embedded Watch app and the nearby audience App Clip. The Mac window and both QR generation and decoding ran on hosted Apple hardware. The release archive includes the simulator sizes for each embedded product. [Mac packaging](Packaging/README.md) · [Simulator build and captures](https://github.com/tolgraven/tolglow/actions/runs/45188645351)
 
-The embedded-host build adds **On this device** to the Studio tab. It links the Clojure runtime into the iOS application and owns its foreground show locally. The ordinary companion connects to a venue host and can keep controlling that show when the operator returns to the tab. The fixed host executes editable Clojure through SCI. The Mac also offers the full JVM for shows that load JVM classes or compile new application code. [On-device runtime and show folders](EmbeddedHost/README.md)
+The iPhone and iPad app is a companion. It connects to a show running on a Mac or venue host and keeps controlling it when the operator returns to the tab. Edit show code from your editor over nREPL on that host ([editor nREPL](../docs/web-repl.md#editor-nrepl)). The **On this device** embedded host is frozen and experimental: it has not been qualified on hardware ([#320](https://github.com/tolgraven/tolglow/issues/320)), stops when the app is backgrounded, and runs show code in SCI rather than JVM Clojure. [On-device runtime and show folders](EmbeddedHost/README.md)
 
 The **Scan rig** tab captures tap-assisted ARKit/LiDAR observations, identifies
 settled calibration patterns through actual output receipts and submits reviewed

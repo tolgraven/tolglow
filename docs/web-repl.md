@@ -13,6 +13,24 @@ separate browser verification. Full-codebase file editing, branch/worktree
 isolation, git actions and a login-shell terminal are separate development services,
 not capabilities implied by a working REPL.
 
+## Editor nREPL
+
+Shows started through `tolglow.application/-main` (`lein run`, the uberjar) or
+a Mac **Full JVM Clojure** window also start an nREPL server, so CIDER, Calva
+or Conjure can connect to the running show. It binds only `127.0.0.1` on a
+free port. The CLI writes the port to `.nrepl-port` in the working directory,
+and a Mac window writes it in the show folder, so an editor opened there finds
+it. The running show is `user/runtime`, the same handle Studio binds as
+`runtime`. The file is removed on shutdown if it still names this server.
+
+nREPL runs any code without authentication, so it never listens beyond
+loopback. To edit a venue host's show from a laptop, tunnel it:
+`ssh -L 7888:127.0.0.1:<port> venue-host`, then connect the editor to
+`localhost:7888`. Set `:nrepl false` in the show config to turn it off, or
+`:nrepl {:port 7888}` for a fixed port. Tests and embedded hosts that call
+`tolglow.application/start!` directly do not start it, and the iOS on-device
+host never does (Native Image cannot evaluate JVM Clojure).
+
 ## Lifecycle and runtime access
 
 ```clojure

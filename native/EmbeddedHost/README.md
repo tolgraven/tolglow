@@ -1,5 +1,7 @@
 # On-device Studio
 
+**Frozen and experimental.** This host has not run on physical hardware ([#320](https://github.com/tolgraven/tolglow/issues/320)), stops whenever iOS backgrounds the app, and runs show code in SCI, which reaches only `tolglow.show/submit!`, `snapshot` and `variables`. Run performances on a Mac or venue host and use the iPhone and iPad app as its companion; edit code over [editor nREPL](../../docs/web-repl.md#editor-nrepl). Keep the build green, but add no features here until the hardware qualification passes.
+
 The embedded host links Tolglow, Afterglow and the compiled re-frame application into an iOS framework using GluonFX and GraalVM Native Image. The full iPhone and iPad app opens an ephemeral Ring listener on its own loopback address and displays that show in its Studio tab. Each open owns an isolate and one native thread from startup through shutdown. Leaving the local show or backgrounding the app stops that instance. The ordinary remote Studio tab remains available.
 
 ## Show folders
