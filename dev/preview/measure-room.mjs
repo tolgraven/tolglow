@@ -65,7 +65,7 @@ const metadata = {tolglow: gitHead(source), afterglow: gitHead(fork), harness, m
 if (passes) metadata.diagnostic = {passes, comparison, productionCadenceAcceptance: false, frozenAuto,
   bracketTolerance, stationarity, fogField: fogField === 'hold'
     ? 'held: captured once after warmup and source dispersal (and haze dispersal in controlled comparisons); restored after every simulation step, before its upload'
-    : 'decaying: the manual field evolves and decays across the sequence',
+    : 'evolving: a plume in the manual field mixes and clears across the sequence; an even field is stationary',
   timerExtensionRequested: requestTimerExtension,
   readinessTiming: 'readyForFrameMs describes the previous frame through its acknowledgement; rafDeliveryMs and workerFrameMs describe the current frame',
   scope: nullComparison ? 'null control: three identical full renders; calibrates bracket and middle-sample noise'
@@ -249,7 +249,7 @@ try {
     }
     if (controlledComparison) {
       // The constructor's startup burst must disperse before either variant is
-      // measured. Below .25 no cell enables local adaptive plume subdivision.
+      // measured. Subdivision needs a cell .22 above the even room, so below .24 none enables it.
       await page.waitForFunction(() => {
         const telemetry = document.querySelector('#preview').tolglowPreview.getTelemetry(), fog = telemetry.fog;
         return fog.maximumDensity < .24 && fog.activeSources === 0 && !fog.atmosphere && telemetry.passProbe?.detailActive === false;

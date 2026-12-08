@@ -197,7 +197,7 @@ export class SceneRenderer {
     if (this.scene) this.scene.environmentIntensity = this.workLight * 1.25;
     if (this.ready) this.updateStatus();
   }
-  get fogAmount() {return this.fogOverride ?? (this.snapshot?.output?.atmosphere ? 1 : .3);}
+  get fogAmount() {return this.fogOverride ?? 1;}
   setFog(value) {
     this.fogOverride = value == null ? null : clamp(Number(value) || 0, 0, 1);
     this.fog?.setAmount(this.fogAmount);
@@ -757,7 +757,7 @@ export class SceneRenderer {
       .add(this.workLamp.color.clone().multiplyScalar(this.workLight * .65));
     if (this.bounceColor) ambient.add(this.bounceColor);
     this.fog.setAmbient?.({color: ambient, intensity: 1, groundColor: ambient.clone().multiplyScalar(.5)});
-    this.fog.update(simulate ? dt : 0, this.lightEntries || []);
+    this.fog.update(dt, this.lightEntries || [], !simulate);
     this.reflections.illuminate(this.fog.field, this.fogAmount, this.fog.extinctionPerM);
     this.footprints.render();
     this.renderer.setRenderTarget(this.sceneTarget); this.renderer.clear(); this.renderer.render(this.scene, this.camera);

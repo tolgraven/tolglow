@@ -46,9 +46,9 @@ export function parseRoomOptions(environment) {
     throw new Error('Controlled comparisons require the dense moving scene and ≥20 s warmup.');
   const plumeScene = flag('ROOM_PLUME_SCENE');
   if (plumeScene && (scene === 'fixed' || passes)) throw new Error('ROOM_PLUME_SCENE requires the full moving renderer.');
-  // The manual preview's fog field decays toward empty air. Pass diagnostics
-  // hold it at one captured state so every sample renders the same medium;
-  // `decay` reproduces the unheld behaviour, which the bracket check rejects.
+  // A plume in the manual preview's fog field mixes and clears. Pass diagnostics
+  // hold the field at one captured state so every sample renders the same medium;
+  // `decay` leaves it unheld, which the bracket check rejects while a plume disperses.
   const fogField = env('ROOM_FOG_FIELD') || (passes ? 'hold' : 'decay');
   if (!['hold', 'decay'].includes(fogField)) throw new Error('ROOM_FOG_FIELD must be hold or decay.');
   if (fogField === 'hold' && !passes) throw new Error('ROOM_FOG_FIELD=hold requires the ROOM_PASSES diagnostic worker.');

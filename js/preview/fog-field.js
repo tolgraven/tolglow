@@ -15,6 +15,21 @@ export const FOG_QUALITY = Object.freeze({
   phone: Object.freeze({ grid: [20, 12, 20], scale: 0.33, pixels: 120000, steps: 24, shadows: 1, mode: 'haze' })
 });
 
+// Field densities are equivalent fog volume per cubic metre of room air, the
+// unit of the host's `mixed-density` (afterglow.render.atmosphere), so a rig
+// with profiled foggers and this preview-only field render alike.
+/** The even haze a preview-only room stands in and settles back to. */
+export const STANDING_HAZE = 0.1;
+/** Fog volume a source emits per second at unit burst strength (m³/s). */
+export const FLOW_PER_STRENGTH = 1.8;
+/** One press of "more fog": about 43 m³, +0.07 density in a 12 x 5 x 10 m room before any of it clears. */
+export const FOG_PUMP = Object.freeze({duration: 6, strength: 4});
+// Emitted fog first mixes into the room, then the excess over the standing
+// haze clears. The half-life is the host's default `fog-half-life-s`.
+const MIXING_SECONDS = 40, CLEARANCE_HALF_LIFE_S = 180;
+// A field this even is drawn as one value: no simulation, no texture upload.
+const SETTLED_RANGE = 2e-4, SETTLED_HEAT = 1e-3, SETTLED_REFRESH_S = 1;
+
 /** Fog raster scale for a scene raster: the tier scale, capped by its pixel budget. */
 export function fogRasterScale(width, height, budget) {
   const area = Math.max(1, width * height);
@@ -75,7 +90,7 @@ export function intersectCone(origin, direction, position, axis, angle, interval
 }
 
 export class FogField {
-  constructor({ grid = FOG_QUALITY.desktop.grid, room = [12, 5, 10], initialHaze = 0.07 } = {}) {
+  constructor({ grid = FOG_QUALITY.desktop.grid, room = [12, 5, 10], initialHaze = STANDING_HAZE } = {}) {
     if (!Array.isArray(grid) || grid.length !== 3 || grid.some(n => !Number.isInteger(n) || n < 4 || n > 64)) throw new Error('Invalid fog grid');
     this.grid = [...grid]; this.initialHaze = clamp(finite(initialHaze, 'haze'), 0, 1);
     const count = grid[0] * grid[1] * grid[2];
@@ -83,6 +98,8 @@ export class FogField {
     this.advected = new Float32Array(count); this.advectedHeat = new Float32Array(count);
     this.next = new Float32Array(count); this.nextHeat = new Float32Array(count);
     this.steps = 0; this.time = 0; this.accumulator = 0; this.droppedSeconds = 0; this.sources = [];
+    // Calm (reduced motion): no plume is animated. Emission joins the even haze at once.
+    this.calm = false;
     this.setRoom(room);
   }
 
@@ -96,13 +113,18 @@ export class FogField {
 
   clear(haze = 0) {
     finite(haze, 'haze');
-    this.data.fill(clamp(haze, 0, 6)); this.temperature.fill(0);
+    // The cleared level is the room's standing haze: later fog mixes into it
+    // and clears back to it, never to empty air (unless it is zero).
+    this.standing = this.floor = clamp(haze, 0, 6);
+    this.data.fill(this.standing); this.temperature.fill(0);
     this.sources = []; this.accumulator = 0; this.time = 0; this.steps = 0; this.droppedSeconds = 0;
+    this.settled = false; this.idle = 0;
   }
 
   copyFrom(field) {
     if (!(field instanceof FogField)) throw new Error('Expected an owned fog field');
     this.setRoom(field.room);
+    this.standing = field.standing; this.floor = field.floor; this.settled = false; this.idle = 0; this.calm = field.calm;
     const [nx, ny, nz] = this.grid, [ox, oy, oz] = field.grid;
     for (let z = 0; z < nz; z++) for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++) {
       const i = x + y * nx + z * nx * ny;
@@ -123,6 +145,7 @@ export class FogField {
       remaining: clamp(finite(duration, 'burst duration'), 0, 8), strength: clamp(finite(strength, 'burst strength'), 0, 8) };
     // A bounded number of independent machines/pulses. Repeated default bursts
     // extend the same source instead of accumulating an unbounded emitter list.
+    this.settled = false;
     const existing = this.sources.find(s => s.position.every((v, i) => v === position[i]));
     if (existing) { existing.remaining = Math.min(8, existing.remaining + source.remaining); existing.strength = source.strength; }
     else { if (this.sources.length >= 4) this.sources.shift(); this.sources.push(source); }
@@ -148,15 +171,49 @@ export class FogField {
     this.droppedSeconds += dt - accepted; this.accumulator += accepted;
     let steps = 0;
     while (this.accumulator + 1e-10 >= 0.05 && steps < 2) {
-      this.step(0.05); this.accumulator = Math.max(0, this.accumulator - 0.05); steps++;
+      if (this.step(0.05)) steps++;
+      this.accumulator = Math.max(0, this.accumulator - 0.05);
     }
     return steps;
   }
 
+  // An even field with no source is one number. Its excess over the standing
+  // haze still clears, so refresh that number about once a second.
+  idleStep(dt) {
+    // Calm holds the animation clock still: a pinned haze renders the same every time.
+    if (!this.calm) this.time += dt;
+    const excess = this.floor - this.standing; // the even level, kept in double precision
+    if (!excess) return false;
+    this.idle += dt;
+    if (this.idle + 1e-10 < SETTLED_REFRESH_S) return false;
+    const next = excess * Math.exp(-this.idle * Math.LN2 / CLEARANCE_HALF_LIFE_S);
+    this.floor = Math.abs(next) < 1e-5 ? this.standing : this.standing + next;
+    this.data.fill(this.floor); this.idle = 0;
+    return true;
+  }
+
+  /** Replace the field by its even mean, with everything its sources had left to emit. */
+  evenOut() {
+    const cell = this.spacing[0] * this.spacing[1] * this.spacing[2], volume = this.data.length * cell;
+    let mass = 0;
+    for (let i = 0; i < this.data.length; i++) mass += this.data[i];
+    mass *= cell;
+    for (const source of this.sources) mass += source.strength * FLOW_PER_STRENGTH * source.remaining;
+    const even = Math.min(6, mass / volume);
+    this.floor = Math.abs(even - this.standing) < 1e-5 ? this.standing : even;
+    this.data.fill(this.floor); this.temperature.fill(0);
+    this.sources = []; this.settled = true; this.idle = 0;
+  }
+
+  /** One fixed step. Returns whether the density changed. */
   step(dt) {
+    if (this.calm && !this.settled) { this.evenOut(); this.idleStep(dt); return true; }
+    if (this.settled) return this.idleStep(dt);
     const [nx, ny, nz] = this.grid, [sx, sy, sz] = this.spacing, stride = nx * ny;
     const a = this.data, heat = this.temperature, b = this.advected, h = this.advectedHeat;
     const time = this.time, w = this.room[0], d = this.room[2];
+    const shaped = this.next, emitting = this.sources.length > 0;
+    let before = 0, advected = 0, shapedSum = 0;
     // Each term of the analytic curl varies along one axis. Evaluate it once
     // per plane, then combine the terms with each cell's temperature.
     const flowX = Array.from({ length: nx }, (_, x) => {
@@ -198,32 +255,63 @@ export class FogField {
         injection += amount;
         vx += source.direction[0] * amount * 0.9; vy += source.direction[1] * amount * 0.9; vz += source.direction[2] * amount * 0.9;
       }
-      b[i] = Math.min(6, this.sample(x - dt * vx / sx, y - dt * vy / sy, z - dt * vz / sz, a) + injection * dt * 3.2);
+      before += a[i];
+      advected += b[i] = Math.min(6, this.sample(x - dt * vx / sx, y - dt * vy / sy, z - dt * vz / sz, a));
       h[i] = Math.min(4, this.sample(x - dt * vx / sx, y - dt * vy / sy, z - dt * vz / sz, heat) + injection * dt * 2.4);
+      if (emitting) { shaped[i] = injection; shapedSum += injection; }
     }
+    // Each source emits its rated volume: the jet shape only says where.
+    const count = a.length, cell = sx * sy * sz, volume = count * cell;
+    let emitted = 0;
+    if (shapedSum > 0) {
+      for (const source of this.sources) emitted += source.strength * FLOW_PER_STRENGTH * Math.min(dt, source.remaining);
+      const scale = emitted / (shapedSum * cell);
+      advected = 0;
+      for (let i = 0; i < count; i++) advected += b[i] = Math.min(6, b[i] + shaped[i] * scale);
+    }
+    // The room is closed. Transport is not conservative and the analytic flow
+    // crosses the walls, so return what left as evenly mixed haze and take a
+    // surplus out of the fog above the standing level. Then the excess clears
+    // and every cell relaxes toward the mean: an old plume ends as even haze.
+    const standing = this.standing, excess = (before * cell + emitted) - standing * volume;
+    const transported = advected * cell - standing * volume;
+    let keep = 1, mixedIn = 0;
+    if (excess >= 0 && transported > excess) keep = excess / transported; else mixedIn = (excess - transported) / volume;
+    const clearing = Math.exp(-dt * Math.LN2 / CLEARANCE_HALF_LIFE_S), mixing = -Math.expm1(-dt / MIXING_SECONDS);
+    const mean = standing + excess / volume * clearing;
+    const settle = value => {
+      const cleared = standing + (standing + (value - standing) * keep + mixedIn - standing) * clearing;
+      return cleared + (mean - cleared) * mixing;
+    };
+    const offset = settle(0), gain = settle(1) - offset;
     // First-order transport already has numerical diffusion. Adding the old
     // .075m²/s diffusivity erased fresh jet folds within a few timesteps.
     let cx = dt * 0.025 / (sx * sx), cy = dt * 0.025 / (sy * sy), cz = dt * 0.025 / (sz * sz);
     const stability = Math.min(1, 0.45 / (cx + cy + cz)); cx *= stability; cy *= stability; cz *= stability;
-    const densityDecay = Math.exp(-dt / 100), cooling = Math.exp(-dt / 4.5);
+    const cooling = Math.exp(-dt / 4.5);
+    let low = Infinity, high = 0, hot = 0;
     for (let z = 0; z < nz; z++) for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++) {
       const i = x + y * nx + z * stride;
       const left = x ? i - 1 : i, right = x < nx - 1 ? i + 1 : i;
       const down = y ? i - nx : i, up = y < ny - 1 ? i + nx : i;
       const back = z ? i - stride : i, front = z < nz - 1 ? i + stride : i;
-      this.next[i] = Math.max(0, (b[i] + cx * (b[left] + b[right] - 2 * b[i]) + cy * (b[down] + b[up] - 2 * b[i]) + cz * (b[back] + b[front] - 2 * b[i])) * densityDecay);
-      this.nextHeat[i] = Math.max(0, (h[i] + cx * (h[left] + h[right] - 2 * h[i]) + cy * (h[down] + h[up] - 2 * h[i]) + cz * (h[back] + h[front] - 2 * h[i])) * cooling);
+      const value = this.next[i] = clamp((b[i] + cx * (b[left] + b[right] - 2 * b[i]) + cy * (b[down] + b[up] - 2 * b[i]) + cz * (b[back] + b[front] - 2 * b[i])) * gain + offset, 0, 6);
+      const warmth = this.nextHeat[i] = Math.max(0, (h[i] + cx * (h[left] + h[right] - 2 * h[i]) + cy * (h[down] + h[up] - 2 * h[i]) + cz * (h[back] + h[front] - 2 * h[i])) * cooling);
+      if (value < low) low = value; if (value > high) high = value; if (warmth > hot) hot = warmth;
     }
     [this.data, this.next] = [this.next, this.data]; [this.temperature, this.nextHeat] = [this.nextHeat, this.temperature];
     for (const source of this.sources) source.remaining -= dt;
     this.sources = this.sources.filter(s => s.remaining > 1e-8);
-    this.time += dt; this.steps++;
+    this.time += dt; this.steps++; this.floor = low;
+    if (!this.sources.length && high - low <= SETTLED_RANGE && hot <= SETTLED_HEAT) this.evenOut();
+    return true;
   }
 
   stats() {
     let sum = 0, maximum = 0, heated = 0;
     for (let i = 0; i < this.data.length; i++) { sum += this.data[i]; maximum = Math.max(maximum, this.data[i]); heated += this.temperature[i]; }
     return { cells: this.data.length, steps: this.steps, time: this.time, droppedSeconds: this.droppedSeconds,
+      standingDensity: this.standing, settled: this.settled,
       meanDensity: sum / this.data.length, maximumDensity: maximum, heat: heated / this.data.length,
       activeSources: this.sources.length, massEstimate: sum * this.spacing[0] * this.spacing[1] * this.spacing[2] };
   }
