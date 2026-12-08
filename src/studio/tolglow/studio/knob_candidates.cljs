@@ -1,42 +1,24 @@
 (ns tolglow.studio.knob-candidates
-  "Generated knob candidates (#667). Reads the shared :knob-candidates
-  projection and sends the same :knob-candidate/* owner commands as the REPL
-  and agents: generate, reroll, sweep in the Room, edit, keep or discard.
+  "Suggest a knob: generated knob candidates (#667) as a draft card in the
+  Multi-params panel. Reads the shared :knob-candidates projection and sends the same
+  :knob-candidate/* owner commands as the REPL and agents: generate, reroll,
+  sweep in the Room, edit, keep or discard. Studio asks for nothing but an
+  optional character; cues, seed and types are REPL and agent options.
   See docs/generated-knobs.md."
-  (:require [clojure.string :as str]
+  (:require [afterglow.render.easing :as easing]
+            [clojure.string :as str]
             [re-frame.core :as rf]
             [tolglow.studio.events :as events]
             [tolglow.studio.knobs :as knobs]))
 
 (def ^:private ui-path [:ui :knob-candidates])
 
-(defn running-cues
-  "Cue IDs with a running launch, in launch order, as wire text."
-  [show]
-  (->> (:instances show)
-       (filter #(and (:cue-id %) (= "running" (events/wire-id (:phase % "running")))))
-       (sort-by :order)
-       (map (comp events/wire-id :cue-id))
-       distinct vec))
-
-(def type-choices
-  "Destination types a candidate may be restricted to, as the show names them."
-  [["number" "Numbers"] ["integer" "Integers"] ["colour" "Colours"] ["vector" "Vectors"]
-   ["choice" "Choices"] ["switch" "Switches"]])
-
 (defn generate-fields
-  "Fields for :knob-candidate/generate from the form, or {:error message}.
-  A blank seed lets the show choose one and report it. No selected type means
-  every type."
-  [{:keys [character seed cue-ids types]}]
-  (let [text (str/trim (str seed))]
-    (cond
-      (and (seq text) (not (re-matches #"-?\d{1,15}" text))) {:error "The seed is a whole number."}
-      :else {:fields (cond-> {}
-                       (seq text) (assoc :seed (js/parseInt text 10))
-                       (seq character) (assoc :character character)
-                       (seq cue-ids) (assoc :cue-ids (vec (sort cue-ids)))
-                       (seq types) (assoc :types (vec (sort types))))})))
+  "Fields for :knob-candidate/generate. Studio only picks a character (or
+  none, so the track feel picks one): cues, seed and destination types stay
+  REPL and agent options (docs/generated-knobs.md)."
+  [character]
+  (cond-> {} (seq character) (assoc :character character)))
 
 (defn- number-text [x]
   (cond (and (number? x) (integer? x)) (str x)
@@ -77,14 +59,6 @@
 
 (rf/reg-event-db ::edit (fn [db [_ path value]] (assoc-in db (into ui-path path) value)))
 
-(rf/reg-event-db ::toggle-cue
-  (fn [db [_ cue]]
-    (update-in db (conj ui-path :cue-ids) (fn [ids] (let [ids (set ids)] (if (ids cue) (disj ids cue) (conj ids cue)))))))
-
-(rf/reg-event-db ::toggle-type
-  (fn [db [_ type]]
-    (update-in db (conj ui-path :types) (fn [ids] (let [ids (set ids)] (if (ids type) (disj ids type) (conj ids type)))))))
-
 (defn candidate-link-target
   "The typed picker's target for the candidate: :knob-candidate/link adds the
   link, and the sweep then auditions it in the Room with the rest."
@@ -95,11 +69,8 @@
      :error-path (conj ui-path :error) :on-failure [::failed]}))
 
 (rf/reg-event-fx ::generate
-  (fn [{:keys [db]} _]
-    (let [{:keys [error fields]} (generate-fields (get-in db ui-path))]
-      (if error
-        {:db (assoc-in db (conj ui-path :error) error)}
-        (send (update-in db ui-path dissoc :name :audition :acked-revision) :knob-candidate/generate fields)))))
+  (fn [{:keys [db]} [_ character]]
+    (send (update-in db ui-path dissoc :name :audition :acked-revision) :knob-candidate/generate (generate-fields character))))
 
 (rf/reg-event-fx ::repeat
   (fn [{:keys [db]} [_ knob-id]]
@@ -166,127 +137,250 @@
   (fn [{:keys [db]} [_ value message]]
     (update (after-audition db value) :db assoc-in (conj ui-path :error) (str message))))
 
+;; Shape glyph: what turning the knob does to one destination, drawn
+;; against the destination's bounds, so a link that uses a sliver of its range
+;; looks flat and one that sweeps it all looks steep.
+
+(defn- clamp01 [x] (min 1 (max 0 x)))
+
+(defn- schema-type [link] (some-> (get-in link [:schema :type]) events/wire-id))
+
+(defn- level-count
+  "How many distinct steps a stepped link has, or nil when it moves smoothly.
+  The projection's :steps is the server's own count; the rest covers a link
+  without one."
+  [{:keys [quantize range schema steps] :as link}]
+  (let [[a b] range
+        type (schema-type link)
+        values (mapv events/wire-id (or (:values schema) (:options schema)))]
+    (cond
+      (and (number? steps) (> steps 1)) steps
+      (= "boolean" type) 2
+      (= "enum" type) (let [[i j] (map #(.indexOf values (events/wire-id %)) [a b])]
+                        (when (and (>= i 0) (>= j 0)) (inc (js/Math.abs (- j i)))))
+      (and (or (= "integer" type) (= "integer" (some-> quantize events/wire-id))) (every? number? [a b]))
+      (inc (js/Math.round (js/Math.abs (- b a))))
+      (and (map? quantize) (number? (:step quantize)) (pos? (:step quantize)) (every? number? [a b]))
+      (inc (js/Math.round (/ (js/Math.abs (- b a)) (:step quantize))))
+      :else nil)))
+
+(defn- curve-spec
+  "The link's curve as easing/sample takes it: a keyword, or a map whose
+  :type is one."
+  [{:keys [curve]}]
+  (cond (map? curve) (update curve :type #(keyword (events/wire-id %)))
+        curve (keyword (events/wire-id curve))
+        :else :linear))
+
+(defn link-position
+  "0–1 along the link's range at knob value x: its input window, curve,
+  steps and direction, as knobs/shaped and knobs/link-step resolve it."
+  [link x]
+  (let [[i0 i1] (map js/Number (or (:input link) [0 1]))
+        t (cond (<= x i0) 0 (>= x i1) 1 :else (/ (- x i0) (- i1 i0)))
+        c (clamp01 (try (easing/sample (curve-spec link) t) (catch :default _ t)))
+        n (level-count link)
+        c (if (and n (> n 1)) (/ (max 0 (min (dec n) (js/Math.floor (+ (* c n) 1e-9)))) (dec n)) c)]
+    (if (= "down" (events/wire-id (or (:direction link) "up"))) (- 1 c) c)))
+
+(defn- musical-time?
+  "Periods read better on a log scale: 1/4 to 4 beats is a wide range."
+  [schema]
+  (or (= "beat-ratio" (some-> (:semantic/type schema) events/wire-id))
+      (contains? #{"beats" "bars"} (some-> (:unit schema) events/wire-id))))
+
+(defn- normalise
+  "x in the destination's bounds, 0–1, or nil when the bounds are unknown."
+  [schema x]
+  (let [[lo hi] (:bounds schema)]
+    (when (and (every? number? [x lo hi]) (> hi lo))
+      (clamp01 (if (and (musical-time? schema) (pos? lo) (pos? x))
+                 (/ (js/Math.log (/ x lo)) (js/Math.log (/ hi lo)))
+                 (/ (- x lo) (- hi lo)))))))
+
+(defn- bounds-span
+  "Where the link's range sits in its destination's bounds, as [from to] in
+  0–1, or [0 1] when the bounds are unknown or not numbers."
+  [{:keys [range schema]}]
+  (let [[a b] range
+        span [(normalise schema a) (normalise schema b)]]
+    (if (every? some? span) span [0 1])))
+
+(defn glyph-points
+  "[x y] pairs in 0–1 (y up) tracing the link from knob 0 to knob 1."
+  [link samples]
+  (let [[from to] (bounds-span link)]
+    (mapv (fn [k] (let [x (/ k (dec samples))]
+                    [x (+ from (* (- to from) (link-position link x)))]))
+          (range samples))))
+
+(def ^:private glyph-w 64)
+
+(def ^:private glyph-h 20)
+
+(defn- glyph-xy [[x y]] [(* x glyph-w) (- glyph-h 2 (* y (- glyph-h 4)))])
+
+(defn- colour-link? [link]
+  (if-let [type (schema-type link)] (= "color" type) (every? colour? (:range link))))
+
+(defn- mix [a b t] (mapv #(+ %1 (* t (- %2 %1))) a b))
+
+(defn- shape-glyph [link sweep]
+  (if (and (colour-link? link) (every? colour? (:range link)))
+    ;; Stops sampled through window, curve, steps and direction, so the colour
+    ;; under the tick is the one the link writes there.
+    (let [[a b] (:range link)
+          stops (for [k (range 9) :let [x (/ k 8)]]
+                  (str (css-colour (mix a b (link-position link x))) " " (* 100 x) "%"))]
+      [:span.suggestion-glyph.suggestion-glyph--colour
+       {:aria-hidden true :style {:background (str "linear-gradient(90deg," (str/join "," stops) ")")
+                                  "--sweep" (str (* 100 sweep) "%")}}
+       [:span.suggestion-glyph__tick]])
+    (let [points (glyph-points link 65)
+          [from to] (bounds-span link)
+          ;; The dot sits on the value the server resolved, when it is a number.
+          resolved (get-in link [:resolved :value])
+          y-at (or (when (number? resolved) (normalise (:schema link) resolved))
+                   (+ from (* (- to from) (link-position link sweep))))
+          [mx my] (glyph-xy [sweep y-at])]
+      [:svg.suggestion-glyph {:aria-hidden true :viewBox (str "0 0 " glyph-w " " glyph-h) :preserveAspectRatio "none"}
+       [:line.suggestion-glyph__floor {:x1 0 :y1 (- glyph-h 2) :x2 glyph-w :y2 (- glyph-h 2)}]
+       [:polyline {:points (str/join " " (map #(str/join "," (map (fn [v] (.toFixed v 2)) (glyph-xy %))) points))}]
+       [:line.suggestion-glyph__sweep {:x1 mx :y1 0 :x2 mx :y2 glyph-h}]
+       [:circle {:cx mx :cy my :r 1.6}]])))
+
 ;; Views
 
 (defn- input-value [event] (.. event -target -value))
 
-(defn- range-swatches [{:keys [range direction]}]
-  (when (every? colour? range)
-    (let [[a b] (if (= "down" (events/wire-id (or direction "up"))) (reverse range) range)]
-      [:span.candidate-swatches {:aria-hidden true}
-       [:span.candidate-swatch {:style {:background (css-colour a)}}]
-       [:span.candidate-swatch {:style {:background (css-colour b)}}]])))
+(defn- focus-suggest!
+  "Focus + Multi-param after the focused card goes away, so keyboard focus is
+  not dropped on the page body."
+  []
+  (js/requestAnimationFrame #(some-> (js/document.querySelector ".suggest-actions > .button") (.focus))))
 
-(defn- link-row [candidate link explain connected?]
+(defn- link-row [candidate link explain sweep connected? open?]
   (let [id (events/wire-id (:id link))
-        why (some #(when (= id (events/wire-id (:link-id %))) %) explain)]
-    [:li.candidate-link {:data-link-id id :data-status (events/wire-id (:status link))}
-     [:div.candidate-link-head
-      [:span.candidate-link-label (:label link)]
-      (when-let [role (:role link)] [:span.candidate-role (events/wire-id role)])
-      [:output.candidate-link-value {:aria-label (str (:label link) " at the sweep position")}
-       (or (get-in link [:resolved :text]) "—")]]
-     [:div.candidate-link-shape
-      [range-swatches link]
-      [:span (range-text link)]
-      [:span.small.muted (events/wire-id (:curve link))]
-      (when-let [text (knobs/envelope-text link)] [:span.small.muted text])
-      (when (not= [0 1] (mapv js/Number (:input link)))
-        [:span.small.muted (str "knob " (str/join "–" (map number-text (:input link))))])
-      [:button.text-button {:data-icon "arrow-down-to-line" :type "button" :disabled (or (not connected?) (<= (count (:links candidate)) 2))
-                            :aria-label (str "Drop " (:label link) " from the candidate")
-                            :on-click #(rf/dispatch [::unlink (:id link)])} "Drop"]]
-     (when why
-       [:p.candidate-why.small (:why why)
-        (when-let [partner (:correlation why)] [:span.candidate-pair (str " · " partner)])])]))
+        detail-id (str "suggestion-link-" (:id candidate) "-" id)
+        why (some #(when (= id (events/wire-id (:link-id %))) %) explain)
+        details (remove nil? [(range-text link)
+                              (some-> (:curve link) (#(if (map? %) (:type %) %)) events/wire-id)
+                              (knobs/envelope-text link)
+                              (when (not= [0 1] (mapv js/Number (:input link)))
+                                (str "knob " (str/join "–" (map number-text (:input link)))))])
+        {:keys [text value]} (:resolved link)]
+    ;; A disclosure: hover previews the detail (Joen asked for expand on
+    ;; hover), the button opens it for keyboard, touch and screen readers.
+    [:li.suggestion-link {:data-link-id id :data-status (events/wire-id (:status link)) :data-open open?}
+     [:button.suggestion-link__summary {:type "button" :aria-expanded open? :aria-controls detail-id
+                                        :title (:label link)
+                                        :on-click #(rf/dispatch [::edit [:open id] (not open?)])}
+      [:span.suggestion-link__label (:label link)]
+      [shape-glyph link sweep]
+      [:output.suggestion-link__value {:aria-label (str "at the sweep position " text)}
+       (if (and (colour-link? link) (colour? value))
+         ;; The glyph already shows the colour range; three channel numbers
+         ;; only crowd the row.
+         [:span.suggestion-link__swatch {:style {:background (css-colour value)}}]
+         (or (not-empty text) "—"))]]
+     [:div.suggestion-link__detail {:id detail-id}
+      (for [[i d] (map-indexed vector details)] ^{:key i} [:span d])
+      (when why
+        [:span.suggestion-link__why (:why why)
+         (when-let [partner (:correlation why)] [:span.suggestion-link__pair (str " with " partner)])])
+      [:button.text-button {:data-icon "x" :type "button" :disabled (or (not connected?) (<= (count (:links candidate)) 2))
+                            :aria-label (str "Drop " (:label link) " from the suggestion")
+                            :title "Drop from the suggestion"
+                            :on-click #(rf/dispatch [::unlink (:id link)])}]]]))
 
 (defn- insufficient-view [{:keys [message excluded]}]
-  [:div.candidate-insufficient {:role "status"}
+  [:div.suggestion-empty {:role "status"}
    [:p message]
    (when (seq excluded)
-     [:ul.candidate-excluded
-      (for [{:keys [label message reason]} (take 12 excluded)]
-        ^{:key (str label (events/wire-id reason))}
-        [:li [:span label] [:span.small.muted (str " — " message)]])])])
+     [:details
+      [:summary (str "Why " (count excluded) " parameters were left out")]
+      [:ul
+       (for [{:keys [label message reason]} (take 24 excluded)]
+         ^{:key (str label (events/wire-id reason))}
+         [:li [:span label] [:span.small.muted (str " " message)]])]])
+   [:button.text-button {:data-icon "x" :type "button" :on-click #(do (rf/dispatch [::discard]) (focus-suggest!))} "Dismiss"]])
 
-(defn- candidate-view [db {:keys [candidate audition]} connected?]
+(defn- draft-card [db {:keys [candidate audition]} connected?]
   (let [ui (get-in db ui-path)
         value (sweep-value db {:audition audition :candidate candidate})
         name (get ui :name (:name candidate))]
-    [:article.candidate-card {:data-candidate-id (:id candidate)}
-     [:div.candidate-head
-      [:input.candidate-name {:type "text" :aria-label "Candidate knob name" :value (or name "")
-                              :on-change #(rf/dispatch [::edit [:name] (input-value %)])}]
-      [:span.small.muted (str "Seed " (:seed candidate) " · " (:character-name candidate)
-                              " · score " (number-text (get-in candidate [:score :total]))
-                              (when (:edited? candidate) " · edited")
-                              (when (:repeated? candidate) " · no new mapping found"))]]
-     [:label.candidate-sweep
-      [:span "Sweep in the Room"]
-      [:input.knob-slider {:type "range" :min 0 :max 1 :step 0.01 :value value :disabled (not connected?)
-                           :aria-label "Sweep the candidate in the Room"
-                           :on-change #(rf/dispatch [::audition (js/parseFloat (input-value %))])}]
-      [:output.knob-value (.toFixed (js/Number value) 2)]]
-     [:p.small.muted (if audition
-                       "The Room shows this candidate. Live output and saved knobs are unchanged until you keep it."
-                       "Move the sweep to audition the candidate in the Room.")]
-     [:ul.candidate-links
+    [:article.suggestion {:data-candidate-id (:id candidate)
+                          :aria-label "Suggested multi-param"
+                          :data-auditioning (boolean audition)}
+     [:header.suggestion__head
+      [:input.suggestion__name {:type "text" :aria-label "Suggested multi-param name" :value (or name "")
+                                :on-change #(rf/dispatch [::edit [:name] (input-value %)])}]
+      [:span.suggestion__meta {:title (str "Seed " (:seed candidate) ", score " (number-text (get-in candidate [:score :total])))}
+       (str (:character-name candidate)
+            (when (:edited? candidate) ", edited")
+            (when (:repeated? candidate) ", no new mapping found"))]
+      [:div.button-group
+       [:button.button.primary {:data-icon "check" :type "button" :disabled (not connected?)
+                                :on-click #(do (rf/dispatch [::keep candidate value]) (focus-suggest!))} "Keep"]
+       [:button.button {:data-icon "shuffle" :type "button" :disabled (not connected?)
+                        :title "Another suggestion" :aria-label "Reroll"
+                        :on-click #(rf/dispatch [::reroll])}]
+       [:button.button {:data-icon "x" :type "button" :disabled (not connected?)
+                        :title "Discard the suggestion" :aria-label "Discard"
+                        :on-click #(do (rf/dispatch [::discard]) (focus-suggest!))}]]]
+     [:input.knob-slider.suggestion__sweep
+      {:type "range" :min 0 :max 1 :step 0.01 :value value :disabled (not connected?)
+       :aria-label "Sweep the suggestion in the Room"
+       :title (if audition "The Room shows this suggestion. Live output is unchanged until you keep it."
+                  "Sweep to see the suggestion in the Room. Live output is unchanged.")
+       :on-change #(rf/dispatch [::audition (js/parseFloat (input-value %))])}]
+     [:ul.suggestion__links
       (for [link (:links candidate)]
-        ^{:key (events/wire-id (:id link))} [link-row candidate link (:explain candidate) connected?])]
-     [knobs/add-link-form db (candidate-link-target candidate) connected? "Add a destination to the candidate"]
-     [:div.button-row
-      [:button.button.primary {:data-icon "check" :type "button" :disabled (not connected?)
-                               :on-click #(rf/dispatch [::keep candidate value])} "Keep as knob"]
-      [:button.button {:data-icon "shuffle" :type "button" :disabled (not connected?) :on-click #(rf/dispatch [::reroll])} "Reroll"]
-      [:button.text-button {:data-icon "circle-x" :type "button" :disabled (not connected?) :on-click #(rf/dispatch [::discard])} "Discard"]]]))
+        ^{:key (events/wire-id (:id link))}
+        [link-row candidate link (:explain candidate) value connected? (true? (get-in ui [:open (events/wire-id (:id link))]))])]
+     [knobs/add-link-form db (candidate-link-target candidate) connected? "Add a destination"]]))
 
-(defn panel
-  "Perform panel that generates, auditions, rerolls and keeps a knob mapping."
+(def ^:private character-icons {"energy" "zap" "colour" "palette" "motion" "move"})
+
+(defn actions
+  "+ Multi-param buttons for the Multi-params panel header: one click
+  generates a draft from the running cues, with the track feel's character or
+  a chosen one. With nothing running they stay focusable (aria-disabled) and
+  say why when pressed, which a title alone can't do on touch."
   [db]
   (let [projection (get-in db [:show :knob-candidates])
         connected? (get-in db [:connection :connected?])
-        ui (get-in db ui-path)
-        cues (running-cues (:show db))
-        selected (set (:cue-ids ui))
-        recipes (filter :recipe (get-in db [:show :knobs :knobs]))
-        status (some-> (:status projection) events/wire-id)]
-    [:section.knob-candidates-panel.panel {:aria-label "Generate a knob"}
-     [:div.panel-top [:strong "Generate a knob"] [:span.small.muted "Try a mapping in the Room, reroll, keep"]]
-     [:div.candidates-body
-      [:div.candidate-form
-       [:label "Character"
-        [:select {:aria-label "Candidate character" :value (or (:character ui) "")
-                  :on-change #(rf/dispatch [::edit [:character] (input-value %)])}
-         [:option {:value ""} "Any"]
-         (for [{:keys [id name]} (:characters projection)]
-           ^{:key (events/wire-id id)} [:option {:value (events/wire-id id)} name])]]
-       [:label "Seed"
-        [:input {:type "text" :inputMode "numeric" :aria-label "Candidate seed" :placeholder "any"
-                 :value (or (:seed ui) "") :on-change #(rf/dispatch [::edit [:seed] (input-value %)])}]]
-       [:button.button {:data-icon "sparkles" :type "button" :disabled (not connected?) :on-click #(rf/dispatch [::generate])} "Generate"]]
-      [:div.candidate-cues {:role "group" :aria-label "Destination types the candidate may use"}
-       [:span.small.muted (if (seq (:types ui)) "Only these types:" "Every type, or only:")]
-       (for [[type title] type-choices]
-         ^{:key type}
-         [:button.candidate-cue {:type "button" :aria-pressed (contains? (set (:types ui)) type)
-                                 :on-click #(rf/dispatch [::toggle-type type])} title])]
-      [:div.candidate-cues {:role "group" :aria-label "Cues the candidate may use"}
-       [:span.small.muted (if (seq selected) "Only these cues:" "All running cues, or only:")]
-       (for [cue cues]
-         ^{:key cue}
-         [:button.candidate-cue {:type "button" :aria-pressed (contains? selected cue)
-                                 :on-click #(rf/dispatch [::toggle-cue cue])} cue])]
-      (when (seq recipes)
-        [:div.candidate-recipes
-         [:span.small.muted "Repeat a kept knob:"]
-         (for [knob recipes]
-           ^{:key (events/wire-id (:id knob))}
-           [:button.text-button {:type "button" :disabled (not connected?)
-                                 :aria-label (str "Regenerate " (:name knob) " from its recipe")
-                                 :on-click #(rf/dispatch [::repeat (:id knob)])}
-            (str (:name knob) " · seed " (get-in knob [:recipe :seed]))])])
-      (case status
-        "ready" [candidate-view db projection connected?]
-        "insufficient" [insufficient-view (:candidate projection)]
-        nil)
-      (when-let [error (:error ui)] [:p.knob-error {:role "alert"} error])]]))
+        ;; The server counts every running launch, cue or not.
+        running? (some #(= "running" (events/wire-id (:phase % "running"))) (get-in db [:show :instances]))
+        why (when-not running? "Start a cue first: suggestions come from running cues.")
+        press (fn [character] #(if why
+                                  (rf/dispatch [::edit [:error] why])
+                                  (rf/dispatch [::generate character])))]
+    [:div.button-group.suggest-actions {:role "group" :aria-label "Suggest a multi-param"}
+     ;; Primary until a suggestion is open; then Keep is the one primary action.
+     [:button {:class ["button" (when-not (:status projection) "primary")]
+               :data-icon "plus" :type "button" :disabled (not connected?) :aria-disabled (boolean why)
+               :title (or why "Suggest a multi-param from the running cues")
+               :on-click (press nil)} "Multi-param"]
+     (for [{:keys [id name]} (:characters projection)
+           :let [id (events/wire-id id)]]
+       ^{:key id}
+       [:button.button {:data-icon (character-icons id "sparkles") :type "button"
+                        :disabled (not connected?) :aria-disabled (boolean why)
+                        :title (or why (str "Suggest a " (str/lower-case name) " multi-param"))
+                        :aria-label (str "Suggest " name)
+                        :on-click (press id)}])]))
+
+(defn draft
+  "The suggested multi-param, at the top of the Multi-params list, or why none could
+  be made. Nothing when there is no suggestion."
+  [db]
+  (let [projection (get-in db [:show :knob-candidates])
+        connected? (get-in db [:connection :connected?])
+        error (get-in db (conj ui-path :error))]
+    [:<>
+     (case (some-> (:status projection) events/wire-id)
+       "ready" [draft-card db projection connected?]
+       "insufficient" [insufficient-view (:candidate projection)]
+       nil)
+     (when error [:p.knob-error {:role "alert"} error])]))

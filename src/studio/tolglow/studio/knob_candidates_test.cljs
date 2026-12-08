@@ -26,16 +26,40 @@
                          :resolved {:text "1 beats"}}]
                 :explain [{:link-id "strobe-level" :why "Intensity 0.4 → 1.0" :correlation "brighter but shorter pulses"}]}}})
 
-(deftest running-cues-are-listed-once-in-launch-order
-  (is (= ["wash-tide" "strobe"] (candidates/running-cues show))))
+(deftest generate-fields-send-only-a-chosen-character
+  (is (= {} (candidates/generate-fields nil)))
+  (is (= {} (candidates/generate-fields "")))
+  (is (= {:character "energy"} (candidates/generate-fields "energy"))))
 
-(deftest generate-fields-send-only-what-the-operator-chose
-  (is (= {:fields {}} (candidates/generate-fields {})))
-  (is (= {:fields {:seed 42 :character "energy" :cue-ids ["strobe" "wash-tide"]}}
-         (candidates/generate-fields {:seed " 42 " :character "energy" :cue-ids #{"wash-tide" "strobe"}})))
-  (is (= {:error "The seed is a whole number."} (candidates/generate-fields {:seed "4.5"})))
-  (is (= {:fields {:types ["choice" "switch"]}} (candidates/generate-fields {:types #{"switch" "choice"}}))
-      "a type selection is sent sorted"))
+(deftest the-shape-glyph-follows-window-curve-direction-and-steps
+  (let [[level duty period] (get-in show [:knob-candidates :candidate :links])]
+    (testing "a link waits for its input window, then eases in"
+      (is (= 0 (candidates/link-position level 0.25)))
+      (is (= 0.25 (candidates/link-position level 0.75)))
+      (is (= 1 (candidates/link-position level 1))))
+    (testing "a falling link starts high"
+      (is (= 1 (candidates/link-position duty 0)))
+      (is (= 0 (candidates/link-position duty 1))))
+    (testing "beat ratios step through the server's own step count"
+      (is (= #{0 0.25 0.5 0.75 1} (set (map #(js/Number (.toFixed (candidates/link-position (assoc period :steps 5) %) 3))
+                                            (map #(/ % 100) (range 101))))))
+      (is (= 0.5 (candidates/link-position period 0.5)) "without :steps a ratio link draws smooth")))
+  (testing "an integer schema steps even without :quantize"
+    (let [link {:range [0 2] :direction :up :curve :linear :schema {:type :integer :bounds [0 4]}}]
+      (is (= [0 0 0.5 1] (mapv #(candidates/link-position link %) [0 0.3 0.5 1])))))
+  (testing "a map curve is sampled, not drawn linear"
+    (is (= 0.25 (candidates/link-position {:range [0 1] :curve {:type "power" :exponent 2}} 0.5))))
+  (testing "periods sit on a log scale in their bounds"
+    (let [link {:range [0.25 4] :direction :up :curve :linear :input [0 1]
+                :schema {:type :number :bounds [0.125 8] :unit :beats}}]
+      (is (= [0.5 0.5 0.5] (mapv #(js/Number (.toFixed % 3)) (map second (candidates/glyph-points (assoc link :range [1 1]) 3)))))
+      (is (< 0.16 (second (first (candidates/glyph-points link 2))) 0.17))))
+  (testing "points sit inside the destination's bounds"
+    (let [link {:range [0.25 0.75] :direction :up :curve :linear :input [0 1] :schema {:type :number :bounds [0 1]}}]
+      (is (= [[0 0.25] [0.5 0.5] [1 0.75]] (candidates/glyph-points link 3)))))
+  (testing "an enum steps through its values in the range"
+    (let [link {:range [:dot :wave] :direction :up :curve :linear :schema {:type :enum :values [:dot :bar :wave :star]}}]
+      (is (= [0 0 0.5 1 1] (mapv #(candidates/link-position link %) [0 0.3 0.5 0.7 1]))))))
 
 (deftest typed-ranges-read-as-values
   (is (= "bar → star" (candidates/range-text {:range [:bar :star] :direction :up})))
@@ -60,9 +84,9 @@
 (deftest buttons-send-the-shared-candidate-commands
   (let [db {:show show :session "s" :connection {:connected? true}}
         sent (fn [effects] (select-keys (get-in effects [:fx 0 1]) [:op :fields]))]
-    (is (= {:op :knob-candidate/generate :fields {:seed 5 :character "energy"}}
-           (sent (transition (assoc-in db [:ui :knob-candidates] {:seed "5" :character "energy"})
-                             [::candidates/generate]))))
+    (is (= {:op :knob-candidate/generate :fields {:character "energy"}}
+           (sent (transition db [::candidates/generate "energy"]))))
+    (is (= {:op :knob-candidate/generate :fields {}} (sent (transition db [::candidates/generate nil]))))
     (is (= {:op :knob-candidate/reroll :fields {}} (sent (transition db [::candidates/reroll]))))
     (is (= {:op :knob-candidate/unlink :fields {:link-id "strobe-duty"}}
            (sent (transition db [::candidates/unlink "strobe-duty"]))))
@@ -70,10 +94,7 @@
            (sent (transition (assoc-in db [:ui :knob-candidates :name] " Lift ")
                              [::candidates/keep (get-in show [:knob-candidates :candidate]) 0.8]))))
     (is (= {:op :knob-candidate/generate :fields {:from-knob "generated-1"}}
-           (sent (transition db [::candidates/repeat "generated-1"]))))
-    (is (= "The seed is a whole number."
-           (get-in (transition (assoc-in db [:ui :knob-candidates :seed] "x") [::candidates/generate])
-                   [:db :ui :knob-candidates :error])))))
+           (sent (transition db [::candidates/repeat "generated-1"]))))))
 
 (deftest sweeping-keeps-one-audition-in-flight-and-ends-on-the-last-position
   (let [db0 {:show show :session "s" :connection {:connected? true}}

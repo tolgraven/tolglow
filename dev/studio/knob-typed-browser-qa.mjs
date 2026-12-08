@@ -39,17 +39,13 @@ const typedParams = show => show.instances.find(i => i['cue-id'] === 'typed').pa
 
 async function browserPhase(page) {
   await page.goto(origin + '/perform');
-  const panel = page.getByRole('region', {name: 'Generate a knob'});
+  const panel = page.getByRole('region', {name: 'Multi-params'});
   await panel.waitFor();
 
-  // Restrict the candidate to choices, switches and numbers.
-  const types = panel.getByRole('group', {name: 'Destination types the candidate may use'});
-  for (const name of ['Choices', 'Switches', 'Numbers']) await types.getByRole('button', {name, exact: true}).click();
-  await panel.getByLabel('Candidate seed').fill('3');
-  await panel.getByRole('button', {name: 'Generate', exact: true}).click();
-  const card = panel.locator('article.candidate-card');
+  // The REPL restricted the suggestion to choices, switches and numbers (seed 3).
+  const card = panel.getByRole('article', {name: 'Suggested multi-param'});
   await card.waitFor();
-  await eventually(async () => (await card.textContent()).includes('Seed 3'), 'seed 3');
+  await eventually(async () => (await card.locator('.suggestion__meta').getAttribute('title')).startsWith('Seed 3,'), 'seed 3');
   const generated = (await state(page))['knob-candidates'];
   assert.deepEqual(generated.candidate.recipe.types, ['boolean', 'enum', 'number']);
   const kinds = generated.candidate.links.map(link => link.schema.type);
@@ -63,7 +59,11 @@ async function browserPhase(page) {
   for (const label of ['typed · shape (choice)', 'typed · strobe (switch)', 'typed · centre (vector)', 'typed · tint (colour)'])
     assert.ok(options.includes(label), `${label} offered: ${options.join(', ')}`);
   const existing = generated.candidate.links.find(link => link.destination.param === 'shape');
-  if (existing) await card.getByRole('button', {name: `Drop ${existing.label} from the candidate`}).click();
+  if (existing) {
+    // Drop sits in the row's detail, which opens on hover or focus.
+    await card.locator('li.suggestion-link', {hasText: existing.label}).hover();
+    await card.getByRole('button', {name: `Drop ${existing.label} from the suggestion`}).click();
+  }
   if (existing) await eventually(async () => !(await state(page))['knob-candidates'].candidate.links
     .some(link => link.destination.param === 'shape'), 'generated choice dropped');
   await destination.selectOption({label: 'typed · shape (choice)'});
@@ -73,14 +73,16 @@ async function browserPhase(page) {
   assert.equal(await picker.getByLabel('Attack').inputValue(), '1');
   assert.equal(await picker.getByLabel('Release').inputValue(), '1');
   await picker.getByRole('button', {name: 'Link'}).click();
-  const shapeRow = card.locator('li.candidate-link', {hasText: 'typed · shape'});
+  const shapeRow = card.locator('li.suggestion-link', {hasText: 'typed · shape'});
   await shapeRow.waitFor();
+  // The range and envelope sit in the row's detail, which opens on hover.
+  await shapeRow.hover();
   assert.match(await shapeRow.textContent(), /dot → wave/);
   assert.match(await shapeRow.textContent(), /smooths 1 beats up · 1 beats down/);
 
   // Sweep it in the Room: the audition shows where the knob settles, the plain step.
   const before = typedParams(await state(page));
-  const sweep = card.getByLabel('Sweep the candidate in the Room');
+  const sweep = card.getByLabel('Sweep the suggestion in the Room');
   const seen = [];
   for (const value of [0.25, 0.17, 0.14]) {
     await setSlider(sweep, value);
@@ -98,9 +100,9 @@ async function browserPhase(page) {
   await card.getByRole('button', {name: 'Discard'}).click();
 
   // A kept knob links a switch from the same picker and turns it live.
-  const knobs = page.getByRole('region', {name: 'Linked knobs'});
-  await knobs.getByLabel('New knob name').fill('Flash');
-  await knobs.getByRole('button', {name: 'Create knob'}).click();
+  const knobs = page.getByRole('region', {name: 'Multi-params'});
+  await knobs.getByLabel('New multi-param name').fill('Flash');
+  await knobs.getByRole('button', {name: 'Create empty'}).click();
   const knob = knobs.locator('article.knob-card', {hasText: 'Flash'});
   await knob.waitFor();
   const add = knob.locator('details.knob-add-link');
@@ -122,21 +124,23 @@ async function browserPhase(page) {
   await eventually(async () => (await row.locator('output').textContent()) === 'off', 'row shows off');
   await knobs.screenshot({path: join(directory, 'typed-knob.png')});
 
-  // Phone width: both panels fit without horizontal scrolling.
+  // Phone width: the panel fits without horizontal scrolling.
   await page.setViewportSize({width: 390, height: 1400});
   await page.getByRole('group', {name: 'Performance sections'}).getByRole('button', {name: /^Live/}).click();
-  for (const region of [knobs, panel]) {
-    await region.waitFor();
-    const overflow = await region.evaluate(root => root.scrollWidth - root.clientWidth);
-    assert.ok(overflow <= 1, `panel overflows by ${overflow}px at phone width`);
-  }
+  // The suggestion now lives in the Multi-params panel, so one region covers both.
+  await knobs.waitFor();
+  const overflow = await knobs.evaluate(root => root.scrollWidth - root.clientWidth);
+  const wide = await knobs.evaluate(root => [...root.querySelectorAll('*')]
+    .filter(e => e.getBoundingClientRect().right > root.getBoundingClientRect().right + 1)
+    .slice(0, 6).map(e => `${e.tagName}.${e.className?.baseVal ?? e.className}`));
+  assert.ok(overflow <= 1, `panel overflows by ${overflow}px at phone width: ${wide.join(', ')}`);
   await knobs.screenshot({path: join(directory, 'typed-knob-phone.png')});
   return {kinds, seen, strobe: typedParams(await state(page)).strobe};
 }
 
 async function replPhase(page) {
   await page.goto(origin + '/perform');
-  const knobs = page.getByRole('region', {name: 'Linked knobs'});
+  const knobs = page.getByRole('region', {name: 'Multi-params'});
   const knob = knobs.locator('article.knob-card', {hasText: 'Aim'});
   await knob.waitFor();
   const row = knob.locator('li.knob-link', {hasText: 'typed · centre'});
