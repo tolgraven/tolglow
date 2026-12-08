@@ -55,7 +55,7 @@ private struct ShowWindow: View {
                     .onAppear {
                         terminal.bind(origin: url)
                         terminal.page = page
-                        page.terminal = terminal
+                        page.showNativeTerminal = { [weak terminal] in terminal?.show(sessionId: $0) }
                     }
                 }
             } else {
@@ -164,6 +164,7 @@ private struct StudioWindow: NSViewRepresentable {
     }
     func makeCoordinator() -> Coordinator { Coordinator(url: url, page: page) }
     func makeNSView(context: Context) -> WKWebView {
+        page.nativeTerminalAvailable = NativeTerminal.available
         let view = studioWebView(origin: url, navigation: context.coordinator.navigation,
                                  qualification: context.coordinator.qualification, rooms: context.coordinator.rooms) {
             page.configure($0, origin: url, runtimeId: runtimeId, show: folder.lastPathComponent, folder: folder)

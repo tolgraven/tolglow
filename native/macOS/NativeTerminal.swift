@@ -249,3 +249,5 @@ final class ReplayGate: @unchecked Sendable {
         set { lock.lock(); open = newValue; lock.unlock() }
     }
 }
+
+extension StudioPage: TerminalPageBridge {}
