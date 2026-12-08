@@ -11,9 +11,45 @@
             [tolglow.autopilot.signal :as signal]
             [tolglow.autopilot.scope :as scope]
             [tolglow.lighting-activity :as activity]
+            [tolglow.lighting-budget.agent-policy :as budget-policy]
             [tolglow.lighting-capacity :as capacity]))
 
 (def run-path [:extensions ::run])
+
+(def configured-by-path
+  "The agent session whose settings write the running autopilot follows (#901)."
+  [:extensions ::configured-by])
+
+(defn mark-configured
+  "Record who the autopilot in `after`, the model with an :autopilot settings
+  write applied to `before`, follows. A write that leaves it running marks it
+  as the agent's when an agent sent it. An operator's write keeps the mark
+  only while it tunes a run that was already going without naming
+  :enabled? true; a start or restart, or anything that leaves it off (an
+  enable cue can keep it on), clears it, so the operator's start is the
+  operator's."
+  [before after source values]
+  (let [unmark #(update % :extensions dissoc ::configured-by)]
+    (cond
+      (not (config/enabled? after)) (unmark after)
+      (budget-policy/agent-source? source) (assoc-in after configured-by-path (select-keys source [:adapter :session-id]))
+      (and (config/enabled? before) (not (true? (:enabled? values)))) after
+      :else (unmark after))))
+
+(defn guard-command
+  "Wrap the show's command fn so an agent-configured autopilot's launches,
+  parameter writes and ends cannot raise a bound budget limit (#901): each
+  accepted result runs agent-policy/guard-result as the configuring agent.
+  The autopilot still issues them as itself. Removing its own instances when
+  it stops is never refused."
+  [model command]
+  (if-let [agent (get-in model configured-by-path)]
+    (fn [m payload time-ms]
+      (let [result (command m payload time-ms)]
+        (if (= :instance/remove (:op payload))
+          result
+          (budget-policy/guard-result m (assoc payload :source agent) result))))
+    command))
 
 (defn- run [model] (get-in model run-path))
 

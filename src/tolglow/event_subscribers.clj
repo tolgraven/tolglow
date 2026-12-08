@@ -105,7 +105,7 @@
 
 (def ^:private state-keys
   #{:subscribers :runs :next-run :seed :dropped :last-error :ramps :recent :holds :line
-    :launch-lines :launch-lines-evicted-through})
+    :launch-lines :launch-lines-evicted-through :agent-owners})
 
 (defn- state [model] (:event-subscribers model empty-state))
 
@@ -346,9 +346,13 @@
          "Invalid event subscriber state" {})
   (run! validate-definition (:subscribers s))
   (let [definitions (set (map :id (:subscribers s)))]
+    (check (and (map? (:agent-owners s {})) (every? definitions (keys (:agent-owners s)))
+                (every? #(and (only-keys? % #{:adapter :session-id}) (holds/agent-source? %)) (vals (:agent-owners s))))
+           "Invalid subscriber owner" {})
     (doseq [{:keys [id subscriber event steps index due-beat waiting? scheduled anchor] :as run} (:runs s)]
       (check (and (only-keys? run #{:id :subscriber :event :steps :index :due-beat :waiting? :targets :offset
-                                    :scheduled :anchor :yields})
+                                    :scheduled :anchor :yields :owner})
+                  (or (nil? (:owner run)) (holds/agent-source? (:owner run)))
                   (contains? #{nil :absolute :relative} anchor)
                   (or (and (nil? subscriber) (map? scheduled) (identifier? (:event-id scheduled)))
                       (and (nil? scheduled) (definitions subscriber)))
@@ -404,7 +408,19 @@
    :candidates {:cues (candidates model {:op :cue/launch}) :effects (candidates model {:op :effect/launch})
                 :instances (candidates model {:op :instance/end})}})
 
-(defn configure [model {:keys [op subscriber id expected-subscriber] :as request}]
+(defn- owners
+  "Subscriber owners after a configure: an agent's save makes the subscriber
+  that agent's (#901), so its runs are admitted as the agent; anyone else's
+  save keeps the owner only for an unchanged definition, and a removal drops it."
+  [s op id subscriber source]
+  (let [owners (:agent-owners s {})
+        prior (some #(when (= id (:id %)) %) (:subscribers s))]
+    (cond
+      (and (= :save op) (holds/agent-source? source)) (assoc owners id (select-keys source [:adapter :session-id]))
+      (and (= :save op) (= prior subscriber)) owners
+      :else (dissoc owners id))))
+
+(defn configure [model {:keys [op subscriber id expected-subscriber source] :as request}]
   (let [s (state model) id (if (= :save op) (:id (validate-definition subscriber)) id)
         _ (check (and (#{:save :remove} op) (keyword? id)) "Unknown subscriber operation or id" {})
         _ (when (contains? request :expected-subscriber)
@@ -413,8 +429,12 @@
         remaining (remove #(= id (:id %)) (:subscribers s))
         definitions (vec (sort-by (comp str :id) (cond-> remaining (= op :save) (conj subscriber))))
         _ (check (<= (count definitions) 128) "Maximum event subscribers reached" {})]
-    (-> model (assoc :event-subscribers (assoc s :subscribers definitions
-                                                :runs (filterv #(not= id (:subscriber %)) (:runs s))))
+    (-> model (assoc :event-subscribers
+                     (let [owners (owners s op id subscriber source)]
+                       (cond-> (assoc s :subscribers definitions
+                                        :runs (filterv #(not= id (:subscriber %)) (:runs s)))
+                         (seq owners) (assoc :agent-owners owners)
+                         (empty? owners) (dissoc :agent-owners))))
         (update :revision inc))))
 
 (defn- matches? [{:keys [match] :as definition} {:keys [type category emitter data]}]
@@ -483,7 +503,8 @@
                       (update-in [:model :event-subscribers :runs] conj
                                  (cond-> {:id serial :subscriber id :steps actions :index 0 :event event
                                           :due-beat due}
-                                   (= :absolute anchor) (assoc :anchor anchor)))))))
+                                   (= :absolute anchor) (assoc :anchor anchor)
+                                   (get-in s [:agent-owners id]) (assoc :owner (get-in s [:agent-owners id]))))))))
             out (filter #(matches? % event) (get-in model [:event-subscribers :subscribers])))))
        {:model model :deliveries {}} events))))
 
@@ -933,6 +954,16 @@
     (assoc (if (map? (:source scheduled)) (:source scheduled) {:adapter :scheduler})
            :scheduled-event-id (:event-id scheduled))
     {:adapter :event-subscriber :session-id (str (:subscriber run))}))
+
+(defn- policy-source
+  "Whose budget policy a run's scene is admitted under: the agent that saved
+  its subscriber (#901), else the run's own source. Commands keep run-source,
+  so the subscriber loop guard and attribution are unchanged. Only a scene
+  action uses it: an agent saves subscribers only through
+  configure_energy_scene, whose single action is a scene, and any other save
+  of a changed definition drops the owner."
+  [run]
+  (or (:owner run) (run-source run)))
 
 (defn- ramp-span
   "[unit length] of a ramp action: milliseconds, or beats in the transport meter."
@@ -1396,7 +1427,8 @@
       (update-in model [::yields :entries] (fnil conj []) yielded)
       (let [before (get-in model [:event-subscribers :last-error])
             performed (perform! model)
-            ended (when agent? (holds/ended-held-instance model performed (:due-beat run)))]
+            ;; A binding an agent saved stands down like the agent's own scheduled step (#901).
+            ended (when (or agent? (:owner run)) (holds/ended-held-instance model performed (:due-beat run)))]
         (cond
           ended (update-in model [::yields :entries] (fnil conj [])
                            (cond-> {:reason :human-held :destination (:destination ended)}
@@ -1521,12 +1553,20 @@
              ;; An agent's scheduled scene may not shrink a budgeted group.
              ;; A relaunched scene replaces its instance: guarded stands an agent's down on a held one.
              apply! #(guarded model run nil
-                              (fn [m] (budget-policy/admit-scene m (lighting-scenes/apply-request m request now) (run-source run))))]
+                              (fn [m] (budget-policy/admit-scene m (lighting-scenes/apply-request m request now) (policy-source run))))]
          (cond
            (and event-path (not (registry/finite-number? target))) model
            (nil? gate) (apply!)
            (not (registry/finite-number? value)) model
-           (and armed? (>= value above)) (assoc-in (apply!) latch true)
+           ;; A budget refusal waits for the rearm like an applied crossing, so
+           ;; it reports once per crossing, not on every energy event. Other
+           ;; failures (a missing group mid-edit) retry on the next event.
+           (and armed? (>= value above))
+           (try (assoc-in (apply!) latch true)
+                (catch clojure.lang.ExceptionInfo error
+                  (if (= :agent-budget-loosening (:code (ex-data error)))
+                    (assoc-in (report model run (.getMessage error) (error-details error)) latch true)
+                    (throw error))))
            (<= value below) (assoc-in model latch false)
            :else model))
        (catch clojure.lang.ExceptionInfo error (report model run (.getMessage error) (error-details error))))

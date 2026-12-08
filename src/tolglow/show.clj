@@ -2382,7 +2382,7 @@
     :cue-schedule (cue-timing/schedule model (cue-clock-identity runtime model) time-ms payload command)
     :cue-cancel (cue-timing/cancel model (cue-clock-identity runtime model) payload)
     :spatial-cue (spatial-cues/spawn model payload time-ms command)
-    :autopilot-authored (autopilot/accept-authored model payload time-ms command)
+    :autopilot-authored (autopilot/accept-authored model payload time-ms (autopilot/guard-command model command))
     :lighting-scene
     (let [updated (budget-policy/admit-scene model (lighting-scenes/apply-request model payload time-ms) (:source payload))
           ;; A scene change that relaunches or ends a held instance is refused to an agent (#854).
@@ -2764,6 +2764,8 @@
                            (cond-> (= scope human-holds/settings-scope) human-holds/expire)
                           ;; An agent may only tighten the budget (agent-policy/policy).
                           (cond-> (= scope :lighting-budget) (as-> m (budget-policy/admit model m (:source payload))))
+                          ;; Who the autopilot follows decides how its launches are admitted (#901).
+                          (cond-> (= scope :autopilot) (as-> m (autopilot/mark-configured model m (:source payload) values)))
                           (update :revision inc))]
           {:model updated :ack {:status :accepted :revision (:revision updated)}})))
     :auto
@@ -4981,7 +4983,7 @@
                    (autopilot/prepare model previous-cache patch meter-plan time-ms suspended?
                      (delay (if (and (:blocks previous-cache) (identical? patch (get-in previous-cache [:plan :patch])))
                               (resolve-frame patch (:blocks previous-cache) (:raw-options previous-cache))
-                              prior-output)) command control-view prior-output))
+                              prior-output)) (autopilot/guard-command model command) control-view prior-output))
         model (autopilot/start-hdr-clock (or (:model prepared) model) time-ms)
         hdr? (or conductor? (get-in model [:settings :hdr :enabled?]))
         ;; The transport holds HDR signals on show time. Keep applying them
