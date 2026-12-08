@@ -340,13 +340,17 @@
 ;; tolglow.verify-projection-memo=true (the test runner sets it) every reuse
 ;; is checked against a fresh build.
 
-(def ^:private frame-clock-keys
-  "Engine bookkeeping rewritten into every instance's :system on each frame."
-  #{:last-frame-number :transport-held-ms :clock-offset-ms :last-clock :last-delta-ms})
+;; Written by the engine each frame and read by no memoized section: per-instance
+;; clock bookkeeping and an effect's own running state.
+(def ^:private frame-system-keys
+  #{:last-frame-number :transport-held-ms :clock-offset-ms :last-clock :last-delta-ms :last-input-state})
+
+(def ^:private frame-instance-keys #{:state})
 
 (defn- same-entries?
-  "Whether maps `a` and `b` hold identical values, comparing entries `same?`
-  picks with it instead of `identical?`. Allocates nothing."
+  "Whether maps `a` and `b` hold identical values, comparing the entries that
+  `same?` returns a predicate for with that predicate instead of `identical?`.
+  No allocation per entry."
   [a b same?]
   (or (identical? a b)
       (and (map? a) (map? b) (== (count a) (count b))
@@ -357,12 +361,24 @@
                             (reduced false))))
                       true a))))
 
+(defn- present? [_ w] (not (identical? ::absent w)))
+
+(defn- system-entry [k] (when (contains? frame-system-keys k) present?))
+
+(defn- same-system? [a b] (same-entries? a b system-entry))
+
+(defn- instance-entry [k]
+  (cond (contains? frame-instance-keys k) present?
+        (= :system k) same-system?))
+
+(defn- same-instance? [a b] (same-entries? a b instance-entry))
+
+(defn- any-instance [_] same-instance?)
+
 (defn- same-instances?
-  "Whether no instance changed apart from its per-frame clock fields."
+  "Whether no instance changed apart from what the engine writes every frame."
   [a b]
-  (let [system (fn [k] (when (= :system k)
-                         (fn [x y] (same-entries? x y #(when (contains? frame-clock-keys %) (constantly true))))))]
-    (same-entries? a b (constantly #(same-entries? %1 %2 system)))))
+  (same-entries? a b any-instance))
 
 (defn- memoized-section
   "`build`'s value, or the one returned for the same `inputs` last time.
@@ -383,6 +399,8 @@
          (do (when (Boolean/getBoolean "tolglow.verify-projection-memo")
                (let [fresh (build)]
                  (when-not (= fresh value)
+                   ;; The state stream turns a projection failure into a closed socket.
+                   (timbre/error "Memoized projection section differs from a fresh build" section)
                    (throw (ex-info "Memoized projection section differs from a fresh build"
                                    {:section section})))))
              value)
@@ -438,7 +456,8 @@
             :fixture-types (memoized-section runtime :fixture-types [(:fixtures model-registry)]
                                              #(vec (sort-by (comp str :id) (vals (:fixtures model-registry)))))
             :category-colors registry/category-colors
-            :effects (memoized-section runtime :effects [(:effects model-registry) definitions]
+            ;; Registry entries of `definitions` depend only on these two.
+            :effects (memoized-section runtime :effects [(:effects model-registry) fixtures]
                                        #(mapv (fn [effect] (assoc (get definitions [effect nil]) :categories (registry/definition-categories effect)))
                                               (sort-by (comp str :id) (vals (:effects model-registry)))))
             :cues (memoized-section runtime :cues [(:cues model-registry)] #(vec (sort-by (comp str :id) (vals (:cues model-registry)))))
