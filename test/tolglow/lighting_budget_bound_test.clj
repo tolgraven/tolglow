@@ -585,6 +585,12 @@
   whose later launches run as the policy, not the agent; they are listed as
   remaining work on #901."
   {"inspect_show" :reads "inspect_lighting" :reads "inspect_schedule" :reads "preview_look" :reads
+   "inspect_connections" :reads
+   ;; Sync, audio capture and frame presentation only; capacity, budget, fog
+   ;; and the pause look are refused. The Live cue and parameter mapping
+   ;; tables and MIDI control mode, whose later writes run as the adapter,
+   ;; stay as the operator saved them (tolglow.connection-tools-test).
+   "configure_connections" :no-light-settings
    "set_parameter" `parameter-writes-cannot-raise-a-bound-limit
    "schedule_events" `parameter-writes-cannot-raise-a-bound-limit
    "launch_cue" `launches-and-stops-cannot-raise-a-bound-limit

@@ -6568,6 +6568,159 @@
 (defn- agent-actor? [actor]
   (and (string? actor) (not (str/blank? actor)) (<= (count actor) 128)))
 
+(declare sync-action! audio-action!)
+
+(defn- readable
+  "A device list for an agent: the list, or why the host could not read it.
+  A missing native MIDI or audio library fails as a LinkageError."
+  [read]
+  (try (read)
+       (catch Exception error {:error (or (ex-message error) (str (class error)))})
+       (catch LinkageError error {:error (or (ex-message error) (str (class error)))})))
+
+(defn- portable-result
+  "Connection state as data an agent run can carry: Chat refuses a tool result
+  with a map key that is not text (integrations.agent/portable?), and the sync
+  status keys Live mappings by MIDI note and controller number."
+  [value]
+  (cond
+    (map? value) (into {} (map (fn [[k v]] [(if (or (string? k) (keyword? k)) k (str k)) (portable-result v)])) value)
+    (or (sequential? value) (set? value)) (mapv portable-result value)
+    (or (nil? value) (string? value) (keyword? value) (boolean? value)) value
+    (number? value) (when (Double/isFinite (double value)) value)
+    :else (str value)))
+
+(defn- inspect-connections
+  "Connection state for the inspect_connections tool: what Studio's
+  Connections view reads from /api/sync, /api/sync/ports, /api/audio and
+  /api/audio/inputs, and the output presentation setting."
+  [runtime model]
+  (portable-result
+   {:sync (sync-action! runtime :status nil)
+    :midi-ports (readable #(sync-action! runtime :ports nil))
+    :audio (audio-action! runtime :status nil)
+    :audio-inputs (readable #(audio-action! runtime :inputs nil))
+    :output {:presentation (get-in model [:settings :output :presentation])}
+    :preview-only (get-in runtime [:preview-only :message])}))
+
+(def ^:private connection-tool-operations
+  "The target and op pairs configure_connections accepts."
+  #{["sync" "configure"] ["sync" "connect"] ["sync" "disconnect"] ["sync" "source"]
+    ["audio" "start"] ["audio" "stop"] ["output" "configure"]})
+
+(def ^:private operator-sync-settings
+  "Synchronization settings an agent's configure leaves as saved. The Live
+  cue and parameter tables, the learned parameters and MIDI control mode decide
+  which pad or controller reaches which cue and parameter, and those later
+  writes run as the adapter, not the agent, so no agent limit would apply to
+  them (#901). Mode and pairing say which side owns Live and which clip a
+  recording lands in: an operator's call."
+  {:live #{:mappings :parameters :observed-parameters :mode :pairing}
+   :midi #{:control?}})
+
+(defn- agent-sync-config
+  "The saved sync configuration with an agent's sections laid over it, and
+  the operator-owned settings the agent sent, as [config ignored]. A section
+  the agent leaves out keeps what is saved, and so does a field it leaves out
+  of a section it sends. An unknown section or field is the validator's to
+  refuse."
+  [saved patch]
+  (reduce-kv
+   (fn [[config ignored] section values]
+     (if (and (map? values) (map? (get saved section)))
+       (let [kept (operator-sync-settings section #{})]
+         [(update config section merge (apply dissoc values kept))
+          (into ignored (keep #(when (contains? values %) (str (name section) "." (name %)))) (sort kept))])
+       [(assoc config section values) ignored]))
+   [saved []] patch))
+
+(def ^:private presentation-modes #{"direct" "hold-fade" "buffered-interpolation"})
+
+(defn- agent-presentation
+  "The saved presentation with an agent's mode, fade and latency laid over it,
+  held to what Studio's form accepts: a named mode, a fade of 1 ms to 10 s and
+  at most two frame periods of latency. The frame period is not an agent's to
+  set: a hold-fade with a period shorter than the render fades to black on
+  ordinary jitter. Answers {:values ...} or {:message ...}."
+  [saved patch]
+  (let [mode (:mode patch) number (fn [k] (let [v (get patch k)] (or (nil? v) (and (number? v) (Double/isFinite (double v))))))
+        merged (merge {:mode :direct :fade-ms 100 :latency-ms 25} saved
+                      (cond-> (select-keys patch [:fade-ms :latency-ms]) (some? mode) (assoc :mode (keyword mode))))]
+    (cond
+      (not (every? #{:mode :fade-ms :latency-ms} (keys patch))) {:message "presentation takes mode, fade-ms and latency-ms"}
+      (not (or (nil? mode) (presentation-modes mode))) {:message "presentation mode is direct, hold-fade or buffered-interpolation"}
+      (not (and (number :fade-ms) (number :latency-ms))) {:message "fade-ms and latency-ms are numbers"}
+      (not (<= 1 (:fade-ms merged) 10000)) {:message "fade-ms is 1 to 10000"}
+      (not (<= 0 (:latency-ms merged) (* 2 (:period-ms merged 25)))) {:message "latency-ms is at most two frame periods"}
+      :else {:values merged})))
+
+(defn- configure-connections!
+  "The configure_connections tool: the sync and audio operations Studio's
+  Connections view posts, under the agent's show epoch, and the output
+  presentation setting through the owner. Opening a device stays an explicit
+  call (connect, start), and a preview-only show refuses it as it does for
+  Studio. Other settings scopes are not reachable from here: lighting
+  capacity, fog and the pause look move light or hardware. A setting the
+  services refuse comes back as a rejection naming their reason."
+  [runtime {:keys [target op config source-id]} envelope]
+  (let [session (select-keys envelope [:expected-epoch])
+        command (when-let [id (:command-id envelope)] {:command-id id})
+        accepted (fn [result] (merge {:status :accepted :result (portable-result result)} command))
+        refused (fn refused
+                  ([message] (refused message nil))
+                  ([message reason]
+                   (merge {:status :rejected :code :invalid-connection-request :message message}
+                          (when reason {:reason reason}) command)))
+        ;; A stop answers {:stopped? false} when the worker outlived the bounded wait.
+        stopped (fn [stop status] (accepted (cond-> status (and (map? stop) (false? (:stopped? stop))) (assoc :stopped? false))))]
+    (cond
+      (not (connection-tool-operations [target op]))
+      (refused (str "No " op " operation for " target))
+
+      (and (#{["sync" "configure"] ["audio" "start"] ["output" "configure"]} [target op]) (not (map? config)))
+      (refused (str target " " op " needs a config"))
+
+      :else
+      (try
+        (case [target op]
+          ;; One step under the session lock, so a save Studio makes meanwhile
+          ;; is not laid over with what this call read before it.
+          ["sync" "configure"] (locking (:lock runtime)
+                                 (let [saved (:config (sync-action! runtime :status nil))
+                                       [config ignored] (agent-sync-config saved config)
+                                       result (sync-action! runtime :configure (assoc session :config config))]
+                                   (cond-> (accepted result) (seq ignored) (assoc :ignored ignored))))
+          ["sync" "connect"] (accepted (sync-action! runtime :start session))
+          ["sync" "disconnect"] (stopped (sync-action! runtime :stop session) (sync-action! runtime :status nil))
+          ["sync" "source"] (if (and (string? source-id) (not (str/blank? source-id)))
+                              (accepted (sync-action! runtime :source (assoc session :source-id source-id)))
+                              (refused "sync source needs a source-id"))
+          ;; Studio has no recording picker, and neither does an agent: a :file
+          ;; replay names a path on this machine (#675).
+          ["audio" "start"] (if (some #(contains? config %) [:file "file" :file-paced? "file-paced?"])
+                              (refused "Replay a recording from the REPL (tolglow.stems/replay-file!), not from an agent tool")
+                              (accepted (audio-action! runtime :start (merge (dissoc config :runtime-id :expected-epoch) session))))
+          ["audio" "stop"] (stopped (audio-action! runtime :stop session) (audio-action! runtime :status nil))
+          ["output" "configure"] (let [{:keys [values message]}
+                                       (if (and (= #{:presentation} (set (keys config))) (map? (:presentation config)))
+                                         (agent-presentation (get-in @(:state runtime) [:model :settings :output :presentation])
+                                                             (:presentation config))
+                                         {:message "output configure takes {presentation {mode, fade-ms, latency-ms}} only"})]
+                                   (if message
+                                     (refused message)
+                                     (merge (deref (submit! runtime :settings
+                                                            (merge {:scope :output :values {:presentation values}}
+                                                                   (select-keys envelope [:expected-epoch :source])))
+                                                   5000 {:status :pending :message "Command remains queued"})
+                                            command))))
+        (catch clojure.lang.ExceptionInfo error
+          ;; The sync manager and the capture validator refuse with their own
+          ;; code; anything else (a stale show, a preview-only show) is the
+          ;; boundary's to report as it does for every tool.
+          (if-let [reason (some (ex-data error) [:sync/error :audio/error])]
+            (refused (ex-message error) reason)
+            (throw error)))))))
+
 (defn- dispatch-resolved-tool!
   "Agent and REPL tool boundary; all mutation uses the same owner queue as UI."
   [runtime {:keys [model] :as state} tool arguments metadata]
@@ -6613,6 +6766,8 @@
                                               (when (:mine? arguments) {:posted-by (select-keys (:source envelope) [:adapter :session-id])})
                                               {:op :schedule/cancel})]
           "inspect_schedule" [:inspect-schedule nil]
+          "inspect_connections" [:inspect-connections nil]
+          "configure_connections" [:configure-connections arguments]
           ;; The registry resolves the command; the envelope goes last, so an
           ;; argument cannot replace its source or command ID (#1326).
           "run_action" (let [command (actions/surface-command (:id arguments) (:args arguments) :agent)]
@@ -6632,6 +6787,8 @@
       :refusal payload
       :inspect (agent-inspection runtime state #(agent-snapshot runtime state))
       :inspect-schedule (agent-inspection runtime state #(subscribers/compact-view model))
+      :inspect-connections (agent-inspection runtime state #(inspect-connections runtime model))
+      :configure-connections (configure-connections! runtime payload envelope)
       :inspect-lighting (agent-inspection runtime state
                           (fn [] (venue-tools/inspect state payload #(measure-sources runtime state %))))
       :preview-look (let [{:keys [cue-id params offsets] :or {offsets []}} payload]
@@ -6669,7 +6826,10 @@
         ;; Resolve after the textual normalization, so a resolved string ID is
         ;; not turned into a keyword of the same name afterwards. Venue tools
         ;; translate their own arguments. A preview resolves the cue as sent.
-        arguments (if (#{"set_lighting_scene" "preview_look"} tool) arguments (data/normalize-json arguments))
+        ;; configure_connections matches its target and op as text, lays the
+        ;; config over the saved one and leaves text choices to the sync,
+        ;; capture and presentation validators.
+        arguments (if (#{"set_lighting_scene" "preview_look" "configure_connections"} tool) arguments (data/normalize-json arguments))
         problems (when (= "preview_look" tool)
                    (agent/validate-arguments (:parameters agent/look-preview-tool)
                                              (cond-> arguments (keyword? (:cue-id arguments))
