@@ -1161,7 +1161,8 @@
                              :led (partial button-message default-leds (get-in options [:layout :buttons velocity-button]))})
       ;; Outside every pad user: Live mode pads show the cues they launch (#1439).
       (and (not (false? (:factory-buttons? options))) (seq (get-in options [:layout :pads]))
-           (not= :mpe (:expression-mode options)) (not (true? (:cue-variation-pads? options))))
+           (not= :mpe (:expression-mode options)) (not (true? (:cue-variation-pads? options)))
+           (live-pads/slots-free? (get-in options [:pad-leds :palette]) (get-in options [:cue-grid :leds :palette])))
       (live-pads/with-live-pads {:layout (:layout options)
                                  :live? #(let [controls (:controls % %)]
                                            (and (= :push/live (mode %)) (nil? (:pad-overlay controls))

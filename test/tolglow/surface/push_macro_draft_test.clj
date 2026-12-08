@@ -65,9 +65,8 @@
         (is (nil? (show/scene-draft runtime)) "Closing ends the Room preview")
         (refresh!)
         ;; Live mode pads then show their cues in their own palette slots (#1439).
-        (is (every? #(or (= 0x80 (first %)) (and (= 0x90 (first %)) (<= 1 (peek %) 64)))
-                    (vals (pad-leds (#'capture/take-sent! h "push3"))))
-            "Save closes the overlay: what it lit goes off or back to the cue the pad launches")
+        (is (= {92 [0x90 92 1] 93 [0x90 93 2] 94 [0x90 94 3]} (pad-leds (#'capture/take-sent! h "push3")))
+            "Save closes the overlay and each pad shows its cue again, in its own slot")
         (testing "closed, a pad goes to the cue page again"
           (input-all! (tap [1 7]))
           (is (< before (instances))))

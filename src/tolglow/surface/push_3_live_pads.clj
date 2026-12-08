@@ -9,7 +9,10 @@
 
   Colours are exact, not the nearest default palette entry: each pad owns a
   Push 3 palette slot (first-slot onward, in pad order), rewritten by SysEx
-  only when that pad's colour changes, then applied once per frame. Only
+  only when that pad's colour changes, then applied once per frame. The
+  slots keep the last cue colours after the session ends, as the backlight
+  slot does (#1439); a session whose own LED palette names one of them gets
+  no live pads (slots-free?). Only
   while the session is in Live mode with no Afterglow pad overlay: every
   overlay paints the pads itself, and when it closes this add-on repaints."
   (:require [afterglow.control.pages :as pages]
@@ -22,6 +25,12 @@
   "The first palette slot pads use; pad n (in pad order) owns first-slot + n.
   Tolglow's other Push 3 LEDs use slots 0 and 121-127."
   1)
+
+(defn slots-free?
+  "True when no configured LED palette (velocity -> colour maps) names a
+  slot live pads rewrite."
+  [& palettes]
+  (not-any? #(<= first-slot % (+ first-slot 63)) (mapcat keys (remove nil? palettes))))
 
 (def idle-level
   "How bright an idle cue's pad is, against 1 for a running one."
@@ -60,8 +69,12 @@
         slot-of (slots pads)
         sent (::sent current {})
         written (::written current {})
-        live (live? current)]
+        live (live? current)
+        ready? (and (:ready? current true) (nil? (:fault current)))]
     (cond
+      ;; Nothing reaches a device that isn't ready, so nothing is recorded as shown.
+      (not ready?) base
+
       live
       (let [desired (pad-colors pads controls model)
             ;; Pads start dark, and an overlay turns off what it lit: an unknown pad counts as dark.

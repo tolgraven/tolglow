@@ -54,6 +54,10 @@
           (is (empty? (#'capture/take-sent! h "push3")))))
       (finally (show/stop! (:runtime h))))))
 
+(deftest a-palette-naming-a-pad-slot-turns-live-pads-off
+  (is (live-pads/slots-free? {0 [0 0 0] 122 [1 1 1]} nil))
+  (is (not (live-pads/slots-free? {5 [1 0 1]} nil))))
+
 (deftest pad-colors-follow-the-page-and-origin
   (let [m (model)]
     (is (= {[0 7] nil [1 7] nil} (live-pads/pad-colors {[0 7] {} [1 7] {}} {:page-id :main :origin [8 0]} m))
