@@ -72,16 +72,17 @@
   "Run `script` on a show: (script rt step! prepare!), where (step! t) ticks
   at t and (prepare! ) runs the held preparation tasks. Returns each tick's
   output, committed instances and transport beat, and the preparation counts."
-  [prepare? script & [model]]
+  [prepare? script & [model options]]
   (let [output (atom nil)
         frames (atom [])
         {:keys [submit run!]} (held-tasks)
-        rt (show/create-runtime {:model (or model (show-model)) :workspace-options nil :effect-log! (fn [_]) :workers 2
-                                 :prepare-launches (cond (fn? prepare?) prepare?
-                                                         (= :sync prepare?) (fn [task] (task))
-                                                         prepare? submit)
-                                 :sink {:send! (fn [universes _]
-                                                 (reset! output (into (sorted-map) (map (fn [[u b]] [u (mapv #(bit-and 255 %) b)])) universes)))}})]
+        rt (show/create-runtime (merge {:model (or model (show-model)) :workspace-options nil :effect-log! (fn [_]) :workers 2
+                                        :prepare-launches (cond (fn? prepare?) prepare?
+                                                                (= :sync prepare?) (fn [task] (task))
+                                                                prepare? submit)
+                                        :sink {:send! (fn [universes _]
+                                                        (reset! output (into (sorted-map) (map (fn [[u b]] [u (mapv #(bit-and 255 %) b)])) universes)))}}
+                                       options))]
     (try
       (script rt
               (fn [t]
@@ -96,8 +97,8 @@
 
 (defn- twins
   "The same script on an inline show and on a preparing one."
-  [script & [model]]
-  [(run-show false script model) (run-show true script model)])
+  [script & [model options]]
+  [(run-show false script model options) (run-show true script model options)])
 
 (defn- same-frames? [inline prepared]
   (and (= (count (:frames inline)) (count (:frames prepared)))
@@ -147,6 +148,26 @@
                  (:target-resolution (first (:instances frame)))))
           (is (= [:incapable-target :incapable-target]
                  (mapv #(:code (cue-timing/receipt (:model prepared) %)) ["grid-9" "grid-10"]))))))))
+
+(deftest prepared-launches-are-reused-when-admitted-ahead
+  ;; Admit-ahead (#918) stamps :start-at-beat on a launch it admits early. The
+  ;; stamp changes when the instance starts, not what it targets, so the
+  ;; prepared resolution still applies instead of going stale.
+  (doseq [bpm [70 120 180]]
+    (testing (str bpm " BPM")
+      (let [[inline prepared]
+            (twins (fn [rt step! prepare!]
+                     (show/submit! rt {:op :transport/set :transport {:bpm bpm}})
+                     (step! 0)
+                     (submit-all! rt (launches "grid" {:beats 1}))
+                     (step! 25)
+                     (when (:launch-prep rt) (is (= 1 (prepare!))))
+                     (ticks step! 50 1500))
+                   nil {:grid-lookahead-frames 4})
+            [frame] (launch-frame prepared)]
+        (is (< (:beat frame) 1.0) "the burst was admitted ahead of its beat")
+        (is (same-frames? inline prepared) (pr-str (first-diff inline prepared)))
+        (is (= {:prepared 11 :installed 9 :rejected 2} (:counts prepared)))))))
 
 (deftest prepared-blackout-keeps-the-performers-launch-selector
   (let [model (-> (show-model)
