@@ -421,7 +421,7 @@
   (is (nil? (tolglow.studio.command-palette/other-direction :lower-1)))
   (let [db (:db (transition connected [:palette/open-bind {:device-kind :push-3 :control :knob-1-right :at 3}]))
         fx (transition db [:palette/run :show/play])]
-    (is (= [:palette/open-bind {:device-kind :push-3 :control :knob-1-left :at 3 :paired? true}]
+    (is (= [:palette/open-bind {:device-kind :push-3 :control :knob-1-left :at 3 :paired? true :exclude :show/play}]
            (:dispatch (first (:dispatch-later fx)))))
     (testing "the second direction asks for nothing more"
       (let [db (:db (transition connected [:palette/open-bind {:device-kind :push-3 :control :knob-1-left :at 3 :paired? true}]))]

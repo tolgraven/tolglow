@@ -395,7 +395,7 @@
   ;; A Push's Learn button learned a control (#1447): pick the action it runs.
   (fn [{:keys [db]} [_ learned]]
     {:db (assoc-in db [:ui :palette] {:open? true :query "" :selected 0
-                                      :binding (select-keys learned [:device-kind :control :at :paired?])})}))
+                                      :binding (select-keys learned [:device-kind :control :at :paired? :exclude])})}))
 
 (defn other-direction
   "A Push 3 knob direction's partner control (:knob-2-right <-> :knob-2-left),
@@ -593,7 +593,9 @@
           results (actions/search query (cond-> (assoc ctx :bound-only? (and shortcuts? (not binding)))
                                           (and (not shortcuts?) (not binding) (not (str/blank? query))) (update :extra into cues)))]
       ;; Binding a learned control lists only the actions it can take.
-      (if binding (filterv (partial bindable? (:device-kind binding)) results) results))))
+      (if binding
+        (filterv #(and (bindable? (:device-kind binding) %) (not= (:exclude binding) (:id %))) results)
+        results))))
 
 (rf/reg-event-db :palette/move
   (fn [db [_ delta count]]
@@ -613,7 +615,8 @@
             partner (when-not (:paired? learned) (other-direction (:control learned)))]
         (cond-> fx
           (and partner (not (:dispatch fx)))
-          (assoc :dispatch-later [{:ms 0 :dispatch [:palette/open-bind (assoc learned :control partner :paired? true)]}])))
+          ;; Without the action just bound: binding it again would move it off the first direction.
+          (assoc :dispatch-later [{:ms 0 :dispatch [:palette/open-bind (assoc learned :control partner :paired? true :exclude id)]}])))
     (let [[n] (actions/query-count (get-in db [:ui :palette :query]))]
       {:db (update db :ui dissoc :palette)
        ;; After the dialog closes, so focus is back on the page when the action runs.

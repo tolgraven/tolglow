@@ -292,3 +292,29 @@
         (is (= {:device-kind :push-3 :control :knob-1-left}
                (select-keys (get-in (show/snapshot runtime) [:status :controller-learn :learned]) [:device-kind :control]))))
       (finally (show/stop! runtime)))))
+
+(deftest user-page-knob-input-edges
+  (let [knob-input #'studio/knob-input
+        play {:id :show/play :title "Play"}
+        options {:knob-names {:enc-1 :knob-1} :user-knobs (constantly {:knob-1-right play})
+                 :modes #{} :session-id "p3"}
+        turn (fn [delta] {:type :encoder :control-id :enc-1 :delta delta})
+        model {}]
+    (with-redefs-fn {#'studio/user-runnable? (constantly true)
+                     #'push/fence (fn [_ commands] commands)}
+     #(do
+      (testing "an unbound direction keeps the parameter below"
+        (is (nil? (knob-input options {} (turn -1) model {:time-ms 0}))))
+      (testing "a touch is swallowed only when taken, and so is its release"
+        (let [{state :state} (knob-input options {} {:type :encoder-touch :control-id :enc-1 :pressed? true} model {:time-ms 0})]
+          (is (= #{:knob-1} (get-in state [::studio/studio :knob-touched])))
+          (is (= [] (:commands (knob-input options state {:type :encoder-touch :control-id :enc-1 :pressed? false} model {:time-ms 1}))))
+          (is (nil? (knob-input options {} {:type :encoder-touch :control-id :enc-1 :pressed? false} model {:time-ms 1})))))
+      (testing "the rest of a learned turn moves nothing"
+        (let [learning (assoc options :learning? (constantly true))
+              {state :state commands :commands} (knob-input learning {} (turn 1) model {:time-ms 0})]
+          (is (= [:controllers/learned] (map :op commands)))
+          (let [{rest-state :state rest-commands :commands} (knob-input options state (turn 1) model {:time-ms 500})]
+            (is (= [] rest-commands))
+            (is (= 1300 (get-in rest-state [::studio/studio :learned-knob :until])))
+            (is (seq (:commands (knob-input options rest-state (turn studio/knob-ticks) model {:time-ms 2000})))))))))))
