@@ -101,7 +101,7 @@
    ::steps/steps ::macro-draft/draft ::studio/studio ::velocity-held ::velocity-sent action-bindings/held-key
    ::roles/sent ::roles/asked ::roles/palette-written ::roles/taps ::roles/recording ::roles/record-result ::roles/blinking ::button-leds
    ::live-pads/sent ::live-pads/written ::auto-page/auto
-   ::preference-confirm/pressed ::preference-confirm/confirm ::preference-confirm/below ::preference-confirm/drawn
+   ::preference-confirm/pressed ::preference-confirm/confirm ::preference-confirm/below ::preference-confirm/view-below ::preference-confirm/drawn
    ::preference-confirm/flashed ::preference-confirm/sent-value])
 
 (defn mode

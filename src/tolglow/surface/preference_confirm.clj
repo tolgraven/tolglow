@@ -16,12 +16,14 @@
   "How long the display shows the confirmation."
   2500)
 
-(def flash-ms
-  "Half a flash period of the pressed button, and how long it flashes: two
-  blinks."
-  (* 4 150))
+(def ^:private blink-ms
+  "Half a blink of the pressed button."
+  150)
 
-(def ^:private blink-ms 150)
+(def flash-ms
+  "How long the pressed button flashes: two blinks. On a white-only button
+  the tone's colour reads as brightness, so it only blinks."
+  (* 4 blink-ms))
 
 (def tones
   "Colour of each tone on the button (the display styles it itself)."
@@ -41,7 +43,8 @@
   weight of 0, another signal, or a refusal, which shows its message)."
   [command receipt]
   (let [signal (some-> (:signal command) keyword)
-        result (:result receipt)
+        ;; Afterglow merges a domain operation's result into its receipt.
+        result (select-keys receipt [:bound :weight :event-id])
         accepted? (= :accepted (some-> (:status receipt) keyword))
         counts? (and accepted? (:bound result) (number? (:weight result)) (pos? (:weight result)))]
     (if accepted?
@@ -51,23 +54,30 @@
 
 (defn- address-key [message] (when (and (vector? message) (= 3 (count message))) [(first message) (second message)]))
 
+(def ^:private state-keys [::pressed ::confirm ::below ::view-below ::drawn ::flashed ::sent-value])
+
 (defn wrap
   "Wrap a Push profile, outside the bindings that send the presses.
   button: event -> pressed button id or nil; address: id -> its LED
   {:channel :controller} or nil; palette: velocity -> [r g b]. The display
-  notice applies when the profile draws a display (display? true)."
+  notice applies when the profile draws a display (display? true): over
+  the last view any inner layer drew, which comes back when it ends. While
+  the button flashes, what lower layers send it waits; the last of that
+  goes out once the flash ends."
   [profile {:keys [button address palette display?]}]
   (let [{:keys [input feedback ack stop]} profile]
     (cond-> (assoc profile
                    :input (fn [state event model envelope]
-                            (let [result (input state event model envelope)
-                                  id (button event)]
-                              (cond-> result
-                                (and id (some #(= :preference/signal (:op %)) (:commands result)))
-                                (assoc-in [:state ::pressed] id))))
+                            (let [result (input state event model envelope)]
+                              (if (some #(= :preference/signal (:op %)) (:commands result))
+                                ;; nil when the press came from a pad or knob: then no button flashes.
+                                (assoc result :state (assoc (:state result state) ::pressed (button event)))
+                                result)))
                    :ack (fn [state command receipt]
                           (if (= :preference/signal (:op command))
-                            {:state (assoc state ::confirm {:notice (notice command receipt) :button (::pressed state) :at nil})
+                            {:state (-> state
+                                        (assoc ::confirm {:notice (notice command receipt) :button (::pressed state) :at nil})
+                                        (dissoc ::pressed))
                              :commands []}
                             (if ack (ack state command receipt) {:state state :commands []}))))
       feedback
@@ -82,29 +92,35 @@
                      below (reduce (fn [m message] (if-let [k (address-key message)] (assoc m k message) m))
                                    (::below current {}) (:midi base))
                      {:keys [channel controller]} (when confirm (some-> (:button confirm) address))
-                     led (when controller [(bit-or 0xb0 (or channel 0)) controller])
-                     flashing? (and led (< age flash-ms))
-                     led-value (when flashing?
+                     led (when (and controller (< age flash-ms)) [(bit-or 0xb0 (or channel 0)) controller])
+                     led-value (when led
                                  (if (odd? (quot age blink-ms)) 0
                                      (push/nearest-palette-index palette (tones (get-in confirm [:notice :tone])))))
                      flashed (::flashed current)
-                     restore (when (and flashed (not flashing?)) (or (get below flashed) (conj flashed 0)))
+                     ;; A flash that ended, or that another press took over, gets its own light back.
+                     restore (when (and flashed (not= flashed led)) (or (get below flashed) (conj flashed 0)))
+                     ;; The view the inner layers last drew, not only Afterglow's own.
+                     view-below (when display? (or (:display base) (::view-below current)
+                                                   (get-in current [:controls :last-display]) (:last-display current)))
                      showing? (and display? confirm (< age hold-ms))
-                     view (when display? (or (:display base) (get-in current [:controls :last-display]) (:last-display current)))
-                     decorated (when (and showing? view) (assoc view :notice (:notice confirm)))
+                     decorated (when (and showing? view-below) (assoc view-below :notice (:notice confirm)))
                      drawn (::drawn current)
                      display (cond decorated (when (or (:display base) (not= decorated drawn)) decorated)
-                                   drawn view)
-                     midi (cond-> (vec (if led (remove #(= led (address-key %)) (:midi base)) (:midi base)))
-                            (and led-value (not= led-value (::sent-value current))) (conj (conj led led-value))
-                            restore (conj restore))]
+                                   drawn view-below)
+                     midi (cond-> (vec (remove #(let [k (address-key %)] (and k (or (= k led) (= k flashed)))) (:midi base)))
+                            restore (conj restore)
+                            (and led (not= [led led-value] (::sent-value current))) (conj (conj led led-value)))]
                  (cond-> (assoc base :midi midi
-                                :state (cond-> (assoc current ::below below ::drawn decorated
-                                                      ::flashed (when flashing? led) ::sent-value (when flashing? led-value))
+                                :state (cond-> (assoc current ::below below ::view-below view-below ::drawn decorated
+                                                      ::flashed led ::sent-value (when led [led led-value]))
                                          confirm (assoc ::confirm confirm)
                                          (and confirm (>= age (max hold-ms flash-ms))) (dissoc ::confirm)))
                    display (assoc :display display)))))
       stop
       (assoc :stop (fn [state model envelope disconnected?]
-                     (let [result (or (stop state model envelope disconnected?) {:state state})]
-                       (update result :state dissoc ::pressed ::confirm ::below ::drawn ::flashed ::sent-value)))))))
+                     (let [result (or (stop state model envelope disconnected?) {:state state})
+                           flashed (::flashed state)]
+                       (cond-> (update result :state #(apply dissoc (or % state) state-keys))
+                         ;; A button caught mid-flash goes back to what it showed.
+                         (and flashed (not disconnected?))
+                         (update :midi (fnil conj []) (or (get (::below state) flashed) (conj flashed 0))))))))))

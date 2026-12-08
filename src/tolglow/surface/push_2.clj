@@ -119,7 +119,7 @@
   display view it last decorated ::vector-shown."
   [::push/grid ::grid-sent ::knob-sent ::push/capture ::push/vector ::vector-sent ::vector-shown ::period-sent
    ::velocity-held ::velocity-sent action-bindings/held-key ::studio/studio
-   ::preference-confirm/pressed ::preference-confirm/confirm ::preference-confirm/below ::preference-confirm/drawn
+   ::preference-confirm/pressed ::preference-confirm/confirm ::preference-confirm/below ::preference-confirm/view-below ::preference-confirm/drawn
    ::preference-confirm/flashed ::preference-confirm/sent-value])
 
 (defn expression-device-id
