@@ -67,6 +67,8 @@ try {
         });
       });
     }
+    // Connections rows start closed; open them all for the checks below (ui/row.cljs).
+    await page.addInitScript(() => localStorage.setItem('tolglow.rows-open', '{"*":true}'));
     await page.goto(origin + '/connections');
     await page.getByText(/Enroll a gateway with/).waitFor();
     pages.set(name,page);

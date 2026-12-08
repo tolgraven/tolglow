@@ -8,6 +8,10 @@
   --icon: url("/studio/icons/lucide/airplay.svg");
 }
 
+[data-icon="aperture"] {
+  --icon: url("/studio/icons/lucide/aperture.svg");
+}
+
 [data-icon="archive"] {
   --icon: url("/studio/icons/lucide/archive.svg");
 }
@@ -276,12 +280,24 @@
   --icon: url("/studio/icons/lucide/move-3d.svg");
 }
 
+[data-icon="move-horizontal"] {
+  --icon: url("/studio/icons/lucide/move-horizontal.svg");
+}
+
+[data-icon="move-vertical"] {
+  --icon: url("/studio/icons/lucide/move-vertical.svg");
+}
+
 [data-icon="octagon-x"] {
   --icon: url("/studio/icons/lucide/octagon-x.svg");
 }
 
 [data-icon="orbit"] {
   --icon: url("/studio/icons/lucide/orbit.svg");
+}
+
+[data-icon="palette"] {
+  --icon: url("/studio/icons/lucide/palette.svg");
 }
 
 [data-icon="panel-bottom"] {
@@ -432,6 +448,10 @@
   --icon: url("/studio/icons/lucide/square-terminal.svg");
 }
 
+[data-icon="sun-dim"] {
+  --icon: url("/studio/icons/lucide/sun-dim.svg");
+}
+
 [data-icon="target"] {
   --icon: url("/studio/icons/lucide/target.svg");
 }
@@ -474,6 +494,10 @@
 
 [data-icon="wand-sparkles"] {
   --icon: url("/studio/icons/lucide/wand-sparkles.svg");
+}
+
+[data-icon="wind"] {
+  --icon: url("/studio/icons/lucide/wind.svg");
 }
 
 [data-icon="x"] {

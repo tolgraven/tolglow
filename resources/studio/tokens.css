@@ -30,13 +30,19 @@
   --line-width-hair: 1px;
   --line-width: calc(2 * var(--line-width-hair));
   --line-width-lg: calc(3 * var(--line-width-hair));
-  --radius-xxs: .1rem;
-  --radius-xs: .2rem;
-  --radius-s: .4rem;
-  --radius-m: .6rem;
-  --radius-l: 1rem;
-  --radius-xl: 1.5rem;
-  --radius-xxl: 2rem;
+  /* Corners (Joen, 2026-12-08): straight rectangles everywhere, with the
+     tiniest radius, about one pixel at the 14px root. Circles (dots, knobs,
+     LEDs) use --radius-round. dev/studio/radius-snap.mjs --check keeps every
+     sheet on these two. The old --radius-* steps alias the one radius. */
+  --radius: .0715rem;
+  --radius-round: 50%;
+  --radius-xxs: var(--radius);
+  --radius-xs: var(--radius);
+  --radius-s: var(--radius);
+  --radius-m: var(--radius);
+  --radius-l: var(--radius);
+  --radius-xl: var(--radius);
+  --radius-xxl: var(--radius);
   --space-3xs: .125rem;
   --space-xxs: .25rem;
   --space-xs: .5rem;
@@ -88,7 +94,7 @@
   --glass-bezel: 1.1rem;
   --glass-depth: 2rem;
   --glass-ior: 1.5;
-  --glass-radius: var(--radius-xxs);
+  --glass-radius: var(--radius);
 }
 /* Derived status tints, declared on every palette scope so they recompute
    from that scope's colours (a var() resolves where it is declared).

@@ -171,8 +171,9 @@
   `:min`/`:max` (typed-value bounds; an empty entry means `:min` when that is
   0 or less), `:positive?` (typed values must be above 0), `:disabled?`, `:label` (accessible name),
   `:entry-label` (the readout's name, default \"<label> exact value\"),
-  `:id` (the readout input's id) and `:class`."
-  [{:keys [value on-change steps unit fine min max positive? disabled? label entry-label id class]}]
+  `:decimal?` (the readout shows decimals, never fractions: for levels and
+  other plain numbers), `:id` (the readout input's id) and `:class`."
+  [{:keys [value on-change steps unit fine min max positive? disabled? label entry-label decimal? id class]}]
   (r/with-let [node (atom nil)
                latest (atom nil)
                draft (r/atom nil)
@@ -196,15 +197,16 @@
           steps (or (seq steps) (get musical-steps unit) (get musical-steps "beats"))
           steps (vec steps)
           fine (or fine (get fine-steps unit) 1)
+          text-of (fn [n] (if decimal? (numeric/number-label n) (amount-text n unit)))
           ;; A disabled <fieldset> disables the readout but not the slider div.
           blocked? (fn [] (boolean (or disabled? (some-> @node (.closest "fieldset:disabled")))))
-          emit! (fn [n] (when-not (blocked?) (on-change n (amount-text n unit))))
+          emit! (fn [n] (when-not (blocked?) (on-change n (text-of n))))
           _ (reset! latest {:steps steps :value value :emit! emit! :blocked? blocked?})
-          text (str (value-label value) (when unit (str " " unit)))
+          text (str (if decimal? (text-of value) (value-label value)) (when unit (str " " unit)))
           ;; A typed draft shows only while the value is still the one it set,
           ;; so a turn or an outside change while focused replaces it.
           {draft-text :text draft-value :value} @draft
-          shown (if (and draft-text (= draft-value value)) draft-text (amount-text value unit))
+          shown (if (and draft-text (= draft-value value)) draft-text (text-of value))
           turn! (fn [^js event]
                   (let [bounds (.getBoundingClientRect (.-currentTarget event))
                         scale (/ 100 (cljs.core/max 1 (.-width bounds)))
@@ -232,11 +234,11 @@
         [dial steps value unit]]
        [:input
         {:id id :type "text" :class "step-knob__entry" :auto-complete "off" :spell-check false :disabled disabled?
-         :input-mode (when (every? integer? steps) "decimal")
+         :input-mode (when (or (every? integer? steps) (and decimal? (not (neg? (or min 0))))) "decimal")
          :value shown
          :data-chars (cljs.core/min 5 (cljs.core/max 2 (count shown)))
          :aria-label (or entry-label (str (or label "Value") " exact value"))
-         :on-focus #(reset! draft {:text (amount-text value unit) :value value})
+         :on-focus #(reset! draft {:text (text-of value) :value value})
          ;; Leaving the field reverts invalid text, so clear its error too:
          ;; a stale one would block the surrounding form's submit.
          :on-blur (fn [^js event] (.setCustomValidity (.-target event) "") (reset! draft nil))
@@ -244,9 +246,13 @@
          :on-change (fn [^js event]
                       (let [typed (.. event -target -value)
                             trimmed (.replace typed (js/RegExp. "\\s+" "g") "")
-                            n (if (and (= "" trimmed) (some? min) (<= min 0)) min (parse-amount trimmed))
+                            n (cond
+                                (and (= "" trimmed) (some? min) (<= min 0)) min
+                                ;; A minus sign only where the range goes below zero.
+                                (and (some? min) (neg? min) (.startsWith trimmed "-")) (some-> (parse-amount (subs trimmed 1)) -)
+                                :else (parse-amount trimmed))
                             ok? (and n (or (nil? min) (>= n min)) (or (nil? max) (<= n max)) (or (not positive?) (pos? n)))]
                         (reset! draft {:text typed :value (if ok? n value)})
                         (.setCustomValidity (.-target event) (if ok? "" "Enter a number or fraction in range"))
-                        (when ok? (on-change n (if (= "" trimmed) (amount-text n unit) trimmed)))))}]])
+                        (when ok? (on-change n (if (= "" trimmed) (text-of n) trimmed)))))}]])
     (finally (some-> @node (.removeEventListener "wheel" on-wheel)))))

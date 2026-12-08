@@ -131,6 +131,11 @@ musical Live patchbay, dual-host Link/AbleSet, rich device widgets and sharing.
 
 ## Parallel work and completion
 
+- A thread may keep one branch, and worktree, across its PRs (Joen, 2026-12-08).
+  Name it after the thread number, e.g. `claude/t16`, not after its first task,
+  and without timestamps or random suffixes. Rebase it onto master often so it
+  does not diverge; a force-push with lease to your own thread branch after a
+  rebase is fine. Never force-push master or another thread's branch.
 - Record the owner, affected paths and prerequisite issues on the existing GitHub
   issue before editing. Coordinate shared contracts with the other owners.
 - Link the pull request, tested revision, commands and observed results on the

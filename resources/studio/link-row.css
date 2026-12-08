@@ -1,0 +1,255 @@
+/* One line per knob link: src/studio/tolglow/studio/ui/link_row.cljs, used by
+   Multi-params cards and the + Multi-param draft. */
+
+.link-rows {
+  container-type: inline-size;
+  display: grid;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.link-row {
+  border-top: var(--line-width-hair) solid var(--line);
+  font-size: var(--font-xs);
+  position: relative;
+}
+
+.link-row[data-open=true] {
+  background: var(--bg-4);
+}
+
+/* The summary is a full-row button: label, status note, glyph, value. Narrow,
+   the note drops under the label and the glyph grows to both lines' height;
+   wide, everything is one line (Joen's ask on #1493). */
+
+.link-row__summary {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  color: inherit;
+  column-gap: .6rem;
+  cursor: pointer;
+  display: grid;
+  font: inherit;
+  grid-template-areas: "label glyph value";
+  grid-template-columns: minmax(0,1fr) 4.5rem minmax(3.5rem,max-content);
+  padding: .3rem .25rem;
+  row-gap: 0;
+  text-align: left;
+  width: 100%;
+}
+
+.link-row__summary--noted {
+  grid-template-areas:
+    "label glyph value"
+    "note glyph value";
+}
+
+@container (min-width: 34rem) {
+  .link-row__summary--noted {
+    grid-template-areas: "label note glyph value";
+    grid-template-columns: fit-content(50%) minmax(0,1fr) 4.5rem minmax(3.5rem,max-content);
+  }
+}
+
+.link-row__note {
+  color: var(--muted);
+  font-size: var(--font-xxs);
+  grid-area: note;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.link-row__summary:focus-visible {
+  outline: var(--line-width) solid var(--accent);
+  outline-offset: -.1rem;
+}
+
+.link-row__label {
+  color: var(--text);
+  grid-area: label;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.link-row__value {
+  color: var(--muted);
+  grid-area: value;
+  font-size: var(--font-xxs);
+  font-variant-numeric: tabular-nums;
+  justify-self: end;
+  max-width: 8rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.link-row__swatch {
+  border: var(--line-width-hair) solid var(--line);
+  border-radius: var(--radius);
+  display: inline-block;
+  height: .75rem;
+  vertical-align: middle;
+  width: 1.5rem;
+}
+
+.link-row[data-status=dangling] .link-row__label,
+.link-row[data-status=inactive] .link-row__label {
+  color: var(--muted);
+}
+
+.link-row[data-status=dangling] .link-row__label::before,
+.link-row[data-status=inactive] .link-row__label::before {
+  border: var(--line-width) solid var(--muted);
+  content: '';
+  display: inline-block;
+  height: .5rem;
+  margin-right: .4rem;
+  vertical-align: baseline;
+  width: .5rem;
+}
+
+.link-row[data-status=dangling] .link-row__label::before {
+  border-color: var(--danger);
+}
+
+/* Closed, the detail is an invisible overlay under the line, so a hover peek
+   (Joen asked for expand on hover) floats over the rows below instead of
+   pushing them away from the pointer. Pinned open with the summary button,
+   it joins the flow. Visibility, not display, so the peek can wait for
+   intent. */
+
+.link-row__detail {
+  align-items: center;
+  background: var(--bg-4);
+  border-bottom: var(--line-width-hair) solid var(--line);
+  box-shadow: 0 .4rem .8rem rgb(0 0 0 / 35%);
+  color: var(--muted);
+  display: flex;
+  flex-wrap: wrap;
+  font-size: var(--font-xxs);
+  font-variant-numeric: tabular-nums;
+  gap: .25rem .75rem;
+  left: 0;
+  padding: .35rem .25rem;
+  position: absolute;
+  right: 0;
+  top: 100%;
+  visibility: hidden;
+  z-index: var(--z-raised);
+}
+
+.link-row[data-open=true]>.link-row__detail {
+  border-bottom: 0;
+  box-shadow: none;
+  padding-top: 0;
+  position: static;
+  visibility: visible;
+}
+
+/* An edit in progress keeps its peek open whatever the pointer does. */
+
+.link-row__detail:focus-within {
+  visibility: visible;
+}
+
+@media (hover:hover) {
+  .link-row:hover {
+    background: var(--bg-4);
+  }
+  .link-row:hover>.link-row__detail {
+    transition: visibility 0s .25s;
+    visibility: visible;
+  }
+  .link-row[data-peek=off]:not([data-open=true]):hover>.link-row__detail:not(:focus-within) {
+    transition: none;
+    visibility: hidden;
+  }
+}
+
+.link-row__why {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+
+.link-row__pair {
+  color: var(--accent);
+}
+
+.link-row__detail>.text-button {
+  margin-left: auto;
+}
+
+/* Shape glyph: the destination from knob 0 to 1 inside its bounds. */
+
+.link-glyph {
+  align-self: stretch;
+  display: block;
+  grid-area: glyph;
+  min-height: 1.25rem;
+  overflow: visible;
+  width: 4.5rem;
+}
+
+svg.link-glyph polyline {
+  fill: none;
+  stroke: var(--accent);
+  stroke-linejoin: round;
+  stroke-width: 1.25;
+  vector-effect: non-scaling-stroke;
+}
+
+.link-glyph__floor {
+  stroke: var(--line);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+.link-glyph__sweep {
+  stroke: var(--muted);
+  stroke-dasharray: 2 2;
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+.link-glyph__dot {
+  stroke: var(--text);
+  stroke-linecap: round;
+  stroke-width: 3.2;
+  vector-effect: non-scaling-stroke;
+}
+
+.link-glyph--colour {
+  align-self: center;
+  border: var(--line-width-hair) solid var(--line);
+  border-radius: var(--radius);
+  height: .75rem;
+  min-height: 0;
+  position: relative;
+}
+
+.link-glyph__tick {
+  background: var(--text);
+  bottom: -.2rem;
+  left: var(--sweep,50%);
+  margin-left: -.0625rem;
+  position: absolute;
+  top: -.2rem;
+  width: .125rem;
+}
+
+@media (any-pointer:coarse) {
+  .link-row__summary {
+    min-height: var(--control-h);
+  }
+  .link-row__detail>.text-button {
+    min-height: var(--control-h);
+    min-width: var(--control-h);
+  }
+}

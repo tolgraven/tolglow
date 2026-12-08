@@ -1,28 +1,8 @@
 /* Panel layout and form fixes from the below-the-fold audit (#1449). */
 
-/* Connections: two columns that flow on their own. A grid row was as tall
-   as its tallest card, which left holes up to 500px under the shorter one. */
-@media (width > 68.75rem) {
-  .connections-layout {
-    column-gap: var(--panel-stack-gap);
-    columns: 2;
-    display: block;
-  }
-
-  .connections-layout>* {
-    break-inside: avoid;
-  }
-
-  /* Top margins drop at a column break, so column 2 stays level with column 1
-     and the last panel adds no trailing gap. */
-  #view-connections .connections-layout>*+* {
-    margin-block-start: var(--panel-stack-gap);
-  }
-}
-
-/* A checkbox inside a plain label: `.connections-layout input` makes every
+/* A checkbox inside a plain label: `.connection-form input` makes every
    input full width and 2.86rem tall, which drew checkboxes as grey slabs. */
-.connections-layout label:not(.checkbox-label):has(> input[type=checkbox]) {
+.connection-form label:not(.checkbox-label):has(> input[type=checkbox]) {
   align-items: center;
   display: flex;
   flex-direction: row;
@@ -30,7 +10,7 @@
   min-block-size: var(--control-h);
 }
 
-.connections-layout label:not(.checkbox-label)>input[type=checkbox] {
+.connection-form label:not(.checkbox-label)>input[type=checkbox] {
   inline-size: 1.0715rem;
   min-height: 0;
 }
@@ -53,7 +33,7 @@
    groove border, and room before the fixture list. */
 .rig-layout fieldset.room-dimensions {
   border: var(--line-width-hair) solid var(--line-color);
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius);
   margin: var(--space-m) 0;
   padding: var(--space-xs) var(--space-m) var(--space-m);
 }

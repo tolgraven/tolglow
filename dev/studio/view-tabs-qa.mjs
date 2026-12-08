@@ -295,6 +295,8 @@ try {
   if (originC) {
     const c = await context.newPage();
     c.on('pageerror', e => errors.push(e.message));
+    // Connections rows start closed; open them all for the checks below (ui/row.cljs).
+    await c.addInitScript(() => localStorage.setItem('tolglow.rows-open', '{"*":true}'));
     await c.goto(originC + '/connections', {waitUntil: 'domcontentloaded'});
     await connected(c);
     await c.waitForSelector('#sync-start[data-preview-only]', {timeout: 30000});

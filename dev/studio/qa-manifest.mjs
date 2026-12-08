@@ -47,6 +47,7 @@ export const entries = [
   studioBrowser('agent-observation', 'agent-observation-browser-qa.mjs'),
   studioBrowser('assistant-layout', 'assistant-layout-qa.mjs'),
   studioBrowser('audience-zones', 'audience-zones-qa.mjs'),
+  studioBrowser('dmx-channel-map', 'dmx-channel-map-qa.mjs'),
   studioBrowser('event-feed-layout', 'event-feed-layout-qa.mjs'),
   studioBrowser('keyframe-ceilings', 'keyframe-browser-qa.mjs'),
   studioBrowser('reactive-effect-authoring', 'reactive-effect-authoring-qa.mjs'),
@@ -122,6 +123,7 @@ export const entries = [
   onHost('room-pop-out', 'room-pop-out-qa.mjs', demoHost),
   onHost('active-inspector', 'active-inspector-qa.mjs', demoHost),
   onHost('command-palette', 'command-palette-qa.mjs', demoHost),
+  onHost('rows', 'rows-qa.mjs', demoHost),
   onHost('block-builder', 'block-builder-browser-qa.mjs', demoHost),
   onHost('definition-controls', 'definition-controls-qa.mjs', demoHost),
   onHost('group-lighting', 'group-lighting-browser-qa.mjs', demoHost),
@@ -158,6 +160,7 @@ export const entries = [
   // Style-guide migration tools (docs/style-guide.md): run by hand.
   {name: 'px-to-rem', status: 'helper', script: studio('px-to-rem.mjs')},
   {name: 'font-snap', status: 'helper', script: studio('font-snap.mjs')},
+  {name: 'radius-snap', status: 'helper', script: studio('radius-snap.mjs')},
   {name: 'icons-css', status: 'helper', script: studio('icons-css.mjs')},
   {name: 'layout-snapshot', status: 'helper', script: studio('layout-snapshot.mjs')},
 ];

@@ -12,6 +12,8 @@ const { chromium } = require("playwright-core");
     const page = await browser.newPage({baseURL, viewport: {width: 1024, height: 1366}, hasTouch: true});
     const errors = [];
     page.on("pageerror", error => errors.push(error.message));
+    // Connections rows start closed; open them all for the checks below (ui/row.cljs).
+    await page.addInitScript(() => localStorage.setItem("tolglow.rows-open", '{"*":true}'));
     await page.goto("/connections");
     await page.locator("#link-port").fill("17175");
     await page.getByLabel("Follow Link play and stop").uncheck();

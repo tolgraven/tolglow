@@ -36,10 +36,8 @@
             [tolglow.studio.knob-candidates :as knob-candidates]
             [tolglow.studio.knobs :as knobs]
             [tolglow.studio.knob-presets :as knob-presets]
-            [tolglow.studio.agent-access :as agent-access]
             [tolglow.studio.agent-goals :as agent-goals]
             [tolglow.studio.reactive-editor :as reactive-editor]
-            [tolglow.studio.expressive-mapping :as expressive]
             [tolglow.studio.effect-group-mixer :as effect-group-mixer]
             [tolglow.studio.fixture-library :as fixture-library]
             [tolglow.studio.fog-fields :as fog-fields]
@@ -667,10 +665,10 @@
         preview
         ;; A generated knob candidate (#667) auditions here; it is kept or discarded from its panel.
         [:div.scene-draft-banner {:role "status" :aria-label "Room draft audition" :data-draft-id id}
-         [:div [:strong "Knob candidate"]
+         [:div [:strong "Suggested multi-param"]
           [:span.small.muted (str " · " (:name preview) " at " (.toFixed (js/Number (:value preview)) 2)
                                   (events/scene-draft-note control))]
-          [:p.small.muted "The Room shows the candidate. Keep or discard it in Generate a knob; live output is unchanged."]]
+          [:p.small.muted "The Room shows the suggested multi-param. Keep or discard it under Multi-params; live output is unchanged."]]
          [:div.button-row
           [:button.text-button {:data-icon "square" :type "button" :disabled busy?
                                 :on-click #(send! [:studio/scene-draft-discard])} "Stop audition"]]]
@@ -957,8 +955,10 @@
                                     [db-slice/view cue-staging-paths cue-staging/panel parameter-control]] ; staged cues (#477)
        :live [:div.performance-live [section-pattern-panel] [personality/panel]
               [db-slice/view board-paths performance/board parameter-control]
-              [effect-group-mixer/panel] [knobs/panel] [db-slice/view knob-presets-paths knob-presets/panel] ; knob looks (#547)
-              [db-slice/view knob-candidates-paths knob-candidates/panel]
+              [effect-group-mixer/panel]
+              [knobs/panel {:actions [db-slice/view knob-candidates-paths knob-candidates/actions]
+                            :draft [db-slice/view knob-candidates-paths knob-candidates/draft]}]
+              [db-slice/view knob-presets-paths knob-presets/panel] ; knob looks (#547)
               ;; Setup that nobody changes mid-show folds into one closed
               ;; panel, so the live surfaces are not buried (Joen, #1449).
               [:details.panel.automation-panel
@@ -1518,8 +1518,6 @@
   [[:show :cues] [:show :transport]
    [:show :settings :output :presentation] [:show :settings :controllers :push-display]])
 
-(defn- expressive-panel [db] [expressive/panel (:show db)])
-
 (def ^:private kept-mounted
   "Views that stay mounted, hidden, while another view shows."
   #{:perform :library :assistant})
@@ -1539,9 +1537,7 @@
       :rig [db-slice/view-as as rig-paths rig-view]
       :library [db-slice/view-as as definition-paths definition-view]
       :assistant [db-slice/view-as as chat-paths chat/panel]
-      :connections [:<> [db-slice/view connections-paths connections/panel]
-                    [agent-access/panel] ; HTTP agent credential (#930)
-                    [db-slice/view [[:show]] expressive-panel]]
+      :connections [db-slice/view connections-paths connections/panel]
       :develop [with-db workspace/panel]
       :debug [debug/panel]
       nil)))

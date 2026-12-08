@@ -38,7 +38,7 @@
 .push-mirror__screen {
   margin: 0;
   padding: var(--space-xxs) var(--space-xs);
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius);
   background: var(--bg-0);
   border: var(--line-width-hair) solid var(--line-color);
   color: var(--fg-2);
@@ -67,7 +67,7 @@
   min-height: 1.75rem;
   padding: var(--space-3xs) var(--space-xxs);
   border: var(--line-width-hair) solid var(--line-color);
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius);
   background: var(--bg-2);
   color: var(--fg-4);
   font: inherit;

@@ -326,9 +326,16 @@ The waveform must be bound first, for example with `:modulation-bind` as in
 
 ## Using it from Studio
 
-**Perform → Live → Knobs** lists every knob with a slider, and under it each
-link's destination, resolved value with units (for example **1/2 beats**), its
-range, direction and curve. Type a name and select **Create knob**. Open **Add
+Studio calls a knob a **multi-param**, since anything can drive it.
+**Perform → Live → Multi-params** lists every knob with a slider, and under it
+one line per link: its destination, a shape glyph of what the knob does to it
+inside its bounds, and its resolved value with units (for example **1/2
+beats**). Resting the pointer on a line for a moment peeks its controls (range,
+**Direction**, **Curve**, **Envelope**, remove) over the lines below; selecting
+the line pins them open in place, which is also how keyboard and touch open
+it. **+ Multi-param** in the header
+suggests one from the running cues ([generated knobs](generated-knobs.md#using-it-from-studio));
+to start an empty one, type a name and select **Create empty**. Open **Add
 destination**, choose a running cue's numeric parameter, a bound waveform's
 low, gain (high), period or input, or a show variable, then set **From**,
 **To**, **Direction**, **Curve**, **Steps** (continuous, whole numbers,
@@ -341,7 +348,8 @@ newest position, sent when the receipt arrives, so the owner admits them in
 order and ends on the last position. The slider shows the local position until
 a snapshot at or past the receipt's revision arrives. A link that differs from the
 knob, is shared with another knob, inactive or dangling says so under its
-name.
+line at rest; inactive and dangling links also get a hollow square (red when
+dangling).
 
 The picker offers every linkable type, named in the list (number, integer,
 colour, vector, choice for an enum, switch for a boolean). **From** and **To**
@@ -354,12 +362,13 @@ destination also offers **Accelerate** (beats to full speed, blank for the
 linear slew). Selecting a stepped option hides **Accelerate** and omits it
 from the submitted link. Switching back to **Continuous** before submitting
 restores the draft **Accelerate** value. A note appears when only one of
-attack and release is set. A link row shows a
+attack and release is set. An opened link shows a
 choice or switch range as values (`dot → wave`, `off → on`) and its envelope.
 The same picker adds a destination to a generated candidate, so it can be
 swept in the Room before it is kept ([generated knobs](generated-knobs.md#using-it-from-studio)).
 
-For a saved destination, open **Envelope**, edit **Attack** or **Release**,
+For a saved destination, open its line, then **Envelope** (an open envelope
+editor keeps the line pinned), edit **Attack** or **Release**,
 and choose **Save envelope**. Continuous links also offer **Accelerate**.
 Use a decimal or exact fraction, such as `3/4`. Zero or a blank makes an attack
 or release immediate, or clears acceleration for a linear slew. A stage keeps
@@ -524,7 +533,7 @@ removed knob.
 (get-in (show/snapshot runtime) [:knob-presets :slots 0 :state]) ;; => :selected
 ```
 
-**Studio.** Under **Perform → Live → Knobs**, **Knob looks** shows the eight
+**Studio.** Under **Perform → Live → Multi-params**, **Knob looks** shows the eight
 slots with each stored knob position. An empty slot offers **Save**; a saved
 one **Recall**, **Overwrite** and **Clear**. The selected look is outlined, and
 outlined in blue once its knobs have moved. A refusal shows its reason.

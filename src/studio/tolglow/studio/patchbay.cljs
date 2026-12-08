@@ -11,7 +11,8 @@
             [tolglow.studio.events :as events]
             [tolglow.studio.audio-returns :as audio-returns]
             [tolglow.studio.knobs :as knobs]
-            [tolglow.studio.modulation :as modulation]))
+            [tolglow.studio.modulation :as modulation]
+            [tolglow.studio.ui.row :as row]))
 
 (def defaults {:id "performance" :revision 0 :routes [] :dirty? false :edit-revision 0
                :generation 0 :pending nil :error nil :notice nil :server nil :visible? false})
@@ -329,7 +330,7 @@
                                                :on-change #(rf/dispatch-sync [:patchbay/target index (value-of %)])}
                                        [:option {:value ""} "Choose a cue"]
                                        (for [cue (:cues show)] ^{:key (:id cue)} [:option {:value (str "cue:" (wire (:id cue)))} (or (:name cue) (wire (:id cue)))])
-                                       [:optgroup {:label "Linked knobs"}
+                                       [:optgroup {:label "Multi-params"}
                                         (for [{:keys [value label]} knobs]
                                           ^{:key value} [:option {:value (str "knob:" value)} (str "Knob · " label)])]]]
       (when-not (seq (:knob-id route))
@@ -371,7 +372,7 @@
          [:div.panel-top [:div [:span.section-label "MUSIC INTO LIGHT"] [:h2#patchbay-title "Signal patchbay"]]
           [:span.connection-chip {:class (when (:enabled? remote) "active")} [:i] (if (:enabled? remote) "Routing on" "Routing off")]]
          [:div.form-body
-          [:p.small.muted "Connect observed notes, controllers and audio features to lighting parameters. Sources must be connected in the controls above."]
+          [:p.small.muted "Connect observed notes, controllers and audio features to lighting parameters. Sources must be connected in their own rows first."]
           [audio-returns/panel]
           [:div.patch-toolbar
            [:label [:span "Patch name"] [:input {:value (:id form) :on-change #(rf/dispatch-sync [:patchbay/edit [:id] (value-of %)])}]]
@@ -391,3 +392,11 @@
             [:details.patch-envelope [:summary "Routing diagnostics"]
              [:ul (for [[index diagnostic] (map-indexed vector (take 12 (:diagnostics remote)))]
                     ^{:key index} [:li.small (str (wire (:code diagnostic)) (when-let [id (:source-id diagnostic)] (str " · " (wire id))))])]])]]))}))
+
+(defn row
+  "The signal patchbay as a Connections row."
+  [db]
+  (let [enabled? (boolean (get-in @(rf/subscribe [:patchbay/view]) [:remote :enabled?]))]
+    [row/row {:id "connections/patchbay" :title "Signal patchbay" :status (if enabled? :success :faint)
+              :values [["" (if enabled? "routing on" "routing off")]]}
+     [panel db]]))

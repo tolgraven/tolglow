@@ -4,7 +4,8 @@
   the same credential with `tolglow.studio/agent-credential` and
   `tolglow.studio/revoke-agent-credential!`."
   (:require [re-frame.core :as rf]
-            [reagent.core :as r]))
+            [reagent.core :as r]
+            [tolglow.studio.ui.row :as row]))
 
 (def ^:private path [:ui :agent-credential])
 
@@ -84,3 +85,17 @@
                       [view @(rf/subscribe [::state]) @(rf/subscribe [::connected?])])}))
 
 (rf/reg-sub ::connected? (fn [db _] (boolean (get-in db [:connection :connected?]))))
+
+(defn row
+  "The HTTP agent credential as a Connections row."
+  []
+  (let [{:keys [status loading?]} @(rf/subscribe [::state])
+        {:keys [configured? revoked? sessions]} status]
+    [row/row {:id "connections/agent-access" :title "Agent access"
+              :status (cond (nil? status) :info (not configured?) :faint revoked? :warning :else :success)
+              :values [["" (cond (nil? status) (if loading? "reading" "not read")
+                                 (not configured?) "no credential"
+                                 revoked? "revoked"
+                                 :else "active")]
+                       ["sessions" (when (and configured? (seq sessions)) (count sessions))]]}
+     [panel]]))

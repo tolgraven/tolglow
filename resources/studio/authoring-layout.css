@@ -3,7 +3,7 @@
 #view-compose .composition-editor>.panel-top { height:3.1429rem; padding:0 .8572rem; }
 #view-compose .composition-editor>.panel-top button { min-width:3.1429rem; min-height:3.1429rem; }
 .compose-catalog { display:flex; gap:.4286rem; padding:var(--space-xs) .8572rem; overflow-x:auto; border-bottom:var(--line-width-hair) solid var(--line); }
-.compose-catalog .list-card { display:flex; flex:none; align-items:center; gap:.5715rem; padding:0 .3572rem 0 .6429rem; margin:0; border:var(--line-width-hair) solid var(--line); border-radius:.4286rem; }
+.compose-catalog .list-card { display:flex; flex:none; align-items:center; gap:.5715rem; padding:0 .3572rem 0 .6429rem; margin:0; border:var(--line-width-hair) solid var(--line); border-radius:var(--radius); }
 .compose-catalog .list-card :is(strong,p) { margin:0; font-size:var(--font-xxs); }
 .compose-catalog .list-card button { appearance:none; background:transparent; min-height:3.1429rem; min-width:3.1429rem; border:0; color:var(--accent); }
 .compose-settings { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(8.2143rem,100%),1fr)); align-items:end; gap:.4286rem .7143rem; }
@@ -130,7 +130,7 @@
 }
 .reactive-effect-editor {
   border: var(--line-width-hair) solid var(--line);
-  border-radius: .5715rem;
+  border-radius: var(--radius);
   margin: 0 0 1.1429rem;
   min-inline-size: 0;
   padding: 0 .8572rem;

@@ -1251,10 +1251,10 @@ A refusal reads the same from both sides: linking a missing parameter returns
 previous links. A destination that disappears later stays in the projection as
 `:status :dangling` with a `:reason`.
 
-In Studio, **Perform → Live → Knobs** shows the same knob: the slider, and per
-link the label, resolved text and status. Moving the slider sends `:knob/set`;
-**Add destination**, the range fields, **Direction**, **Curve** and **Remove**
-send `:knob/link`, `:knob/unlink` and `:knob/remove`. After the REPL turns the
+In Studio, **Perform → Live → Multi-params** shows the same knob: the slider, and one line per
+link with the label, a shape glyph, resolved text and any status. Moving the
+slider sends `:knob/set`; **Add destination**, and in an opened line the range
+fields, **Direction**, **Curve** and remove, send `:knob/link`, `:knob/unlink` and `:knob/remove`. After the REPL turns the
 knob, the open slider and values follow from the projection. A refused link
 shows its reason in the panel. [Studio walkthrough](linked-knobs.md#using-it-from-studio)
 
@@ -1438,7 +1438,7 @@ Studio, Push and the REPL read `:knob-presets` in the show snapshot and send
 ;; => (:selected :empty :empty :empty :empty :empty :empty :empty)
 ```
 
-In Studio, **Perform → Live → Knobs → Knob looks** lists the same eight slots.
+In Studio, **Perform → Live → Knob looks** (below Multi-params) lists the same eight slots.
 **Save**, **Recall**, **Overwrite** and **Clear** send those commands with the
 shown slot as `:expected`. A REPL save or recall changes the strip on the next
 snapshot, and a Studio recall moves the knobs the REPL reads. Saving into a
@@ -1549,7 +1549,7 @@ A linked knob drives an LFO's band and morph time through an `:audio-lfo`
 destination ([Linked knobs](audio-shaped-lfo.md#linked-knobs)). The REPL sends
 `:knob/create`, `:knob/link` and `:knob/set`; the Studio card's **Link knob**
 sends the same `:knob/link` or `:knob/create`, and its sliders send `:knob/set`
-as the Knobs panel does. Both read the knob in `[:knobs :knobs]` and the LFO's
+as the Multi-params panel does. Both read the knob in `[:knobs :knobs]` and the LFO's
 `:knobs` list, so a REPL turn moves the card's slider and band, and a Studio
 link appears in `(audio-lfo/lfo-view model :bass)`.
 
@@ -1618,9 +1618,9 @@ tool or the `knob` tool. [Generated knobs](generated-knobs.md)
 
 Candidates draw numbers, integers, colours, vectors, choices and switches
 (#667). `:types` restricts them from the REPL
-(`{:op :knob-candidate/generate :seed 3 :types ["choice" "switch" "number"]}`),
-the type chips from Studio and `types` from the `knob` tool, and the recipe
-records it. Studio's **Add a destination to the candidate** sends the same
+(`{:op :knob-candidate/generate :seed 3 :types ["choice" "switch" "number"]}`)
+and `types` from the `knob` tool, and the recipe records it; Studio shows the
+result. Studio's **Add a destination** sends the same
 `:knob-candidate/link` a REPL edit does, and the sweep then auditions it. The
 Room shows where the candidate settles at the sweep value, envelopes left
 out, and the projection and the open panel show the same value.
@@ -1636,10 +1636,12 @@ From the REPL, generate one, sweep it in the Room, reroll and keep it:
 @(show/submit! runtime :command {:op :knob-candidate/generate :from-knob "generated-1"})
 ```
 
-In Studio, **Perform → Live → Generate a knob** has **Character**, **Seed**,
-cue chips and **Generate**, a **Sweep in the Room** slider, the links with
-their explanations, **Reroll**, **Drop**, **Keep as knob**, **Discard** and
-**Repeat a kept knob**. The Room banner reads **Knob candidate** while one is
+In Studio, where linked knobs are called multi-params, **Perform → Live →
+Multi-params** has **+ Multi-param** and three character buttons in its
+header, and a draft card with a sweep slider, one line per link (shape glyph,
+value; hover for range, curve, explanation and **Drop**), **Keep**,
+**Reroll** and **Discard**. A kept knob's card has an icon button that regenerates it from its
+recipe. The Room banner reads **Suggested multi-param** while one is
 auditioned. A REPL generation or audition moves the open panel and slider. A
 refusal reads the same from both sides: auditioning with no candidate returns
 `:status :rejected :code :no-candidate`, and applying the candidate's Room
@@ -1654,7 +1656,8 @@ audition whose cues were all released is refused with `:no-running-cues`.
 linked-knob Push binding, which waits on an Afterglow adapter change). Close
 this gap when a Push encoder sweeps the same candidate in the Room
 ([issue #667](https://github.com/tolgraven/tolglow/issues/667)). Studio has no
-`:include-knob-driven?` control and does not show a link's `:shared-with`, and
+cue, seed, type or `:include-knob-driven?` control (chosen here after Joen asked
+on 2026-12-08 that settings be inferred or left to agents) and does not show a link's `:shared-with`, and
 its Room view does not yet compare `:frame-revision` with `:draft-revision`, so
 it can show the previous value's frame for a frame or two during a sweep
 ([issue #737](https://github.com/tolgraven/tolglow/issues/737)).
@@ -2707,6 +2710,37 @@ errors, and the REPL gets the same map. **Tracked gap.** Studio has no form
 of its own that takes observation IDs (operators pick real cues), so only
 agent paths exercise it. `resolve-decision` is waiting for #853's
 `show/agent-decide!` ([issue #923](https://github.com/tolgraven/tolglow/issues/923)).
+
+## Set up connections as an agent
+
+The `inspect_connections` and `configure_connections` agent tools (#1488) call
+the same functions as Studio's Connections view and the REPL: there is no
+second path, only an agent's envelope around them.
+
+```clojure
+(show/dispatch-tool! runtime "inspect_connections" {} {:run-id "setup"})
+;; = (show/sync-action! runtime :status nil), :ports, (show/audio-action! runtime :status nil), :inputs
+(show/dispatch-tool! runtime "configure_connections"
+  {:target "sync" :op "configure" :config {:link {:enabled? true}}} {:run-id "setup"})
+;; = (show/sync-action! runtime :configure {:config (assoc-in saved [:link :enabled?] true)})
+(show/dispatch-tool! runtime "configure_connections" {:target "sync" :op "connect"} {:run-id "setup"})   ; :start
+(show/dispatch-tool! runtime "configure_connections"
+  {:target "output" :op "configure" :config {:presentation {:mode "hold-fade"}}} {:run-id "setup"})
+;; = (show/submit! runtime :settings {:scope :output :values {:presentation {:mode :hold-fade}}})
+```
+
+In Studio the same edits are **Connections → Adapters → Save configuration**
+and **Connect**, **Show clock → Clock source**, **Audio input → Start
+capture** and **Frame delivery → Apply output mode**. Over HTTP an agent
+posts `{"tool": "configure_connections", "arguments": {…}}` to
+`/api/agent/tool`. A sync config is laid over the saved one, and the Live
+mapping tables, mode and pairing and MIDI `control?` stay as saved (the
+answer lists them under `:ignored`); at the REPL `show/sync-action!` takes
+the whole config. A setting the sync manager or capture validator refuses,
+and a request outside sync, audio and output presentation, is `:rejected`
+with `:invalid-connection-request` (422 over HTTP). A preview-only show
+raises as it does at the REPL (409 over HTTP). Checked by
+`tolglow.connection-tools-test`.
 
 ## Read the measured look
 

@@ -16,7 +16,8 @@
             [tolglow.studio.numeric-display :as display]
             [tolglow.studio.parameter-widgets :as widgets]
             [tolglow.transit :as wire]
-            [tolglow.visualization.musical-grid :as musical-grid]))
+            [tolglow.visualization.musical-grid :as musical-grid]
+            [tolglow.studio.ui.row :as row]))
 
 (def ^:private ui-path [:ui :audio-lfo])
 
@@ -454,3 +455,11 @@
                 :on-key-down #(when (= "Enter" (.-key %)) (rf/dispatch [::create]))}]
        [:button.button {:data-icon "plus" :type "button" :disabled (not connected?) :on-click #(rf/dispatch [::create])} "Add audio LFO"]]
       (when error [:p.knob-error {:role "alert"} error])]]))
+
+(defn row
+  "Audio LFOs as a Connections row."
+  []
+  (let [n (count (:lfos @(rf/subscribe [::view])))]
+    [row/row {:id "connections/audio-lfos" :title "Audio LFOs" :status (if (pos? n) :success :faint)
+              :values [["" (if (pos? n) (str n (if (= 1 n) " LFO" " LFOs")) "none")]]}
+     [panel]]))
