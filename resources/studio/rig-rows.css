@@ -41,7 +41,7 @@
 }
 
 /* The RDM and library forms brought their own section padding. */
-#view-rig .row__body.rdm-panel :is(.rdm-connection, .rdm-jobs, .rdm-footer) {
+#view-rig .row__body.rdm-panel :is(.rdm-session, .rdm-connection, .rdm-jobs, .rdm-footer) {
   padding-inline: 0;
 }
 
