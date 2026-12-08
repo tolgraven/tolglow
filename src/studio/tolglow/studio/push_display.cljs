@@ -107,6 +107,11 @@
                                 (assoc (select-keys overlay [:layout :title :claimed? :count :refused :page])
                                        :views (mapv #(select-keys % [:id :label :current?]) (take 8 (:views overlay)))
                                        :actions (mapv #(select-keys % [:id :title :color :available?]) (take 8 (:actions overlay))))
+                                ;; Recent cue states (#1436): one cue per column above its pad column.
+                                (#{:recent-states "recent-states"} (:layout overlay))
+                                (assoc (select-keys overlay [:layout :title :page :pages])
+                                       :columns (mapv #(select-keys % [:cue-id :name :swatch :running? :count])
+                                                      (take 8 (:columns overlay))))
                                 ;; Knob looks (#547): the top pad row's eight saved knob positions.
                                 (#{:knob-presets "knob-presets"} (:layout overlay))
                                 (assoc (select-keys overlay [:layout :title])
@@ -612,6 +617,28 @@
     (str/join " " (map widgets/number-label value))
     (if (number? value) (widgets/number-label value) (widgets/label value))))
 
+(defn- recent-states-overlay
+  "Recent cue states (#1436): one column per cue, above the pad column that
+  holds its auto-saved states, newest at the bottom. Stopped cues are dim; a
+  press launches them with that state."
+  [{:keys [page pages columns]}]
+  [:section.push-targets.push-recent-states {:aria-label "Recent states"}
+   [:div.push-targets-heading
+    [:strong "Recent states"]
+    [:span (if (seq columns)
+             (str "Pad restores · Record + pad saves to the bank"
+                  (when (< 1 (or pages 1)) (str " · Page " (inc (or page 0)) "/" pages)))
+             "Edit a running cue to save its state")]
+    [:small "Newest at the bottom · Dim · Stopped cue"]]
+   [:div.push-target-columns
+    (for [i (range 8) :let [{:keys [name swatch running? count] :as column} (get columns i)]]
+      ^{:key i}
+      [:article {:class (cond (nil? column) "empty" running? "available" :else "stopped")
+                 :style (when swatch {"--cell-color" swatch})}
+       [:small (str "Cue " (inc (+ i (* 8 (or page 0)))))]
+       [:strong (or name "—")]
+       (when column [:span (if (pos? count) (str count " saved") "No states")])])]])
+
 (defn- macro-draft-overlay
   "A Push macro draft (#546): one column per slot, under its encoder; a
   touched encoder lists that slot's captured parameter values."
@@ -726,6 +753,7 @@
        ;; A touched knob encoder shows its value even while knob looks are open.
        (= :knob (:kind (knob-model view))) [knob-display (knob-model view)]
        (#{:knob-presets "knob-presets"} (get-in view [:pad-overlay :layout])) [knob-preset-overlay (:pad-overlay view)]
+       (#{:recent-states "recent-states"} (get-in view [:pad-overlay :layout])) [recent-states-overlay (:pad-overlay view)]
        (#{:macro-draft "macro-draft"} (get-in view [:pad-overlay :layout])) [macro-draft-overlay (:pad-overlay view)]
        (#{:studio "studio"} (get-in view [:pad-overlay :layout])) [studio-overlay (:pad-overlay view)]
        (#{:step-editor "step-editor"} (get-in view [:pad-overlay :layout])) [step-editor-overlay (:pad-overlay view)]
