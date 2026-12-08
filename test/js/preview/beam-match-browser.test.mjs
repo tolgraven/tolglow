@@ -15,6 +15,7 @@ async function probe() {
   const snapshot = (scene, on) => ({'show-id': 'match', epoch: 1, revision: 1, 'frame-number': ++frame, 'time-ms': 25 * frame,
     rig: {room: {width: 12, height: 5, depth: 10}, trusses: [],
       fixtures: [{id: 'beam', channels: {pan: 1, tilt: 2}, position: scene.position, 'zoom-range-deg': scene.zoom || [10, 30]}]},
+    ...(scene.glass ? {'glass-meshes': {ball: {kind: 'sphere'}}, 'glass-volumes': [{id: 'ball', mesh: 'ball', position: scene.glass, 'half-size': [.35, .35, .35]}]} : {}),
     output: {values: {beam: {direction: scene.direction, 'emitted-color': on ? Array(3).fill(scene.level ?? .8) : [0, 0, 0]}}}});
   const linear = v => (v / 255) ** 2.2;
   const even = target => { target.fog.field.clear(.1); target.fog.field.evenOut(); target.fog.upload(); };
@@ -56,7 +57,7 @@ async function probe() {
         // The second frame draws the light at its settled detail.
         engine.draw(0); engine.applyLighting(engine.displayedValues); engine.draw(0);
         stats ||= {shadows: engine.beams.stats().shadows, marched: fog.lights.length};
-        if (path) rasters.push(readFog()[0]);
+        if (path) rasters.push(readFog());
         return read();
       });
       forced = null;
@@ -65,8 +66,10 @@ async function probe() {
       const [lit, dark] = frames, light = new Float64Array(lit.length / 4);
       for (let i = 0; i < light.length; i++) light[i] = Math.max(0, linear(lit[i * 4 + 1]) - linear(dark[i * 4 + 1]));
       // The beam's light in the fog raster: lit minus dark.
-      const air = path ? rasters[0].map((v, i) => v - rasters[1][i]) : null;
-      return {light, air, ...stats};
+      const air = path ? rasters[0][0].map((v, i) => v - rasters[1][0][i]) : null;
+      // How far the raster's alpha moves with the beam: on the march's path it is the fog's transmission, and no light changes that.
+      const alpha = path ? rasters[0][1].reduce((most, v, i) => Math.max(most, Math.abs(v - rasters[1][1][i])), 0) : null;
+      return {light, air, alpha, ...stats};
     };
     // Compare the light in the air: pixels where the beam lands on a surface
     // hold the same surface light on both paths and would hide a difference.
@@ -84,7 +87,7 @@ async function probe() {
       }
       return {march: marched, analytic: drawn, ratio: drawn / marched, raster: sum(analytic.air) / sum(march.air), marchAir: march.air,
         apart: apart / surface.length, holes, air: air / surface.length,
-        marched: [march.marched, analytic.marched], shadows: analytic.shadows, box: analytic.march, whole: march.march,
+        marched: [march.marched, analytic.marched], shadows: analytic.shadows, box: analytic.march, whole: march.march, alpha: [march.alpha, analytic.alpha],
         light: analytic.light, marchLight: march.light, surface};
     };
     even(engine);
@@ -111,6 +114,53 @@ async function probe() {
       shaft += removed; leak += Math.max(0, shadowed.light[i] - shadowed.marchLight[i]);
     }
     fog.budget = budget;
+    // A bar one pixel wide, on an even and on an odd column: the reduced
+    // raster has a sample at the depth of one of the two and none at the
+    // other's. Of the beam's light on the bar's pixels without the bar, a bar
+    // behind the beam keeps it and a bar in front of the beam hides it.
+    const Mesh = fog.quad.constructor, Plane = fog.quad.geometry.constructor;
+    const bar = new Mesh(new Plane(1, 3.2), engine.materials.wall); engine.scene.add(bar); bar.visible = false;
+    const across = {...down, eye: [0, 1.75, 3], target: [0, 1.75, 0]};
+    const kept = (z, side, x = 0, scene = across) => {
+      const plain = () => {
+        engine.camera.position.fromArray(scene.eye); engine.controls.target.fromArray(scene.target); engine.controls.update();
+        engine.setFog(0); engine.setWorkLight(1); engine.update(snapshot(scene, false));
+        engine.draw(0); engine.applyLighting(engine.displayedValues); engine.draw(0);
+        const pixels = read(); engine.setWorkLight(0); return pixels;
+      };
+      const pixel = 2 * (scene.eye[2] - z) * Math.tan(engine.camera.fov * Math.PI / 360) / engine.renderer.getContext().drawingBufferHeight;
+      bar.position.set((Math.round(x / pixel) + side / 2) * pixel, 1.75, z); bar.scale.x = pixel;
+      // Edge smoothing would blend a one-pixel bar with the lit air beside it.
+      const edges = engine.edges.enabled; engine.edges.enabled = false;
+      const open = shot(scene, 'haze').light, bare = plain();
+      bar.visible = true;
+      const barred = plain(), behind = shot(scene, 'haze').light;
+      bar.visible = false; engine.edges.enabled = edges;
+      let pixels = 0, before = 0, after = 0;
+      for (let i = 0; i < open.length; i++) if (Math.abs(bare[i * 4 + 1] - barred[i * 4 + 1]) >= 3) { pixels++; before += open[i]; after += behind[i]; }
+      return {pixels, lit: before, kept: after / before};
+    };
+    const crossed = [-1, 1].map(side => kept(-2, side)), hidden = [-1, 1].map(side => kept(1.5, side));
+    // Far off the view's axis, where a ray's length and its view depth part:
+    // a bar 0.4 m of view depth behind the beam, on the lines of sight through it.
+    const aside = {position: [1.8, 3.5, 0], direction: [0, -1, 0], eye: [0, 1.75, 3], target: [0, 1.75, 0]};
+    const offAxis = [-1, 1].map(side => kept(-.4, side, 1.8 * 3.4 / 3, aside));
+    // A glass ball in front of the beam, under the work light: glass takes the
+    // fog in front of it from the march's raster, and there is none on the
+    // haze path. The ball looks the same on both.
+    const ball = {...across, glass: [0, 1.5, 1.5]};
+    const glassy = (path, scene) => {
+      engine.camera.position.fromArray(scene.eye); engine.controls.target.fromArray(scene.target); engine.controls.update();
+      engine.setFog(1); engine.setWorkLight(1); fog.evenPath = path !== 'raymarch';
+      for (let i = 0; i < 2; i++) { engine.update(snapshot(scene, false)); engine.draw(0); engine.applyLighting(engine.displayedValues); engine.draw(0); }
+      const pixels = read(); engine.setWorkLight(0);
+      if (fog.path !== path) throw Error(`drew ${fog.path}, wanted ${path}`);
+      return pixels;
+    };
+    const glassHaze = glassy('haze', ball), glassMarch = glassy('raymarch', ball), noGlass = glassy('haze', across);
+    const glass = {pixels: 0, apart: 0};
+    for (let i = 0; i < glassHaze.length; i += 4) if (Math.abs(glassHaze[i + 1] - noGlass[i + 1]) >= 6) { glass.pixels++; glass.apart += Math.abs(glassHaze[i + 1] - glassMarch[i + 1]); }
+    glass.apart /= glass.pixels;
     // A plume two seconds old at the upstage machine, and a beam that starts
     // well clear of it and ends in it. Production marches only the plume's
     // box with lights; the rest of the beam is analytic.
@@ -133,9 +183,8 @@ async function probe() {
     // A thin bar two metres behind a beam that is clear of the box. No sample
     // of the reduced raster stands for the bar's pixels, so the composite
     // integrates them itself, and the beam in front of the bar is still there.
-    const Mesh = fog.quad.constructor, Plane = fog.quad.geometry.constructor;
-    const bar = new Mesh(new Plane(.03, 3.2), engine.materials.wall); bar.position.set(0, 1.75, -2); engine.scene.add(bar);
-    const thin = compare({...down, eye: [0, 1.75, 3], target: [0, 1.75, 0]}, 'local');
+    bar.position.set(0, 1.75, -2); bar.scale.x = .03; bar.visible = true;
+    const thin = compare(across, 'local');
     engine.scene.remove(bar); bar.geometry.dispose();
     // Under the work light with the beam dark: the rays that are not marched
     // with lights carry the same ambient light and transmission as the rest.
@@ -180,7 +229,7 @@ async function probe() {
     } finally { fresh.dispose(); }
     const strip = ({light, marchLight, marchAir, surface, ...rest}) => rest;
     return {side: strip(side), along: strip(along), inside: strip(inside), flood: strip(flood), shadowed: strip(shadowed), local: strip(local),
-      fades, thin: strip(thin), lightless, shaft, leak, unshadowedShadows: unshadowed.shadows, paths, low, programs};
+      fades, thin: strip(thin), crossed, hidden, offAxis, glass, lightless, shaft, leak, unshadowedShadows: unshadowed.shadows, paths, low, programs};
   } finally { engine.dispose(); }
 }
 
@@ -216,6 +265,17 @@ test('analytic beams match the raymarch from outside and inside the cone, shadow
       assert.ok(Math.abs(fade.local - 1) < .03 && fade.apart < .001, `at weight ${fade.weight} local / whole march ${fade.local}, ${fade.apart} apart`);
     }
     assert.ok(typeof r.thin.box === 'object' && r.thin.holes <= 10 && Math.abs(r.thin.ratio - 1) < .08, `in front of a thin bar: ${r.thin.holes} holes, ratio ${r.thin.ratio}`);
+    // The same bar in an even room, where the analytic pass draws the whole beam.
+    for (const bar of [...r.crossed, ...r.hidden, ...r.offAxis]) assert.ok(bar.pixels > 50 && bar.lit > .2, `the bar crosses the beam: ${JSON.stringify(bar)}`);
+    // (Less than all of it on screen: the tone map compresses light over the bar's lit face.)
+    for (const pair of [r.crossed, r.offAxis]) {
+      for (const bar of pair) assert.ok(bar.kept > .7, `a beam in front of a thin bar keeps ${bar.kept} of its light there`);
+      assert.ok(Math.abs(pair[0].kept - pair[1].kept) < .05, `with a sample at the bar's depth or without one: ${pair.map(bar => bar.kept)}`);
+    }
+    for (const bar of r.hidden) assert.ok(bar.kept < .05, `a beam behind a thin bar leaves ${bar.kept} of its light on it`);
+    assert.ok(r.glass.pixels > 500 && r.glass.apart < 6, `glass in an even room: ${JSON.stringify(r.glass)}`);
+    // The beams add nothing to the march's transmission.
+    assert.ok(r.local.alpha.every(v => v < .002), `the march's transmission moved with the beam: ${r.local.alpha}`);
     assert.ok(r.lightless.peak > .001, 'the work light is in the fog');
     assert.ok(r.lightless.light < .005 * r.lightless.peak && r.lightless.transmission < .005, `lightless rays differ: ${JSON.stringify(r.lightless)}`);
     assert.ok(r.local.apart < .0005 && r.local.holes <= 10, `local march differs: ${r.local.apart}, ${r.local.holes} holes`);

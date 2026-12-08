@@ -7,7 +7,9 @@ import {emptyShadow, plumeShareGLSL} from './fog.js';
 // outside the full-light budget, every light when the fog draws through the
 // haze path (the low tier, and any room whose fog is even: see
 // `VolumetricFog.path`), and a full light on each view ray clear of the
-// plume's box (`VolumetricFog.marchBox()`). One closed frustum is instanced per light as
+// plume's box (`VolumetricFog.marchBox()`). On the haze path it also writes
+// where along the view each beam's light is, for the composite to keep that
+// light off thin objects in front of it (`render({depth})`). One closed frustum is instanced per light as
 // a bounding volume and drawn additively into the fog's reduced raster, before
 // the depth-aware composite and bloom. Each covered pixel solves its view ray
 // against the light's cone and integrates the raymarch's own single-scattering
@@ -224,7 +226,13 @@ void main(){
   vec2 inner=lit?atan((core-closest)/h):vec2(dot(nearest,nearest)>1e-12?atan(nearest.x,nearest.y):0.);
   inner=clamp(inner,first,last);
   sum+=haloPart(ray,closest,h,inner.x,first,halo,start,viewDensity)+haloPart(ray,closest,h,inner.y,last,halo,start,viewDensity);
-  beamOutput=vec4(vColor*(bulkPhase*.92*sum),0.);
+  vec3 light=vColor*(bulkPhase*.92*sum);
+  // Alpha says where along the view this light is: its level times the view
+  // depth of the middle of the lit interval. Summed over the beams (the haze
+  // path blends it), the composite reads the light's mean depth from it and
+  // keeps the light off a thin object that stands in front of it.
+  float middle=lit?.5*(core.x+core.y):.5*(halo.x+halo.y);
+  beamOutput=vec4(light,dot(light,vec3(1./3.))*middle*dot(ray,forward));
 }`;
 
 /** Distance along a ray from inside the room box to its first wall/floor/ceiling. */
@@ -315,8 +323,10 @@ export class FakedBeams {
   /**
    * `evenDensity`: the room's one fog density when it is even, else null (the grid is sampled).
    * `march`: the box the fog marches with lights (`VolumetricFog.marchBox()`); none by default.
+   * `depth`: also sum each beam's depth into the target's alpha (see the shader's output). Only
+   * where the target holds nothing but beams: the march keeps its transmission there.
    */
-  render(renderer, camera, target, sceneTarget, {room, amount, extinctionPerM, densityTexture, evenDensity = null, march = null}) {
+  render(renderer, camera, target, sceneTarget, {room, amount, extinctionPerM, densityTexture, evenDensity = null, march = null, depth = false}) {
     if (!this.count || !(amount > 0)) return false;
     const u = this.uniforms;
     u.sceneDepth.value = sceneTarget.depthTexture; u.densityTexture.value = densityTexture;
@@ -334,6 +344,7 @@ export class FakedBeams {
       else u.shadowMatrix.value[slot].identity();
     }
     this.mesh.material = evenDensity == null ? this.material : this.evenMaterial;
+    this.mesh.material.blendSrcAlpha = depth ? THREE.OneFactor : THREE.ZeroFactor;
     const previous = renderer.getRenderTarget(), autoClear = renderer.autoClear;
     try {
       renderer.autoClear = false; renderer.setRenderTarget(target); renderer.render(this.scene, camera);
