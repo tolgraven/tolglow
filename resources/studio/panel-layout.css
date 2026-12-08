@@ -4,10 +4,10 @@
    item spanning its saved columns and rows. */
 #view-perform .layout-region,#view-perform .layout-content{display:contents}
 #view-perform .perform-heading>.layout-edit,#view-perform .perform-heading>.layout-toolbar{margin-left:auto}
-#view-perform .layout-edit{min-height:3.1429rem;font-size:.7858rem;color:var(--muted)}
+#view-perform .layout-edit{min-height:3.1429rem;font-size:var(--font-xs);color:var(--muted)}
 #view-perform .layout-toolbar{display:flex;align-items:center;flex-wrap:wrap;justify-content:flex-end;gap:.5715rem}
 #view-perform .layout-toolbar>.button,#view-perform .layout-toolbar>.text-button{min-height:3.1429rem}
-#view-perform .layout-hint{font-size:.7858rem;color:var(--muted);max-width:30rem}
+#view-perform .layout-hint{font-size:var(--font-xs);color:var(--muted);max-width:30rem}
 
 #view-perform .performance-layout.custom-layout{display:grid;grid-template-columns:repeat(var(--layout-columns),minmax(0,1fr));grid-template-areas:none;grid-template-rows:none;grid-auto-rows:var(--layout-row);grid-auto-flow:row;column-gap:var(--layout-gap);row-gap:0;align-items:stretch}
 #view-perform .custom-layout>.layout-region{display:block;position:relative;min-width:0;min-height:0;padding-bottom:var(--layout-gap)}
@@ -29,11 +29,11 @@
 #view-perform .editing-layout>.layout-region>.layout-content{opacity:.55;filter:saturate(.6)}
 #view-perform .layout-chrome{position:absolute;inset:0 0 var(--layout-gap) 0;z-index:3;border:var(--line-width-hair) dashed #8ea57e;border-radius:var(--radius);background:#11160f73;display:flex;flex-direction:column}
 #view-perform .layout-chrome-bar{display:flex;flex-wrap:wrap;align-items:center;gap:.4286rem;padding:.4286rem;background:#1b2318f2;border-bottom:var(--line-width-hair) solid #3a4733;border-radius:var(--radius) var(--radius) 0 0}
-#view-perform .layout-handle{display:inline-flex;align-items:center;gap:.5715rem;min-height:3.1429rem;padding:0 .8572rem;border:var(--line-width-hair) solid #4d5d43;border-radius:.5rem;background:#2a3326;color:var(--text);font-size:.8572rem;font-weight:600;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none}
+#view-perform .layout-handle{display:inline-flex;align-items:center;gap:.5715rem;min-height:3.1429rem;padding:0 .8572rem;border:var(--line-width-hair) solid #4d5d43;border-radius:.5rem;background:#2a3326;color:var(--text);font-size:var(--font-s);font-weight:600;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none}
 #view-perform .layout-grip{width:.7143rem;height:1.1429rem;background-image:radial-gradient(circle,currentColor .1rem,transparent .1143rem);background-size:.3572rem .3572rem;opacity:.7}
-#view-perform .layout-size{font-size:.7858rem;font-variant-numeric:tabular-nums;color:var(--muted);margin-right:auto}
+#view-perform .layout-size{font-size:var(--font-xs);font-variant-numeric:tabular-nums;color:var(--muted);margin-right:auto}
 #view-perform .layout-steps{display:flex;flex-wrap:wrap;gap:.2858rem}
-#view-perform .layout-step,#view-perform .layout-detach,#view-perform .layout-remove{min-width:3.1429rem;min-height:3.1429rem;padding:0 .5715rem;border:var(--line-width-hair) solid var(--line);border-radius:.5rem;background:#20271e;color:var(--text);font-size:.7858rem}
+#view-perform .layout-step,#view-perform .layout-detach,#view-perform .layout-remove{min-width:3.1429rem;min-height:3.1429rem;padding:0 .5715rem;border:var(--line-width-hair) solid var(--line);border-radius:.5rem;background:#20271e;color:var(--text);font-size:var(--font-xs)}
 #view-perform .layout-detach{border-color:#5f7553}
 #view-perform .layout-step:hover,#view-perform .layout-detach:hover,#view-perform .layout-handle:hover{border-color:var(--accent)}
 #view-perform .layout-resize{position:absolute;right:0;bottom:0;width:3.1429rem;height:3.1429rem;border:0;border-radius:0 0 var(--radius) 0;background:linear-gradient(135deg,transparent 0 52%,#8ea57e 52% 58%,transparent 58% 68%,#8ea57e 68% 74%,transparent 74%);cursor:nwse-resize;touch-action:none}
@@ -41,28 +41,28 @@
 #view-perform .layout-region[data-gesture=move] .layout-handle{cursor:grabbing}
 #view-perform .layout-region[data-gesture] .layout-chrome{border-style:solid;border-color:var(--accent);box-shadow:0 .5715rem 2.1429rem #0008}
 #view-perform .layout-region[data-drop-target] .layout-chrome{border:var(--line-width) solid var(--accent);background:#9fbf8a26}
-#view-perform .layout-region[data-drop-target] .layout-chrome::after{content:'Drop here';position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);font-size:.8572rem;letter-spacing:.0715rem;color:var(--accent)}
+#view-perform .layout-region[data-drop-target] .layout-chrome::after{content:'Drop here';position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);font-size:var(--font-s);letter-spacing:.0715rem;color:var(--accent)}
 #view-perform .layout-handle:focus-visible,#view-perform .layout-resize:focus-visible,#view-perform .layout-step:focus-visible{outline:var(--line-width) solid var(--accent);outline-offset:.1429rem}
 @media(max-width:37.5rem){#view-perform .layout-hint{display:none}#view-perform .layout-toolbar{width:100%;justify-content:space-between}#view-perform .layout-size{display:none}}
 @media(prefers-reduced-motion:no-preference){#view-perform .custom-layout>.layout-region:not([data-gesture]){transition:opacity .15s}}
 
 /* Named layouts in the heading. */
 #view-perform .layout-idle{gap:.2858rem}
-#view-perform .layout-switch select{min-height:3.1429rem;max-width:12.8572rem;font-size:.7858rem;padding:.2858rem .5715rem}
-#view-perform .layout-name{display:flex;align-items:center;gap:.4286rem;font-size:.7858rem;color:var(--muted)}
+#view-perform .layout-switch select{min-height:3.1429rem;max-width:12.8572rem;font-size:var(--font-xs);padding:.2858rem .5715rem}
+#view-perform .layout-name{display:flex;align-items:center;gap:.4286rem;font-size:var(--font-xs);color:var(--muted)}
 #view-perform .layout-name input{min-height:2.8572rem;width:10.7143rem;padding:.2858rem .5715rem}
 #view-perform .layout-add{display:flex;gap:.7143rem}
 #view-perform .layout-add>.text-button,#view-perform .layout-confirm>.text-button{min-height:3.1429rem}
 #view-perform .layout-danger{color:var(--danger)}
-#view-perform .layout-chrome-bar>.tile-picker{flex:1 1 100%;min-height:2.8572rem;font-size:.8572rem}
+#view-perform .layout-chrome-bar>.tile-picker{flex:1 1 100%;min-height:2.8572rem;font-size:var(--font-s)}
 #view-perform .layout-remove{border-color:#7a4b40}
 
 /* Added panels: parameter tiles and the visualization panel. */
 #view-perform .custom-layout .layout-content>.parameter-tile,#view-perform .custom-layout .layout-content>.viz-panel{height:100%;overflow:auto}
 #view-perform .parameter-tile{display:flex;flex-direction:column;padding:.7143rem .8572rem;gap:.5715rem}
 #view-perform .tile-head{display:flex;flex-wrap:wrap;align-items:center;gap:.4286rem .7143rem}
-#view-perform .tile-title{font-size:.8572rem;font-weight:600;color:var(--text);margin-right:auto}
-#view-perform .tile-picker{min-height:2.8572rem;max-width:100%;font-size:.7858rem;padding:.2858rem .4286rem}
+#view-perform .tile-title{font-size:var(--font-s);font-weight:600;color:var(--text);margin-right:auto}
+#view-perform .tile-picker{min-height:2.8572rem;max-width:100%;font-size:var(--font-xs);padding:.2858rem .4286rem}
 #view-perform .tile-readout{font-size:1.5715rem;font-variant-numeric:tabular-nums;font-weight:600;color:var(--accent);line-height:1.1;overflow-wrap:anywhere}
 #view-perform .tile-single{flex:1;display:grid;place-items:center;text-align:center}
 #view-perform .tile-single .tile-readout{font-size:clamp(1.4286rem,4vw,2.8572rem)}
@@ -75,8 +75,8 @@
 #view-perform .viz-panel[data-tier=compact] .viz-list{grid-template-columns:repeat(auto-fill,minmax(10.7143rem,1fr));gap:.4286rem}
 #view-perform .viz-panel[data-tier=single] .viz-list{grid-template-columns:1fr}
 #view-perform .viz-item{border:var(--line-width-hair) solid var(--line);border-radius:.5715rem;padding:.5715rem;min-width:0}
-#view-perform .viz-label{display:flex;justify-content:space-between;align-items:baseline;gap:.5715rem;font-size:.7858rem;color:var(--muted)}
-#view-perform .viz-label .tile-readout{font-size:1.0715rem}
+#view-perform .viz-label{display:flex;justify-content:space-between;align-items:baseline;gap:.5715rem;font-size:var(--font-xs);color:var(--muted)}
+#view-perform .viz-label .tile-readout{font-size:var(--font-l)}
 
 /* Core panels adapt too: compact tiles drop plots, single tiles keep essentials. */
 #view-perform [data-panel=live][data-tier=compact] :is(.parameter-visualizer,.strip-monitor),

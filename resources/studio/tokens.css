@@ -14,12 +14,16 @@
   --duration-fast: 100ms;
   --duration-slow: 420ms;
   --ease-out: cubic-bezier(.22, 1, .36, 1);
-  --font-3xs: .625rem;
-  --font-xxs: .7rem;
-  --font-xs: .8rem;
-  --font-s: .9rem;
+  /* Whole pixels at the 14px root (9, 10, 11, 12, 14, 16): the sizes Studio
+     already used most, so moving raw sizes onto the scale changes little.
+     --font-3xs is the floor; --font-l is 16px, the size iOS needs to not zoom
+     into a focused field (#1449). */
+  --font-3xs: .6429rem;
+  --font-xxs: .7143rem;
+  --font-xs: .7858rem;
+  --font-s: .8572rem;
   --font-m: 1rem;
-  --font-l: 1.15rem;
+  --font-l: 1.1429rem;
   --font-xl: 1.5rem;
   --font-xxl: 2rem;
   --font-3xl: 2.5rem;

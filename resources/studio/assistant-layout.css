@@ -51,7 +51,7 @@
 .provider-save p { flex: 1 1 11.4286rem; margin: 0; line-height: 1.45; }
 #view-assistant .chat-settings .provider-panel > summary {
   min-height: 3.4286rem; display: flex; align-items: center; flex-direction: row; flex-wrap: wrap;
-  gap: .4286rem .8572rem; font-size: .8572rem; padding: .5715rem var(--space-m); overflow-wrap: anywhere;
+  gap: .4286rem .8572rem; font-size: var(--font-s); padding: .5715rem var(--space-m); overflow-wrap: anywhere;
 }
 #view-assistant .chat-settings .provider-panel > summary .section-label { margin: 0; }
 #view-assistant .provider-panel .chat-error { margin: 0; padding: .5715rem; }
@@ -61,7 +61,7 @@
     grid-template-areas: "connection" "conversation" "context";
     grid-template-rows: auto;
   }
-  #view-assistant .provider-fields :is(select,input:not([type="checkbox"])) { font-size: 1.1429rem; }
+  #view-assistant .provider-fields :is(select,input:not([type="checkbox"])) { font-size: var(--font-l); }
   #view-assistant .provider-intro { padding: var(--space-m) var(--space-m) 0; }
   #view-assistant .provider-fields { padding: .9286rem var(--space-m); gap: .7143rem; }
 }

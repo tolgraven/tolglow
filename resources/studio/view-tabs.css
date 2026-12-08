@@ -32,7 +32,7 @@
   border-radius: .5715rem .5715rem 0 0;
   background: none;
   color: var(--muted);
-  font-size: .8572rem;
+  font-size: var(--font-s);
   cursor: pointer;
 }
 .view-tab:hover { background: #1d221c; color: var(--text); }
@@ -62,7 +62,7 @@
   width: 1.4286rem;
   height: 1.4286rem;
   border-radius: .3572rem;
-  font-size: 1.0715rem;
+  font-size: var(--font-l);
   line-height: 1;
   opacity: .55;
 }
@@ -81,7 +81,7 @@
 }
 .view-tab-action:hover:not(:disabled) { color: var(--text); background: #1d221c; }
 .view-tab-action:disabled {cursor: default}
-.view-tab-action.text-button { font-size: .7858rem; padding: 0 .5715rem; }
+.view-tab-action.text-button { font-size: var(--font-xs); padding: 0 .5715rem; }
 
 @media (max-width: 37.5rem) {
   .view-tabs { padding: .2858rem .5715rem 0; gap: .1429rem; }
@@ -102,7 +102,7 @@
 /* The operator sizes this window, so the view fills it (no 1600 px cap). */
 body.view-window>#main { max-width: none; min-height: 100vh; padding: 1.1429rem 1.4286rem; box-sizing: border-box; }
 body.view-window>#main>.panel-window-content>.view { max-width: none; }
-.view-tab-detached { font-size: .7858rem; color: var(--muted); }
+.view-tab-detached { font-size: var(--font-xs); color: var(--muted); }
 .view-window-placeholder>.panel { padding: 1.1429rem 1.4286rem; }
 .view-window-placeholder .button-row { display: flex; gap: .5715rem; align-items: center; flex-wrap: wrap; }
 .view-window-placeholder .button { min-height: 3.1429rem; }

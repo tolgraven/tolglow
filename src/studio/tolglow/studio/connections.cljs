@@ -21,7 +21,8 @@
             [tolglow.studio.stems :as stems]
             [tolglow.studio.clock :as clock]
             [tolglow.studio.events :as events]
-            [tolglow.studio.projection :as projection]))
+            [tolglow.studio.projection :as projection]
+            [tolglow.studio.ui.help :as help]))
 
 (def sync-defaults
   {:selected-source "manual"
@@ -1249,7 +1250,8 @@
     [:section.panel {:aria-label "Cue launcher"}
      [:div.panel-top [:span.section-label "CUE LAUNCHER"]]
      [:div.form-body
-      [:p.small.muted "The selected cue page on one Drum Rack track in Live: the track of the companion the Live bridge talks to. Each pad is the cell its cue sits in, as Push's 64 Pads layout shows it. Hitting a pad launches its cue; a clip of pad hits replays them without recording them again. Hits played while a clip plays on that track count as playback."]
+      [help/<help> "Cue launcher" "Launch cues from a Drum Rack in Live: each pad is the cue in that grid cell."
+       "The rack is the selected cue page on the Live track the bridge's companion talks to, laid out as Push's 64 Pads layout. A clip of pad hits replays them without recording them again; hits played while a clip plays on that track count as playback."]
       [:div.button-row
        [:button#launcher-refresh.button {:data-icon "eye" :type "button" :disabled (contains? (:pending s) :launcher)
                                          :on-click #(rf/dispatch [:connections/launcher-refresh])} "Show pads"]
@@ -1386,7 +1388,8 @@
     [:section.panel {:aria-label "Live runs"}
      [:div.panel-top [:span.section-label "LIVE RUNS"]]
      [:div.form-body
-      [:p.small.muted "What actually ran: one channel per launched cue, one take per run, a lane for each overlapping run, grouped as the effect groups are. Each take becomes one clip on its cue's run track in Live."]
+      [help/<help> "Live runs" "What actually ran, one take per run, synced to Live as clips."
+       "One channel per launched cue and a lane for each overlapping run, grouped as the effect groups are. Each take becomes one clip on its cue's run track in Live."]
       [:div.button-row
        [:button#live-runs-refresh.button {:data-icon "eye" :type "button" :disabled (contains? (:pending s) :live-runs)
                                           :on-click #(rf/dispatch [:connections/live-runs-refresh])} "Show what ran"]

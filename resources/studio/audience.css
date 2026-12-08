@@ -4,7 +4,7 @@
 .audience-heading h2 { margin:0; font-size:1.2143rem; }
 .audience-empty { margin:0; padding:.1429rem var(--space-m) .8572rem; color:var(--muted); font-size:.9286rem; }
 .audience-levels { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:.8572rem; margin:.2143rem var(--space-m) .5715rem; }
-.audience-level dt, .audience-level small, .audience-zone small { color:var(--muted); font-size:.7858rem; }
+.audience-level dt, .audience-level small, .audience-zone small { color:var(--muted); font-size:var(--font-xs); }
 .audience-level dd { display:flex; align-items:center; gap:var(--space-xs); flex-wrap:wrap; margin:.0715rem 0 0; }
 .audience-level strong { font-size:clamp(1.2858rem,2.4vw,1.8572rem); font-weight:500; font-variant-numeric:tabular-nums; }
 .audience-level meter { width:clamp(2.1429rem,7vw,5.7143rem); max-width:100%; accent-color:var(--accent); }
