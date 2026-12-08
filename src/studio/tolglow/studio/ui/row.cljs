@@ -1,0 +1,209 @@
+(ns tolglow.studio.ui.row
+  "Compact rows: the unit every Studio panel below Perform's fold is built
+  from (ground-up redesign, Dec 2026). A row is one line: a status square,
+  a title, the one to three live values that matter and at most one inline
+  control. Its body (the details, and for now the setup form) shows as a
+  peek under the row while the pointer rests on it, without moving the
+  layout, and stays open in place once the row is clicked (pinned). Touch
+  has no hover, so a tap pins.
+
+  Which rows are pinned is app state ([:ui :rows]) kept in this browser, so
+  a row stays open across views and reloads.
+
+  `view-filter` is the box at the top of a view. It hides rows whose text,
+  body included, doesn't contain the query, and groups left with none."
+  (:require [clojure.string :as str]
+            [re-frame.core :as rf]
+            [reagent.core :as r]))
+
+(def statuses
+  "Status names a row's square can show, each a --status-* token."
+  #{:active :running :success :info :warning :error :closed :faint})
+
+;; ---------------------------------------------------------------------------
+;; Pinned rows
+
+(def ^:private storage-key "tolglow.rows-open")
+
+(defn- storage [] (try (.-localStorage js/window) (catch :default _ nil)))
+
+(defn parse-stored
+  "The stored {row id -> open?} map from its JSON text; {} for anything else."
+  [text]
+  (try (let [value (js->clj (js/JSON.parse (or text "{}")))]
+         (if (map? value) (into {} (filter (fn [[k v]] (and (string? k) (boolean? v)))) value) {}))
+       (catch :default _ {})))
+
+(defn- read-stored [] (parse-stored (try (some-> (storage) (.getItem storage-key)) (catch :default _ nil))))
+
+(defonce ^:private stored (delay (read-stored)))
+
+(rf/reg-sub :row/open (fn [db [_ id]] (get-in db [:ui :rows id])))
+
+(rf/reg-fx :row/store
+  (fn [[id open?]]
+    (try (some-> (storage) (.setItem storage-key (js/JSON.stringify (clj->js (assoc (read-stored) id open?)))))
+         (catch :default _ nil))))
+
+(rf/reg-event-fx :row/pin
+  (fn [{:keys [db]} [_ id open?]]
+    {:db (assoc-in db [:ui :rows id] (boolean open?))
+     :row/store [id (boolean open?)]}))
+
+(defn open-state
+  "Whether a row shows pinned: this session's choice, else the one stored in
+  this browser, else the stored default for every row (key \"*\", which
+  the browser QA scripts set to reach controls inside rows), else the row's
+  own default."
+  [session stored-map id default]
+  (cond (some? session) session
+        (contains? stored-map id) (get stored-map id)
+        (contains? stored-map "*") (get stored-map "*")
+        :else (boolean default)))
+
+;; ---------------------------------------------------------------------------
+;; Row
+
+(defn- value-cell [[label value]]
+  ;; A vector value is a component: a reading that updates at frame rate
+  ;; subscribes there, so the rest of the row doesn't re-render with it.
+  [:span.row__value (when (seq (str label)) [:span.row__value-label label]) (if (vector? value) value (str value))])
+
+(defn values
+  "The live values of a row: pairs of [label value]. A nil value drops its
+  pair, so callers can pass optional readings without filtering."
+  [pairs]
+  (into [:span.row__values] (map-indexed (fn [i pair] ^{:key i} [value-cell pair]))
+        (filter (comp some? second) pairs)))
+
+(defn dom-id [id] (str "row-" (str/replace (str id) #"[^A-Za-z0-9_-]+" "-")))
+
+(defn row
+  "One row. `opts`:
+    :id       stable id, unique in Studio (\"connections/midi\"); names the
+              pinned state and, with / as -, the DOM id
+    :title    the row's name
+    :status   one of `statuses`, drawn as a filled square
+    :swatch   a CSS colour: the item's own colour, drawn hollow
+    :values   [[label value] ...], see `values`; a value may be a component
+    :control  hiccup for the one inline control (a toggle, a fader)
+    :agent?   true when the agent owns this row's settings (blue tag)
+    :body-class  extra class on the body, for a feature's form styles
+    :open?    pinned open until the operator says otherwise
+  `body` is what the peek and the pinned row show. A row without a body has
+  no chevron and nothing to pin."
+  [{:keys [id title status swatch control agent? open? body-class] :as opts} & body]
+  (let [body? (boolean (some some? body))
+        open (and body? (open-state @(rf/subscribe [:row/open id]) @stored id open?))
+        pin! #(when-not open (rf/dispatch [:row/pin id true]))
+        element (dom-id id)
+        body-id (str element "-body")]
+    [:div.row {:id element :data-row id :data-open (when open "") :class (when body? "row--has-body")}
+     [:div.row__line
+      [:button.row__head {:type "button" :aria-expanded (when body? open) :aria-controls (when body? body-id)
+                          :disabled (not body?)
+                          :on-click #(rf/dispatch [:row/pin id (not open)])}
+       [:span.row__square {:class (when status (str "row__square--" (name status)))
+                           :style (when swatch {"--row-swatch" swatch}) :aria-hidden true}]
+       [:span.row__title title]
+       (when agent? [:span.row__agent {:title "The agent sets this"} "agent"])
+       [values (:values opts)]]
+      (when control [:div.row__control control])]
+     (when body?
+       ;; Working inside a peek pins it, so a select's popup or a focused
+       ;; field doesn't vanish when the pointer leaves the row.
+       (into [:div.row__body {:id body-id :class body-class :role "region" :aria-label title
+                              :on-focus pin! :on-pointer-down pin!}]
+             body))]))
+
+(defn columns
+  "Row groups in explicit columns: each argument is one column's groups. The
+  columns sit side by side where they fit and stack where they don't."
+  [& cols]
+  (into [:div.row-columns] (map-indexed (fn [i groups] ^{:key i} (into [:div.row-column] groups))) cols))
+
+(defn group
+  "A titled run of rows. `meta` is a short line beside the title."
+  [{:keys [id title meta]} & rows]
+  (into [:section.row-group {:data-row-group id :aria-label title}
+         [:header.row-group__head [:h2.row-group__title title] (when meta [:span.row-group__meta meta])]]
+        rows))
+
+;; ---------------------------------------------------------------------------
+;; Filter
+
+(defn matches?
+  "True when every word of `query` occurs in `text`, any case. A blank query
+  matches everything."
+  [query text]
+  (let [text (str/lower-case (str text))]
+    (every? #(str/includes? text %) (remove str/blank? (str/split (str/lower-case (str query)) #"\s+")))))
+
+(defn- root-of [node] (or (.closest node "main, body") js/document.body))
+
+(defn apply-filter!
+  "Hide rows under `root` whose text doesn't match `query`, and groups with
+  no row left. Returns [shown total]."
+  [root query]
+  (let [blank? (str/blank? query)
+        rows (array-seq (.querySelectorAll root ".row"))
+        shown (volatile! 0)]
+    (doseq [row rows]
+      (let [hit? (matches? query (.-textContent row))]
+        (when hit? (vswap! shown inc))
+        (if hit? (.removeAttribute row "data-filtered") (.setAttribute row "data-filtered" ""))))
+    (doseq [g (array-seq (.querySelectorAll root ".row-group"))]
+      (if (or blank? (.querySelector g ".row:not([data-filtered])"))
+        (.removeAttribute g "data-filtered")
+        (.setAttribute g "data-filtered" "")))
+    (if blank? (.removeAttribute root "data-filtering") (.setAttribute root "data-filtering" ""))
+    [@shown (count rows)]))
+
+(defn- editable? [el]
+  (or (.-isContentEditable el) (contains? #{"INPUT" "TEXTAREA" "SELECT"} (.-tagName el))))
+
+(defn view-filter
+  "The filter box for the view it sits in. `/` focuses it from anywhere in
+  the page, Escape clears it. Rows that render later (a row's data arriving,
+  a panel mounting) are filtered too while a query is set."
+  [_opts]
+  (let [query (r/atom "") counts (r/atom nil) input (atom nil) observer (atom nil)
+        run! (fn [] (when-let [el @input] (reset! counts (apply-filter! (root-of el) @query))))
+        watch! (fn []
+                 (when-let [o @observer] (.disconnect o) (reset! observer nil))
+                 (when (and @input (not (str/blank? @query)))
+                   (let [pending (atom false)
+                         o (js/MutationObserver.
+                             (fn [_]
+                               (when-not @pending
+                                 (reset! pending true)
+                                 (js/requestAnimationFrame #(do (reset! pending false) (run!))))))]
+                     ;; Children and text only: the filter's own writes are
+                     ;; attributes, so it never wakes itself.
+                     (.observe o (root-of @input) #js {:childList true :subtree true :characterData true})
+                     (reset! observer o))))
+        set-query! (fn [text] (reset! query text) (run!) (watch!))
+        on-key (fn [e]
+                 (when (and (= "/" (.-key e)) (not (.-metaKey e)) (not (.-ctrlKey e)) (not (.-altKey e))
+                            (not (editable? (.-target e))) @input (some? (.-offsetParent @input)))
+                   (.preventDefault e) (.focus @input) (.select @input)))]
+    (r/create-class
+      {:display-name "view-filter"
+       :component-did-mount (fn [_] (.addEventListener js/document "keydown" on-key))
+       :component-will-unmount (fn [_]
+                                 (.removeEventListener js/document "keydown" on-key)
+                                 (when-let [o @observer] (.disconnect o))
+                                 (when-let [el @input] (apply-filter! (root-of el) "")))
+       :reagent-render
+       (fn [{:keys [placeholder]}]
+         (let [[shown total] @counts]
+           [:div.view-filter {:role "search"}
+            [:label.view-filter__box {:data-icon "search"}
+             [:input.view-filter__input {:ref #(reset! input %) :type "search" :value @query
+                                         :aria-label "Filter this view" :placeholder (or placeholder "Filter")
+                                         :on-change #(set-query! (.. % -target -value))
+                                         :on-key-down (fn [e] (when (= "Escape" (.-key e))
+                                                                (set-query! "") (.blur (.-target e))))}]
+             [:kbd.view-filter__key {:aria-hidden true} "/"]]
+            (when (and total (not (str/blank? @query)))
+              [:span.view-filter__count {:role "status"} (str shown " of " total " rows")])]))})))

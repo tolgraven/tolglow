@@ -77,6 +77,8 @@ try {
   pass('owner committed shapes from the paced input', committed.map(l => ({id: l.id, commits: l.commits, status: l.status})));
 
   const desktop = await launch('desktop', {width: 1440, height: 1100});
+  // Connections rows start closed; open them all for the checks below (ui/row.cljs).
+  await desktop.page.addInitScript(() => localStorage.setItem('tolglow.rows-open', '{"*":true}'));
   await desktop.page.goto(origin + '/connections', {waitUntil: 'domcontentloaded'});
   const panel = desktop.page.locator('.audio-lfo-panel');
   await panel.waitFor({timeout: 20000});
@@ -204,6 +206,8 @@ try {
   await desktop.context.close();
 
   const phone = await launch('phone', {width: 390, height: 1400, scale: 2, touch: true});
+  // Connections rows start closed; open them all for the checks below (ui/row.cljs).
+  await phone.page.addInitScript(() => localStorage.setItem('tolglow.rows-open', '{"*":true}'));
   await phone.page.goto(origin + '/connections', {waitUntil: 'domcontentloaded'});
   const phonePanel = phone.page.locator('.audio-lfo-panel');
   await phonePanel.waitFor({timeout: 20000});

@@ -51,6 +51,8 @@ async function launch(name, {width, height, scale = 1, touch = false}) {
 }
 
 async function showDevices(page) {
+  // Connections rows start closed; open them all for the checks below (ui/row.cljs).
+  await page.addInitScript(() => localStorage.setItem('tolglow.rows-open', '{"*":true}'));
   await page.goto(origin + '/connections', {waitUntil: 'domcontentloaded'});
   const panel = page.locator('section[aria-label="Live runs"]');
   await panel.waitFor({timeout: 20000});

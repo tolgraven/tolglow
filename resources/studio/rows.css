@@ -1,0 +1,407 @@
+/* Compact rows (ui/row.cljs): the ground-up redesign's one building block
+   below Perform's fold. A row is a single line; its body peeks under it on
+   hover and stays open in place when pinned. No boxes: groups are a title
+   over hairline-separated rows. */
+
+.row-group {
+  display: flex;
+  flex-direction: column;
+  min-inline-size: 0;
+}
+
+.row-group__head {
+  align-items: baseline;
+  border-block-end: var(--line-width-hair) solid var(--bg-6);
+  display: flex;
+  gap: var(--space-s);
+  padding: 0 var(--space-s) var(--space-xs);
+}
+
+.row-group__title {
+  font-size: var(--font-m);
+  font-weight: 600;
+  letter-spacing: 0;
+}
+
+.row-group__meta {
+  color: var(--fg-4);
+  font-size: var(--font-xs);
+}
+
+.row {
+  border-block-end: var(--line-width-hair) solid var(--line-color);
+  position: relative;
+}
+
+.row:hover,
+.row[data-open] {
+  background-color: var(--bg-2);
+}
+
+.row__line {
+  align-items: center;
+  display: flex;
+  gap: var(--space-s);
+  min-block-size: var(--control-h-dense);
+  padding-inline: var(--space-s);
+}
+
+/* The head is the whole line except the inline control, so the click target
+   is large while the control keeps its own events. */
+.row__head {
+  -webkit-tap-highlight-color: transparent;
+  align-items: center;
+  appearance: none;
+  background: none;
+  border: 0;
+  border-radius: 0;
+  color: inherit;
+  display: flex;
+  flex: 1;
+  gap: var(--space-s);
+  min-block-size: var(--control-h-dense);
+  min-inline-size: 0;
+  padding: 0;
+  text-align: start;
+}
+
+.row__head:disabled {
+  cursor: default;
+  opacity: 1;
+}
+
+.row__head:active:not(:disabled) {
+  transform: none;
+}
+
+.row--has-body .row__head::before {
+  -webkit-mask: url("/studio/icons/lucide/chevron-right.svg") center / contain no-repeat;
+  background-color: var(--fg-4);
+  block-size: 1em;
+  content: "";
+  flex: none;
+  inline-size: 1em;
+  mask: url("/studio/icons/lucide/chevron-right.svg") center / contain no-repeat;
+  transition: rotate var(--duration) var(--ease-out);
+}
+
+.row:not(.row--has-body) .row__head {
+  padding-inline-start: calc(1em + var(--space-s));
+}
+
+.row[data-open] .row__head::before {
+  rotate: 90deg;
+}
+
+/* Filled square = live status; hollow square = the item's own colour. */
+.row__square {
+  block-size: .6rem;
+  /* No status and no colour: an empty slot, so titles still line up. */
+  border: var(--line-width) solid var(--row-swatch, transparent);
+  border-radius: var(--radius-xxs);
+  box-sizing: border-box;
+  flex: none;
+  inline-size: .6rem;
+}
+
+.row__square--active {
+  background-color: var(--status-active);
+  border-color: var(--status-active);
+}
+
+.row__square--running {
+  background-color: var(--status-running);
+  border-color: var(--status-running);
+}
+
+.row__square--success {
+  background-color: var(--status-success);
+  border-color: var(--status-success);
+}
+
+.row__square--info {
+  background-color: var(--status-info);
+  border-color: var(--status-info);
+}
+
+.row__square--warning {
+  background-color: var(--status-warning);
+  border-color: var(--status-warning);
+}
+
+.row__square--error {
+  background-color: var(--status-error);
+  border-color: var(--status-error);
+}
+
+.row__square--closed {
+  background-color: var(--status-closed);
+  border-color: var(--status-closed);
+}
+
+.row__square--faint {
+  background-color: var(--status-faint);
+  border-color: var(--status-faint);
+}
+
+.row__title {
+  flex: 0 1 auto;
+  font-weight: 500;
+  min-inline-size: 4em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.row__agent {
+  border: var(--line-width-hair) solid var(--status-info-line);
+  color: var(--status-info);
+  flex: none;
+  font-size: var(--font-xxs);
+  padding: 0 var(--space-xxs);
+}
+
+.row__values {
+  color: var(--fg-2);
+  display: flex;
+  font-size: var(--font-xs);
+  flex: 1 1 0;
+  font-variant-numeric: tabular-nums;
+  gap: var(--space-m);
+  justify-content: flex-end;
+  min-inline-size: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.row__value {
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.row__value-label {
+  color: var(--fg-4);
+  margin-inline-end: .35em;
+}
+
+.row__control {
+  align-items: center;
+  display: flex;
+  flex: none;
+  gap: var(--space-xs);
+}
+
+.row__control .checkbox-label {
+  align-items: center;
+  color: var(--fg-4);
+  display: flex;
+  font-size: var(--font-xs);
+  gap: var(--space-xs);
+  margin: 0;
+  min-block-size: 0;
+}
+
+.row__control .button {
+  block-size: var(--control-h-dense);
+  min-block-size: 0;
+  padding-block: 0;
+}
+
+/* The body: absent until hover (a peek over the rows below, after a short
+   intent delay so sweeping down a list doesn't flash every row) or pinned
+   (in flow). It is display:none, not visibility:hidden, while closed: an
+   absolutely placed box inside a multi-column layout still takes part in
+   column balancing and would push whole groups into the wrong column.
+   Hiding is immediate. */
+.row__body {
+  background-color: var(--bg-3);
+  border: var(--line-width-hair) solid var(--bg-6);
+  box-shadow: 0 .4rem 1.2rem color-mix(in srgb, var(--bg-0) 60%, transparent);
+  display: none;
+  font-size: var(--font-xs);
+  inset-block-start: 100%;
+  inset-inline: 0;
+  max-block-size: 60vh;
+  overflow: auto;
+  padding: var(--space-s) var(--space-s) var(--space-m) calc(1em + 2 * var(--space-s));
+  position: absolute;
+  z-index: var(--z-sticky);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .row--has-body:hover:not([data-open]) .row__body {
+    display: block;
+    opacity: 1;
+    transition: display 0s allow-discrete 250ms, opacity var(--duration-fast) var(--ease-out) 250ms;
+  }
+
+  @starting-style {
+    .row--has-body:hover:not([data-open]) .row__body {
+      opacity: 0;
+    }
+  }
+}
+
+.row[data-open] .row__body {
+  background-color: var(--bg-2);
+  border-width: var(--line-width-hair) 0 0;
+  box-shadow: none;
+  display: block;
+  max-block-size: none;
+  overflow: visible;
+  position: static;
+}
+
+/* Panels moved into a row body lose their card chrome: the row is the card
+   now, and the body already insets its content. `.row` in front lifts
+   these over each feature sheet's own margin and padding. */
+.row .row__body > :is(.panel, .connection-actions) {
+  background: none;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  margin: 0;
+  overflow: visible;
+  padding: 0;
+}
+
+.row .row__body > .panel > :is(.form-body, .audio-lfo-body) {
+  padding: 0;
+}
+
+.row .row__body > .panel > .panel-top {
+  block-size: auto;
+  border: 0;
+  min-block-size: 0;
+  padding: 0 0 var(--space-xs);
+}
+
+/* One type size for whatever a body holds: text a feature sheet left at the
+   page size reads as a heading next to 12px labels (font-size on
+   .row__body above). Readings stay a step above their labels, not
+   display-sized. */
+.row .row__body .connection-metrics strong {
+  font-size: var(--font-l);
+}
+
+/* Checkboxes stack; side by side, the second box reads as the end of the
+   first label. `!important` answers the base `.checkbox-label` rule, which
+   sets inline-flex the same way. */
+.row .row__body .form-body > .checkbox-label {
+  display: flex !important;
+  inline-size: fit-content;
+}
+
+.row .row__body .form-body > .checkbox-label + :not(.checkbox-label) {
+  margin-block-start: var(--space-s);
+}
+
+.row .row__body > .panel > :is(p, ul, ol, dl) {
+  margin-inline: 0;
+}
+
+/* What repeats the row's own title or status goes: the section label, a
+   header holding nothing else, and the headings of panels that had their
+   own. Header actions (Refresh, badges) stay. */
+.row .row__body > .panel > .panel-top :is(.section-label, h2, strong:first-child),
+.row .row__body > .panel > .panel-top:not(:has(> :not(.section-label, .connection-chip))),
+.row .row__body > .panel > :is(.panel-heading, .audience-heading, .view-heading),
+.row .row__body > .panel > .panel-top > .connection-chip {
+  display: none;
+}
+
+/* Filtering (ui/row.cljs apply-filter!). */
+[data-filtering] .row[data-filtered],
+[data-filtering] .row-group[data-filtered] {
+  display: none;
+}
+
+/* The view's filter box. */
+.view-filter {
+  align-items: center;
+  display: flex;
+  flex: 1;
+  gap: var(--space-s);
+  max-inline-size: 40rem;
+  min-inline-size: 0;
+}
+
+.view-filter__box {
+  align-items: center;
+  background-color: var(--bg-2);
+  border: var(--line-width-hair) solid var(--bg-6);
+  border-radius: var(--radius-xxs);
+  color: var(--fg-4);
+  display: flex;
+  flex: 1;
+  gap: var(--space-xs);
+  min-block-size: var(--control-h-dense);
+  min-inline-size: 0;
+  padding-inline: var(--space-s);
+}
+
+.view-filter__box:focus-within {
+  box-shadow: inset 0 0 0 var(--line-width) var(--accent);
+}
+
+.view-filter__input {
+  appearance: none;
+  background: none;
+  border: 0;
+  color: var(--fg-0);
+  flex: 1;
+  font-size: var(--font-m);
+  min-inline-size: 0;
+  outline: none;
+  padding: 0;
+}
+
+.view-filter__input:focus-visible {
+  outline: none;
+}
+
+.view-filter__key {
+  border: var(--line-width-hair) solid var(--bg-6);
+  color: var(--fg-4);
+  font-size: var(--font-xxs);
+  padding: 0 var(--space-xxs);
+}
+
+.view-filter__count {
+  color: var(--fg-4);
+  font-size: var(--font-xs);
+  white-space: nowrap;
+}
+
+/* A view laid out as row groups in explicit columns. Each column is its
+   own stack, so pinning a row open pushes down only what is under it;
+   balanced CSS columns moved whole groups across when a row opened. */
+.row-columns {
+  align-items: start;
+  display: grid;
+  gap: var(--space-l) var(--space-xl);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 26rem), 1fr));
+  padding-block: var(--space-m);
+}
+
+.row-column {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-l);
+  min-inline-size: 0;
+}
+
+/* A view heading that holds a filter keeps it beside the title, and under
+   it where they don't both fit. */
+.view-heading:has(> .view-filter) {
+  flex-wrap: wrap;
+  gap: var(--space-s) var(--space-l);
+  justify-content: flex-start;
+}
+
+.view-heading > .view-filter {
+  flex: 1 1 18rem;
+  min-inline-size: 0;
+}

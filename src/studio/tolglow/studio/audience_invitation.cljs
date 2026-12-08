@@ -2,7 +2,8 @@
   (:require [clojure.string :as str]
             [tolglow.studio.show-window :as show-window]
             [re-frame.core :as rf]
-            [tolglow.studio.events :as events]))
+            [tolglow.studio.events :as events]
+            [tolglow.studio.ui.row :as row]))
 
 (defn- session [db]
   [(get-in db [:show :runtime-id]) (get-in db [:show :epoch])])
@@ -85,3 +86,14 @@
        [:div.view-heading [:h2 "Stage invitation"] [:span.badge {:role "status"} (get phase-label phase phase)]]
        (when error [:p.connection-error {:role "alert"} error])
        (if id [running stage] [setup stage])])))
+
+(defn row
+  "The stage invitation as a Connections row; nothing where the host can't
+  offer one."
+  []
+  (let [{:keys [available? phase id error]} @(rf/subscribe [::state])]
+    (when available?
+      [row/row {:id "connections/invitation" :title "Stage invitation"
+                :status (cond error :error id :success :else :faint)
+                :values [["" (str/lower-case (str (get phase-label phase phase)))]]}
+       [panel]])))

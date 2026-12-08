@@ -1,7 +1,8 @@
 (ns tolglow.studio.fog-control
   (:require [re-frame.core :as rf]
             [reagent.core :as r]
-            [tolglow.studio.checkbox :as checkbox]))
+            [tolglow.studio.checkbox :as checkbox]
+            [tolglow.studio.ui.row :as row]))
 
 (rf/reg-sub :fog-control/settings (fn [db _] (get-in db [:show :settings :fog-control])))
 (rf/reg-sub :fog-control/live (fn [db _] (get-in db [:show :output :fog-control])))
@@ -64,3 +65,15 @@
       [:label [checkbox/input {:checked (boolean enabled?)
                                :disabled (or pending? (and (not enabled?) (empty? fog-fixture-ids)))
                                :on-change #(change! :enabled? (.. % -target -checked))}] "Arm automatic fog control"]]]))
+
+(defn row
+  "Venue fog as a Connections row: the estimate, its target and whether the
+  automatic control is armed."
+  [pending?]
+  (let [{:keys [enabled? target] :or {target 0.2}} @(rf/subscribe [:fog-control/settings])
+        {:keys [level fresh?]} @(rf/subscribe [:fog-control/live])]
+    [row/row {:id "connections/fog" :body-class "connection-form" :title "Fog"
+              :status (cond (not enabled?) :faint (and fresh? (number? level)) :success :else :info)
+              :values [["now" (when (number? level) (percent level))] ["target" (percent target)]
+                       ["" (if enabled? "armed" "not armed")]]}
+     [panel pending?]]))

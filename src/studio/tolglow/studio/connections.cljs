@@ -23,7 +23,11 @@
             [tolglow.studio.clock :as clock]
             [tolglow.studio.events :as events]
             [tolglow.studio.projection :as projection]
-            [tolglow.studio.ui.help :as help]))
+            [tolglow.studio.ui.help :as help]
+            [tolglow.studio.ui.row :as row]
+            [tolglow.studio.agent-access :as agent-access]
+            [tolglow.studio.db-slice :as db-slice]
+            [tolglow.studio.expressive-mapping :as expressive]))
 
 (def sync-defaults
   {:selected-source "manual"
@@ -779,7 +783,6 @@
 (defn- pause-panel [pending?]
   (let [{:keys [mode color level]} @(rf/subscribe [:connections/pause-look])]
     [:section.panel
-     [:div.panel-top [:span.section-label "PAUSED LIGHTING"]]
      [:div.form-body
       [:label "When playback stops"
        [:select#pause-mode {:value mode :disabled pending? :on-change #(edit! [:pause-form :mode] (text %))}
@@ -806,9 +809,8 @@
                       (:fallback? last) "Fallback active while rendering catches up."
                       :else "Completed frames are arriving."))}))
 
-(defn- output-clock-chip []
-  (let [{:keys [scheduled?]} @(rf/subscribe [::output-clock-display])]
-    [status-chip scheduled? (if scheduled? "Independent output clock" "Manual output")]))
+(defn- output-clock-text []
+  [:span (if (:scheduled? @(rf/subscribe [::output-clock-display])) "independent clock" "manual output")])
 
 (defn- output-clock-message []
   (when-let [message (:message @(rf/subscribe [::output-clock-display]))]
@@ -820,8 +822,6 @@
         pending? (contains? (:pending s) :output)
         mode (:mode form)]
     [:section.panel.output-connection
-     [:div.panel-top [:span.section-label "FRAME DELIVERY"]
-      [output-clock-chip]]
      [:div.form-body
       [:label "When rendering falls behind"
        [:select#output-mode {:value mode :disabled pending? :on-change #(edit! [:output-form :mode] (text %))}
@@ -901,7 +901,6 @@
                   "error" "The configured mpv connection is unavailable."
                   (some-> reason name (str/replace "-" " ")))]
     [:section.panel.track-reference-panel {:aria-label "Track reference"}
-     [:div.panel-top [:span.section-label "TRACK REFERENCE"] [status-chip (= "aligned" status) title]]
      [:div.form-body
       (when message [:p.small.muted {:role "status"} message])
       (when override? [:p.small.muted "Patterns suspended"])
@@ -927,7 +926,6 @@
         clock (or (:clock clock-projection) (when (= "manual" (get-in status [:config :selected-source] "manual")) transport))
         source (or (:selected-source clock-projection) (get-in status [:config :selected-source]) "manual")]
     [:section.panel.clock-panel
-     [:div.panel-top [:span.section-label "ONE SHOW CLOCK"] [status-chip (= "locked" (:status clock-projection)) (or (:status clock-projection) (:state status) "Loading")]]
      [:div.form-body
       [:label "Clock source" [:select#clock-source {:value source :disabled (or (nil? status) (boolean (get-in s [:pending :source])))
                                                    :on-change #(rf/dispatch [:connections/action :source (text %)])}
@@ -990,11 +988,10 @@
 
 (defn- midi-panel [s disabled?]
   [:section.panel
-   [:div.panel-top [:span.section-label "MIDI"] [checkbox s [:sync-form :midi :enabled?] "Enabled" disabled?]]
    [:div.form-body
     (case (get-in s [:sync :midi-connection :state])
       "connected" [status-chip true "MIDI connected"]
-      "disconnected" [:p.connection-error {:role "status"} "MIDI connection lost. Use Disconnect, then Connect enabled adapters."]
+      "disconnected" [:p.connection-error {:role "status"} "MIDI connection lost. Use Disconnect, then Connect, on the Adapters row."]
       nil)
     [:div.form-row
      (for [[direction title capability] [[:input "Input port" :input?] [:output "Output port" :output?]]
@@ -1019,7 +1016,6 @@
   (let [peers (get-in s [:sync :peers]) selected (get-in s [:sync-form :beat-link :peer])
         index (first (keep-indexed #(when (pairing/matches-pairing? selected %2) %1) peers))]
     [:section.panel
-     [:div.panel-top [:span.section-label "PRO DJ LINK"] [checkbox s [:sync-form :beat-link :enabled?] "Enabled" disabled?]]
      [:div.form-body
       [:label "Paired player" [:select#beat-link-peer {:value (if (some? index) (str index) "") :disabled disabled?
                                                       :on-change #(rf/dispatch-sync [:connections/peer (text %)])}
@@ -1032,7 +1028,6 @@
 
 (defn- link-panel [s disabled?]
   [:section.panel
-   [:div.panel-top [:span.section-label "ABLETON LINK"] [checkbox s [:sync-form :link :enabled?] "Enabled" disabled?]]
    [:div.form-body
     [field s [:sync-form :link :port] "Local Carabiner port"
      {:id "link-port" :type "number" :min 1 :max 65535 :disabled disabled?}]
@@ -1043,7 +1038,6 @@
   (let [live (get-in s [:sync-form :live]) recording (get-in s [:sync :recording]) execution (get-in s [:sync :last-execution])
         active? (and (get-in s [:sync :active?]) (:enabled? live))]
     [:section.panel.live-connection
-     [:div.panel-top [:span.section-label "ABLETON LIVE"] [checkbox s [:sync-form :live :enabled?] "Enabled" disabled?]]
      [:div.form-body
       [field s [:sync-form :live :endpoint] "Local bridge endpoint" {:id "live-endpoint" :type "url" :disabled disabled?}]
       [field s [:sync-form :live :bridge-id] "Bridge identity" {:id "live-bridge-id" :disabled disabled?}]
@@ -1171,7 +1165,6 @@
                       (or (nil? mixer) (changed-audio-name? mixer expected-name)))
         selected (if mixer (audio-input-value mixer) input)]
     [:section.panel.audio-connection
-     [:div.panel-top [:span.section-label "AUDIO INPUT"] [status-chip (:running? audio) (or (:state audio) "Loading")]]
      [:div.form-body
       [:label "Capture device" [:select#audio-input {:value (if missing? "missing" selected) :disabled (or running? pending?)
                                                      :on-change #(rf/dispatch-sync [:connections/select-audio-input (text %)])}
@@ -1220,7 +1213,6 @@
         bridge? (get-in s [:sync :active?])
         unavailable? (or busy? (not enabled?) (not bridge?))]
     [:section.panel {:aria-label "Capture"}
-     [:div.panel-top [:span.section-label "CAPTURE"]]
      [:div.form-body
       [:p.small.muted "Keep the last bars as an editable phrase. Send the displayed take to the Live capture tracks, or capture fresh bars and send them in one step."]
       [:div.button-row
@@ -1254,7 +1246,6 @@
 (defn- launcher-panel [s]
   (let [{:keys [pads setup clip] :as launcher} (:launcher s)]
     [:section.panel {:aria-label "Cue launcher"}
-     [:div.panel-top [:span.section-label "CUE LAUNCHER"]]
      [:div.form-body
       [help/<help> "Cue launcher" "Launch cues from a Drum Rack in Live: each pad is the cue in that grid cell."
        "The rack is the selected cue page on the Live track the bridge's companion talks to, laid out as Push's 64 Pads layout. A clip of pad hits replays them without recording them again; hits played while a clip plays on that track count as playback."]
@@ -1392,7 +1383,6 @@
 (defn- live-runs-panel [s]
   (let [{:keys [channels mirror] :as runs} (:live-runs s)]
     [:section.panel {:aria-label "Live runs"}
-     [:div.panel-top [:span.section-label "LIVE RUNS"]]
      [:div.form-body
       [help/<help> "Live runs" "What actually ran, one take per run, synced to Live as clips."
        "One channel per launched cue and a lane for each overlapping run, grouped as the effect groups are. Each take becomes one clip on its cue's run track in Live."]
@@ -1420,35 +1410,145 @@
       [:p.small.muted "A Tolglow parameters device on a run track shows that effect's parameters as Studio does. Live automation on it steers the run; Sync writes each take's moves as its envelopes."]
       [parameter-devices-section s @(rf/subscribe [:connections/running-instances])]]]))
 
-(defn connection-view [db s]
-  (let [active? (boolean (get-in s [:sync :active?])) pending? (boolean (seq (:pending s))) disabled? (or (nil? (:sync s)) active? pending?)]
-    [:section#view-connections.view
-     [:div.view-heading [:h1 "Connections"]
-      [:button.button {:data-icon "refresh-cw" :type "button" :on-click #(rf/dispatch [:connections/refresh-devices])} "Refresh device lists"]]
-     (for [[key message] (:errors s)]
-       ^{:key key} [:p.connection-error {:role "status"} message])
-     [audience/panel]
-     [invitation/panel]
-     [clock-panel s]
-     (when-let [error (get-in s [:sync :last-error])]
-       [:p.connection-error {:role "status"} (or (:message error) (str error))])
-     [:div.connection-actions.panel
-      [:div [status-chip active? (str "Synchronization · " (or (get-in s [:sync :state]) "loading"))]
-       [:p.small.muted "Save pairings without opening devices, or connect the enabled adapters explicitly."]]
-      [show-window/device-note @(rf/subscribe [:show-window/preview-only])]
+(defn- clock-reading
+  "Tempo or confidence of the show clock, read from the frame lane here so
+  only this cell re-renders at frame rate."
+  [s part]
+  (let [status (:sync (with-live s @(rf/subscribe [:connections/live])))
+        clock (or (get-in status [:clock :clock])
+                  (when (= "manual" (get-in status [:config :selected-source] "manual")) @(rf/subscribe [:studio/transport])))]
+    [:span (case part
+             :bpm (str (value-text (:bpm clock) 1) " BPM")
+             :confidence (if (number? (:confidence clock)) (str (js/Math.round (* 100 (:confidence clock))) "%") "—"))]))
+
+(def ^:private source-titles
+  {"manual" "studio transport" "midi-clock" "MIDI clock" "beat-link" "Pro DJ Link" "ableton-link" "Ableton Link" "ableton-live" "Live bridge"})
+
+(defn- adapter-status
+  "A sync adapter's square: green while the session is up and it is enabled,
+  blue when enabled but not connected, faint when off."
+  [s section]
+  (let [enabled? (get-in s [:sync-form section :enabled?])]
+    (cond (and enabled? (get-in s [:sync :active?])) :success enabled? :info :else :faint)))
+
+(def form-class
+  "Body class for rows whose forms use the Connections form styles
+  (connections.css)."
+  "connection-form")
+
+(defn- form-row [opts body] [row/row (assoc opts :body-class form-class) body])
+
+(defn- adapter-row
+  "One sync adapter. Its Enabled switch is the row's inline control, so the
+  board shows at a glance what Connect will open."
+  [s disabled? section {:keys [id title values]} body]
+  [form-row {:id (str "connections/" id) :title title :status (adapter-status s section) :values values
+             :control [checkbox s [:sync-form section :enabled?] "Enabled" disabled?]}
+   body])
+
+(defn- expressive-body [db] [expressive/panel (:show db)])
+
+(defn- midi-port-names [s]
+  (let [midi (get-in s [:sync-form :midi])
+        names (keep (fn [direction] (:name (selected-midi-port (:ports s) midi (midi-fields direction)))) [:input :output])]
+    (when (seq names) (str/join ", " (distinct names)))))
+
+(defn- sync-row
+  "The adapters' session: connect or disconnect every enabled adapter, and
+  save the pairings without opening devices."
+  [s]
+  (let [active? (boolean (get-in s [:sync :active?])) pending? (boolean (seq (:pending s)))
+        disabled? (or (nil? (:sync s)) active? pending?)
+        preview-only @(rf/subscribe [:show-window/preview-only])]
+    [row/row {:id "connections/sync" :title "Adapters" :status (if active? :success :faint)
+              :values [["" (or (get-in s [:sync :state]) "loading")]]
+              :control (if active?
+                         [:button#sync-stop.button {:data-icon "unplug" :type "button" :disabled pending?
+                                                    :on-click #(rf/dispatch [:connections/action :stop])} "Disconnect"]
+                         [:button#sync-start.button.primary (show-window/device-control
+                                                              {:data-icon "plug" :type "button" :title "Connect every enabled adapter"
+                                                               :disabled (or disabled? (not-any? #(get-in s [:sync-form % :enabled?]) [:midi :beat-link :link :live]))
+                                                               :on-click #(rf/dispatch [:connections/configure true])}
+                                                              preview-only) "Connect"])}
+     [:div.connection-actions
+      (when-let [error (get-in s [:sync :last-error])]
+        [:p.connection-error {:role "status"} (or (:message error) (str error))])
+      [show-window/device-note preview-only]
+      [:p.small.muted "Connect opens every enabled adapter. Save keeps the pairings without opening devices."]
       [:div.button-row
        [:button#sync-save.button {:data-icon "save" :type "button" :disabled disabled? :on-click #(rf/dispatch [:connections/configure false])} "Save configuration"]
-       [:button#sync-start.button.primary (show-window/device-control {:data-icon "plug" :type "button" :disabled (or disabled? (not-any? #(get-in s [:sync-form % :enabled?]) [:midi :beat-link :link :live]))
-                                           :on-click #(rf/dispatch [:connections/configure true])}
-                                          @(rf/subscribe [:show-window/preview-only])) "Connect enabled adapters"]
-       [:button#sync-stop.button {:data-icon "unplug" :type "button" :disabled (or (not active?) pending?) :on-click #(rf/dispatch [:connections/action :stop])} "Disconnect"]]]
-     [:div.connections-layout [midi-panel s disabled?] [beat-link-panel s disabled?] [link-panel s disabled?]
-      [live-panel s (get-in db [:show :cues]) disabled?] [launcher-panel s] [capture-panel s] [live-runs-panel s] [audio-panel s] [section-reference-panel s]
-      [capacity/panel (contains? (:pending s) :lighting-capacity)] [fog-control/panel (contains? (:pending s) :fog-control)] [output-panel db s] [device-retirement/panel] [pause-panel (contains? (:pending s) :pause)]]
-     [audio-lfo/panel]
-     [compute-client/panel]
-     [sensors/panel db]
-     [patchbay/panel db]]))
+       [:button.button {:data-icon "refresh-cw" :type "button" :on-click #(rf/dispatch [:connections/refresh-devices])} "Refresh device lists"]]]]))
+
+(def ^:private output-mode-titles
+  {"direct" "hold last frame" "hold-fade" "fade last frame" "buffered-interpolation" "buffer and interpolate"})
+
+(defn connection-view [db s]
+  (let [active? (boolean (get-in s [:sync :active?])) pending? (boolean (seq (:pending s))) disabled? (or (nil? (:sync s)) active? pending?)
+        source (or (get-in s [:sync :clock :selected-source]) (get-in s [:sync :config :selected-source]) "manual")
+        audio (:audio s)
+        midi-state (get-in s [:sync :midi-connection :state])
+        reference (:section-reference s)
+        sync-error (get-in s [:sync :last-error])]
+    [:section#view-connections.view
+     [:div.view-heading [:h1 "Connections"]
+      [row/view-filter {:placeholder "Filter devices, ports, settings…"}]]
+     (for [[key message] (:errors s)]
+       ^{:key key} [:p.connection-error {:role "status"} message])
+     ;; Shown here as well as in the Adapters row, which may be closed.
+     (when sync-error [:p.connection-error {:role "status"} (or (:message sync-error) (str sync-error))])
+     [row/columns
+      [[row/group {:id "timing" :title "Timing"}
+        [row/row {:id "connections/clock" :title "Show clock" :status (if (= "locked" (get-in s [:sync :clock :status])) :success :info)
+                  :values [["from" (get source-titles source source)] ["" [clock-reading s :bpm]] ["conf" [clock-reading s :confidence]]]}
+         [clock-panel s]]
+        [sync-row s]
+        [adapter-row s disabled? :midi {:id "midi" :title "MIDI"
+                                        :values [["" (midi-port-names s)] ["" (when (= "disconnected" midi-state) "connection lost")]]}
+         [midi-panel s disabled?]]
+        [adapter-row s disabled? :beat-link {:id "beat-link" :title "Pro DJ Link"
+                                             :values [["players" (count (get-in s [:sync :peers]))]]}
+         [beat-link-panel s disabled?]]
+        [adapter-row s disabled? :link {:id "link" :title "Ableton Link"
+                                        :values [["port" (get-in s [:sync-form :link :port])]]}
+         [link-panel s disabled?]]]
+       [row/group {:id "live" :title "Ableton Live"}
+        [adapter-row s disabled? :live {:id "live-bridge" :title "Live bridge"
+                                        :values [["" (when (get-in s [:sync :recording]) "recording")]]}
+         [live-panel s (get-in db [:show :cues]) disabled?]]
+        [form-row {:id "connections/launcher" :title "Cue launcher" :status (if active? :info :faint)} [launcher-panel s]]
+        [form-row {:id "connections/capture" :title "Capture" :status (if active? :info :faint)} [capture-panel s]]
+        [form-row {:id "connections/live-runs" :title "Live runs" :status (if active? :info :faint)} [live-runs-panel s]]]
+       [row/group {:id "audio" :title "Audio"}
+        [form-row {:id "connections/audio-input" :title "Audio input" :status (if (:running? audio) :success :faint)
+                   :values [["" (or (:state audio) "loading")]]}
+         [audio-panel s]]
+        [form-row {:id "connections/track-reference" :title "Track reference" :status (if (= "aligned" (:status reference)) :success :faint)
+                   :values [["" (or (:status reference) "loading")]]}
+         [section-reference-panel s]]
+        [audio-lfo/row]]]
+      [[row/group {:id "controllers" :title "Controllers and sensors"}
+        [sensors/row db]
+        [patchbay/row db]
+        [row/row {:id "connections/expressive" :title "Expressive controllers"} [db-slice/view [[:show]] expressive-body]]]
+       [row/group {:id "venue" :title "Venue"}
+        [fog-control/row (contains? (:pending s) :fog-control)]
+        [capacity/row (contains? (:pending s) :lighting-capacity)]
+        [form-row {:id "connections/pause" :title "Paused lighting"
+                   :values [["shows" (get {"show" "running cues" "blackout" "blackout" "ambient" "ambient colour"}
+                                          (:mode @(rf/subscribe [:connections/pause-look])))]]}
+         [pause-panel (contains? (:pending s) :pause)]]
+        [audience/row]
+        [invitation/row]]
+       [row/group {:id "output" :title "Output"}
+        [form-row {:id "connections/frame-delivery" :title "Frame delivery" :status :info
+                   :values [["late frames" (get output-mode-titles (or (get-in s [:output-form :mode])
+                                                                       (get-in db [:show :settings :output :presentation :mode]) "direct"))]
+                            ["" [output-clock-text]]]}
+         [output-panel db s]]
+        [device-retirement/row]
+        [compute-client/row]]
+       [row/group {:id "agents" :title "Agents"}
+        [agent-access/row]]]]]))
 
 (def panel
   (r/create-class

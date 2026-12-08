@@ -45,6 +45,8 @@ const {chromium} = require("playwright-core");
       const response = await context.request.post("/api/sync/source", {data: {"source-id": source}});
       assert.ok(response.ok(), await response.text());
     };
+    // Connections rows start closed; open them all for the checks below (ui/row.cljs).
+    await page.addInitScript(() => localStorage.setItem("tolglow.rows-open", '{"*":true}'));
     await page.goto("/connections", {waitUntil: "domcontentloaded"});
     await page.getByText("Capture stopped", {exact: true}).first().waitFor();
     await page.waitForFunction(() => !document.querySelector("#clock-source")?.disabled);

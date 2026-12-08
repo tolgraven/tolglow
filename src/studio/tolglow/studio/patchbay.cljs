@@ -11,7 +11,8 @@
             [tolglow.studio.events :as events]
             [tolglow.studio.audio-returns :as audio-returns]
             [tolglow.studio.knobs :as knobs]
-            [tolglow.studio.modulation :as modulation]))
+            [tolglow.studio.modulation :as modulation]
+            [tolglow.studio.ui.row :as row]))
 
 (def defaults {:id "performance" :revision 0 :routes [] :dirty? false :edit-revision 0
                :generation 0 :pending nil :error nil :notice nil :server nil :visible? false})
@@ -391,3 +392,11 @@
             [:details.patch-envelope [:summary "Routing diagnostics"]
              [:ul (for [[index diagnostic] (map-indexed vector (take 12 (:diagnostics remote)))]
                     ^{:key index} [:li.small (str (wire (:code diagnostic)) (when-let [id (:source-id diagnostic)] (str " · " (wire id))))])]])]]))}))
+
+(defn row
+  "The signal patchbay as a Connections row."
+  [db]
+  (let [enabled? (boolean (get-in @(rf/subscribe [:patchbay/view]) [:remote :enabled?]))]
+    [row/row {:id "connections/patchbay" :title "Signal patchbay" :status (if enabled? :success :faint)
+              :values [["" (if enabled? "routing on" "routing off")]]}
+     [panel db]]))
