@@ -4,7 +4,7 @@
 // A clip is a function of rig, the passage's committed frames, the clip
 // window, one camera and the renderer revision. Frames are sampled at beat
 // subdivisions (eight a beat by default), never at wall-clock times, so a
-// clip is tempo-invariant. Unlike room-look/2 a clip may use full lights
+// clip is tempo-invariant. Unlike room-look/3 a clip may use full lights
 // and shadows; the fog is one uniform haze with a stopped field clock (even,
 // so its beams are analytic), and every renderer clock (light-detail fades, glass)
 // reads virtual clip time. A clip carries its own renderer name and is never
@@ -14,7 +14,7 @@ import {SceneRenderer} from './scene-renderer.js';
 import {TIERS} from './render-quality.js';
 import {lookCameras, lookDigest, lookSnapshot, canonicalMeshSlots, pinHaze} from './look.js';
 
-export const CLIP_RENDERER = 'room-clip/2';
+export const CLIP_RENDERER = 'room-clip/3';
 export const CLIP_DEFAULTS = Object.freeze({size: [640, 360], quality: 'desktop', camera: 'foh', framesPerBeat: 8,
   beatsPerBar: 4, secondsPerBeat: .5, haze: .07, fog: .5, workLight: 0, exposure: .85, bloom: .28});
 

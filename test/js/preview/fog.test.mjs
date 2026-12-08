@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { performance } from 'node:perf_hooks';
-import { FogField, FOG_PUMP, FOG_QUALITY, FLOW_PER_STRENGTH, STANDING_HAZE, intersectRoom, intersectCone, integrateHomogeneous } from '../../../js/preview/fog-field.js';
-import {VolumetricFog, PLUME_DENSITY} from '../../../js/preview/fog.js';
+import { FogField, FOG_PUMP, FOG_QUALITY, FLOW_PER_STRENGTH, MAX_DENSITY, STANDING_HAZE, intersectRoom, intersectCone, integrateHomogeneous } from '../../../js/preview/fog-field.js';
+import {VolumetricFog, PLUME_DENSITY, SCATTER_SIDE, SCATTER_NARROW_DEG, scatterPhase, scatterPhaseGLSL} from '../../../js/preview/fog.js';
 
 const near = (a, b, tolerance = 1e-6) => assert.ok(Math.abs(a - b) < tolerance, `${a} != ${b}`);
 
@@ -159,6 +159,43 @@ test('a burst emits its rated volume, mixes into the closed room and ends as eve
   assert.ok(!field.settled);
 });
 
+test('the side-on gain is for narrow beams: full across one, none along it, a quarter for a wash', () => {
+  const isotropic = 1 / (4 * Math.PI), degrees = v => v * Math.PI / 180;
+  const gain = (cosine, half) => scatterPhase(cosine, degrees(half)) / isotropic;
+  near(gain(1, 5), 1, 1e-12); near(gain(-1, 5), 1, 1e-12);
+  near(gain(0, 5), 1 + SCATTER_SIDE, 1e-12); near(gain(0, SCATTER_NARROW_DEG), 1 + SCATTER_SIDE, 1e-9);
+  // Ten degrees off the axis the longer sight line makes up for the smaller share.
+  near(gain(Math.cos(degrees(10)), 5) / Math.sin(degrees(10)), 1 + SCATTER_SIDE, .2);
+  near(gain(0, 23), 1 + SCATTER_SIDE / 4, .01);
+  assert.ok(gain(0, 45) < 1.3 && gain(0, 89) < 1.001);
+  for (let half = 1; half < 89; half++) assert.ok(gain(0, half + 1) <= gain(0, half));
+  // The shader is the same function: run its body as JavaScript.
+  const body = scatterPhaseGLSL.replace(/^float scatterPhase\(float cosine,float coneCos\)\{/, '').replace(/\}$/, '')
+    .replace(/float /g, 'let ').replace(/\bmin\(/g, 'Math.min(').replace(/\bmax\(/g, 'Math.max(').replace(/,side=/, ';let side=');
+  const shader = new Function('cosine', 'coneCos', body);
+  for (const half of [3, 12, 23, 40]) for (const cosine of [-1, -.4, 0, .7, 1])
+    near(shader(cosine, Math.cos(degrees(half))), scatterPhase(cosine, degrees(half)), 1e-5);
+});
+
+test('a Fog press is a cloud at the nozzle, not a step in the even level', () => {
+  for (const {grid} of Object.values(FOG_QUALITY)) {
+    const field = new FogField({ grid, room: [12, 5, 10] });
+    field.burst(FOG_PUMP);
+    const emitted = FOG_PUMP.duration * FOG_PUMP.strength * FLOW_PER_STRENGTH, standing = STANDING_HAZE * 600;
+    for (let n = 0; n < FOG_PUMP.duration * 20 + 1; n++) field.advance(.05);
+    const pumped = field.stats(), excess = pumped.meanDensity - STANDING_HAZE;
+    assert.equal(pumped.activeSources, 0);
+    assert.ok(pumped.massEstimate - standing < emitted && pumped.massEstimate - standing > emitted * .97,
+      `${pumped.massEstimate - standing} of ${emitted} m³`);
+    // The density limit must not cut the cloud off: fog over the limit would
+    // join the even level at once, and the far corner would have it already
+    // (two thirds of it at a limit of 6; a quarter to a third is the transport's own).
+    assert.ok(pumped.maximumDensity < MAX_DENSITY, `peak ${pumped.maximumDensity}`);
+    const least = field.data.reduce((low, v) => Math.min(low, v), Infinity);
+    assert.ok(least - STANDING_HAZE < .45 * excess, `${least - STANDING_HAZE} of ${excess} is everywhere already`);
+  }
+});
+
 test('calm fog shows no plume: emission joins the even haze at once and still clears', () => {
   const field = new FogField({ grid: [12, 8, 12], room: [12, 5, 10] });
   field.calm = true;
@@ -209,7 +246,7 @@ test('fresh hot plume is local, rises, diffuses and cools after emission ends', 
   assert.ok(dispersed.maximumDensity < fresh.maximumDensity, 'The initial dense shape disperses');
   assert.ok(dispersed.heat < fresh.heat, 'Heat decays after the machine stops');
   assert.ok(dispersed.meanDensity > 0, 'Dispersed haze remains after the original plume');
-  assert.ok(field.data.every(v => Number.isFinite(v) && v >= 0 && v <= 6));
+  assert.ok(field.data.every(v => Number.isFinite(v) && v >= 0 && v <= MAX_DENSITY));
 });
 
 test('fixed timesteps retain deterministic history and bound long-frame catchup', () => {

@@ -1,5 +1,5 @@
 // Browser entry for dev/preview/room-clip.mjs (#840): renders one clip of a
-// passage's committed frames with room-clip/2 and returns PNG frames. With no
+// passage's committed frames with room-clip/3 and returns PNG frames. With no
 // passage given it uses the synthetic dense rig at 120 BPM.
 import {ClipRenderer} from '../../js/preview/clip.js';
 import {denseRig, denseOutput} from './dense-scene.mjs';

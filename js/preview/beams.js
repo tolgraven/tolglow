@@ -14,7 +14,7 @@ import {emptyShadow, plumeShareGLSL, scatterPhaseGLSL} from './fog.js';
 // the depth-aware composite and bloom. Each covered pixel solves its view ray
 // against the light's cone and integrates the raymarch's own single-scattering
 // model over that interval: the spot profile, the lens disk, the forward
-// scatter halo, intensity / distance², isotropic phase, and extinction on the
+// scatter halo, intensity / distance², phase with its side-on gain, and extinction on the
 // incident and view paths. The samples are spaced by equal angle seen from the
 // light's apex, which makes the 1 / distance² term constant, so a few suffice
 // where the march needs dozens of steps through mostly empty air. Opaque depth
@@ -157,7 +157,7 @@ float incident(vec3 position,float density,bool halo){
   float floorCorrection=distance*distance/max(.25,distance*distance);
   vec3 optical=vApex+vCone.w*vAxis;
   float transmission=fogTransmission(extinctionPerM,densityAt(mix(optical,shadowPoint,.5)),length(shadowPoint-optical));
-  return spot*falloff*floorCorrection*transmission*visibility(int(vHalo.w),shadowPoint)*scatterPhase(dot(delta,viewRay)/max(distance,.001));
+  return spot*falloff*floorCorrection*transmission*visibility(int(vHalo.w),shadowPoint)*scatterPhase(dot(delta,viewRay)/max(distance,.001),vCone.x);
 }
 // ∫ scatter · view transmission · incident / distance² over [lo, hi], by
 // midpoints of equal angle about the apex: dt / distance² = dθ / h.

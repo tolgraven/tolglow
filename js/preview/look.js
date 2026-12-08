@@ -13,7 +13,7 @@ import {TIERS} from './render-quality.js';
 import {roomDimensions} from './math.js';
 import {diffusedPixel} from './pixel-frame.js';
 
-export const LOOK_RENDERER = 'room-look/2';
+export const LOOK_RENDERER = 'room-look/3';
 export const LOOK_CAMERAS = Object.freeze(['foh', 'top', 'side']);
 export const LOOK_DEFAULTS = Object.freeze({size: [96, 54], haze: .07, fog: .5, workLight: 0, exposure: .85, bloom: .28});
 

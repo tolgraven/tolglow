@@ -68,7 +68,10 @@ owns controls; committed JVM emitted output is authoritative.
   are not lux calibration.
 - Beams must read from every side. The side-on gain (`scatterPhaseGLSL`,
   `SCATTER_SIDE`) is one function used by the march and the analytic beams:
-  change it in one place and never give either path a phase of its own. Procedural venue decoration is not a controlled fixture.
+  change it in one place and never give either path a phase of its own. It
+  is for narrow beams: it falls off with the cone's width (`SCATTER_NARROW_DEG`),
+  because the full gain on washes near the camera whites the picture out.
+- Procedural venue decoration is not a controlled fixture.
 - Rebuild static geometry only for structural rig changes. Bound light/shadow,
   pixel, fog and texture budgets. Pause hidden/offscreen and dispose everything.
 - `npm run preview:build` bundles to resources/studio/preview.js and

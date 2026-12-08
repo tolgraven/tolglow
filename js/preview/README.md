@@ -322,7 +322,7 @@ from compilation or these controlled captures.
 
 ### Look views (`look.js`, #851)
 
-`LookRenderer` renders the agent's fixed-camera views (`room-look/2`) from
+`LookRenderer` renders the agent's fixed-camera views (`room-look/3`) from
 committed frames: front of house, top down and a three-quarter side view,
 derived from the room and rig bounds by `lookCameras`. It wraps its own
 `SceneRenderer` with everything history- or clock-dependent pinned: Low tier
@@ -362,7 +362,7 @@ and let the look's readback absorb the Room's work. Results go on #851.
 ### Clips (`clip.js`, #840)
 
 `ClipRenderer` renders a replayed passage for blind comparison of agent takes
-(`room-clip/2`; "Clips for the reward model" in
+(`room-clip/3`; "Clips for the reward model" in
 `docs/research/native-agent/interface.md`). Input is the passage's committed
 frames as `{beat, snapshot, meters?}` in beat order and a window of two to
 eight whole bars. `clipSchedule` samples beat subdivisions (eight a beat by
@@ -379,7 +379,7 @@ one. The manifest records renderer revision, tier, haze, fog, camera, size,
 the window, each frame's beat, committed frame and digest, and `clipMeters`:
 the L0 flashing and strobe values of every committed frame in the window,
 because a sampled frame can miss a strobe. A clip is never mixed with
-`room-look/2` views.
+`room-look/3` views.
 
 `dev/preview/room-clip.mjs` writes one clip's PNG frames and manifest from a
 passage file or the synthetic dense rig. Seeded replay of decision logs (#670),

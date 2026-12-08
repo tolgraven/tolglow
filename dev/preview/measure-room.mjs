@@ -21,7 +21,7 @@ const timerComparison = comparison === 'timer', compositeComparison = comparison
 const attributionComparison = comparison === 'attribution';
 const controlledComparison = Boolean(comparison);
 const requestTimerExtension = !compositeComparison && !attributionComparison;
-const plume = {position: [-1, .25, .4], direction: [1, .5, -.25], duration: 1.5, strength: 4};
+const plume = {position: [-1, .25, .4], direction: [1, .5, -.25], duration: 1.5, strength: .8};
 const endpoint = new URL(cdp);
 if (endpoint.protocol !== 'http:' || !['127.0.0.1', '[::1]', 'localhost'].includes(endpoint.hostname)) {
   throw new Error('Pass the local Chrome CDP endpoint.');

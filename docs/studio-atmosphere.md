@@ -77,10 +77,10 @@ model.
   seconds. Pressing again while it runs extends the burst, up to eight seconds
   queued. The palette action does the same.
 - The cloud spreads through the room in about a minute and is even after about
-  three. The room is closed, so no fog leaves through a wall: one press adds
+  three and a half. The room is closed, so no fog leaves through a wall: one press adds
   0.36 to the mean of a 12 × 5 × 10 m room, close to whiteout.
 - Meanwhile the excess over the standing haze clears with a 180-second
-  half-life, the venue model's default. About 0.15 of a press is left by the
+  half-life, the venue model's default. About 0.17 of a press is left by the
   time the room is even, and 0.04 after ten minutes. The room never clears
   below its standing haze.
 - **Atmosphere** scales what the preview draws, from none to all of it. It does
@@ -96,8 +96,8 @@ Beams show from every side. A sight line along a beam passes through far more
 lit haze than one across it, so with the same scattering toward every side a
 beam aimed past the camera would outshine a side-on one by more than a screen
 can show. The preview therefore sends more of the scattered light sideways:
-up to seven times as much across the beam as along it. A beam seen end-on is
-unchanged.
+up to seven times as much across a narrow beam as along it, and less for a
+wide wash, which is broad across already. A beam seen end-on is unchanged.
 
 Even air is drawn directly: each beam is computed as a cone of lit haze. The
 cloud renderer lights only the part of the picture that looks through a dense

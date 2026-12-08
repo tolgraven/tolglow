@@ -31,10 +31,22 @@ float plumeShare(vec3 origin,vec3 direction,float start,float finish){
 // (#1531). This rises from 1 along the beam to 1 + SCATTER_SIDE across it, which
 // evens the two out from about ten degrees off the axis. A beam seen end-on is
 // as it was. It is a display choice, not a phase function a real haze has.
-export const SCATTER_SIDE = 6;
-export const scatterPhaseGLSL = `float scatterPhase(float cosine){return (1.+${SCATTER_SIDE.toFixed(3)}*(1.-cosine*cosine))/12.5663706;}`;
+// It is for beams: a wash is wide across already, and the full gain on washes
+// near the camera whites the picture out. Cones up to SCATTER_NARROW_DEG of
+// half-angle get all of it, wider ones less by the square of the tangents'
+// ratio (a 46 degree wash a quarter: 2.5 across in all).
+export const SCATTER_SIDE = 6, SCATTER_NARROW_DEG = 12;
+const NARROW_TAN2 = Math.tan(SCATTER_NARROW_DEG * Math.PI / 180) ** 2;
+/** scatterPhase(cosine of light travel to view ray, cosine of the cone's half-angle). */
+export const scatterPhaseGLSL = `float scatterPhase(float cosine,float coneCos){
+ float c2=coneCos*coneCos,side=${SCATTER_SIDE.toFixed(3)}*min(1.,${NARROW_TAN2.toFixed(6)}*c2/max(1e-6,1.-c2));
+ return (1.+side*(1.-cosine*cosine))/12.5663706;
+}`;
 /** The same share on the CPU, for tests and estimates. */
-export const scatterPhase = cosine => (1 + SCATTER_SIDE * (1 - cosine * cosine)) / (4 * Math.PI);
+export function scatterPhase(cosine, halfAngle = 0) {
+  const side = SCATTER_SIDE * Math.min(1, NARROW_TAN2 / Math.max(1e-6, Math.tan(halfAngle) ** 2));
+  return (1 + side * (1 - cosine * cosine)) / (4 * Math.PI);
+}
 
 const vertex = `out vec2 vUv;
 void main(){vUv=uv;gl_Position=vec4(position.xy,0.0,1.0);}`;
@@ -153,7 +165,7 @@ vec3 incident(int i,vec3 position,float density,bool halo){
   vec3 uvw=vec3(midpoint.x/room.x+.5,midpoint.y/room.y,midpoint.z/room.z+.5);
   float incidentDensity=amount*texture(densityTexture,clamp(uvw,vec3(0.),vec3(1.))).r;
   float transmission=fogTransmission(extinctionPerM,incidentDensity,length(shadowPoint-optical));
-  return lightColor[i]*lightShape[i].y*spot*attenuation*transmission*scatterPhase(dot(travel,viewRay))*visibility(lightShadow[i],shadowPoint);
+  return lightColor[i]*lightShape[i].y*spot*attenuation*transmission*scatterPhase(dot(travel,viewRay),lightShape[i].x)*visibility(lightShadow[i],shadowPoint);
 }
 float densityAt(vec3 position){
  vec3 coordinate=vec3(position.x/room.x+.5,position.y/room.y,position.z/room.z+.5);

@@ -11,15 +11,20 @@
 
 (defn- advance!
   "Tick the show clock from `from` to `to` ms in 50 ms frames. Return the mixed
-  density of each frame and the frames in which the fog machine flowed."
+  density of each frame, the frames in which the fog machine flowed, and the
+  times in ms at which it started to."
   [rt from to]
-  (reduce (fn [seen t]
-            (show/tick! rt t)
-            (let [a (air rt)]
-              (-> seen
-                  (update :density conj (:mixed-density a))
-                  (cond-> (pos? (get-in a [:sources 0 :flow-m3-s] 0)) (update :flowing inc)))))
-          {:density [] :flowing 0} (range from to 50)))
+  (dissoc (reduce (fn [seen t]
+                    (show/tick! rt t)
+                    (let [a (air rt)
+                          flowing? (pos? (get-in a [:sources 0 :flow-m3-s] 0))]
+                      (-> seen
+                          (update :density conj (:mixed-density a))
+                          (assoc :flowing? flowing?)
+                          (cond-> flowing? (update :flowing inc)
+                                  (and flowing? (not (:flowing? seen))) (update :bursts conj t)))))
+                  {:density [] :flowing 0 :bursts [] :flowing? false} (range from to 50))
+          :flowing?))
 
 (deftest the-rig-has-one-profiled-fog-machine-on-its-own-channel
   (let [{:keys [rig registry pages]} (demo/built-in)
@@ -42,13 +47,16 @@
       (show/tick! rt 0)
       (is (= demo/standing-haze (:mixed-density (air rt))))
       (is (= :rendered-dmx (:basis (air rt))))
-      (let [{:keys [density flowing]} (advance! rt 50 (* 6 60000))]
+      (let [{:keys [density flowing bursts]} (advance! rt 50 (* 6 60000))]
         (testing "six minutes is two clearance half-lives: unattended haze would fall to a quarter"
           (is (< 0.13 (apply min density)) "the hold's band starts at 0.14")
           (is (> 0.215 (apply max density)) "and ends at 0.20"))
         (testing "the fog machine's DMX channel did that, in short automatic bursts"
-          (is (pos? flowing))
-          (is (< flowing (* 0.12 (count density))))
+          (is (= (* 10 (count bursts)) flowing) "each burst is half a second")
+          (is (<= 6 (count bursts) 9) "a few bursts at the bottom of the band, not one on every dip")
+          (is (every? #(or (< % 7000) (> % 100000)) (map - (rest bursts) bursts))
+              "bursts come in short trains about two minutes apart")
+          (is (> (first bursts) 45000) "the room opens inside the band: nothing is pumped for the first 45 s")
           (is (:enabled? (control rt)))
           (is (contains? (:pumps (control rt)) demo/fog-machine-id))))
       (finally (show/stop! rt)))))

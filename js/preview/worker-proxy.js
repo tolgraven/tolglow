@@ -304,7 +304,7 @@ export class WorkerRoomPreview {
     return promise;
   }
   /**
-   * Host A look views (#851): the worker draws the room-look/2 cameras after a
+   * Host A look views (#851): the worker draws the room-look/3 cameras after a
    * completed Room frame. Resolves with the render result (views as RGBA
    * Uint8Arrays) or `{skipped}` when the Room was hidden, over budget, or
    * a newer request replaced this one. One request is in flight.

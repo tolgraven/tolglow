@@ -80,7 +80,11 @@ outshone a side-on one by more than a display can show, and the side-on beam
 vanished (#1531). The gain evens the two out from about ten degrees off the
 axis and leaves an end-on beam as it was. It is a display choice: no real
 haze scatters like this, and averaged over the sphere it scatters five times
-the isotropic light. Ambient light and extinction do not use it.
+the isotropic light. It is for beams. Cones up to `SCATTER_NARROW_DEG` (12°)
+of half-angle get all of it and wider ones less, by the square of the ratio
+of the tangents: a 46° wash gets a quarter (2.5 across). A wash is wide
+across already, and with the full gain eight washes over the audience
+clipped 13% of the picture. Ambient light and extinction do not use it.
 
 Amount zero copies the source HDR surface exactly. A zero-density field has
 zero in-scattering even with lights or ambient illumination. With no light or
@@ -145,10 +149,11 @@ and there are no taps. Zero fog draws nothing.
 `even` is true when the room holds one density: a settled preview field, or a
 host venue with no visible plume. The host's unmixed fog decays exponentially
 and never reaches zero, so `ShowAtmosphere` counts what is left as part of the
-even room once its densest point adds less than `FAINT_DENSITY` (0.001, a
-hundredth of the standing haze) to the room level, and a new plume starts at
-twice that. With an eight-second mixing time that is about half a minute after
-a short burst ends. An owner that draws beams through `overlay` sets
+even room once its densest point adds less than `FAINT_DENSITY` (0.001, well
+under a hundredth of a hazed room's level) to the room level, and a new plume
+starts at twice that. With an eight-second mixing time that is about half a
+minute after a small burst ends, 47 s after the built-in show's hold bursts
+and about a minute after its Fog cue. An owner that draws beams through `overlay` sets
 `evenPath`. Then `choosePath()` takes the haze composite for an even room on
 the raymarch tiers too (`path === 'haze'`, `lights` empty), and the owner draws
 every beam analytically. `warm()` links the programs of both paths, so a plume

@@ -5,8 +5,8 @@ const nonnegative = (x) => Number.isFinite(x) && x >= 0;
 const vector = (v) => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite);
 const MAX_PARCELS = 8;
 // Unmixed fog whose densest point adds less than this to the room level is
-// drawn as part of the even haze: a hundredth of the standing haze of a hazed
-// room. The host's local volume decays exponentially and never reaches zero, so
+// drawn as part of the even haze: well under a hundredth of the level of a
+// hazed room. The host's local volume decays exponentially and never reaches zero, so
 // without a floor a venue that ever ran a fog machine would be a plume forever.
 // Leaving the faint state takes twice the level, so a pulse train does not
 // flicker across it.
