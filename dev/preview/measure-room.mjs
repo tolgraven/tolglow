@@ -65,7 +65,7 @@ const metadata = {tolglow: gitHead(source), afterglow: gitHead(fork), harness, m
 if (passes) metadata.diagnostic = {passes, comparison, productionCadenceAcceptance: false, frozenAuto,
   bracketTolerance, stationarity, fogField: fogField === 'hold'
     ? 'held: captured once after warmup and source dispersal (and haze dispersal in controlled comparisons); restored after every simulation step, before its upload'
-    : 'decaying: the manual field evolves and decays across the sequence',
+    : 'evolving: a plume in the manual field mixes and clears across the sequence; an even field is stationary',
   timerExtensionRequested: requestTimerExtension,
   readinessTiming: 'readyForFrameMs describes the previous frame through its acknowledgement; rafDeliveryMs and workerFrameMs describe the current frame',
   scope: nullComparison ? 'null control: three identical full renders; calibrates bracket and middle-sample noise'

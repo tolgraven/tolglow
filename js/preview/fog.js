@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import {fogTransmissionGLSL} from './fog-optics.generated.js';
 import {DEFAULT_EXTINCTION_PER_M, ShowAtmosphere} from './show-atmosphere.js';
-import { FogField, FOG_QUALITY, fogRasterScale } from './fog-field.js';
+import { FogField, FOG_PUMP, FOG_QUALITY, fogRasterScale } from './fog-field.js';
 
 const vertex = `out vec2 vUv;
 void main(){vUv=uv;gl_Position=vec4(position.xy,0.0,1.0);}`;
@@ -343,7 +343,7 @@ export class VolumetricFog {
   constructor(renderer, { quality = 'desktop' } = {}) {
     if (!FOG_QUALITY[quality]) throw new Error('Unknown fog quality');
     this.renderer = renderer; this.quality = quality; this.budget = FOG_QUALITY[quality]; this.disposed = false;
-    this.field = new FogField({ grid: this.budget.grid }); this.field.burst(); this.amount = 0.5;
+    this.field = new FogField({ grid: this.budget.grid }); this.field.burst(); this.amount = 1;
     this.density = densityTexture(this.field);
     this.packed = this.density.image.data;
     this.dummyShadow = emptyShadow();
@@ -380,7 +380,7 @@ export class VolumetricFog {
 
   upload() {
     const [nx, ny, nz] = this.field.grid, [rx, ry, rz] = this.field.room;
-    const mixed = this.showAtmosphere ? this.showAtmosphere.sample?.['mixed-density'] || 0 : this.field.initialHaze;
+    const mixed = this.mixedDensity;
     // Positive half-floats retain numeric order. Comparing packed values also
     // conservatively includes cells rounded onto the detail threshold.
     const threshold = THREE.DataUtils.toHalfFloat(mixed + .22);
@@ -436,6 +436,9 @@ export class VolumetricFog {
     this.upload();
   }
   get extinctionPerM() {return this.showAtmosphere?.extinctionPerM ?? DEFAULT_EXTINCTION_PER_M;}
+  // The even background a plume stands out from: the host's mixed room, or
+  // the lowest density of the preview-only field.
+  get mixedDensity() {return this.showAtmosphere ? this.showAtmosphere.sample?.['mixed-density'] || 0 : this.field.floor;}
   setAmount(amount) { if (!Number.isFinite(amount)) throw new Error('Invalid fog amount'); this.amount = Math.max(0, Math.min(1, amount)); }
   setAmbient({color, intensity = 0, groundColor = color} = {}) {
     if (!Number.isFinite(intensity) || intensity < 0) throw new Error('Invalid atmosphere ambient intensity');
@@ -455,7 +458,8 @@ export class VolumetricFog {
       this.field.clear(this.field.initialHaze); this.field.burst(); this.upload();
     }
   }
-  burst(options) {
+  // Preview-only fog. A rig with profiled foggers makes its own through DMX.
+  burst(options = FOG_PUMP) {
     if (this.showAtmosphere) return false;
     this.field.burst(options); return true;
   }
@@ -466,10 +470,13 @@ export class VolumetricFog {
     this.sceneWidth = width; this.sceneHeight = height;
     this.target.setSize(this.width, this.height); this.compositeUniforms.volumeSize.value.set(this.width, this.height);
   }
-  update(dt, lights = []) {
+  // `calm` (reduced motion) animates no plume: host parcels hold still and
+  // preview-only fog joins the even haze at once.
+  update(dt, lights = [], calm = false) {
     if (this.disposed) return;
     const start = now(); this.lights = this.mode === 'haze' ? [] : lights.slice(0, 16);
-    const changed = this.showAtmosphere ? this.showAtmosphere.paint(this.field,dt) : this.field.advance(dt);
+    this.field.calm = calm && !this.showAtmosphere;
+    const changed = this.showAtmosphere ? this.showAtmosphere.paint(this.field, calm ? 0 : dt) : this.field.advance(dt);
     if (changed) this.upload();
     this.updateMs = now() - start;
   }
@@ -485,7 +492,7 @@ export class VolumetricFog {
     const atmosphere = this.showAtmosphere;
     const visibleAmount = atmosphere && !atmosphere.localVolume && !atmosphere.sample?.['mixed-density'] ? 0 : this.amount;
     u.extinctionPerM.value = this.extinctionPerM;
-    u.mixedDensity.value = atmosphere?.sample?.['mixed-density'] || 0;
+    u.mixedDensity.value = this.mixedDensity;
     u.amount.value = visibleAmount; u.time.value = this.field.time; u.lightCount.value = this.lights.length;
     u.lightShadow.value.fill(-1); let shadows = 0;
     for (let slot = 0; slot < 4; slot++) u[`shadow${slot}`].value = this.dummyShadow;

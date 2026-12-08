@@ -19,6 +19,35 @@ empty to use the model’s default of zero air changes per hour or a 180-second
 half-life. Room dimensions remain in metres. The model combines the natural
 decay and the air exchange, and derives emission from delivered fog DMX.
 
+## A rig without a fog machine
+
+A rig with no profiled fogger, such as the built-in demo show, has no venue fog
+to model. The Room preview then keeps a room of its own so the beams still read
+(#1531). It uses the same unit as the venue model: fog volume at rated output
+density per cubic metre of room air.
+
+- The room stands in an even haze of 0.1. At the default extinction of
+  1.25 m⁻¹ that removes about 12% of the light per metre of sightline.
+- **Fog** under the preview pumps about 43 m³ from a floor nozzle over six
+  seconds. Pressing again while it runs extends the burst, up to eight seconds
+  queued. The same action is in the command palette as **Pump fog into the
+  room**, so it can take a key, a pad or a macro step.
+- The cloud spreads and mixes into the room in about a minute. The room is
+  closed, so nothing is lost on the way: one press raises the even level of a
+  12 × 5 × 10 m room by about 0.07.
+- The excess over the standing haze clears with a 180-second half-life, the
+  venue model's default. The room never clears below its standing haze.
+- **Atmosphere** scales what the preview draws, from none to all of it. It does
+  not change the room.
+- With reduced motion requested, the cloud is shown for eight seconds and then
+  joins the even haze at once.
+
+The work light also lights the haze. Turn it down for the dark-venue look.
+
+Once the rig has a fogger with **Model fog output** on, that room is replaced by
+the venue model. Fog then comes from delivered fog DMX: a fog cue, or the
+venue fog control below. The **Fog** button hides and the palette action says so.
+
 ## Reading the room preview
 
 The three captures show the same three fixtures, aim, light levels, camera and work light in an 8 × 4 × 7 m room. The test show ran a 360 m³/min fog machine at full DMX for two seconds, then stopped its pump. The mixing time was six seconds and the measured clearance half-life was 300 seconds. The preview used the room's extinction coefficient of 2 m⁻¹ and a 7 m reference sightline.

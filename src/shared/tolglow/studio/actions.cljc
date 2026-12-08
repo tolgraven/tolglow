@@ -65,6 +65,8 @@
      :keywords ["play" "pause" "stop" "start" "clock"] :run [:studio/transport-toggle] :requires #{:connected} :continues? true}
     {:id :show/end-all :title "End every running cue" :category :show
      :keywords ["stop" "release" "clear" "instances"] :run [:studio/end-all] :requires #{:connected}}
+    {:id :room/fog :title "Pump fog into the room" :category :show
+     :keywords ["haze" "smoke" "plume" "atmosphere" "more fog"] :run [:studio/preview-burst]}
     {:id :show/export :title "Export show" :category :show
      :keywords ["save" "download" "backup" "file"] :run [:studio/export] :repeatable? false}
     {:id :show/checkpoints :title "Open checkpoints" :category :show
@@ -475,7 +477,7 @@
   (into {"\\" :palette/open "?" :palette/shortcuts "/" :studio/filter "." :action/repeat-last "v" :vim/style
          "s b" :show/blackout-toggle "s t" :show/transport-toggle "s p" :show/play "s s" :show/pause
          "s e" :show/end-all "s h" :show/clear-holds "s x" :show/export "s c" :show/checkpoints
-         "s o" :show/operator-history
+         "s o" :show/operator-history "s f" :room/fog
          "a l" :agent/like "a d" :agent/dislike "a k" :agent/keep
          "m r" :action-macro/record "m s" :action-macro/stop
          "t n" :tabs/next "t p" :tabs/previous "t u" :tabs/reopen

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {fileURLToPath} from 'node:url';
 import {runInNewContext} from 'node:vm';
 import {build} from 'esbuild';
+import {STANDING_HAZE} from '../../../js/preview/fog-field.js';
 
 // Keep the real worker, its two-frame render-ahead queue and the diagnostic
 // probe. Replace only graphics allocation and raster work at the GPU boundary.
@@ -121,8 +122,8 @@ test('a frame published behind a later draw keeps the probe sample of its own dr
   assert.deepEqual(w.probes().map(describe), [
     [1, 'full', true, true, true],
     [2, 'skip-fog-raymarch', false, true, true]]);
-  // The real field's uniform initial haze, stored as float32.
-  assert.deepEqual(w.probes().map(probe => probe.maximumDensity), [Math.fround(.07), Math.fround(.07)]);
+  // The real field's uniform standing haze, stored as float32.
+  assert.deepEqual(w.probes().map(probe => probe.maximumDensity), [Math.fround(STANDING_HAZE), Math.fround(STANDING_HAZE)]);
 });
 
 test('a held fog field renders one captured medium for every later frame while its simulation keeps stepping', async t => {
@@ -135,13 +136,15 @@ test('a held fog field renders one captured medium for every later frame while i
     }
   };
   const fog = () => w.engine().fog;
+  // An even field is drawn without stepping; a pumping source keeps it evolving.
+  fog().field.burst({duration: 8});
   await frames(20);
   const before = fog().field.stats();
   assert.ok(before.steps >= 30, 'the real field stepped');
   const held = w.host.holdRoomFog();
   assert.deepEqual([held.broken, held.meanDensity, held.time], [false, before.meanDensity, before.time]);
   const uploads = fog().uploads, steps = fog().field.steps;
-  // Thirty seconds of frames: unheld, the 100 s decay would remove about 26%.
+  // Thirty seconds of frames: unheld, the plume would mix into the room and start clearing.
   await frames(300);
   const probes = w.probes().slice(-300);
   assert.equal(probes.length, 300);
@@ -159,11 +162,27 @@ test('a held fog field renders one captured medium for every later frame while i
   assert.equal(w.probes().at(-1).fogHold.broken, 'fog field replaced while held');
 });
 
-test('without a hold the same field decays across a comparison-length run', async t => {
+test('without a hold a plume keeps changing across a comparison-length run, and an even field does not', async t => {
   const w = await worker(); t.after(() => w.dispose());
   let time = 0, frameId = 0;
-  for (let i = 0; i < 320; i++) {time += 100; await w.refresh(time); await w.advance(time + 4); w.acknowledge(++frameId);}
-  const probes = w.probes();
-  assert.ok(probes.at(-1).meanDensity < .8 * probes[0].meanDensity, 'mean density loses over 20% in 32 s');
-  assert.equal(probes.at(-1).fogHold, null);
+  const frames = async n => {
+    for (let i = 0; i < n; i++) {time += 100; await w.refresh(time); await w.advance(time + 4); w.acknowledge(++frameId);}
+  };
+  const fog = () => w.engine().fog;
+  // The standing haze alone is stationary: it neither steps nor uploads.
+  await frames(40);
+  assert.ok(fog().field.settled);
+  const steps = fog().field.steps, uploads = fog().uploads;
+  await frames(40);
+  assert.deepEqual([fog().field.steps, fog().uploads], [steps, uploads]);
+  assert.ok(w.probes().slice(-40).every(p => p.meanDensity === Math.fround(STANDING_HAZE)));
+  // A plume disperses under the samples that follow it.
+  fog().field.burst({duration: 2});
+  await frames(40);
+  const fresh = w.probes().at(-1);
+  await frames(320);
+  const late = w.probes().at(-1);
+  assert.ok(late.maximumDensity < .8 * fresh.maximumDensity, 'the plume thins by over 20% in 32 s');
+  assert.ok(late.meanDensity > Math.fround(STANDING_HAZE), 'what it emitted is still in the room');
+  assert.equal(late.fogHold, null);
 });

@@ -2001,5 +2001,13 @@
 (rf/reg-event-fx :studio/preview-reset
   (fn [{:keys [db]} _]
     {:db (assoc-in db [:ui :preview-settings :camera] "audience") :studio/preview [:reset nil]}))
-(doseq [[event action] [[:studio/preview-burst :burst] [:studio/preview-resize :resize]]]
-  (rf/reg-event-fx event (fn [_ [_ value]] {:studio/preview [action value]})))
+;; More fog now (#1531). A rig without profiled foggers pumps the preview's own
+;; room. One with them makes fog through DMX: a fog cue or the venue fog
+;; control drives the pump, and the preview shows what that delivered.
+(rf/reg-event-fx :studio/preview-burst
+  (fn [{:keys [db]} _]
+    (if (get-in db [:show :output :atmosphere])
+      {:dispatch [:studio/toast "This rig makes fog through its DMX foggers: run a fog cue or arm venue fog control."]}
+      {:studio/preview [:burst nil]})))
+
+(rf/reg-event-fx :studio/preview-resize (fn [_ [_ value]] {:studio/preview [:resize value]}))

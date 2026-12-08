@@ -115,9 +115,10 @@ function inspect(engine) {
       fogHold: holdState()};
     return value;
   };
-  // Measurement-only stationary medium. The manual preview's field decays
-  // toward empty air (100 s time constant), so a later sample would otherwise
-  // render a thinner medium than an earlier one. After each simulation step
+  // Measurement-only stationary medium. A plume in the manual preview's field
+  // mixes into the room and clears toward the standing haze, so a later sample
+  // would otherwise render a different medium from an earlier one. An even
+  // field no longer steps at all, and then there is nothing to restore. After each simulation step
   // the held field is restored to one captured state before its texture
   // upload: the step and upload still cost what they cost in production,
   // but every frame of every sample renders the same density and fog time.
