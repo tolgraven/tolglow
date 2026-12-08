@@ -5,8 +5,10 @@
             [clojure.test :refer [deftest is testing]]
             [tolglow.automation.red-show :as red-show]
             [tolglow.effects.prefabs :as prefabs]
+            [tolglow.persistence :as persistence]
             [tolglow.registry :as registry]
             [tolglow.rig.cue-intent :as intent]
+            [tolglow.rig.geometry :as geometry]
             [tolglow.rig.roles :as roles]
             [tolglow.showcase :as showcase]))
 
@@ -148,3 +150,63 @@
     (is (not= (:digest record) (:digest (intent/analyze (assoc-in model material-path 0.2)))))
     (is (= record (intent/analyze (assoc-in captured material-path 0.2))))
     (is (not= (:digest record) (:digest (intent/analyze rebound))))))
+
+
+(defn- with-span
+  "Red show plus a cue over the front washes whose metre parameters exercise
+  each frame rule: one length across the washes, one short length, a point on
+  the floor and a point in the air."
+  [intent]
+  (let [model (red-show/model)
+        washes [:wash-1 :wash-3 :wash-5 :wash-7]
+        positions (keep #(geometry/fixture-position (some (fn [f] (when (= % (:id f)) f)) (get-in model [:rig :fixtures]))) washes)
+        [lo hi] (geometry/bounds positions)
+        extent (apply max (map - hi lo))
+        point {:type :vector :size 3 :bounds [-6.0 6.0] :semantic/type :position :unit :m}]
+    [extent
+     (update model :registry
+             (fn [r] (-> r
+                         (registry/publish :effects {:id :span :version 1 :targets washes
+                                                     :params {:wavelength {:type :number :default (* 1.05 extent) :bounds [0.0 40.0] :unit :m}
+                                                              :radius {:type :number :default 0.5 :bounds [0.0 40.0] :unit :m}
+                                                              :floor-spot (assoc point :default [0.0 0.0 1.0])
+                                                              :air-spot (assoc point :default [0.0 2.0 1.0])
+                                                              :level {:type :number :default 1.0 :bounds [0.0 1.0]}}
+                                                     :outputs {:dimmer 1.0}})
+                         (registry/publish :cues (cond-> {:id :span :effect-id :span :version 1}
+                                                   intent (assoc :intent intent))))))]))
+
+(deftest spatial-parameters-get-a-frame-by-rule-or-declaration
+  (let [[_ model] (with-span nil)
+        row (get (cue-rows (intent/analyze model)) :span)]
+    (testing "derived by the IR2 rule"
+      (is (= {:wavelength {:frame :group :reason :group-extent}
+              :radius {:frame :rig :reason :default}
+              :floor-spot {:frame :surface :reason :on-surface :surface :floor}
+              :air-spot {:frame :room :reason :in-room}}
+             (:frames row))
+          "a unitless :level has no frame")
+      (is (= {:frame :rig :reason :no-room}
+             (get-in (cue-rows (intent/analyze (update-in model [:rig] dissoc :room))) [:span :frames :air-spot]))))
+    (testing "declared on the cue: the frame wins, the rule's answer stays beside it"
+      (let [[_ declared] (with-span {:frames {:radius :group} :pin :keep-exactly :note "Ring around the riser"})
+            record (intent/analyze declared)
+            row (get (cue-rows record) :span)]
+        (is (= {:frame :group :reason :declared :derived :rig} (get-in row [:frames :radius])))
+        (is (= :keep-exactly (:pin row)))
+        (is (= "Ring around the riser" (:note row)))
+        (is (not= (:digest (intent/analyze model)) (:digest record)))
+        (is (= record (intent/analyze (repatch declared))) "repatching leaves the record alone")
+        (testing "and it survives a save and load of the show"
+          (let [loaded (:model (persistence/read-string (persistence/write-string declared)))]
+            (is (= {:frames {:radius :group} :pin :keep-exactly :note "Ring around the riser"}
+                   (get-in loaded [:registry :cues :span :intent])))
+            (is (= record (intent/analyze loaded)))))))))
+
+(deftest declared-intent-is-validated
+  (let [cue {:id :c :effect-id :accent}
+        errors #(registry/validate-definition :cues (assoc cue :intent %))]
+    (is (empty? (errors {:frames {:radius :group} :pin :may-drop :note "ok"})))
+    (doseq [bad [:keep {:frames {:radius :stage}} {:frames {"radius" :rig}} {:pin :always}
+                 {:note (apply str (repeat 501 "x"))} {:frames {} :colour :red}]]
+      (is (seq (errors bad)) (pr-str bad)))))

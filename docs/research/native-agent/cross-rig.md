@@ -93,6 +93,16 @@ surveyed revision.
 | Look measurement | [`lighting_activity.clj`](../../../src/tolglow/lighting_activity.clj), [`automation/prediction.clj`](../../../src/tolglow/automation/prediction.clj), [`show/preview.clj`](../../../src/tolglow/show/preview.clj) | Brightness, coverage, flashing, movement and strobe from the committed frame; a hypothetical frame for proposed launches through the real compiler and patch; per-fixture rows with pose and beam footprint |
 | Audition | [`show/scene_draft.clj`](../../../src/tolglow/show/scene_draft.clj) | A scene draft renders in the Room without touching the live show |
 
+[`rig/cue_intent.clj`](../../../src/tolglow/rig/cue_intent.clj) (#882)
+analyses a show's cues into roles, attributes and, for each metre-valued
+parameter, its IR2 frame (`:group`, `:surface`, `:room` or `:rig`) with the
+rule's reason. A cue's declared intent is show data on the cue,
+`:intent {:frames {param frame} :pin :keep-exactly|:may-drop :note "…"}`;
+a declared frame replaces the derived one, which stays beside it. Edit it in
+Studio's Definitions editor or from the REPL like any cue field, then read
+`(tolglow.rig.cue-intent/analyze model)`. `translate` does not yet scale by
+the decided frame.
+
 Since #883's first slice, [`rig/translate.clj`](../../../src/tolglow/rig/translate.clj)
 implements XR1–XR5, XR12, XR15 and XR16 for saved shows: rig-box frames,
 metre scaling by `:unit :m`, per-role minimum-cost assignment and a record with
