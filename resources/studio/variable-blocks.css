@@ -1,27 +1,21 @@
-.variable-blocks {grid-column: 1 / -1; min-width: 0}
-.variable-blocks .panel-top {gap: 1rem}
-.variable-blocks .panel-top h2 {font-size: var(--font-l); letter-spacing: -.025em}
-.variable-block-workspace {display: grid; grid-template-columns: minmax(13rem, .7fr) minmax(0, 1.6fr); align-items: start}
-.variable-block-workspace > fieldset {border: 0; margin: 0; padding: 0; min-width: 0}
+/* Show variable chains live in Compose rows (compose-rows.css); the row
+   body carries .variable-chain. The finder's row stacks the finder over
+   the editor of a chain that has no row of its own yet. */
+.variable-chain fieldset {border: 0; margin: 0; padding: 0; min-width: 0}
+.variable-block-workspace {display: grid; gap: var(--space-m); grid-template-columns: minmax(0, 1fr)}
 .variable-block-workspace > fieldset .form-row {display: grid; grid-template-columns: minmax(0, 1fr); gap: .5rem}
 .variable-block-workspace > fieldset label {margin: 0}
 .variable-block-workspace > fieldset button {justify-self: start}
-.variable-block-workspace .form-body {display: grid; gap: .85rem}
-.variable-block-workspace .form-row {margin: 0}
-.variable-block-workspace select, .variable-block-workspace input {max-width: 100%; min-width: 0}
-.variable-block-workspace button, .variable-block-workspace select, .variable-block-workspace input {min-height: 3.1429rem}
-.variable-block-workspace summary {cursor: pointer; min-height: 3.1429rem; align-content: center}
-.variable-block-workspace .variable-block-editor {border-inline-start: var(--line-width-hair) solid var(--line)}
-.variable-block-editor h3 {margin: 0; font-variant-numeric: tabular-nums}
-.variable-block-editor .block-trace-viewport {min-height: 2.2858rem}
+.variable-chain .form-body {display: grid; gap: .85rem; padding: 0}
+.variable-chain .form-row {margin: 0}
+.variable-chain select, .variable-chain input {max-width: 100%; min-width: 0}
+.variable-chain button, .variable-chain select, .variable-chain input {min-height: 3.1429rem}
+.variable-chain summary {cursor: pointer; min-height: 3.1429rem; align-content: center}
+.variable-block-workspace .variable-block-editor {border-block-start: var(--line-width-hair) solid var(--line); padding-block-start: var(--space-m)}
+.variable-chain .block-trace-viewport {min-height: 2.2858rem}
 .variable-block-editor .button-row {display: flex; gap: .5rem; flex-wrap: wrap}
-.variable-blocks [role=alert] {color: var(--danger)}
-.variable-block-workspace > p {grid-column: 1 / -1; margin: 0}
-@media (max-width: 45.625rem) {
-  .variable-block-workspace {grid-template-columns: minmax(0, 1fr)}
-  .variable-block-workspace .variable-block-editor {border-inline-start: 0; border-top: var(--line-width-hair) solid var(--line)}
-}
-.variable-block-workspace .secondary {border: var(--line-width-hair) solid #48553f; border-radius: var(--radius); background: #283322; color: var(--text); padding: .55rem .9rem; font-size: var(--font-xs)}
-.variable-block-workspace .secondary:hover {background: #35452d}
-.variable-block-workspace .block-stage-blend, .variable-block-workspace .block-input, .variable-block-workspace .block-stage-add {gap: .5rem .8rem}
-.variable-block-workspace .block-stage label {display: inline-flex; align-items: center; gap: .45rem}
+.variable-chain [role=alert] {color: var(--danger)}
+.variable-chain .secondary {border: var(--line-width-hair) solid #48553f; border-radius: var(--radius); background: #283322; color: var(--text); padding: .55rem .9rem; font-size: var(--font-xs)}
+.variable-chain .secondary:hover {background: #35452d}
+.variable-chain .block-stage-blend, .variable-chain .block-input, .variable-chain .block-stage-add {gap: .5rem .8rem}
+.variable-chain .block-stage label {display: inline-flex; align-items: center; gap: .45rem}

@@ -341,7 +341,7 @@ try {
   assert.equal(await list(peeking).count(), 0, 'hover opens no list inside a peek');
   await peeked.click();
   await list(peeking).waitFor();
-  assert.equal(await peeking.locator('#row-perform-wander[data-open]').count(), 1, 'a press pins the row');
+  await peeking.locator('#row-perform-wander[data-open]').waitFor();   // a press pins the row, a frame later
   await options(peeking).first().hover();
   await peeking.waitForTimeout(400);
   assert.equal(await list(peeking).count(), 1, 'the list stays while the pointer is on it');
@@ -356,6 +356,7 @@ try {
   short.on('pageerror', error => errors.push(String(error)));
   await short.addInitScript(pinRows);
   await short.goto(origin + '/compose');
+  await short.locator('#new-composition').click();   // the editor lives in the draft's row
   const cue = short.locator('#slot-cue');
   await cue.waitFor();
   await cue.scrollIntoViewIfNeeded();

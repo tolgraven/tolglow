@@ -36,9 +36,23 @@
   padding: var(--space-xs) var(--space-s);
 }
 
+/* What a group has to say after its rows: the outcome of a change made in
+   one of them, which may have removed the row that made it. */
+.row-group__note {
+  font-size: var(--font-s);
+  margin: 0;
+  padding: var(--space-xs) var(--space-s);
+}
+
+.row-group__note[role="alert"] {
+  color: var(--danger);
+}
+
 /* The one thing a group can add ("Add truss"), at the end of its heading
    without making the heading taller than a plain one. */
 .row-group__action {
+  display: flex;
+  gap: var(--space-s);
   margin-block: calc(-1 * var(--space-xs));
   margin-inline-start: auto;
 }
@@ -294,19 +308,26 @@
 /* The peek waits --row-peek-delay. `display` cannot be delayed, so the body
    is in the tree at once but stays `visibility: hidden` (no hit testing, no
    focus) until the delay has run: a pointer crossing rows on its way
-   elsewhere never clicks an unseen control. `data-shut` holds a row closed
-   after a click that unpinned it, until the pointer leaves. */
+   elsewhere never clicks an unseen control. It also stays flat (scaled to
+   no height) for that long, so an unseen peek under the page's last row
+   doesn't make the page longer: scrolling into that unseen stretch moved
+   the row from under the pointer, which closed the peek, which moved the
+   row back. `data-shut` holds a row closed after a click that unpinned
+   it, until the pointer leaves. */
 @media (hover: hover) and (pointer: fine) {
   .row--has-body:hover:not([data-open], [data-shut]) .row__body {
     display: block;
     opacity: 1;
-    transition: display 0s allow-discrete, opacity var(--duration-fast) var(--ease-out) var(--row-peek-delay), visibility 0s var(--row-peek-delay);
+    transform: none;
+    transform-origin: top;
+    transition: display 0s allow-discrete, opacity var(--duration-fast) var(--ease-out) var(--row-peek-delay), transform 0s var(--row-peek-delay), visibility 0s var(--row-peek-delay);
     visibility: visible;
   }
 
   @starting-style {
     .row--has-body:hover:not([data-open], [data-shut]) .row__body {
       opacity: 0;
+      transform: scaleY(0);
       visibility: hidden;
     }
   }

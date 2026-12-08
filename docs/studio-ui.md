@@ -67,8 +67,32 @@ selection, duration, reorder and removal. Each slot expands into the same typed
 parameter controls used by live effects. Overrides compose with cue/effect
 defaults, survive save/reopen, and can reset to defaults without changing a
 running effect. Macros launch together; sequences use once,
-loop, ping-pong or random traversal. Save, save-and-play, stop and reopening saved
-compositions all invoke the corresponding local API.
+loop, ping-pong or random traversal. Save, save-and-play, play, stop and
+reopening saved compositions all invoke the corresponding local API.
+
+Compose is a sheet of rows under a filter (`/`). **Macros & sequences** has
+one row per saved composition: its name, how it plays (macro, sequence,
+loop, back and forth, random order), how many steps it holds, and **Play**
+or **Stop** on the line. Resting the pointer on a row peeks at its steps,
+read only; clicking pins it open. **Edit** loads the composition into the
+editor, which then sits inside that row. There is one draft at a time, so
+one row holds the editor; editing another replaces the draft. **New** starts
+a draft in a row of its own until its first save. **Capture running** saves
+the cues that are playing as a macro.
+
+A composition's identifier is not a field. A new one is saved under its name
+as a slug (`Evening drift` becomes `evening-drift`), numbered when that is
+taken, so a new composition never replaces a saved one. A saved composition
+keeps its identifier when renamed. The editor shows it beside Save
+("Saved as …") because the API and agents name compositions by it.
+
+**Variable chains** has one row per show variable that passes through
+stages before effects read it: the row names the variable and its stage
+count, its peek reads the chain as a sentence and plots the live value.
+**Edit** opens the stage editor in that row. **Add chain** opens a row that
+finds a variable (search the live sources, or type a path); its first save
+gives the chain its own row and closes the finder. The outcome of a save or
+removal is written under the group, since a removal takes its row with it.
 
 In **Definitions**, search the registry by effect or cue name or ID. The selected
 entry shows its version. **New** opens an unpublished draft. The same toolbar
@@ -1670,7 +1694,7 @@ disjoint membership.
 
 ## Composing on a touch screen
 
-In **Compose**, select a cue and use **Add cue** to append a slot. Each row keeps its move and remove buttons beside its cue name. Open **Parameters** to override inputs or **Layer transforms** to change how this slot affects earlier heads. A sequence exposes each step's duration and musical unit. A macro launches its slots together. Saved compositions appear in a horizontal list when the show has any.
+In **Compose**, select a cue and use **Add cue** to append a slot. Each row keeps its move and remove buttons beside its cue name. Open **Parameters** to override inputs or **Layer transforms** to change how this slot affects earlier heads. A sequence exposes each step's duration and musical unit. A macro launches its slots together. Each saved composition is a row: tap it to see its steps, **Edit** to change them, **Play** on the line to run it. Step lines stay on one line each from 50rem of editor width and stack into two below.
 
 In **Rig & space**, **Explore**, **Move** and **Rotate** use the full editor width for the room. **Draw path** opens duration, playback, curve, target and publication controls beside the canvas on wide screens or below it on phones. Changing tools keeps the path draft. **Aim at surface**, **Pixel layouts** and the volume tools open their own controls. On a narrow screen, swipe the tool row or focus its buttons with Tab to reach the later tools.
 

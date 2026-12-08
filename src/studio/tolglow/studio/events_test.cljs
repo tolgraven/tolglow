@@ -1654,6 +1654,67 @@
     (is (= 0.7 (:level (events/slot-parameters (:db reset) 0))))
     (is (= 0.7 (get-in y [:db :show :instances 0 :params :level])))))
 
+(deftest a-new-composition-takes-its-identifier-from-its-name
+  (let [saved [{:id "evening-drift" :name "Evening drift" :slots [{:cue-id "ember"}]}
+               {:id :chase :name "Chase" :slots [{:cue-id "ember"}]}]
+        db (assoc-in base [:show :compositions] saved)]
+    (testing "a slug of the name, numbered past the saved ones"
+      (is (= "slow-build" (events/composition-draft-id "Slow build" saved)))
+      (is (= "evening-drift-2" (events/composition-draft-id "Evening drift" saved)))
+      (is (= "chase-2" (events/composition-draft-id "Chase" saved)))
+      (is (= "evening-drift-3" (events/composition-draft-id "Evening drift" (conj saved {:id "evening-drift-2"}))))
+      (is (= "untitled" (events/composition-draft-id "  " saved))))
+    (testing "New starts a draft that is nobody's saved composition and opens its row"
+      (let [made (transition db [:studio/composition-new])]
+        (is (= "new-composition" (get-in made [:db :ui :composition :id])))
+        (is (nil? (get-in made [:db :ui :composition-saved-id])))
+        (is (nil? (events/composition-editing (:db made))))
+        (is (= [:row/pin events/composition-draft-row true] (:dispatch made)))
+        (testing "and its identifier follows the name until it is saved"
+          (let [named (:db (transition (:db made) [:studio/composition-name "Evening drift"]))]
+            (is (= "Evening drift" (get-in named [:ui :composition :name])))
+            (is (= "evening-drift-2" (get-in named [:ui :composition :id])))))))
+    (testing "a saved composition keeps its identifier when renamed"
+      (let [opened (transition db [:studio/composition-open (first saved)])
+            renamed (:db (transition (:db opened) [:studio/composition-name "Dusk"]))]
+        (is (= [:row/pin (events/composition-row "evening-drift") true] (:dispatch opened)))
+        (is (= "evening-drift" (:id (events/composition-editing (:db opened)))))
+        (is (= "Dusk" (get-in renamed [:ui :composition :name])))
+        (is (= "evening-drift" (get-in renamed [:ui :composition :id])))
+        (is (= "evening-drift" (get-in (transition renamed [:studio/composition-save false]) [:studio/http :body :id])))))
+    (testing "a first save never lands on a saved composition, and a second keeps the first's identifier"
+      (let [draft (assoc-in db [:ui :composition] {:id "evening-drift" :name "Evening drift" :mode "sequence"
+                                                   :slots [{:cue-id "ember" :params {} :duration {:beats 1}}]})
+            first-save (transition draft [:studio/composition-save false])
+            again (transition (:db first-save) [:studio/composition-save true])]
+        (is (= "evening-drift-2" (get-in first-save [:studio/http :body :id])))
+        (is (= [:studio/composition-saved "evening-drift-2" false] (get-in first-save [:studio/http :on-success])))
+        (is (= "evening-drift-2" (get-in again [:studio/http :body :id])))
+        (is (= "evening-drift-2" (get-in again [:db :ui :composition-saved-id])))))
+    (testing "a save opens the saved row, and Save & play then plays it"
+      (let [draft (assoc-in db [:ui :composition :id] "slow-build")
+            saved-fx (transition draft [:studio/composition-saved "slow-build" true nil])]
+        (is (= [[:dispatch [:row/pin (events/composition-row "slow-build") true]]
+                [:dispatch [:studio/composition-run "slow-build"]]]
+               (remove nil? (:fx saved-fx))))
+        (is (= "/api/composition/run" (get-in (transition draft [:studio/composition-run "slow-build"]) [:studio/http :path])))
+        (is (= "slow-build" (get-in (transition draft [:studio/composition-run "slow-build"]) [:studio/http :body :id])))
+        (is (= :chase (get-in (transition draft [:studio/composition-stop :chase]) [:studio/http :body :id])))
+        (is (= "slow-build" (get-in (transition draft [:studio/composition-stop]) [:studio/http :body :id])))))))
+
+(deftest composition-rows-say-how-a-composition-plays
+  (is (= "macro" (views/composition-kind {:mode :macro :loop "loop"})))
+  (is (= "sequence" (views/composition-kind {:mode "sequence" :loop "once"})))
+  (is (= "sequence" (views/composition-kind {})))
+  (is (= "loop" (views/composition-kind {:mode "sequence" :loop :loop})))
+  (is (= "back and forth" (views/composition-kind {:loop "ping-pong"})))
+  (is (= "random order" (views/composition-kind {:loop "random"})))
+  (is (= "1 beat" (views/slot-length {:duration {:beats 1}})))
+  (is (= "2 bars" (views/slot-length {:duration {:bars 2}})))
+  (is (= "250 ms" (views/slot-length {:duration-ms 250})))
+  (is (= "1 ms" (views/slot-length {:duration {:ms 1}})))
+  (is (= "4 beats" (views/slot-length {}))))
+
 (deftest composition-steps-name-empty-and-muted-saved-steps
   (let [cues [{:id "ember" :name "Ember"}]]
     (is (= "Ember" (views/slot-title cues {:cue-id "ember"})))

@@ -7,6 +7,7 @@
             [tolglow.studio.block-builder :as builder]
             [tolglow.studio.block-inspector :as inspector]
             [tolglow.studio.block-trace :as trace]
+            [tolglow.studio.ui.row :as row]
             [tolglow.studio.visibility :refer [watch-visibility]]))
 
 (defn- view [db] (get-in db [:server-projection :view]))
@@ -42,11 +43,22 @@
 (rf/reg-event-db ::edit-stages
   ;; The stage editor sends a function of the current stages; see block-builder/stage-list.
   (fn [db [_ f]] (update-form db #(-> % (update :stages (comp f vec)) (dissoc :error :notice)))))
+
+(defn row-id
+  "The Compose row of the chain bound to `path` (ui/row id)."
+  [path]
+  (str "compose/variable/" (label path)))
+
+(def new-row
+  "The Compose row that finds a variable for a new chain."
+  "compose/variable-new")
+
+;; Opens or closes the row that finds a variable for a new chain.
 (rf/reg-event-fx ::toggle
   (fn [{:keys [db]} _]
     (let [open? (not (:open? (form db)))]
       (cond-> {:db (update-form db assoc :open? open?)}
-        open? (assoc :dispatch [::search])))))
+        open? (assoc :fx [[:dispatch [::search]] [:dispatch [:row/pin new-row true]]])))))
 
 (rf/reg-event-fx ::search
   (fn [{:keys [db]} _]
@@ -73,9 +85,13 @@
                          (assoc :path path :expected saved :stages (:stages spec) :type (or (:type spec) type :number)
                                 :fixed? (contains? spec :base) :base-str (if (some? base) (pr-str base) "0.0"))))))
 
-(rf/reg-event-db ::choose
-  (fn [db [_ path type]]
-    (if (and path (nil? (:pending (form db)))) (choose db path type) db)))
+;; Loads the chain of `path` into the editor. A saved chain's editor sits
+;; in its row, so that row opens; a new one stays in the finder's row.
+(rf/reg-event-fx ::choose
+  (fn [{:keys [db]} [_ path type]]
+    (when (and path (nil? (:pending (form db))))
+      (cond-> {:db (choose db path type)}
+        (contains? (:bindings (settings db)) path) (assoc :dispatch [:row/pin (row-id path) true])))))
 
 (defn- read-base [source]
   (let [input (readers/string-push-back-reader source)
@@ -108,14 +124,21 @@
                            :on-failure [::failed owner token]}})
           (catch js/Error e {:db (update-form db assoc :error (.-message e))}))))))
 
-(rf/reg-event-db ::submitted
-  (fn [db [_ identity token value receipt]]
-    (if-not (matches? db identity token :pending) db
+
+(rf/reg-event-fx ::submitted
+  (fn [{:keys [db]} [_ identity token value receipt]]
+    (when (matches? db identity token :pending)
       (if (= :accepted (:status receipt))
-        (update-form db #(cond-> (assoc % :pending nil :expected value :confirmed (:revision receipt)
-                                         :notice (if value "Variable chain saved." "Variable chain removed."))
-                           (nil? value) (assoc :path nil :stages [])))
-        (update-form db assoc :pending nil :error (or (:message receipt) "The change has not been confirmed."))))))
+        (cond-> {:db (update-form db #(cond-> (assoc % :pending nil :expected value :confirmed (:revision receipt)
+                                                      :notice (if value "Variable chain saved." "Variable chain removed."))
+                                        (nil? value) (assoc :path nil :stages [])
+                                        ;; A first save ends the search for a variable.
+                                        (and value (nil? (:expected %))) (assoc :open? false)))}
+          ;; A first save gives the chain a row of its own: the editor moves
+          ;; there, so it opens.
+          value (assoc :dispatch [:row/pin (row-id (:path (form db))) true]))
+        {:db (update-form db assoc :pending nil :error (or (:message receipt) "The change has not been confirmed."))}))))
+
 (rf/reg-event-db ::failed
   (fn [db [_ identity token message]]
     (if (matches? db identity token :pending) (update-form db assoc :pending nil :error message) db)))
@@ -128,11 +151,9 @@
     (for [[i {:keys [path]}] (map-indexed vector choices)]
       ^{:key (pr-str path)} [:option {:value i} (label path)])]])
 
-(defn- find-variable [ui settings]
-  (let [choose! #(rf/dispatch-sync [::choose %1 %2])
-        saved (mapv (fn [path] {:path path}) (sort-by pr-str (keys (:bindings settings))))]
+(defn- find-variable [ui]
+  (let [choose! #(rf/dispatch-sync [::choose %1 %2])]
     [:div.form-body
-     (when (seq saved) [picker "Saved chains" saved choose!])
      [:form.form-row {:on-submit (fn [e] (.preventDefault e) (rf/dispatch [::search]))}
       [:label "Find live variables" [:input {:type "search" :max-length 256 :value (:search ui "")
                                              :on-change #(rf/dispatch-sync [::edit :search (text-of %)])}]]
@@ -165,7 +186,6 @@
         changed? (and (or (nil? confirmed) (>= revision confirmed)) (not= expected current))
         edit! #(rf/dispatch-sync [::edit %1 %2])]
     [:div.form-body.variable-block-editor
-     [:h3 (label path)]
      (when changed? [:div {:role "alert"} "Another session changed this binding. "
                      [:button.button {:data-icon "refresh-cw" :type "button" :on-click #(rf/dispatch [::choose path (:type ui)])} "Reload binding"]])
      [:div.form-row
@@ -189,16 +209,64 @@
        [:div.block-trace-viewport [watch-visibility
                                    (fn [visible?] (when visible? [live-trace path]))]])]))
 
-(defn panel []
-  (let [ui @(rf/subscribe [::ui]) saved @(rf/subscribe [::settings])]
-    [:section.panel.variable-blocks {:aria-label "Show variable chains"}
-     [:div.panel-top [:h2 "Show variable chains"]
-      [:button.button {:data-icon (if (:open? ui) "x" "pencil") :type "button" :aria-expanded (boolean (:open? ui))
-                       :on-click #(rf/dispatch [::toggle])} (if (:open? ui) "Close editor" "Edit variable chains")]]
-     (when (:open? ui)
-       [:div.variable-block-workspace
-        [:fieldset {:disabled (boolean (:pending ui))} [find-variable ui saved]]
-        (when (:path ui)
-          [watch-visibility (fn [visible?] [chain-editor ui saved visible?])])
-        (when-let [error (:error ui)] [:p.form-body {:role "alert"} error])
-        (when-let [message (:notice ui)] [:p.form-body {:role "status"} message])])]))
+(defn stage-names
+  "The stages of a saved chain in order, by the name the block library
+  gives each block; the block's own id until the library has arrived."
+  [library stages]
+  (mapv (fn [{:keys [block]}] (or (get-in library [block :name]) (some-> block name) "stage")) stages))
+
+(defn- chain-summary
+  "What a saved chain does, read only: the peek of its row."
+  [path spec visible?]
+  (let [library (when visible? @(rf/subscribe [:studio/remote [:runtime/block-library]]))
+        names (stage-names library (:stages spec))]
+    [:div.variable-chain-summary
+     [:p.variable-chain-stages
+      (if (contains? spec :base) "A fixed value" "The live value")
+      (if (seq names) (str " through " (str/join ", then " names) ".") " with no stages.")]
+     [:div.block-trace-viewport (when visible? [live-trace path])]
+     [:div.button-row
+      [:button.button {:data-icon "pencil" :type "button" :on-click #(rf/dispatch [::choose path (:type spec)])} "Edit"]]]))
+
+(defn- chain-row [path spec ui saved]
+  (let [editing? (= path (:path ui)) n (count (:stages spec))]
+    [row/row {:id (row-id path) :title (label path) :status :active :body-class "variable-chain"
+              :values [["" (str n " stage" (when (not= 1 n) "s"))]
+                       ["" (when (contains? spec :base) "fixed input")]
+                       ["" (when (and (:type spec) (not= :number (:type spec))) (name (:type spec)))]
+                       ["" (when editing? "editing")]]}
+     [watch-visibility
+      (fn [visible?]
+        (if editing?
+          [:fieldset {:disabled (boolean (:pending ui))} [chain-editor ui saved visible?]]
+          [chain-summary path spec visible?]))]]))
+
+(defn panel
+  "Show variable chains as a group of rows: one per saved chain, and one
+  that finds a variable for a new chain while that is asked for."
+  []
+  (let [ui @(rf/subscribe [::ui]) saved @(rf/subscribe [::settings])
+        bindings (:bindings saved)
+        new? (and (:path ui) (not (contains? bindings (:path ui))))]
+    (into [row/group {:id "compose/variables" :title "Variable chains"
+                      :meta "stages a show variable passes through"
+                      :action [:button.text-button {:data-icon (if (:open? ui) "x" "plus") :type "button"
+                                                    :aria-expanded (boolean (:open? ui))
+                                                    :on-click #(rf/dispatch [::toggle])}
+                               (if (:open? ui) "Close finder" "Add chain")]}]
+          (concat
+            (for [path (sort-by pr-str (keys bindings))]
+              ^{:key (pr-str path)} [chain-row path (get bindings path) ui saved])
+            [(when (:open? ui)
+               ^{:key "new"}
+               [row/row {:id new-row :title "New chain" :status :info :open? true :body-class "variable-chain"
+                         :values [["" (if new? (label (:path ui)) "choose a variable")]]}
+                [:div.variable-block-workspace
+                 [:fieldset {:disabled (boolean (:pending ui))} [find-variable ui]]
+                 (when new?
+                   [watch-visibility (fn [visible?] [chain-editor ui saved visible?])])]])
+             (when (and (empty? bindings) (not (:open? ui)))
+               ^{:key "empty"}
+               [:p.row-group__empty "No chains yet. Add chain binds a show variable to stages such as smoothing or delay."])
+             (when-let [error (:error ui)] ^{:key "error"} [:p.row-group__note {:role "alert"} error])
+             (when-let [message (:notice ui)] ^{:key "notice"} [:p.row-group__note {:role "status"} message])]))))

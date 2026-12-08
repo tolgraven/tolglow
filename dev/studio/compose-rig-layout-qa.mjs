@@ -25,7 +25,6 @@ async function screenshot(page, path) {
 
 async function editSteps(page, slots, label, capture) {
   await page.locator('#composition-name').fill('Evening drift · ' + label);
-  await page.locator('#composition-id').fill('layout-' + label);
   for (const [index, cue] of ['ember', 'sweep', 'breathe', 'orbital'].entries()) {
     await page.locator('#slot-cue').selectOption(cue);
     await page.locator('#add-slot').click();
@@ -58,8 +57,10 @@ async function saveAndReopenAsMacro(page, slots, label, capture) {
 
   await page.locator('#new-composition').click();
   await slots.first().waitFor({ state: 'detached' });
-  const saved = page.locator('[data-composition-id="layout-' + label + '"]');
-  await saved.getByRole('button', { name: 'Open' }).click();
+  // The identifier comes from the name; the saved composition is a row.
+  const saved = page.locator('#row-compose-composition-evening-drift-' + label);
+  if (await saved.getAttribute('data-open') === null) await saved.locator('.row__head').click();
+  await saved.getByRole('button', { name: 'Edit' }).click();
   await slots.nth(3).waitFor();
   assert.equal(await behavior.inputValue(), 'macro');
   await behavior.selectOption('sequence');
@@ -101,9 +102,10 @@ async function exercisePage(page, label, viewport) {
 
   await page.goto(origin + '/compose');
   await page.locator('#connection-dot.connected').waitFor({ state: 'attached' });
-  await page.locator('#slot-cue option[value=orbital]').waitFor({ state: 'attached' });
+  // New opens the draft's row; the editor exists only inside a row.
   await page.locator('#new-composition').click();
-  await page.waitForFunction(() => document.querySelector('#composition-name').value === 'New composition');
+  await page.waitForFunction(() => document.querySelector('#composition-name')?.value === 'New composition');
+  await page.locator('#slot-cue option[value=orbital]').waitFor({ state: 'attached' });
   const slots = page.locator('.composition-slot');
   await editSteps(page, slots, label, capture);
   const steps = await rectangles(slots);

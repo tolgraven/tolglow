@@ -91,6 +91,8 @@
 
 (deftest saving-in-compose-leaves-the-cards-to-the-show
   (let [db (-> (events/initial-db "card-grid-test")
+               ;; An opened macro: it keeps the identifier it was saved under.
+               (assoc-in [:ui :composition-saved-id] "m")
                (assoc-in [:ui :composition] {:id "m" :mode "macro" :cards [{:slot-id "a" :size "large"}]
                                              :slots [{:id "a" :cue-id "ember"}]}))]
     (is (= {:expected-epoch nil :id "m" :mode "macro" :slots [{:id "a" :cue-id "ember"}]}
