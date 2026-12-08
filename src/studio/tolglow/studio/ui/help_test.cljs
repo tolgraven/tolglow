@@ -6,5 +6,5 @@
   (is (= [:div.panel-help [:p.small.muted.panel-help__lead "One line."] nil]
          (help/<help> "One line.")))
   (is (= [:div.panel-help [:p.small.muted.panel-help__lead "One line."]
-          [:details.panel-help__more [:summary "More"] [:p.small.muted "The rest."]]]
-         (help/<help> "One line." "The rest."))))
+          [:details.panel-help__more [:summary "More" [:span.sr-only " about Live runs"]] [:p.small.muted "The rest."]]]
+         (help/<help> "Live runs" "One line." "The rest."))))

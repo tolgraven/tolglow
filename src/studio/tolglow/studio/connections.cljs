@@ -1250,7 +1250,7 @@
     [:section.panel {:aria-label "Cue launcher"}
      [:div.panel-top [:span.section-label "CUE LAUNCHER"]]
      [:div.form-body
-      [help/<help> "Launch cues from a Drum Rack in Live: each pad is the cue in that grid cell."
+      [help/<help> "Cue launcher" "Launch cues from a Drum Rack in Live: each pad is the cue in that grid cell."
        "The rack is the selected cue page on the Live track the bridge's companion talks to, laid out as Push's 64 Pads layout. A clip of pad hits replays them without recording them again; hits played while a clip plays on that track count as playback."]
       [:div.button-row
        [:button#launcher-refresh.button {:data-icon "eye" :type "button" :disabled (contains? (:pending s) :launcher)
@@ -1388,7 +1388,7 @@
     [:section.panel {:aria-label "Live runs"}
      [:div.panel-top [:span.section-label "LIVE RUNS"]]
      [:div.form-body
-      [help/<help> "What actually ran, one take per run, synced to Live as clips."
+      [help/<help> "Live runs" "What actually ran, one take per run, synced to Live as clips."
        "One channel per launched cue and a lane for each overlapping run, grouped as the effect groups are. Each take becomes one clip on its cue's run track in Live."]
       [:div.button-row
        [:button#live-runs-refresh.button {:data-icon "eye" :type "button" :disabled (contains? (:pending s) :live-runs)

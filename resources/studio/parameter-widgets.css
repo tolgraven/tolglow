@@ -102,7 +102,7 @@
 .ember-limit.low{stroke:rgb(90 105 150/.85)}.ember-limit.high{stroke:rgb(150 110 80/.85)}
 .ember-pointer{fill:#222;stroke:rgb(10 10 10/.4);stroke-width:.8}
 .ember-halo{fill:rgb(30 30 30/.25)}.ember-bullet{fill:#1e1e1e}
-.ember-number{fill:rgb(190 210 220/.6);font-size:var(--font-s);font-variant-numeric:tabular-nums}
+.ember-number{fill:rgb(190 210 220/.6);font-size:.9286rem;font-variant-numeric:tabular-nums}
 .ember-unit{fill:rgb(190 210 220/.45);font-size:var(--font-3xs)}
 .knob-skin-choice{display:inline-flex;align-items:center;gap:.4286rem;font-size:var(--font-s);color:var(--muted,#a6b4a0)}
 .knob-skin-choice select{min-height:2.4286rem}

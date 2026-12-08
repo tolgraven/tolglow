@@ -16,7 +16,7 @@
 .launcher-pad.empty { opacity:.45; border-width:var(--line-width-hair); }
 .launcher-note { font-size:var(--font-3xs); color:var(--muted); font-variant-numeric:tabular-nums; }
 .launcher-label { font-size:var(--font-3xs); line-height:1.2; overflow-wrap:anywhere; }
-@media(max-width:37.5rem){ .launcher-pads,.launcher-row { gap:.2143rem; } .launcher-pad { padding:.1429rem; } .launcher-label { font-size:var(--font-3xs); } }
+@media(max-width:37.5rem){ .launcher-pads,.launcher-row { gap:.2143rem; } .launcher-pad { padding:.1429rem; } }
 
 /* Parameter devices on run tracks and their shared frame (#625). */
 .parameter-device-channels { margin:.8572rem 0; padding-left:0; list-style:none; }
@@ -54,7 +54,7 @@
 }
 
 .connection-metrics > .connection-clock-drift strong {
-  font-size: var(--font-s);
+  font-size: .9286rem;
 }
 
 .track-reference-panel select,.track-reference-panel .button{min-height:3.1429rem}

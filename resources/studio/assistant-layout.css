@@ -26,7 +26,7 @@
 }
 #view-assistant .provider-fields label {
   margin: 0; min-width: 0; gap: .3572rem;
-  font-size: var(--font-s); line-height: 1.4;
+  font-size: .9286rem; line-height: 1.4;
 }
 .provider-fields .provider-row {
   display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10.3572rem), 1fr));
@@ -37,7 +37,7 @@
 }
 #view-assistant .provider-advanced > summary {
   min-height: 3.1429rem; display: flex; align-items: center; flex-direction: row; padding: 0;
-  color: var(--muted); font-size: var(--font-s); font-weight: 500;
+  color: var(--muted); font-size: .9286rem; font-weight: 500;
 }
 #view-assistant .provider-fields .provider-clear {
   display: flex; align-items: center; gap: .7143rem; min-height: 3.1429rem;

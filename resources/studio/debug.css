@@ -33,19 +33,19 @@
 .debug-row time,.debug-event-name strong,.debug-channel strong,.debug-inspector pre,.debug-catalog code { font-family:ui-monospace,SFMono-Regular,Consolas,monospace; font-variant-numeric:tabular-nums }
 .debug-row time,.debug-recipients,.debug-event-name small { color:var(--muted); font-size:var(--font-s); overflow-wrap:anywhere }
 .debug-event-name { display:grid; gap:0; min-width:0; overflow-wrap:anywhere }
-.debug-event-name strong { font-size:var(--font-s); font-weight:560; color:var(--event-color,var(--debug-mint)) }
+.debug-event-name strong { font-size:.9286rem; font-weight:560; color:var(--event-color,var(--debug-mint)) }
 .debug-row[data-category=audio] { --event-color:#e5bf84 }
 .debug-row[data-category=effect] { --event-color:#c9aedb }
 .debug-row[data-category=sensor] { --event-color:#96c9dc }
 .debug-row[data-category=command] { --event-color:#d8ce99 }
 .debug-inspector { margin-bottom:.8572rem }
-.debug-gap { color:#e6bc83; font-size:var(--font-s) }
+.debug-gap { color:#e6bc83; font-size:.9286rem }
 .debug-empty { margin:0; padding:1.7143rem .8572rem; color:var(--muted); border:var(--line-width-hair) dashed var(--debug-line); border-radius:.5715rem }
 .debug-inspector,.debug-editor,.debug-subscribers,.debug-dmx { margin-top:.8572rem; min-width:0 }
 .debug-inspector,.debug-action,.debug-editor>fieldset,.debug-catalog { border:var(--line-width-hair) solid var(--debug-line); border-radius:.5715rem; background:var(--panel); padding:var(--space-m) }
 .debug-inspector dl { display:flex; flex-wrap:wrap; gap:.8572rem 1.7143rem; margin:.5715rem 0 }
 .debug-inspector dt,.debug-channel small,.debug-catalog small { font-size:var(--font-xs); color:var(--muted) }
-.debug-inspector dd { margin:.2858rem 0; font-size:var(--font-s); overflow-wrap:anywhere }
+.debug-inspector dd { margin:.2858rem 0; font-size:.9286rem; overflow-wrap:anywhere }
 .debug-inspector pre { overflow:auto; max-height:17.8572rem; padding:.7143rem; background:#121713; color:#d1ddca; font-size:var(--font-s); white-space:pre-wrap; overflow-wrap:anywhere }
 .debug-observation { margin-top:.8572rem }
 .debug-observation-tools { display:flex; flex-wrap:wrap; align-items:end; gap:.5715rem }
@@ -69,11 +69,11 @@
 .debug-look-meta,.debug-look-pages { display:flex; align-items:center; flex-wrap:wrap; gap:.2858rem .8572rem }
 .debug-look-meta { justify-content:space-between; margin:var(--space-m) 0 .5715rem; color:var(--muted); font-size:var(--font-s); font-variant-numeric:tabular-nums }
 .debug-look-meta:empty { margin:0 }
-.debug-look-meta strong { color:var(--text); font-size:var(--font-s); font-weight:600 }
+.debug-look-meta strong { color:var(--text); font-size:.9286rem; font-weight:600 }
 .debug-look-pages { justify-content:flex-end; margin-bottom:.5715rem; color:var(--muted); font-size:var(--font-s); font-variant-numeric:tabular-nums }
 .debug-look-pages .button[aria-disabled=true] { transform:none }
 .debug-look-table { border:var(--line-width-hair) solid var(--debug-line); border-radius:.5715rem; background:#171c18 }
-.debug-look-table table { width:100%; border-spacing:0; table-layout:fixed; text-align:left; font-size:var(--font-s); line-height:1.35 }
+.debug-look-table table { width:100%; border-spacing:0; table-layout:fixed; text-align:left; font-size:.9286rem; line-height:1.35 }
 .debug-look-measurement { width:44% }
 .debug-look-table :is(th,td) { padding:.4286rem .8572rem; overflow-wrap:anywhere }
 .debug-look-table thead th { padding-block:.6429rem; color:var(--muted); font-size:var(--font-xs); font-weight:650; letter-spacing:.045em }
@@ -113,9 +113,9 @@
 .debug-channels { display:grid; grid-template-columns:repeat(8,minmax(0,1fr)); gap:.2858rem }
 .debug-channel { position:relative; display:grid; grid-template-columns:1fr auto; align-items:center; gap:.2143rem; min-width:0; overflow:hidden; background:#212b24; padding:.5715rem; border-radius:.2858rem; border:var(--line-width-hair) solid var(--debug-line) }
 .debug-channel::after { content:""; position:absolute; bottom:0; left:0; width:var(--level); height:.2143rem; background:var(--debug-mint) }
-.debug-channel strong { color:#e1ebdc; font-size:var(--font-s) }
+.debug-channel strong { color:#e1ebdc; font-size:.9286rem }
 .debug-action,.debug-editor>fieldset { min-width:0 }
-.debug-editor legend { color:var(--debug-mint); font-size:var(--font-s); padding:0 .3572rem }
+.debug-editor legend { color:var(--debug-mint); font-size:.9286rem; padding:0 .3572rem }
 .debug-action { margin:.8572rem 0; background:#1b241d }
 .debug-action-head { justify-content:space-between; margin-bottom:.7143rem }
 .debug-order .button { min-width:3.1429rem; padding:0 }

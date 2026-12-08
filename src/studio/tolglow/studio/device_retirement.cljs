@@ -130,7 +130,7 @@
              (seq ids) (str (count ids) " still closing")
              :else "None closing")]]
      [:div.form-body
-      [help/<help> "Device sessions closing after a restore, import or restart. Reconnect MIDI controllers here."
+      [help/<help> "Device sessions" "Device sessions closing after a restore, import or restart. Reconnect MIDI controllers here."
        "A MIDI controller whose cable or helper goes away also retires itself. Each session closes on its own lane, so a stuck display or MIDI write holds only that session, and its ID cannot connect again until it has closed. Other devices reconnect at the REPL."]
       (when status
         (into [:dl.retirement-counts]

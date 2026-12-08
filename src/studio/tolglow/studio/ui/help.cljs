@@ -5,12 +5,13 @@
 
 (defn <help>
   "`lead` is the one sentence a first-time reader needs; `more` (optional)
-  is the detail, shown when the fold is opened."
-  ([lead] (<help> lead nil))
-  ([lead more]
+  is the detail, shown when the fold is opened. `topic` names the panel for
+  screen readers, so several folds on one page aren't all just \"More\"."
+  ([lead] (<help> nil lead nil))
+  ([topic lead more]
    [:div.panel-help
     [:p.small.muted.panel-help__lead lead]
     (when more
       [:details.panel-help__more
-       [:summary "More"]
+       [:summary "More" (when topic [:span.sr-only (str " about " topic)])]
        [:p.small.muted more]])]))

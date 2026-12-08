@@ -8,6 +8,6 @@
 .push-page-map i { display: block; position: relative; border-radius: .0715rem; overflow: hidden; }
 .push-page-map i span { position: absolute; inset: 0; }
 .push-page-map i span.split { clip-path: polygon(100% 0,100% 100%,0 100%); }
-.push-page-label { display: flex; flex-direction: column; width: 100%; align-items: center; line-height: 1rem; font-size: var(--font-s); }
+.push-page-label { display: flex; flex-direction: column; width: 100%; align-items: center; line-height: 1rem; font-size: .9286rem; }
 .push-page-label b { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .push-page-label small { font-size: var(--font-xxs); }

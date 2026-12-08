@@ -99,7 +99,7 @@
   flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:var(--font-xs);
 }
 @media(pointer:coarse),(max-width:37.5rem) { .effect-selection-modes select { font-size:var(--font-l); } }
-.live-reorder-status { margin:0 0 .5715rem; font-size:var(--font-s); color:var(--muted); }
+.live-reorder-status { margin:0 0 .5715rem; font-size:.9286rem; color:var(--muted); }
 .live-reorder-status[role=alert] { color:var(--danger); }
 .live-priority-form { display:flex; flex-wrap:wrap; align-items:end; gap:.5715rem; margin:0 0 .5715rem; }
 .live-priority-form label { display:grid; gap:.2858rem; font-size:var(--font-s); }
@@ -128,7 +128,7 @@
 #view-perform .control-strip input[type=range] { display:block; width:100%; height:2.1429rem; min-height:2.1429rem; margin:0; }
 #view-perform .control-strip .dial-number { font-size:1.3572rem; }
 #view-perform .control-strip .dial-bound { fill:var(--muted); font-size:var(--font-m); }
-#view-perform .control-strip .dial-unit { font-size:var(--font-s); }
+#view-perform .control-strip .dial-unit { font-size:.9286rem; }
 #view-perform .control-strip .axis-trigger { display:grid; align-content:center; width:100%; min-width:0; min-height:4rem; padding:.2143rem .4286rem; }
 #view-perform .control-strip .axis-trigger>span { display:flex; justify-content:space-between; gap:.2143rem; line-height:1.0715rem; font-size:var(--font-s); font-variant-numeric:tabular-nums; }
 #view-perform .control-strip .axis-trigger b { font-size:var(--font-xxs); }
@@ -355,7 +355,7 @@
 /* Tabs, modes, pad columns and footer share the same left and right edges. */
 #view-perform .cue-panel { container-type: inline-size; --cue-inset: .8572rem; }
 #view-perform .cue-panel :is(.panel-top, .grid-toolbar, .cue-grid, .grid-footer) { padding-inline: var(--cue-inset); }
-#view-perform .cue-panel .page-tab { display: inline-grid; place-content: center; font-size: var(--font-s); font-weight: 550; }
+#view-perform .cue-panel .page-tab { display: inline-grid; place-content: center; font-size: .9286rem; font-weight: 550; }
 #view-perform .grid-toolbar :is(.segmented button,.edit-button), #view-perform .grid-footer .text-button { font-size: var(--font-s); line-height: 1.1429rem; }
 #view-perform .grid-footer .text-button { padding-inline: 0; }
 #view-perform .cue-cell:not(.empty) {
@@ -419,7 +419,7 @@
 }
 @container (min-width: 47.1429rem) {
   #view-perform .cue-cell:not(.empty) { padding: .5715rem; }
-  #view-perform .cue-name { font-size: var(--font-s); }
+  #view-perform .cue-name { font-size: .9286rem; }
 }
 @container (max-width: 30rem) {
   #view-perform .cue-panel :is(.panel-top, .grid-toolbar, .cue-grid, .grid-footer) { --cue-inset: .4286rem; }

@@ -42,7 +42,7 @@
 .agent-goal-range{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted);font-variant-numeric:tabular-nums}
 .agent-goal-by{margin-left:auto;flex:none;color:var(--muted);max-width:40%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .agent-goal-text{
-  margin:0;min-height:0;overflow:hidden;font-size:var(--font-s);line-height:1.4;overflow-wrap:anywhere;white-space:pre-line;
+  margin:0;min-height:0;overflow:hidden;font-size:.9286rem;line-height:1.4;overflow-wrap:anywhere;white-space:pre-line;
   display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:5
 }
 .agent-goal-hints{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:.5715rem;align-items:center;height:1.2858rem}
@@ -102,7 +102,7 @@
 :is(.agent-retarget-settings,.agent-launch-budget-settings) form{display:grid;gap:.3572rem}
 :is(.agent-retarget-settings,.agent-launch-budget-settings) p{margin:0}
 :is(.agent-retarget-row,.agent-launch-budget-row){display:flex;flex-wrap:wrap;align-items:center;gap:.4286rem .7143rem}
-:is(.agent-retarget-row,.agent-launch-budget-row) label{font-size:var(--font-s);font-weight:600}
+:is(.agent-retarget-row,.agent-launch-budget-row) label{font-size:.9286rem;font-weight:600}
 .agent-retarget-row input,.agent-launch-budget-row input[type=number]{
   box-sizing:border-box;width:7ch;min-height:2.2858rem;padding:.2858rem .4286rem;color:var(--text);
   font:inherit;border:var(--line-width-hair) solid var(--line);border-radius:.4286rem;background:rgb(22 24 27)

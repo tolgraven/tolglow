@@ -28,7 +28,7 @@
 .video-strip-editor { border-top: var(--line-width-hair) solid var(--line); padding-top: .8572rem; display: grid; gap: .8572rem }
 #video-strips label.video-check { display: flex; flex-direction: row; align-items: center; gap: .5715rem; min-height: 3.1429rem }
 #video-strips label.video-check input { flex: none; margin: 0; width: 1.2858rem; min-width: 1.2858rem; height: 1.2858rem; min-height: 1.2858rem }
-.video-strip-editor h3 { margin: 0; font-size: var(--font-s); font-weight: 500 }
+.video-strip-editor h3 { margin: 0; font-size: .9286rem; font-weight: 500 }
 .video-strip-editor output { font-size: var(--font-xs); color: var(--text) }
 @media (max-width: 37.5rem) { #video-strips .form-row > * { flex: 1 1 10rem } #video-strips select { font-size: var(--font-l) } }
 
@@ -44,7 +44,7 @@
 #video-surfaces legend { font-size: var(--font-xs); color: var(--muted); padding: 0 .2858rem }
 #video-surfaces button[aria-pressed=true] { color: var(--accent) }
 .video-surface-editor { border-top: var(--line-width-hair) solid var(--line); padding-top: .8572rem; display: grid; gap: .8572rem }
-.video-surface-editor h3 { margin: 0; font-size: var(--font-s); font-weight: 500 }
+.video-surface-editor h3 { margin: 0; font-size: .9286rem; font-weight: 500 }
 .video-surface-contacts h4 { margin: 0 0 .4286rem; font-size: var(--font-s); font-weight: 500 }
 .video-surface-contacts ul { list-style: none; margin: 0; padding: 0; display: grid; gap: .5715rem; font-size: var(--font-s) }
 .video-surface-contacts li { display: flex; flex-wrap: wrap; gap: .5715rem .8572rem; align-items: end }

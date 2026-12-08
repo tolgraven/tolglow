@@ -59,7 +59,7 @@
   align-items:center;
   gap:.7143rem;
   min-height:3.1429rem;
-  font-size:var(--font-s);
+  font-size:.9286rem;
   cursor:pointer;
 }
 .expressive-policy {
@@ -75,7 +75,7 @@
 }
 .expressive-panel summary {
   cursor:pointer;
-  font-size:var(--font-s);
+  font-size:.9286rem;
   line-height:3.1429rem;
   color:#bdcbb5;
 }
@@ -97,7 +97,7 @@
 .expressive-axis-title {
   grid-column:1/-1;
   padding-top:1.1429rem;
-  font-size:var(--font-s);
+  font-size:.9286rem;
 }
 .expressive-preview-header {
   display:flex;
@@ -192,7 +192,7 @@
   border-radius:.5715rem;
   padding:.8572rem;
   color:var(--status-error);
-  font-size:var(--font-s);
+  font-size:.9286rem;
 }
 .expressive-panel button:focus-visible,.expressive-panel input:focus-visible,.expressive-panel select:focus-visible,.expressive-panel summary:focus-visible {
   outline:var(--line-width) solid #d5e4c9;
@@ -228,7 +228,7 @@
   }
   .expressive-intro {
     padding:0 .8572rem;
-    font-size:var(--font-s);
+    font-size:.9286rem;
   }
   .expressive-selection,.expressive-policy,.expressive-axes {
     grid-template-columns:1fr;
