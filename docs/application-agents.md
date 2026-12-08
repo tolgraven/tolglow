@@ -262,10 +262,30 @@ delivered. `configure_connections` runs the same operations as that view:
 
 Saving a sync configuration opens nothing; `connect` and audio `start` are
 the explicit calls that open devices, and a preview-only show refuses them
-for an agent as it does for Studio. Send the whole sync config as
-`inspect_connections` returned it, with your changes; an audio config
-likewise starts from `audio.config`, with its input chosen by `default?` or
-by `device-id` and `mixer-name` from `audio-inputs`. Arming output, fog,
-lighting capacity, the pause look and recording replays are not reachable
-from these tools. The REPL forms are in
+for an agent as it does for Studio (409 over HTTP).
+
+A sync `configure` is laid over the saved configuration: send only the
+sections and fields that change, and the rest stays as saved. Six settings
+stay as the operator saved them whatever an agent sends, and the answer
+lists the ones it sent under `ignored`: the Live `mappings`, `parameters`
+and `observed-parameters` tables and MIDI `control?` (they decide which pad
+or controller reaches which cue and parameter, and those writes later run as
+the adapter, outside every agent limit), and Live `mode` and `pairing`. Map
+keys in the read-back are text (`"65"` for note 65), so a Chat run can carry
+them.
+
+An audio config takes `sample-rate`, `channels`, `block-frames`,
+`buffer-blocks` and one input from `audio-inputs`: `default?`, or
+`device-id`, or `mixer-index` with `mixer-name` set to that input's `name`.
+`audio.config` holds the last config once capture has run. The output
+presentation takes `mode` (`direct`, `hold-fade`, `buffered-interpolation`),
+`fade-ms` from 1 to 10000 and `latency-ms` up to two frame periods, over the
+saved presentation; the frame period itself is not an agent's to set.
+
+A setting the sync manager or the capture validator refuses, and a request
+outside these operations, answers `rejected` with
+`invalid-connection-request`, the service's message and, when it has one,
+its code under `reason` (422 over HTTP). Arming output, fog, lighting
+capacity, the pause look and recording replays are not reachable from these
+tools. The REPL forms are in
 [REPL and Studio parity](repl-studio-parity.md#set-up-connections-as-an-agent).

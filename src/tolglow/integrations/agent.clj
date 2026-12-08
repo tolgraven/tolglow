@@ -221,13 +221,16 @@
                       "A list the host could not read comes back as {error}.")
     :parameters {:type "object" :properties {} :additionalProperties false}}
    {:name "configure_connections"
-    :description (str "Set up connections, as Studio's Connections view does. target sync: op configure {config} saves adapter pairings without opening a device "
-                      "(config as inspect_connections returns it under sync.config; send the whole config), connect opens every enabled adapter, "
-                      "disconnect closes them, source {source-id} selects the show clock (manual, midi-clock, beat-link, ableton-link, ableton-live). "
-                      "target audio: op start {config} starts capture and stop ends it; config is audio.config from inspect_connections with your changes "
-                      "(sample-rate, channels, block-frames, buffer-blocks), its input chosen by default? true or by device-id (else mixer-index) and mixer-name from audio-inputs. "
-                      "target output: op configure {config {presentation {mode, ...}}} sets how late frames are delivered. "
-                      "A preview-only show refuses to open devices. Arming output, fog, lighting capacity and paused lighting stay with the operator.")
+    :description (str "Set up connections, as Studio's Connections view does. target sync: op configure {config} saves adapter pairings without opening a device: "
+                      "send only the sections and fields you change (midi, beat-link, link, live, clock, selected-source), laid over the saved config from inspect_connections sync.config. "
+                      "Live mappings, parameters, mode and pairing and midi control? stay as the operator saved them and are listed under ignored if sent. "
+                      "connect opens every enabled adapter, disconnect closes them, source {source-id} selects the show clock (manual, midi-clock, beat-link, ableton-link, ableton-live). "
+                      "target audio: op start {config} starts capture and stop ends it; config takes sample-rate, channels, block-frames, buffer-blocks and one input from audio-inputs: "
+                      "default? true, or device-id, or mixer-index with mixer-name set to that input's name. After capture has run, audio.config holds the last one. "
+                      "target output: op configure {config {presentation {mode, fade-ms, latency-ms}}} sets how late frames are delivered: "
+                      "mode direct, hold-fade or buffered-interpolation, fade-ms 1 to 10000, latency-ms up to two frame periods. "
+                      "A refused setting comes back rejected with the service's reason. A preview-only show refuses to open devices. "
+                      "Arming output, fog, lighting capacity and paused lighting stay with the operator.")
     :parameters {:type "object"
                  :properties {:target {:type "string" :enum ["sync" "audio" "output"]}
                               :op {:type "string" :enum ["configure" "connect" "disconnect" "source" "start" "stop"]}

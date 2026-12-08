@@ -158,17 +158,18 @@ The revision is guarded from the basis on:
   `:stale-revision` if anything else committed since.
 - An accepted command moves the expected revision to its receipt's
   revision; a refused one leaves it (the owner reports it unchanged); a
-  read-only tool (`inspect_show`, `inspect_schedule`, `inspect_lighting`)
-  carries it unchanged.
+  read-only tool (`inspect_show`, `inspect_schedule`, `inspect_lighting`,
+  `inspect_connections`, `preview_look`) carries it unchanged.
 - Replay stops with `:stale-revision` when the owner refuses the revision or
   a receipt reports a revision other than the expected one, and with
   `:revision-unknown` when a mutating command leaves no revision while
   commands remain.
 - Mutating tools the owner cannot guard (`publish_effect`, `put_cue`,
-  `configure_auto`, scene, energy scene, budget and autopilot settings) are
-  refused before anything is sent (`:unguarded-tools`) unless the caller
-  passes `:allow-unguarded? true`. That option permits sending those
-  operations without an atomic revision check.
+  `configure_auto`, `configure_connections`, scene, energy scene, budget and
+  autopilot settings) are refused before anything is sent
+  (`:unguarded-tools`) unless the caller passes `:allow-unguarded? true`.
+  That option permits sending those operations without an atomic revision
+  check.
 
 It returns the actual receipts and compares their bounded fields with the
 verified projections. Each projection

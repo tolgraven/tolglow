@@ -2721,7 +2721,8 @@ second path, only an agent's envelope around them.
 (show/dispatch-tool! runtime "inspect_connections" {} {:run-id "setup"})
 ;; = (show/sync-action! runtime :status nil), :ports, (show/audio-action! runtime :status nil), :inputs
 (show/dispatch-tool! runtime "configure_connections"
-  {:target "sync" :op "configure" :config config} {:run-id "setup"})   ; (show/sync-action! runtime :configure {:config config})
+  {:target "sync" :op "configure" :config {:link {:enabled? true}}} {:run-id "setup"})
+;; = (show/sync-action! runtime :configure {:config (assoc-in saved [:link :enabled?] true)})
 (show/dispatch-tool! runtime "configure_connections" {:target "sync" :op "connect"} {:run-id "setup"})   ; :start
 (show/dispatch-tool! runtime "configure_connections"
   {:target "output" :op "configure" :config {:presentation {:mode "hold-fade"}}} {:run-id "setup"})
@@ -2732,10 +2733,13 @@ In Studio the same edits are **Connections → Adapters → Save configuration**
 and **Connect**, **Show clock → Clock source**, **Audio input → Start
 capture** and **Frame delivery → Apply output mode**. Over HTTP an agent
 posts `{"tool": "configure_connections", "arguments": {…}}` to
-`/api/agent/tool`. A refusal keeps the owner's message: an invalid sync
-config or a preview-only show raises as it does at the REPL (422 with the
-`:code` over HTTP), and a request outside sync, audio and output
-presentation is `:rejected` with `:invalid-connection-request`. Checked by
+`/api/agent/tool`. A sync config is laid over the saved one, and the Live
+mapping tables, mode and pairing and MIDI `control?` stay as saved (the
+answer lists them under `:ignored`); at the REPL `show/sync-action!` takes
+the whole config. A setting the sync manager or capture validator refuses,
+and a request outside sync, audio and output presentation, is `:rejected`
+with `:invalid-connection-request` (422 over HTTP). A preview-only show
+raises as it does at the REPL (409 over HTTP). Checked by
 `tolglow.connection-tools-test`.
 
 ## Read the measured look

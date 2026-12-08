@@ -614,9 +614,10 @@
   when a mutating command leaves no revision and commands remain.
 
   Mutating tools the owner cannot guard (publish_effect, put_cue,
-  configure_auto, scene, budget and autopilot settings) are refused before
-  anything is sent (:unguarded-tools) unless options has :allow-unguarded?
-  true; then they are sent without an atomic revision check.
+  configure_auto, configure_connections, scene, budget and autopilot
+  settings) are refused before anything is sent (:unguarded-tools) unless
+  options has :allow-unguarded? true; then they are sent without an atomic
+  revision check.
 
   Spilled receipt projections must pass content and format checks before
   anything is sent; otherwise replay returns :invalid-receipt-blob.

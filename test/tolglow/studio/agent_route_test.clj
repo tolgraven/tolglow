@@ -201,6 +201,13 @@
         (let [{:keys [status body]} (tool! {:tool "configure_connections"
                                             :arguments {:target "output" :op "configure" :config {:pause-look {:level 1}}}})]
           (is (= [422 "rejected" "invalid-connection-request"] [status (:status body) (:code body)])))
+        (let [{:keys [status body]} (tool! {:tool "configure_connections"
+                                            :arguments {:target "sync" :op "configure" :config {:link {:port 0}}}})]
+          (is (= [422 "rejected" "invalid-connection-request" "invalid-config"] [status (:status body) (:code body) (:reason body)])
+              "the sync manager's refusal, with its reason"))
+        (let [{:keys [status body]} (tool! {:tool "configure_connections"
+                                            :arguments {:target "sync" :op "configure" :config {:midi {:control? true}}}})]
+          (is (= [200 ["midi.control?"]] [status (:ignored body)]) "an operator-owned setting is left as saved, and named"))
         (let [{:keys [status body]} (tool! {:tool "configure_connections" :arguments {:target "fog" :op "configure"}})]
           (is (= [422 "invalid-tool-call"] [status (:code body)]) "the declared schema names the targets")))
       (testing "the operator credential is refused on the agent route"
