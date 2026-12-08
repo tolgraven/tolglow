@@ -260,7 +260,7 @@ To measure an unmerged Afterglow branch pushed to tolgraven/afterglow, set
 the pin. `*-afterglow-commit.txt` records the pinned gitlink, then the
 commit that ran.
 
-The artifact holds each run's report, `runs.tsv` with the load before and after
+The job summary on the run page prints each report. The artifact holds each run's report, `runs.tsv` with the load before and after
 each run, and `load.tsv`. Post results on the matching `benchmark` issue. A
 hosted runner is not Naut: quote its CPU model and do not compare absolute
 numbers across machines.
