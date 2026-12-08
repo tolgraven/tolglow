@@ -15,6 +15,15 @@ async function state(page) {
   return response.json();
 }
 
+async function eventually(check, message, timeout = 8000) {
+  const end = Date.now() + timeout;
+  while (Date.now() < end) {
+    if (await check()) return;
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  throw new Error(`timed out: ${message}`);
+}
+
 const resolved = (page, label) => page.getByLabel(`${label} resolved value`, {exact: true});
 
 async function addLink(page, card, destination, fields) {
@@ -80,6 +89,21 @@ async function browserPhase(page, browser) {
   await page.waitForFunction(() =>
     document.querySelector('[aria-label="sweep · width resolved value"]')?.textContent === '0.225');
 
+  // A kept endpoint is a knob; its centre takes a typed value, sent on Enter
+  // and never mid-typing (Joen on #1493).
+  const toEntry = sweepRow.getByLabel('sweep · width to', {exact: true});
+  const sweepTo = async () => (await state(page)).knobs.knobs[0].links.find(link => link.id === 'link-1').range[1];
+  await toEntry.fill('0.4');
+  await new Promise(resolve => setTimeout(resolve, 600));
+  assert.equal(await sweepTo(), 0.45, 'a typed value waits for Enter');
+  await toEntry.press('Enter');
+  await eventually(async () => (await sweepTo()) === 0.4, 'Enter sends the typed endpoint');
+  await toEntry.fill('0.45');
+  await toEntry.press('Enter');
+  await eventually(async () => (await sweepTo()) === 0.45, 'the endpoint is restored');
+  await page.waitForFunction(() =>
+    document.querySelector('[aria-label="sweep · width resolved value"]')?.textContent === '0.225');
+
   // A fast drag: every intermediate position is an input event. Turns stay in
   // order, so the owner ends on the last position and the slider never jumps back.
   const slider = card.getByLabel('Look knob');
@@ -118,11 +142,25 @@ async function browserPhase(page, browser) {
   assert.ok(Math.abs(instance('sweep').params.width - 0.225) < 1e-9);
   assert.equal(instance('breathe').params.period, 1);
 
-  // A refusal is shown and leaves the links as they were.
-  await addLink(page, card, 'sweep · width', {From: 'fast'}).catch(() => {});
-  await panel.getByRole('alert').waitFor();
-  const alert = await panel.getByRole('alert').textContent();
-  assert.match(alert, /Enter numbers/);
+  // A bounded endpoint is a knob (Joen on #1493): typed nonsense in its centre
+  // is refused in place, Enter reverts it, and the links stay as they were.
+  const details = card.locator('details.knob-add-link');
+  await details.evaluate(element => { element.open = true; });
+  const destination = details.getByLabel('Knob destination');
+  const option = (await destination.locator('option').allTextContents()).find(text => text.startsWith('sweep · width ('));
+  await destination.selectOption({label: option});
+  await details.getByRole('slider', {name: 'From knob', exact: true}).waitFor();
+  const from = details.getByLabel('From', {exact: true});
+  await from.fill('fast');
+  assert.equal(await from.evaluate(element => element.validity.valid), false, 'nonsense is refused in place');
+  await from.press('Enter');
+  await page.waitForFunction(() => {
+    const entry = document.querySelector('details.knob-add-link [aria-label="From"]');
+    return entry && entry.value === '0' && entry.validity.valid;
+  });
+  await from.fill('0.35');
+  await details.getByRole('slider', {name: 'From knob', exact: true}).press('ArrowRight');
+  await page.waitForFunction(() => Number(document.querySelector('details.knob-add-link [aria-label="From"]')?.value) > 0.35);
   assert.equal(await card.locator('li.knob-link').count(), 4);
 
   await panel.screenshot({path: join(directory, 'knobs-panel-studio.png')});
@@ -146,7 +184,8 @@ async function browserPhase(page, browser) {
     await touchRow.locator('button.link-row__summary').tap();
     await touchRow.locator('button.link-row__summary[aria-expanded="true"]').waitFor();
     await touchRow.locator('.knob-link-controls select').first().waitFor();
-    const small = await touchPanel.evaluate(root => [...root.querySelectorAll('button, input, select, summary')]
+    // A knob's touch target is its dial; the centre readout sits inside it.
+    const small = await touchPanel.evaluate(root => [...root.querySelectorAll('button, input:not(.step-knob__entry), select, summary, .step-knob__control')]
       .filter(element => element.offsetParent)
       .map(element => [element.getAttribute('aria-label') || element.textContent.trim(),
                        Math.round(element.getBoundingClientRect().height)])
@@ -155,7 +194,7 @@ async function browserPhase(page, browser) {
   } finally {
     await touch.close();
   }
-  return {texts, pending, alert, targets, links: knob.links.map(link => [link.label, link.resolved.text, link.status])};
+  return {texts, pending, refusedInPlace: true, targets, links: knob.links.map(link => [link.label, link.resolved.text, link.status])};
 }
 
 async function replPhase(page) {
