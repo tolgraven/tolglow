@@ -110,10 +110,11 @@
            :macros {} :sequences {})))
 
 ;; Twelve beats is six seconds at 120 BPM: one press fills the room visibly.
+;; The level is not offered to Vary: a random fog level is no look.
 (def fog-definition
   {:id :fog :version 1 :name "Fog" :swatch "#aab6bf" :tags [:atmosphere]
    :targets [fog-machine-id] :duration {:beats 12} :release-duration {:beats 1/2}
-   :params {:level (assoc level :default 1.0 :recommended [0.3 1.0])}
+   :params {:level (-> level (dissoc :random) (assoc :default 1.0 :recommended [0.3 1.0]))}
    :outputs {:fog (param :level)}})
 
 (defn with-fog-machine
@@ -125,23 +126,33 @@
     (-> model
         (update-in [:rig :fixtures] conj (fog-machine))
         (assoc-in [:registry :effects (:id effect)] effect)
-        (assoc-in [:registry :cues (:id effect)] (cue-entry effect))
+        ;; Fog stays with the operator: Auto and other pickers never launch it.
+        (assoc-in [:registry :cues (:id effect)] (assoc (cue-entry effect) :auto? false))
         (assoc-in [:pages :main :cells cell] (:id effect)))))
 
 (defn hazed
-  "The room already stands in haze, and venue fog control is armed to hold it
-  there through the fog machine's DMX channel."
+  "The room already stands in haze: the venue model starts from `standing-haze`
+  mixed into the room's air."
   [model]
   (let [{:keys [width height depth]} (get-in model [:rig :room])]
-    (-> model
-        (assoc-in venue-fog/saved-path {:mixed-m3 (* standing-haze width height depth) :sources []})
-        (fog-control/configure {:enabled? true :target standing-fog-level :hysteresis 0.02
-                                :fog-fixture-ids [fog-machine-id]}))))
+    (assoc-in model venue-fog/saved-path {:mixed-m3 (* standing-haze width height depth) :sources []})))
+
+(defn held
+  "Venue fog control set to hold the standing haze through the fog machine's
+  DMX channel, armed or not."
+  [model armed?]
+  (fog-control/configure model {:enabled? (boolean armed?) :target standing-fog-level :hysteresis 0.02
+                                :fog-fixture-ids [fog-machine-id]}))
 
 (defn built-in
-  "The show a runtime opens when it is given none (#1531)."
-  []
-  (hazed (with-fog-machine (model))))
+  "The show a runtime opens when it is given none (#1531). A preview opens
+  hazed with the hold armed. On a physical output the rig and the hold's
+  settings are the same, but nothing claims a haze the real room may not have
+  and nothing pulses a real fog channel until the operator arms it."
+  ([] (built-in nil))
+  ([{:keys [physical?]}]
+   (cond-> (held (with-fog-machine (model)) (not physical?))
+     (not physical?) hazed)))
 
 (def clear-room-config
   "Application config for Room measurements (dev/preview/measure-room.mjs):

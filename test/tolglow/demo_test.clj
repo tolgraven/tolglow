@@ -9,7 +9,7 @@
 
 (defn- control [rt] (get-in (show/snapshot rt) [:output :fog-control]))
 
-(defn- run!
+(defn- advance!
   "Tick the show clock from `from` to `to` ms in 50 ms frames. Return the mixed
   density of each frame and the frames in which the fog machine flowed."
   [rt from to]
@@ -42,8 +42,8 @@
       (show/tick! rt 0)
       (is (= demo/standing-haze (:mixed-density (air rt))))
       (is (= :rendered-dmx (:basis (air rt))))
-      (let [{:keys [density flowing]} (run! rt 50 (* 12 60000))]
-        (testing "twelve minutes is four clearance half-lives: unattended haze would fall to a sixteenth"
+      (let [{:keys [density flowing]} (advance! rt 50 (* 6 60000))]
+        (testing "six minutes is two clearance half-lives: unattended haze would fall to a quarter"
           (is (< 0.075 (apply min density)))
           (is (> 0.135 (apply max density))))
         (testing "the fog machine's DMX channel did that, in short automatic bursts"
@@ -60,7 +60,7 @@
       (let [reply (show/submit! rt {:op :cue/launch :cue-id :fog})]
         (show/tick! rt 50)
         (is (= :accepted (:status @reply)))
-        (let [{:keys [density flowing]} (run! rt 100 6100)]
+        (let [{:keys [density flowing]} (advance! rt 100 6100)]
           (is (= 120 flowing) "the machine ran for all six seconds")
           (is (= :manual (get-in (control rt) [:pumps demo/fog-machine-id :mode])))
           (is (= 7.0 (get-in (air rt) [:sources 0 :flow-m3-s])))
@@ -69,7 +69,7 @@
             (is (> (peek density) (+ demo/standing-haze 0.01)))))
         (is (= :accepted (:status (let [r (show/submit! rt {:op :instance/remove :instance-id (:instance-id @reply)})]
                                     (show/tick! rt 6150) @r))))
-        (let [{:keys [density flowing]} (run! rt 6200 96200)]
+        (let [{:keys [density flowing]} (advance! rt 6200 96200)]
           (testing "the cloud mixes in over the next seconds: the room peaks well above its standing haze"
             (is (> (apply max density) (+ demo/standing-haze 0.04))))
           (testing "the excess clears with the venue half-life, and the automatic hold stays off above its band"
@@ -77,15 +77,26 @@
             (is (zero? flowing)))))
       (finally (show/stop! rt)))))
 
-(deftest a-physical-sink-gets-the-hazed-room-but-no-automatic-fog
-  (let [sent (atom [])
-        rt (show/create-runtime {:sink {:send! (fn [packet _] (swap! sent conj packet))} :physical-now-ms (constantly 0)})]
+(deftest a-physical-output-claims-no-haze-and-sends-no-fog-unasked
+  (let [sent (atom []) wall (atom 0)
+        rt (show/create-runtime {:sink {:send! (fn [packets _] (swap! sent conj (update-vals packets vec)))}
+                                 :physical-now-ms #(deref wall)})]
     (try
-      (show/tick! rt 0)
-      (is (false? (get-in @(:state rt) [:model :settings :fog-control :enabled?])))
-      (is (= [demo/fog-machine-id] (get-in @(:state rt) [:model :settings :fog-control :fog-fixture-ids])))
-      (is (= demo/standing-haze (:mixed-density (air rt))))
+      (doseq [t (range 0 40000 50)] (reset! wall t) (show/tick! rt t))
+      (testing "the hold is set up for the operator to arm, and is not armed"
+        (is (false? (get-in @(:state rt) [:model :settings :fog-control :enabled?])))
+        (is (= [demo/fog-machine-id] (get-in @(:state rt) [:model :settings :fog-control :fog-fixture-ids]))))
+      (testing "the venue estimate starts from clear air: nobody measured this room"
+        (is (zero? (:mixed-density (air rt)))))
+      (testing "forty seconds of frames went out and the fog channel stayed off in every one"
+        (is (< 100 (count @sent)))
+        (is (every? #(zero? (bit-and 255 (nth (get % 1) 96))) @sent)))
       (finally (show/stop! rt)))))
+
+(deftest auto-never-picks-the-fog-cue
+  (is (false? (get-in (demo/built-in) [:registry :cues :fog :auto?])))
+  (is (not (contains? (get-in (demo/built-in) [:registry :effects :fog :params :level]) :random))
+      "Vary is not offered the fog level"))
 
 (deftest the-plain-model-has-no-fog-machine-and-models-no-venue-fog
   (is (not-any? :fogger (get-in (demo/model) [:rig :fixtures])))
@@ -100,7 +111,7 @@
 (deftest the-fog-machine-alone-is-a-clear-unattended-room
   (let [rt (show/create-runtime {:model (demo/with-fog-machine (demo/model))})]
     (try
-      (run! rt 0 20000)
+      (advance! rt 0 20000)
       (is (zero? (:mixed-density (air rt))))
       (is (not (:enabled? (control rt))))
       (finally (show/stop! rt)))))

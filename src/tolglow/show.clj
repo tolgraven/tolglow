@@ -904,10 +904,7 @@
 (defn- configure-runtime
   [compute-owner {:keys [model sink workers agent-options batch?] :or {workers 2 batch? true} :as options}]
    (let [model (-> (or model
-                       ;; The built-in show opens hazed. On a physical sink the
-                       ;; automatic hold stays disarmed until the operator arms it.
-                       (cond-> (demo/built-in)
-                         (get-in options [:sink :send!]) fog-control/disarm-restored))
+                       (demo/built-in {:physical? (some? (get-in options [:sink :send!]))}))
                    signal-tracks/prepare-stored-model
                    (assoc-in timeline/window-path (timeline/options (:timeline-window options)))
                    prefabs/startup

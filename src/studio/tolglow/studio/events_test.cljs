@@ -2253,6 +2253,12 @@
                                [:studio/preview-burst])]
         (is (nil? (:studio/preview result)))
         (is (= [:studio/launch "fog" "one-shot" {:grid "off"}] (:dispatch result)))))
+    (testing "an effect built with the effect DSL lists its outputs as a vector of output maps"
+      (is (= "haze" (:id (events/fog-cue (rig-cues [{:id "wash" :effect-id "wash"} {:id "haze" :effect-id "haze"}]
+                                                   [{:id "wash" :outputs [{:attribute :color :value 1}]}
+                                                    {:id "haze" :outputs [{:attribute :fog :value 1}]}])))))
+      (is (nil? (events/fog-cue (rig-cues [{:id "wash" :effect-id "wash"} {:id "gone" :effect-id "missing"}]
+                                          [{:id "wash" :outputs [{:attribute :color :value 1}]}])))))
     (testing "a cue filed under atmosphere stands in when no effect names a fog output"
       (is (= "haze" (:id (events/fog-cue (rig-cues [{:id "ember" :effect-id "ember"} {:id "haze" :effect-id "haze" :category :atmosphere}]
                                                    [{:id "ember"} {:id "haze"}])))))))

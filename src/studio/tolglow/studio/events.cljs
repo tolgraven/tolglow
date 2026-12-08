@@ -2004,16 +2004,21 @@
 ;; More fog now (#1531). A rig without profiled foggers pumps the preview's own
 ;; room. One with them makes fog through DMX, and the preview shows what that
 ;; delivered: the rig's fog cue runs once, immediately, for its own duration.
-(defn fog-cue
+(defn fog-cue-of
   "The cue a rig makes fog with: the first whose effect drives a fog channel,
-  else the first that it or its effect files under atmosphere."
-  [db]
-  (let [cues (get-in db [:show :cues])
-        of (fn [cue] (effect db (:effect-id cue)))
-        drives? (fn [cue] (some #{:fog "fog"} (keys (:outputs (of cue)))))
+  else the first that it or its effect files under atmosphere. An effect's
+  outputs are a map by attribute, or the effect DSL's vector of output maps."
+  [cues effects]
+  (let [by-id (into {} (map (juxt :id identity)) effects)
+        of (fn [cue] (get by-id (:effect-id cue)))
+        attributes (fn [outputs] (cond (map? outputs) (keys outputs)
+                                       (sequential? outputs) (keep #(when (map? %) (:attribute %)) outputs)))
+        drives? (fn [cue] (some #{:fog "fog"} (attributes (:outputs (of cue)))))
         filed? (fn [cue] (some #{:atmosphere "atmosphere"}
                                (concat (:tags cue) [(:category cue)] (:tags (of cue)) (:categories (of cue)))))]
     (or (some #(when (drives? %) %) cues) (some #(when (filed? %) %) cues))))
+
+(defn fog-cue [db] (fog-cue-of (get-in db [:show :cues]) (get-in db [:show :effects])))
 
 (rf/reg-event-fx :studio/preview-burst
   (fn [{:keys [db]} _]

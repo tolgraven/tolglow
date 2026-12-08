@@ -37,18 +37,25 @@ The built-in demo show has a floor fog machine upstage left: one DMX channel
   seconds at 120 BPM. That is about 42 m³, 0.07 in the 12 × 5 × 10 m room. Held
   or toggled it keeps pumping, as a real machine would: the room goes to
   whiteout within minutes. A running fog cue takes the machine from the
-  automatic control.
+  automatic control. Auto never picks this cue.
 - **Fog** under the preview, and **Pump fog into the room** in the command
   palette, run that cue once, immediately. On any rig with profiled foggers
   they run the first cue whose effect has a fog output, or failing that the
   first cue filed under atmosphere. A rig with foggers and no such cue hides the
   button, and the palette action says what is missing.
-- On a physical sink the built-in show still opens hazed, but the automatic
-  control starts disarmed. Arm it under **Connections → Venue fog**.
+- On a physical output the built-in show has the same rig and cue, but the
+  venue estimate starts from clear air and the automatic control starts
+  disarmed: nothing claims a haze the real room may not have, and nothing
+  pulses a real fog channel unasked. Arm the control under
+  **Connections → Fog**.
+- On a physical output **Fog** and the palette action drive the real machine,
+  as the cue pad does. A key, pad or macro bound to the palette action does
+  too.
 
-`tolglow.demo/model` alone is the same rig in clear air with the control
-unarmed. `tolglow.demo/hazed` adds the haze and the armed control; a runtime
-created without a model uses it.
+`tolglow.demo/model` is the eight beams alone in clear air. A runtime created
+without a model opens `tolglow.demo/built-in`, which adds the fog machine and
+cue (`with-fog-machine`), the hold's settings (`held`) and, in a preview, the
+starting haze (`hazed`).
 
 ## A rig without a fog machine
 

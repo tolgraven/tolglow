@@ -701,8 +701,14 @@
 
 (rf/reg-sub ::room-input (fn [db _] (interop/room-input (events/room-show db))))
 
-;; Name and id only: the Fog button re-renders when the rig's fog cue changes, not on every cue edit.
-(rf/reg-sub ::fog-cue (fn [db _] (some-> (events/fog-cue db) (select-keys [:id :name]))))
+;; The rig's fog cue, recomputed only when the cue or effect lists change.
+;; Name and id only, so the Fog button re-renders when the choice changes.
+(rf/reg-sub ::show-cues (fn [db _] (get-in db [:show :cues])))
+
+(rf/reg-sub ::show-effects (fn [db _] (get-in db [:show :effects])))
+
+(rf/reg-sub ::fog-cue :<- [::show-cues] :<- [::show-effects]
+  (fn [[cues effects] _] (some-> (events/fog-cue-of cues effects) (select-keys [:id :name]))))
 
 (rf/reg-sub ::spatial-settings (fn [db _] (get-in db [:server-projection :view :settings :spatial])))
 
