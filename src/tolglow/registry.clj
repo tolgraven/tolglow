@@ -318,6 +318,32 @@
      (when-not (every? (comp supported :attribute) (output-entries (:outputs definition)))
        [(error [:outputs] "Reactive effects need supported native outputs")]))))
 
+(def intent-frames
+  "The frames a cue's spatial parameter can be declared in (cross-rig IR2):
+  its heads' group, a room surface, the room box, or the rig box."
+  #{:group :surface :room :rig})
+
+(def intent-pins
+  "How a translation may treat a cue (cross-rig IR6): kept exactly, or dropped
+  when the target rig can't carry it."
+  #{:keep-exactly :may-drop})
+
+(defn- intent-errors
+  "A cue's declared cross-rig intent (#882): frame overrides, a pin, a note."
+  [{:keys [frames pin note] :as intent}]
+  (if-not (map? intent)
+    [(error [:intent] "Intent must be a map")]
+    (concat
+     (when-let [extra (seq (remove #{:frames :pin :note} (keys intent)))]
+       [(error [:intent] (str "Intent takes :frames, :pin and :note, not " (vec extra)))])
+     (when (and (contains? intent :frames)
+                (not (and (map? frames) (every? keyword? (keys frames)) (every? intent-frames (vals frames)))))
+       [(error [:intent :frames] "Frames map parameter keywords to :group, :surface, :room or :rig")])
+     (when (and (contains? intent :pin) (not (intent-pins pin)))
+       [(error [:intent :pin] "Pin is :keep-exactly or :may-drop")])
+     (when (and (contains? intent :note) (not (and (string? note) (<= (count note) 500))))
+       [(error [:intent :note] "Note is text of at most 500 characters")]))))
+
 (defn validate-definition
   "Validate authored data. DSL operator validation occurs during compile-effect.
   Cues may omit version; publish assigns the next version."
@@ -394,7 +420,8 @@
              [(error [:saved-params] "Saved cue parameter values must be a map")])
            (when (and (some? priority) (not (finite-number? priority))) [(error [:priority] "Priority must be finite")])
            (when (contains? definition :reload-policy)
-             (state-migration/reload-policy-errors (:reload-policy definition))))
+             (state-migration/reload-policy-errors (:reload-policy definition)))
+           (when (contains? definition :intent) (intent-errors (:intent definition))))
           :fixtures
           (let [channels (:channels definition)]
             (concat
