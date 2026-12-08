@@ -15,6 +15,10 @@
     :actions} (actions/studio-report) whenever it changes, debounced, so the
     Push display shows the current view's actions.
 
+  A Push's Learn button (#1447) arms learn; the control it learns carries
+  the claimant's :tab-id, and that tab opens the palette to pick the action
+  the control runs (pick-for).
+
   The tab ID is Studio's per-load session. Calls fail quietly: an owner
   without these endpoints just has no Push Studio mode."
   (:require [re-frame.core :as rf]
@@ -143,7 +147,24 @@
                       (rf/dispatch [::report body]))))))
             report-debounce-ms))))
 
+(defn- learned [db] (get-in db [:server-projection :view :status :controller-learn :learned]))
+
+(defn pick-for
+  "The control a Push's Learn button learned (#1447) that this tab should
+  open the palette for, between old and db, or nil: a new :pick? press for
+  this tab, or for the focused tab when no tab held the claim. focused? is
+  whether this window has focus. A row capturing a binding takes no pick."
+  [old db focused?]
+  (let [{:keys [pick? tab-id at] :as current} (learned db)]
+    (when (and pick? (some? at) (some? (get-in old [:server-projection :view]))
+               (nil? (get-in db [:ui :palette :capturing]))
+               (not= at (:at (learned old)))
+               (if (some? tab-id) (= (str tab-id) (str (:session db))) focused?))
+      current)))
+
 (defn- on-db-change [_ _ old db]
+  (when-let [control (pick-for old db (.hasFocus js/document))]
+    (rf/dispatch [:palette/open-bind control]))
   (let [claimant (claimant? db)
         holder (:tab-id (intent db))]
     (when (and (some? holder) (not claimant))
