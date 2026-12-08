@@ -334,7 +334,7 @@
          [:input {:value @cue :max-length 256 :required true :on-change #(reset! cue (.. % -target -value))}]]
         [:label "Bars ahead"
          [knob/<step-knob> {:value (js/Number @bars) :unit "bars" :steps (cons 0 (get knob/musical-steps "bars"))
-                            :min 0 :label "Bars ahead" :entry-label "Bars ahead value"
+                            :min 0 :default 1 :label "Bars ahead" :entry-label "Bars ahead value"
                             :on-change #(reset! bars (str %))}]]
         [:button.button {:data-icon "eye" :type "submit" :disabled (not ready?)} "Preview cue"]]
        [candidate-look/comparison measured notice]])))

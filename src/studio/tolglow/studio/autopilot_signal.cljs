@@ -25,15 +25,16 @@
       (for [[v title] choices] ^{:key (pr-str v)} [:option {:value (pr-str v)} title])]]))
 
 (defn duration-field
-  "A musical duration on a step knob plus its unit. `allow-zero?` adds a 0 step."
-  [title duration change! & [{:keys [allow-zero?]}]]
+  "A musical duration on a step knob plus its unit. `allow-zero?` adds a 0
+  step; `default` is what a second tap on the readout resets to."
+  [title duration change! & [{:keys [allow-zero? default]}]]
   (let [[unit raw] (first duration)
         unit (or unit :beats)
         unit-name (name unit)]
     [:div.conduct-duration
      [:label title [knob/<step-knob> {:value (knob/number-value raw) :unit unit-name
                                       :steps (cond->> (remove zero? (knob/musical-steps unit-name)) allow-zero? (cons 0))
-                                      :min 0 :positive? (not allow-zero?)
+                                      :min 0 :positive? (not allow-zero?) :default default
                                       :label title :entry-label (str title " value")
                                       :on-change (fn [_ text] (change! {unit text}))}]]
      [choice (str title " unit") unit units #(change! {% raw})]]))
@@ -150,7 +151,8 @@
         (fn [v] (change! #(assoc % :phase v)))])
      [duration-field (str label " period") (or (:period spec) {:beats 4})
       (fn [v] (change! #(cond-> (assoc % :period v)
-                        (:phase-reference %) (set-waveform-reference (waveform-reference %)))))]
+                        (:phase-reference %) (set-waveform-reference (waveform-reference %)))))
+      {:default 4}]
      (for [[i bound v] [[0 "minimum" lo] [1 "maximum" hi]] :when (number? v)]
        ^{:key bound} [numeric-slider (str label " " bound) v min max step percent?
                      (fn [v] (change! #(assoc-in % [:range i] v)))])

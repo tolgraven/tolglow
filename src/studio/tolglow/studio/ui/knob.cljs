@@ -5,7 +5,8 @@
   `:fine` units so odd values like 5 or 7 bars stay one gesture away, and the
   readout in the dial's centre takes any typed value, decimal or a fraction
   such as 1/3. An off-step value is kept exactly and the next turn moves to
-  the neighbouring step."
+  the neighbouring step. Tapping the readout selects its text so typing
+  replaces it; tapping it again before typing resets the knob to its default."
   (:require [reagent.core :as r]
             [tolglow.studio.numeric-display :as numeric]
             [tolglow.studio.parameter-widgets :as widgets]
@@ -139,6 +140,25 @@
   [value]
   (let [text (amount-text value)] (get glyphs text text)))
 
+(defn default-value
+  "The value a second tap on the readout resets to: `default` when given,
+  else 0 when it is a step, else 1 when it is a step, else the first step."
+  [steps default]
+  (cond
+    (number? default) default
+    (some zero? steps) 0
+    (some #(= 1 %) steps) 1
+    :else (first steps)))
+
+(def ^:private tap-slop
+  "How far (CSS pixels) a pointer may travel and still count as a tap, so a
+  drag that selects part of the text never resets."
+  8)
+
+(defn- select-all! [^js input]
+  (when (and input (= input (.. input -ownerDocument -activeElement)))
+    (.setSelectionRange input 0 (.. input -value -length))))
+
 (defn- capture! [^js event]
   (when (or (= "touch" (.-pointerType event)) (= 0 (.-button event)))
     (.preventDefault event)
@@ -169,14 +189,20 @@
   `:steps` (ascending; default from `:unit`),
   `:unit` (\"beats\" \"bars\" \"phrases\" \"ms\"), `:fine` (the Shift step),
   `:min`/`:max` (typed-value bounds; an empty entry means `:min` when that is
-  0 or less), `:positive?` (typed values must be above 0), `:disabled?`, `:label` (accessible name),
+  0 or less), `:positive?` (typed values must be above 0), `:default` (what a second tap
+  on the readout resets to; see `default-value`), `:disabled?`, `:label` (accessible name),
   `:entry-label` (the readout's name, default \"<label> exact value\"),
   `:id` (the readout input's id) and `:class`."
-  [{:keys [value on-change steps unit fine min max positive? disabled? label entry-label id class]}]
+  [{:keys [value on-change steps unit fine min max positive? default disabled? label entry-label id class]}]
   (r/with-let [node (atom nil)
                latest (atom nil)
                draft (r/atom nil)
                remainder (atom 0)
+               ;; Readout taps: where the press started, whether the readout
+               ;; already had focus then, and whether anything was typed since
+               ;; it gained focus (a tap after typing places the caret).
+               press (atom nil)
+               typed? (atom false)
                on-wheel (fn [^js event]
                           (let [{:keys [steps value emit! blocked?]} @latest
                                 pixels (geometry/wheel-pixels (.-deltaX event) (.-deltaY event) (.-deltaMode event))]
@@ -236,16 +262,44 @@
          :value shown
          :data-chars (cljs.core/min 5 (cljs.core/max 2 (count shown)))
          :aria-label (or entry-label (str (or label "Value") " exact value"))
-         :on-focus #(reset! draft {:text (amount-text value unit) :value value})
+         :on-focus (fn [^js event]
+                     (reset! typed? false)
+                     (reset! draft {:text (amount-text value unit) :value value})
+                     (select-all! (.-target event)))
+         :on-pointer-down (fn [^js event]
+                            (let [input (.-currentTarget event)]
+                              (reset! press {:x (.-clientX event) :y (.-clientY event)
+                                             :focused? (= input (.. input -ownerDocument -activeElement))})))
+         ;; The first tap selects the text so typing replaces it (a click
+         ;; would otherwise drop the caret where it landed); a second tap
+         ;; before any typing resets to the default and selects that.
+         :on-click (fn [^js event]
+                     (let [input (.-currentTarget event)
+                           {:keys [x y focused?]} @press
+                           ;; A <label> click forwarded to the readout has detail 0.
+                           tap? (and x (pos? (.-detail event)) (<= (js/Math.hypot (- (.-clientX event) x) (- (.-clientY event) y)) tap-slop))]
+                       (reset! press nil)
+                       (cond
+                         (not tap?) nil
+                         (not focused?) (select-all! input)
+                         (and (not @typed?) (not (blocked?)))
+                         (let [d (default-value steps default)]
+                           (.setCustomValidity input "")
+                           (reset! draft {:text (amount-text d unit) :value d})
+                           (when (not= d value) (emit! d))
+                           (select-all! input)
+                           ;; The new text lands on the next render; select it then.
+                           (r/after-render #(select-all! input))))))
          ;; Leaving the field reverts invalid text, so clear its error too:
          ;; a stale one would block the surrounding form's submit.
-         :on-blur (fn [^js event] (.setCustomValidity (.-target event) "") (reset! draft nil))
+         :on-blur (fn [^js event] (.setCustomValidity (.-target event) "") (reset! draft nil) (reset! press nil))
          :on-key-down (fn [^js event] (when (= "Enter" (.-key event)) (.preventDefault event) (.blur (.-target event))))
          :on-change (fn [^js event]
                       (let [typed (.. event -target -value)
                             trimmed (.replace typed (js/RegExp. "\\s+" "g") "")
                             n (if (and (= "" trimmed) (some? min) (<= min 0)) min (parse-amount trimmed))
                             ok? (and n (or (nil? min) (>= n min)) (or (nil? max) (<= n max)) (or (not positive?) (pos? n)))]
+                        (reset! typed? true)
                         (reset! draft {:text typed :value (if ok? n value)})
                         (.setCustomValidity (.-target event) (if ok? "" "Enter a number or fraction in range"))
                         (when ok? (on-change n (if (= "" trimmed) (amount-text n unit) trimmed)))))}]])

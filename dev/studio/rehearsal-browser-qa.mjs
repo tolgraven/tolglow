@@ -75,6 +75,27 @@ async function rehearsalPhase(page) {
   await panel.locator('#rehearsal-seed').fill('670');
   await panel.locator('#rehearsal-outage').selectOption('silent');
   await panel.locator('#rehearsal-outage-from').fill('2');
+  // Knob readout taps: the first selects the text so typing replaces it, a
+  // second (before typing) resets to the default (0 here), a tap after
+  // typing just places the caret.
+  const latency = panel.locator('#rehearsal-latency');
+  const selection = () => latency.evaluate(el => document.activeElement === el && [el.selectionStart, el.selectionEnd, el.value.length]);
+  await latency.fill('8');
+  await latency.press('Enter');
+  await eventually(async () => (await latency.inputValue()) === '8', 'latency typed');
+  await latency.click();
+  await eventually(async () => {const s = await selection(); return s && s[0] === 0 && s[1] === s[2] && s[2] > 0;}, 'first tap selects the readout');
+  await latency.locator('xpath=..').screenshot({path: join(directory, 'knob-readout-selected.png')});
+  await latency.click();
+  await eventually(async () => {const s = await selection(); return (await latency.inputValue()) === '0' && s && s[0] === 0 && s[1] === 1;}, 'second tap resets to 0, selected');
+  await latency.locator('xpath=..').screenshot({path: join(directory, 'knob-readout-reset.png')});
+  await page.keyboard.type('6');
+  await eventually(async () => (await latency.inputValue()) === '6', 'typing replaces the selected reset value');
+  await latency.click();
+  assert.equal(await latency.inputValue(), '6', 'a tap after typing keeps the typed value');
+  await latency.press('Enter');
+  await latency.fill('0');
+  await latency.press('Enter');
   // Arming without the confirmation is refused by the show.
   const refused = page.waitForResponse(r => new URL(r.url()).pathname === '/api/rehearsal/arm');
   await panel.locator('#rehearsal-arm').click();
