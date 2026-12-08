@@ -1,7 +1,8 @@
 (ns tolglow.studio.performance
   "System controls over the shared command boundary. Snapshot groups provide
   category membership; this UI does not infer categories or run effect clocks."
-  (:require [tolglow.studio.ui.knob :as knob]
+  (:require ["motion/react" :refer [motion LayoutGroup MotionConfig]]
+            [tolglow.studio.ui.knob :as knob]
             [tolglow.studio.ui.row :as row]
             [tolglow.surface.step-gate :as step-gate]
             [tolglow.transit :as transit]
@@ -1213,8 +1214,31 @@
         (when place [:span.card-pin-place place]) label
         (when hidden? [:span.card-pin-hidden "doesn't fit"])])]))
 
+;; In the mix stays calm when a show launches and ends cues every few
+;; hundred milliseconds: a card fades in softly, and a card whose launch ended
+;; stays in place, tinted red, then fades out a little slower (console.css
+;; live-card-in / live-card-ended) before the cards after it glide up. Every
+;; move, line breaks included, is a FLIP animation by Motion (`layout`), so
+;; nothing jumps.
+(def ^:private motion-article (.-article ^js motion))
+
+(def ^:private ended-linger-ms
+  "How long an ended launch's card stays; console.css live-card-ended runs
+  for the same time."
+  700)
+
+(def ^:private entering-ms
+  "How long a new card is marked entering: its fade-in (--duration) plus slack."
+  300)
+
+(def ^:private card-motion
+  ;; tokens.css --duration-slow and --ease-out; MotionConfig's reducedMotion
+  ;; "user" turns the glide off under prefers-reduced-motion.
+  {:layout "position"
+   :transition #js {:layout #js {:duration 0.42 :ease #js [0.22 1 0.36 1]}}})
+
 (defn- instance-card [show instance parameter-control
-                      {:keys [duplicate? reorder? source-id selection-view selection-row macro-card] :as options}]
+                      {:keys [duplicate? reorder? source-id selection-view selection-row macro-card placement ended? entering?] :as options}]
   (let [id (wire (:id instance))
         ;; A macro member's size chooses its content (#795): small shows its
         ;; leading controls, medium the whole strip and large the Detail bank.
@@ -1236,7 +1260,12 @@
         strip (get (:instances on-surface) id)
         ;; A cue grid's committed selection, from a Push pad, the REPL or Follow selection (#545).
         grid-selection (get (:selected on-surface) id)]
-    [:article.live-effect-card {:data-live-instance id :aria-label (str title " · " id)
+    [:> motion-article
+     (merge (when-not macro-card (assoc card-motion :layoutDependency placement))
+            {:data-live-instance id :aria-label (str title " · " id)
+             ;; An ended launch's card lingers, inert, while it fades out.
+             :data-ended (when ended? true) :inert (boolean ended?) :aria-hidden (when ended? true)
+             :data-entering (when entering? true)
                                 :data-reorder-source (= id source-id)
                                 :data-density (if expanded? "detail" "strip")
                                 ;; Outlined while a surface's session box shows its cue strip (#705).
@@ -1245,13 +1274,13 @@
                                 ;; Only a macro member chooses its card size (#795).
                                 :data-card-size (some-> (:size macro-card) name)
                                 :data-card-pins (some->> (:pins macro-card) (keep card-layout/pin-key) seq (str/join " "))
-                                :class (str (when faulted? "has-fault ") (when paused? "paused ") (when (= "releasing" (:phase instance)) "releasing"))
-                                :style {"--cue-color" (widgets/color-css (:swatch cue))}}
+                                :class (str "live-effect-card " (when faulted? "has-fault ") (when paused? "paused ") (when (= "releasing" (:phase instance)) "releasing"))
+                                :style {"--cue-color" (widgets/color-css (:swatch cue))}})
      [:header.live-effect-header
       [:div.live-effect-title
        [:h3 title]
        [:div.live-effect-meta
-        [:span.live-effect-phase (cond faulted? "Fault" paused? "Paused" :else (widgets/label (:phase instance)))]
+        [:span.live-effect-phase (cond ended? "Ended" faulted? "Fault" paused? "Paused" :else (widgets/label (:phase instance)))]
         (when strip [:span.surface-strip-badge {:title "Shown on this control surface strip"} strip])
         (when grid-selection
           [:span.surface-strip-badge {:data-surface-selected grid-selection
@@ -1321,6 +1350,79 @@
            [:details.live-effect-inspector [:summary "Inspector"] advanced]
            advanced)))]))
 
+(defn- insert-at [entries at entry]
+  (into (conj (subvec entries 0 at) entry) (subvec entries at)))
+
+(defn- with-ghosts
+  "The cards to render: `entries` (the running launches, in order) with each
+  ghost (an ended launch still fading out) back after the card it followed
+  (`:after`, nil for the first card). A ghost whose neighbour is gone too
+  falls back to the index it had."
+  [entries ghosts]
+  (loop [out (vec entries) pending (sort-by :index (vals ghosts))]
+    (if (empty? pending)
+      out
+      (let [position (fn [{:keys [after]}]
+                       (if (nil? after) 0 (some (fn [[i e]] (when (= after (:id e)) (inc i))) (map-indexed vector out))))
+            ready (first (filter position pending))]
+        (if ready
+          (recur (insert-at out (position ready) ready) (remove #(= (:id ready) (:id %)) pending))
+          (let [[ghost & more] pending]
+            (recur (insert-at out (min (:index ghost) (count out)) ghost) more)))))))
+
+(defn- loose-cards
+  "Running cards outside a macro. A launch that ends keeps its card, marked
+  ended, for `ended-linger-ms` at its place, so a show that launches short
+  cues all the time doesn't make the board flicker. A card that arrives after
+  the board first rendered is marked entering for its fade-in, so cards
+  already on screen never replay it (view switch, reconnect). `running` is
+  every running launch's id, macro members included, so a card that moves into
+  a macro isn't taken for an ended one. Renders `empty` when there is no card
+  at all, ghosts included."
+  []
+  (let [ghosts (atom {}) shown (atom []) entering (atom {}) mounted? (atom false) expiry (r/atom 0)
+        expire! #(swap! expiry inc)]
+    (fn [show instances running parameter-control card-options empty]
+      @expiry
+      (let [now (js/Date.now)
+            previous @shown
+            seen (into #{} (map :id) previous)]
+        (doseq [[index {:keys [id instance ended?]}] (map-indexed vector previous)
+                :when (and (not ended?) (not (running id)) (not (contains? @ghosts id)))]
+          (swap! ghosts assoc id {:id id :instance instance :index index :ended? true
+                                  :after (:id (get previous (dec index)))})
+          ;; A ghost that followed this one now follows this one's neighbour.
+          (js/setTimeout #(do (swap! ghosts (fn [all]
+                                              (let [after (get-in all [id :after])]
+                                                (update-vals (dissoc all id)
+                                                             (fn [ghost] (cond-> ghost (= id (:after ghost)) (assoc :after after)))))))
+                              (expire!))
+                         ended-linger-ms))
+        (when @mounted?
+          (doseq [{:keys [id]} instances :let [id (wire id)]
+                  :when (and (not (seen id)) (not (contains? @entering id)))]
+            (swap! entering assoc id (+ now entering-ms))
+            (js/setTimeout #(do (swap! entering dissoc id) (expire!)) entering-ms)))
+        (reset! mounted? true)
+        (let [entries (with-ghosts (map #(hash-map :id (wire (:id %)) :instance %) instances)
+                        (apply dissoc @ghosts (map (comp wire :id) instances)))
+              ;; Cards measure their place only when this changes, not on
+              ;; every show update.
+              placement (str/join " " (map #(str (:id %) (when (:ended? %) "~")
+                                                 (when @(rf/subscribe [:performance/card-expanded (:id %)]) "+"))
+                                           entries))]
+          (reset! shown entries)
+          (if (empty? entries)
+            empty
+            [:> MotionConfig {:reducedMotion "user"}
+             [:> LayoutGroup
+              [:div.live-effect-grid
+               (for [{:keys [id instance ended?]} entries]
+                 ^{:key id}
+                 [instance-card show instance parameter-control
+                  (assoc (card-options instance) :placement placement :ended? ended?
+                         :entering? (contains? @entering id))])]]]))))))
+
 (defn board [db parameter-control]
   (let [show (:show db)
         committed (ordered-instances show)
@@ -1367,19 +1469,23 @@
      (when (and open? selected (not pending?))
        [layer-priority-form capture source selected (instance-title (instance-cue show selected) selected) priority-draft])
      [inspect/unassigned-faults show @(rf/subscribe [:inspect/faults])]
-     (if (seq instances)
-       (let [macros (macro-cards (get-in db [:server-projection :view :compositions]) instances)
-             in-macro (into #{} (comp (mapcat :cards) (map (comp :id :instance))) macros)
-             card-options (fn [instance]
-                            {:duplicate? (< 1 (get duplicate-counts (:cue-id instance) 0)) :reorder? open?
-                             :capture capture :source-id source-id :ready? (not pending?)
-                             :selection-view selection-view :selection-row (get rows (:id instance))})]
-         [:<> [group-panel selection-view rows]
-          [layer-controls selection-view instances]
-          [:div.live-effect-grid
-           (for [instance instances :when (not (in-macro (:id instance)))]
-             ^{:key (wire (:id instance))}
-             [instance-card show instance parameter-control (card-options instance)])]
+     (let [macros (when (seq instances) (macro-cards (get-in db [:server-projection :view :compositions]) instances))
+           in-macro (into #{} (comp (mapcat :cards) (map (comp :id :instance))) macros)
+           card-options (fn [instance]
+                          {:duplicate? (< 1 (get duplicate-counts (:cue-id instance) 0)) :reorder? open?
+                           :capture capture :source-id source-id :ready? (not pending?)
+                           :selection-view selection-view :selection-row (get rows (:id instance))})]
+       [:<>
+        (when (seq instances)
+          [:<> [group-panel selection-view rows]
+           [layer-controls selection-view instances]])
+        ;; Mounted with or without running launches, so the last card to end
+        ;; lingers too.
+        [loose-cards show (remove #(in-macro (:id %)) instances) (into #{} (map (comp wire :id)) instances)
+         parameter-control card-options
+         (when (empty? instances)
+           [:div.live-board-empty [:span "◌"] [:strong "Your running effects appear here"]
+            [:p "Launch cues to mix their parameters together."]])]
           ;; A running macro is a custom setup: its member cards keep the sizes
           ;; and order saved with it. Every other card takes a standard size.
           (for [{:keys [macro cards]} macros
@@ -1408,6 +1514,4 @@
                             [instance-card show instance parameter-control
                              (assoc (card-options instance)
                                     :macro-card (assoc (select-keys card [:slot-id :size :pins :position :total])
-                                                       :macro-id (:id macro) :arranging? arranging?))]]))}]])])
-       [:div.live-board-empty [:span "◌"] [:strong "Your running effects appear here"]
-        [:p "Launch cues to mix their parameters together."]])]))
+                                                       :macro-id (:id macro) :arranging? arranging?))]]))}]])])]))

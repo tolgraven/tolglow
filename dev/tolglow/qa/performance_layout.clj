@@ -28,6 +28,8 @@
             :mode {:type :enum :name "Mode" :values [:soft :hard] :default :soft :ui/order 4}
             :shape {:type :enum :name "Shape" :values [:sine :triangle] :default :sine :ui/order 5}}})
 
+(def ^:private churning (atom false))
+
 (defn -main [& [directory scenario]]
   (let [custom? (some-> scenario (str/ends-with? ".mjs"))
         script (case (if custom? :custom scenario)
@@ -37,6 +39,7 @@
                  "cue-actions" "dev/studio/cue-action-qa.mjs"
                  "authoring" "dev/studio/compose-rig-layout-qa.mjs"
                  "shell-alignment" "dev/studio/shell-alignment-qa.mjs"
+                 "mix-churn" "dev/studio/mix-churn-qa.mjs"
                  (throw (ex-info "Unknown Studio browser scenario" {:scenario scenario})))
         waves (let [registry (signals/new-registry)
                     sine (get-in registry [:waveforms :sine])]
@@ -99,9 +102,18 @@
                             {:id :qa/steps :name "Timed steps" :mode :sequence :slots [{:cue-id :ice}]}]]
           (let [ack @(show/submit! host :composition definition)]
             (when-not (= :accepted (:status ack)) (throw (ex-info "Could not save composition fixture" ack))))))
+      ;; A show that launches a one-beat cue every 0.35 s, so In the mix
+      ;; keeps gaining and losing cards while the browser watches it.
+      (when (= "mix-churn" scenario)
+        (reset! churning true)
+        (future
+          (doseq [cue (cycle [:spot :ice :sweep :breathe :spot :sweep])
+                  :while @churning]
+            (show/submit! host :command {:op :cue/launch :cue-id cue :launch {:mode :timed :duration {:beats 1}}})
+            (Thread/sleep 350))))
       (let [{:keys [exit out err]} (shell/sh "node" script origin directory)]
         (print out) (flush)
         (when-not (zero? exit)
           (binding [*out* *err*] (print err) (flush))
           (throw (ex-info "Studio layout browser check failed" {:scenario script :error err}))))
-      (finally (app/stop! host) (shutdown-agents)))))
+      (finally (reset! churning false) (app/stop! host) (shutdown-agents)))))
