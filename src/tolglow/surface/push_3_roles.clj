@@ -430,6 +430,8 @@
            spread (when-let [fixed (at taken 90)]
                     (cond-> {:button fixed}
                       (pick [62 63]) (assoc :page-buttons (pick [62 63]))))]
-       (if (or (contains? options :spread-mode) (nil? spread) (not (contains? validate :spread-mode)))
+       ;; A staged launch fires later through its own command, which spread mode does not follow.
+       (if (or (contains? options :spread-mode) (nil? spread) (not (contains? validate :spread-mode))
+               (some enabled? [:staged-cue-launch]))
          options
          (or (attempt options :spread-mode spread) options))))))

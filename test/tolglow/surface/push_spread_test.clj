@@ -111,6 +111,13 @@
           (is (= "6 bars" (:duration (overlay))))
           (apply input! "p3" (tap [3 2])) (refresh!)
           (is (nil? (:duration (instance runtime)))))
+        (testing "with Shift held the lengths are beats"
+          (input! "p3" [0xb0 49 127])
+          (apply input! "p3" (tap [1 2]))
+          (input! "p3" [0xb0 49 0]) (refresh!)
+          (is (= {:beats 2} (:duration (instance runtime))))
+          (apply input! "p3" (tap [7 2])) (refresh!)
+          (is (= {:bars 32} (:duration (instance runtime))) "Released, bars again"))
         (testing "the page buttons move through the parameters"
           (apply input! "p3" (press 63)) (refresh!)
           (is (= [[7 "speed" "1"]] (mapv (juxt :row :name :value) (:rows (overlay)))))
@@ -171,4 +178,21 @@
         (is (spread/open? (local)) "Fixed Length (CC 90) turns spread mode on")
         (apply input! "p3" (press 63)) (refresh!)
         (is (= 1 (get-in (local) [::spread/spread :page])) "Page Right (CC 63) pages its rows"))
+      (finally (show/stop! runtime)))))
+
+(deftest a-launch-on-the-grid-opens-when-it-fires
+  (let [{:keys [input! runtime] :as h} (#'capture/harness (model))]
+    (try
+      (let [device (#'capture/connect-3! h "p3" {:layout layout :vector-encoders nil :encoder-bindings {}
+                                                  :launch-grid {:bars 1} :spread-mode {:button :spread}})
+            refresh! #(#'capture/refresh-3! h device)
+            local #(:local @(:state device))]
+        (swap! (:time h) + 250) ((:tick! h)) (refresh!)
+        (apply input! "p3" (concat (press 90) (tap [0 1]))) (refresh!)
+        (is (nil? (instance runtime)) "The launch waits for the bar")
+        (is (not (spread/open? (local))))
+        (swap! (:time h) + 2000) ((:tick! h)) ((:tick! h)) (refresh!)
+        (is (= :c0 (:cue-id (instance runtime))) "It fired on the bar")
+        (is (spread/open? (local)) "and the overlay opened on it")
+        (is (= (:id (instance runtime)) (get-in (local) [::spread/spread :instance-id]))))
       (finally (show/stop! runtime)))))

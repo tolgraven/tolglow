@@ -50,7 +50,7 @@
   "Run lengths on the duration row, left to right, in bars (beats with Shift)."
   [1 2 4 6 8 12 16 32])
 
-(def initial-state {:on? false :down-at nil :was-on? false :instance-id nil :page 0
+(def initial-state {:on? false :down-at nil :was-on? false :instance-id nil :page 0 :pending #{}
                     :takeover takeover/initial :sent {} :shown nil})
 
 (defn open? [state] (some? (get-in state [::spread :instance-id])))
@@ -170,10 +170,12 @@
     (keyword? value) (name value)
     :else (str value)))
 
-(defn- duration-text [duration]
+(defn- duration-text [{:keys [duration duration-ms]}]
   (if-let [[unit n] (first duration)]
-    (str n " " (str/replace (name unit) #"s$" "") (when (not= 1 n) "s"))
-    "Runs until ended"))
+    (if (= :ms unit)
+      (str n " ms")
+      (str n " " (str/replace (name unit) #"s$" "") (when (not= 1 n) "s")))
+    (if duration-ms (str (/ (Math/round (/ (double duration-ms) 100.0)) 10.0) " s") "Runs until ended")))
 
 (defn display-overlay
   "The display's :pad-overlay while the spread overlay is open: the cue,
@@ -193,7 +195,7 @@
                              :bar? (contains? #{:number :integer} (:type schema))}
                       (some? (value-pad schema value)) (assoc :pad (value-pad schema value))
                       (= :color (:type schema)) (assoc :color value)))))
-     :duration (duration-text (:duration instance))
+     :duration (duration-text instance)
      :duration-pad (first (keep #(when (= (:duration instance) (duration-for % beats?)) %) (range (count duration-ladder))))
      :unit (if beats? "beats" "bars")}))
 
@@ -216,7 +218,7 @@
                 (update state ::spread assoc :on? true :was-on? (:on? spread) :down-at now)
                 (let [held? (>= (- now (or (:down-at spread) now)) hold-ms)]
                   (if (or held? (:was-on? spread))
-                    (-> state (update ::spread assoc :on? false :down-at nil) close)
+                    (-> state (update ::spread assoc :on? false :down-at nil :pending #{}) close)
                     (update state ::spread assoc :down-at nil))))
        :commands []}
 
@@ -252,12 +254,29 @@
 
       :else (below spread))))
 
+(defn- open-on [spread id]
+  (-> spread (assoc :instance-id id :page 0)
+      (update :takeover (comp takeover/opened (partial merge takeover/initial)))))
+
+(defn- resolve-pending
+  "A launch waiting for its grid boundary opens the overlay once it fires;
+  a cancelled or refused one is dropped."
+  [spread model launch-receipt]
+  (reduce (fn [spread id]
+            (let [{:keys [status instance-id]} (when launch-receipt (launch-receipt model id))]
+              (cond
+                (= :pending status) spread
+                (and instance-id (#{:fired :accepted} status) (:on? spread))
+                (-> spread (update :pending disj id) (open-on instance-id))
+                :else (update spread :pending disj id))))
+          spread (sort-by str (:pending spread))))
+
 (defn- spread-feedback [{:keys [layout leds button page-buttons pad-message button-message pad-caches shared-buttons
-                                inner-live? shift?]}
+                                inner-live? shift? launch-receipt]}
                         underlying state model envelope]
   (let [base (if underlying (or (underlying state model envelope) {:state state}) {:state state})
         current (:state base state)
-        spread (::spread state)
+        spread (resolve-pending (::spread state) model launch-receipt)
         instance (when (:instance-id spread) (running model (:instance-id spread)))
         ;; The launch ended, or another overlay or mode took the pads.
         spread (if (and (:instance-id spread) (or (nil? instance) (and inner-live? (not (inner-live? current)))))
@@ -277,6 +296,12 @@
                      :else (when-let [param (param-at ps page y)]
                              (param-intent (get-in instance [:definition :params param])
                                            (get-in instance [:params param]) x color)))))
+        ;; Closed, shared buttons go back to their owners: off once, then forgotten.
+        released (when-not open?
+                   (keep (fn [[[kind id] message]]
+                           (when (and (= :button kind) (contains? shared-buttons id) (not= (:button-off leds) (peek message)))
+                             [(first message) (second message) (:button-off leds)]))
+                         (sort-by (comp pr-str key) (:sent spread {}))))
         sent (cond->> (:sent spread {})
                (and (not open?) (seq shared-buttons))
                (into {} (remove (fn [[[kind id]]] (and (= :button kind) (contains? shared-buttons id))))))
@@ -314,17 +339,22 @@
                 (update :midi #(into [] (remove (fn [[status controller]] (= own-address [status controller]))) %))
                 (cond-> open? (update :midi #(into [] (remove (some-fn pad-led? shared-led?)) %)))
                 (assoc :state (assoc current ::spread (assoc spread :page page :sent kept :shown decorated)))
-                (update :midi (fnil into []) messages))
+                ;; Released offs go first: a layer below lighting them this frame comes after.
+                (update :midi #(into (vec released) (concat % messages))))
       display (assoc :display display))))
 
 (defn- spread-ack [ack state command receipt]
   (let [result (if ack (ack state command receipt) {:state state :commands []})
         current (:state result state)
         id (:instance-id receipt)]
-    (if (and (= :cue/launch (:op command)) (= :accepted (:status receipt)) id (on? current))
-      (assoc result :state (update current ::spread #(-> % (assoc :instance-id id :page 0)
-                                                         (update :takeover (comp takeover/opened (partial merge takeover/initial))))))
-      result)))
+    (cond
+      (not (and (= :cue/launch (:op command)) (on? current))) result
+      ;; Accepted now, or fired at once on a grid boundary.
+      (and id (#{:accepted :fired} (:status receipt))) (assoc result :state (update current ::spread open-on id))
+      ;; Waiting for its grid boundary: feedback opens it when it fires.
+      (and (= :pending (:status receipt)) (some? (or (:command-id receipt) (:command-id command))))
+      (assoc result :state (update-in current [::spread :pending] (fnil conj #{}) (or (:command-id receipt) (:command-id command))))
+      :else result)))
 
 (defn- spread-stop [{:keys [leds]} state result disconnected?]
   (let [lit (keep (fn [[k message]]
@@ -341,8 +371,9 @@
   (option-keys) and :layout, :leds, :pad-message and :button-message from
   the device namespace, :pad-caches (LED caches below to clear on closing),
   :shared-buttons (buttons other parts light while the overlay is closed),
-  :inner-live? (state -> true while no other overlay is open) and :shift?
-  (state -> Shift held)."
+  :inner-live? (state -> true while no other overlay is open), :shift?
+  (state -> Shift held) and :launch-receipt (model command-id -> the
+  receipt of a launch waiting for its grid boundary)."
   [profile options]
   (let [{:keys [input feedback stop reset-model stale-input ack] base-state :initial-state} profile]
     (assoc profile
@@ -354,7 +385,7 @@
            ;; A new show closes the overlay; the mode, LED cache and held pads' owners stay.
            :reset-model (fn [state]
                           (assoc (if reset-model (reset-model state) state)
-                                 ::spread (merge initial-state (select-keys (::spread state) [:on? :sent :takeover :shown]))))
+                                 ::spread (merge initial-state (select-keys (::spread state) [:on? :down-at :was-on? :sent :takeover :shown]))))
            :stale-input (fn [state event envelope]
                           (let [state (if (= :pad (:type event)) (update-in state [::spread :takeover] takeover/stale event) state)]
                             (if stale-input (stale-input state event envelope) state))))))

@@ -1047,9 +1047,10 @@
   "Check :spread-mode (#1433) before any port opens: a captured, unbound
   :button no other part owns and optional :page-buttons [previous next],
   which may be the paging buttons another mode uses (the overlay takes them
-  only while open), and captured pads."
+  only while open), and captured pads in an aftertouch mode (MPE input
+  never reaches the Tolglow layers decoded)."
   [{:keys [spread-mode layout cue-grid step-editor studio-mode macro-editor auto-page capture-button vector-encoders
-           period-buttons pad-overlay] :as options}]
+           period-buttons pad-overlay expression-mode] :as options}]
   (when (some? spread-mode)
     (let [{:keys [button page-buttons]} (when (map? spread-mode) spread-mode)
           ids (spread-buttons (when (map? spread-mode) spread-mode))
@@ -1064,9 +1065,9 @@
                      (every? keyword? ids) (apply distinct? ids)
                      (every? (partial free-button? options) ids)
                      (not (contains? taken button)) (not-any? #(and (contains? taken %) (not (contains? shared %))) page-buttons)
-                     (seq (:pads layout)))
+                     (seq (:pads layout)) (#{:poly-aftertouch :mono-aftertouch} expression-mode))
         (throw (ex-info (str "A Push 3 spread mode needs a captured, unbound :button no other part owns, optional "
-                             ":page-buttons [previous next], and captured pads")
+                             ":page-buttons [previous next], and captured pads in an aftertouch mode")
                         {:push-3/error :invalid-spread-mode :spread-mode spread-mode})))
       spread-mode)))
 
@@ -1121,7 +1122,7 @@
                                  (:cancel-button staging-config) (:undo-button staging-config) period-button)
                        (concat (keys buttons) (:buttons vector-encoders) (keys period-buttons)
                                (step-editor-buttons step-editor) (vals macro-editor) (studio-buttons studio-mode)
-                               (auto-page-buttons auto-page) (when spread-mode [(:button spread-mode)])))
+                               (auto-page-buttons auto-page) (when spread-mode (spread-buttons spread-mode))))
         velocity-button (let [b (:velocity-button options)]
                           (when (some? b)
                             ;; Velocity follows the expressive policy only through cue gestures.
@@ -1235,17 +1236,18 @@
       (spread/with-spread-mode (assoc spread-mode :layout (:layout options) :leds (merge default-leds (:pad-leds options))
                                       :pad-message pad-message :button-message button-message
                                       :shared-buttons (set (:page-buttons spread-mode))
-                                      :shift? #(let [controls (:controls % %)]
-                                                 (boolean (some (fn [id] (= :shift (get-in options [:button-bindings id])))
-                                                                (:buttons controls))))
+                                      :shift? #(boolean (staging-shift? options (:controls % %)))
+                                      :launch-receipt (:launch-receipt options)
                                       :inner-live? #(let [controls (:controls % %)]
                                                       (and (contains? #{:push/live :push/auto-page} (mode %))
                                                            (nil? (:pad-overlay controls)) (not (:target-picker controls))))
+                                      ;; The auto page under it redraws its display and page buttons.
                                       :pad-caches (cond-> [::overlay-sent]
                                                     (:cue-grid options) (conj ::sent)
                                                     step-editor (conj [::steps/steps :sent])
                                                     macro-editor (conj [::macro-draft/draft :sent])
-                                                    studio-mode (conj [::studio/studio :sent]))))
+                                                    studio-mode (conj [::studio/studio :sent])
+                                                    auto-page (conj [::auto-page/auto :sent] [::auto-page/auto :drawn]))))
       history-button
       (history/with-navigation (partial history-event options history-button)
                                (partial button-message default-leds (get-in options [:layout :buttons history-button]))
