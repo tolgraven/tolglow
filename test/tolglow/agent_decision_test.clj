@@ -349,7 +349,13 @@
           (is (= #{[[:post 0 :guard 0 :for_bars] :needs-scheduler-extension]}
                  (codes {:post [{:guard [{:var "x" :op "gt" :value 1 :for_bars 2}] :events [e]}]})))
           (is (= #{[[:post 0 :events 0 :guard] :invalid-decision]} (codes {:post [{:events [(assoc e :guard [{:var "x" :op "gt" :value 1}])]}]})))
-          (is (empty? (codes {:post [{:guard [] :check false :events [e]}]}))))))
+          (is (empty? (codes {:post [{:guard [] :check false :events [e]}]})))
+          (is (= [{:no-event "audio/section-change"}]
+                 (get-in (decision/lower-act {:post [{:guard [{:no_event "audio/section-change" :since "post"}] :events [e]}]})
+                         [:decision :events 0 :guard])))
+          (is (= #{[[:post 0 :guard 0] :invalid-decision]}
+                 (codes {:post [{:guard [{:no_event "audio/section-change" :var "audio/energy" :op "gt" :value 0.5}] :events [e]}]})))
+          (is (= #{[[:post 0 :guard 0 :since] :invalid-decision]} (codes {:post [{:guard [{:var "x" :op "gt" :value 1 :since "post"}] :events [e]}]}))))))
     (testing "string keys reach the host checks as keywords"
       (let [{:keys [decision]} (decision/lower-act {"post" [{"events" [{"op" "cue/launch" "cue-id" "wash" "at" {"ms" 500}}]}]})]
         (is (= #{:milliseconds}

@@ -978,3 +978,25 @@
     (testing "a malformed guard is refused when posted"
       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"compare numbers"
                             (post model [(set-at "bad" 1 :guard [{:var :energy :op :gt :value "loud"}])]))))))
+
+(deftest a-section-change-since-the-post-fails-a-no-event-guard
+  (let [agent {:adapter :agent :session-id "s"}
+        post (fn [m events] (:model (sub/apply-operation m {:op :schedule/post :source agent :command-id "n" :events events :time-ms 0})))
+        event (fn [id] {:op :variable/set :id id :variable :mood :value 1 :at {:bar 1} :guard [{:no-event "audio/section-change"}]})
+        model (-> (demo/model) (assoc-in [:transport :beat] 0.0))
+        clock {:clock-source (or (get-in model [:transport :source]) :manual) :clock-epoch (get-in model [:transport :source-epoch])}
+        section (merge clock {:boundary-beat 2.0 :confirmed-at-beat 3.0 :time-ms 1500})
+        model (assoc-in model [:variables :audio :sections] [(merge clock {:boundary-beat -8.0 :confirmed-at-beat -6.0 :time-ms 10})])
+        status #(get (into {} (map (juxt :event-id (juxt :status :reason))) (get-in %1 [:event-subscribers :recent])) %2)
+        m (post model [(event "steady")])
+        quiet (sub/advance (assoc-in m [:transport :beat] 4.0) 2000 {})
+        moved (sub/advance (-> m (assoc-in [:transport :beat] 4.0) (update-in [:variables :audio :sections] conj section)) 2000 {})]
+    (is (= :fired (first (status quiet "steady"))) "an earlier section change does not count")
+    (is (= [:cancelled :guard] (status moved "steady")))
+    (is (= :fired (first (status (sub/advance (-> m (assoc-in [:transport :beat] 4.0)
+                                                  (update-in [:variables :audio :sections] conj (assoc section :clock-epoch -1)))
+                                              2000 {})
+                                 "steady")))
+        "a change on another clock is not this show's section change")
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"no-event type"
+                          (post model [(assoc (event "x") :guard [{:no-event "audio/kick"}])])))))

@@ -1707,16 +1707,43 @@
                    (or (not (registry/finite-number? features-ms)) (> (- now features-ms) stale-audio-ms)))
       value)))
 
+(def ^:private watched-events
+  "Event types a guard can require not to have committed since its post, with
+  the model history that records them, newest last."
+  {:audio/section-change [:variables :audio :sections]})
+
+(defn- mark-of [entry] (select-keys entry [:boundary-beat :confirmed-at-beat :sequence :time-ms :clock-source :clock-epoch]))
+
+(defn- event-mark
+  "The newest recorded event of type, to find later what committed after it.
+  The histories only append."
+  [model type]
+  (some-> (peek (get-in model (watched-events type))) mark-of))
+
+(defn- events-since
+  "Events of type recorded after mark, on the current transport clock (as the
+  timeline shows section changes). A mark that has left the bounded history
+  counts every entry as newer."
+  [model type mark]
+  (let [history (vec (get-in model (watched-events type)))
+        {:keys [source source-epoch]} (:transport model)
+        newer (subvec history (inc (.lastIndexOf ^java.util.List (mapv mark-of history) mark)))]
+    (filter #(and (= (:clock-source %) (or source :manual)) (= (:clock-epoch %) source-epoch)) newer)))
+
 (defn- guard-failure
-  "The first predicate of guard (a vector of {:var :op :value}) that the
-  model's show variables fail, as {:predicate index :observed value}, or nil
-  when all hold. A missing variable, or analyser energy gone stale, fails
-  every comparison but :ne."
-  [model now guard]
-  (first (keep-indexed (fn [i {:keys [var] :as predicate}]
-                         (let [observed (guard-value model var now)]
-                           (when-not (guard-holds? predicate observed)
-                             (cond-> {:predicate i} (registry/data? observed) (assoc :observed observed)))))
+  "The first predicate of a run's guard that fails, as {:predicate index
+  :observed value}, or nil when all hold. {:var :op :value} compares a show
+  variable: a missing one, or analyser energy gone stale, fails every
+  comparison but :ne. {:no-event type} fails once an event of that type
+  committed after the post (scheduled :event-marks)."
+  [model now {:keys [guard event-marks]}]
+  (first (keep-indexed (fn [i {:keys [var no-event] :as predicate}]
+                         (if no-event
+                           (when-let [change (first (events-since model no-event (get event-marks no-event)))]
+                             {:predicate i :observed (select-keys change [:boundary-beat :confirmed-at-beat])})
+                           (let [observed (guard-value model var now)]
+                             (when-not (guard-holds? predicate observed)
+                               (cond-> {:predicate i} (registry/data? observed) (assoc :observed observed))))))
                        guard)))
 
 (defn- check-guards
@@ -1729,7 +1756,7 @@
     [model runs]
     (reduce (fn [[model kept] run]
               (if-let [failure (and (<= (:due-beat run) beat) (not (contains? run :targets))
-                                    (some->> (get-in run [:scheduled :guard]) (guard-failure model now)))]
+                                    (get-in run [:scheduled :guard]) (guard-failure model now (:scheduled run)))]
                 [(remember model (run-entry model run :cancelled (assoc failure :reason :guard) now)) kept]
                 [model (conj kept run)]))
             [model []] runs)))
@@ -2079,14 +2106,19 @@
              "Until is a position such as {:bar 40}" {})
       (check (or (nil? guard)
                  (and (vector? guard) (<= 1 (count guard) 4)
-                      (every? (fn [{:keys [var op value] :as p}]
-                                (and (map? p) (only-keys? p #{:var :op :value})
-                                     (or (keyword? var) (and (string? var) (<= 1 (count var) 128)))
-                                     (guard-ops (cond-> op (string? op) keyword))
-                                     (or (number? value) (string? value) (boolean? value))
-                                     (or (#{:eq :ne "eq" "ne"} op) (registry/finite-number? value))))
+                      (every? (fn [{:keys [var op value no-event] :as p}]
+                                (if (and (map? p) (contains? p :no-event))
+                                  (and (only-keys? p #{:no-event})
+                                       (contains? watched-events (cond-> no-event (string? no-event) keyword)))
+                                  (and (map? p) (only-keys? p #{:var :op :value})
+                                       (or (keyword? var) (and (string? var) (<= 1 (count var) 128)))
+                                       (guard-ops (cond-> op (string? op) keyword))
+                                       (or (number? value) (string? value) (boolean? value))
+                                       (or (#{:eq :ne "eq" "ne"} op) (registry/finite-number? value)))))
                               guard)))
-             "A guard is one to four {:var :op :value} predicates; lt, lte, gt and gte compare numbers" {})
+             (str "A guard is one to four predicates: {:var :op :value} (lt, lte, gt and gte compare numbers) or {:no-event type}, type one of "
+                  (str/join ", " (map #(subs (str %) 1) (keys watched-events))))
+             {})
       (check (not= :callback (:op action)) "Scheduled events use built-in actions; register middleware as a subscriber" {})
       (check (or (nil? late) (and (= :auto/configure (:op action)) (registry/finite-number? late) (pos? late)))
              "Only an auto configure that arrived after its line carries :late-beats" {})
@@ -2105,8 +2137,10 @@
                {:due-beat due :beat beat})
         {:id id :label label :intent (some-> intent distinct vec) :group group
          :on-failure (when (= :cancel-rest on-failure) on-failure) :until-beat until-beat
-         :guard (some->> guard (mapv (fn [{:keys [var op value]}]
-                                       {:var (if (string? var) (keyword var) var) :op (keyword op) :value value})))
+         :guard (some->> guard (mapv (fn [{:keys [var op value no-event] :as p}]
+                                       (if (and (map? p) (contains? p :no-event))
+                                         {:no-event (cond-> no-event (string? no-event) keyword)}
+                                         {:var (if (string? var) (keyword var) var) :op (keyword op) :value value}))))
          :action action :due due :anchor anchor :late late}))
     (catch clojure.lang.ExceptionInfo error
       (throw (ex-info (str "Event " index ": " (.getMessage error))
@@ -2125,7 +2159,7 @@
                 counts)))
           (select-keys (get-in model [:event-subscribers :launch-lines]) beats) runs))
 
-(defn- posted-run [serial source command-id beat {:keys [id label intent group on-failure until-beat guard action due anchor late]}]
+(defn- posted-run [model serial source command-id beat {:keys [id label intent group on-failure until-beat guard action due anchor late]}]
   {:id serial :steps [action] :index 0 :due-beat due :anchor anchor
    :event {:type :schedule/posted :category :control :data {:event-id id}}
    :scheduled (cond-> {:event-id id :source source :category (get categories (:op action))
@@ -2136,6 +2170,9 @@
                 on-failure (assoc :on-failure on-failure)
                 until-beat (assoc :until-beat (double until-beat))
                 guard (assoc :guard guard)
+                ;; What each watched event history looked like at the post.
+                (some :no-event guard)
+                (assoc :event-marks (into {} (for [{t :no-event} guard :when t] [t (event-mark model t)])))
                 late (assoc :late-beats (double late)))})
 
 (defn- rate-limited! [refusal]
@@ -2220,7 +2257,7 @@
           _ (when rate-limit (rate-limited! rate-limit))
           posted (reduce (fn [{:keys [model counts] :as posted} event]
                            (let [serial (inc (get-in model [:event-subscribers :next-run]))
-                                 run (cond-> (posted-run serial source command-id beat event)
+                                 run (cond-> (posted-run model serial source command-id beat event)
                                        ;; Checked again against the session and window when it fires.
                                        (:suggestion command) (assoc-in [:scheduled :suggestion] (:suggestion command))
                                        (::decision-id command) (assoc-in [:scheduled :decision-id] (::decision-id command)))
