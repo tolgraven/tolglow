@@ -55,6 +55,8 @@
                :touched-parameters (vec (take 8 (:touched-parameters view)))
                :personality (personality (:personality view))
                :saved-show-catalog (saved-show-catalog (:saved-show-catalog view))
+               ;; A controller's own confirmation (#838), e.g. what a like counted for.
+               :notice (when (string? (get-in view [:notice :text])) (select-keys (:notice view) [:text :tone]))
                :pad-overlay (when-let [overlay (:pad-overlay view)]
                               (cond
                                 ;; A Push 2 cue grid (#706) names its mode and page; the encoders
@@ -801,7 +803,9 @@
                                     color (widgets/color-css (:color cell))
                                     text (or (:name cell) (get (:labels view) index) "—")]]
            ^{:key index} [:div.push-cell {:style {"--cell-color" color} :class (when (:active? cell) "active")}
-                         [:i] [:span text]])]])]))
+                         [:i] [:span text]])]])
+     (when-let [{:keys [text tone]} (:notice view)]
+       [:output.push-notice {:class (name (or tone :neutral)) :role "status"} [:span text]])]))
 
 (defn- checkpoint-time [milliseconds]
   (when (and (widgets/finite? milliseconds) (<= 0 milliseconds 8640000000000000))
