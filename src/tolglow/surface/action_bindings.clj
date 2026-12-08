@@ -136,17 +136,19 @@
   else nil. mode: state -> the session's Push mode (default :push/live).
   learning?: time-ms -> whether Studio is learning a control; then the next
   press of a free button sends {:op :controllers/learned :device-kind
-  :control} instead of running anything. surface (:push) is the registry
+  :control} instead of running anything; a button in learn-pass (a set)
+  goes to the profile instead. surface (:push) is the registry
   surface whose actions may run.
   kind and free? read the show's stored bindings for this device kind on
   the buttons free? allows, live, under the session's own :bindings."
-  [profile {:keys [bindings button mode kind free? learning? surface] :or {mode (constantly :push/live) surface :push}}]
+  [profile {:keys [bindings button mode kind free? learning? surface learn-pass] :or {mode (constantly :push/live) surface :push}}]
   (let [underlying (:input profile)]
     (assoc profile
            :input (fn [state event model envelope]
                     (let [[id pressed?] (button event)
                           held? (contains? (get state held-key) id)
                           learn? (and id pressed? kind free? learning? (free? id) (not (contains? bindings id))
+                                      (not (contains? learn-pass id))
                                       (learning? (:time-ms envelope)))
                           binding (when id
                                     (if (contains? bindings id)

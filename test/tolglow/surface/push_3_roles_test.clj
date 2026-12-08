@@ -44,7 +44,13 @@
           (is (= [0xb0 83 127] (last-cc sent 83)) "Lock waits in red")
           (is (= [0xb0 85 (if (playing? runtime) 126 (push/nearest-palette-index palette [0 0.35 0]))] (last-cc sent 85))
               "Play in green, bright while playing")
-          (is (= [0xb0 81 idle] (last-cc sent 81)) "Learn, unassigned, is backlit"))
+          (is (= [0xb0 92 idle] (last-cc sent 92)) "New, unassigned, is backlit")
+          (is (= [0xb0 81 (push/nearest-palette-index palette [0.35 0.35 0.35])] (last-cc sent 81)) "Learn waits in dim white")
+        (testing "Studio's mirror reads the colours the buttons show"
+          (let [shown (get-in (show/snapshot runtime) [:status :push-buttons "p3"])]
+            (is (= "#ff0000" (:lock shown)))
+            (is (= "#14191e" (:new shown)) "The backlight as written (20 25 30)")
+            (is (nil? (:pad-1 shown))))))
         (testing "Lock toggles blackout, blinking red while on"
           (apply input! "p3" (press 83)) (tick!)
           (is (true? (blackout? runtime)))
@@ -52,6 +58,7 @@
                 phase (fn [odd?] (reset! (:time h) (+ (* 2 roles/blink-ms (inc (quot t (* 2 roles/blink-ms)))) (if odd? roles/blink-ms 0))))]
             (phase true) (refresh!)
             (is (= 0 (peek (last-cc (#'capture/take-sent! h "p3") 83))) "Dark half of the blink")
+            (is (= "#ff0000" (get-in (show/snapshot runtime) [:status :push-buttons "p3" :lock])) "The mirror stays steady")
             (phase false) (refresh!)
             (is (= 127 (peek (last-cc (#'capture/take-sent! h "p3") 83))) "Red half"))
           (apply input! "p3" (press 83)) (tick!)
@@ -175,4 +182,47 @@
         (testing "agents can't save from a controller"
           (is (= :human-only (:code (show/push-save! runtime {:source {:adapter :agent}}))))
           (is (= :human-only (:code (show/push-save! runtime {}))) "Nor anything without a source")))
+      (finally (show/stop! runtime)))))
+
+(deftest record-saves-the-launches-between-two-presses
+  (let [{:keys [input! runtime tick!] :as h} (#'capture/harness)
+        compositions #(get-in @(:state runtime) [:model :compositions])]
+    (try
+      (#'capture/connect-3! h "p3" {:layout layout :vector-encoders nil :encoder-bindings {}})
+      (apply input! "p3" (press 86)) (tick!)
+      (is (empty? (compositions)) "The first press only starts recording")
+      (#'capture/submit! h {:op :cue/launch :cue-id :c0 :launch {:mode :persistent}})
+      (apply input! "p3" (press 86)) (tick!)
+      (is (= [:c0] (mapv :cue-id (get-in (compositions) [:push-recording-1 :slots]))))
+      (is (= "Push recording 1" (get-in (compositions) [:push-recording-1 :name])))
+      (is (= [0xb0 86 (push/nearest-palette-index palette [0 1 0])] (last-cc (#'capture/take-sent! h "p3") 86)) "Saved: a green flash")
+      (testing "what already ran when recording started is not recorded"
+        (apply input! "p3" (press 86)) (tick!)
+        (apply input! "p3" (press 86)) (tick!)
+        (is (= [:push-recording-1] (keys (compositions)))))
+      (finally (show/stop! runtime)))))
+
+(deftest learn-arms-learn-and-the-next-button-opens-the-palette
+  (let [{:keys [input! runtime tick! time] :as h} (#'capture/harness)
+        learn #(get-in (show/snapshot runtime) [:status :controller-learn])]
+    (try
+      (#'capture/connect-3! h "p3" {:layout layout :vector-encoders nil :encoder-bindings {}})
+      (show/studio-claim! runtime {:tab-id "tab-1"})
+      (apply input! "p3" (press 81)) (tick!)
+      (is (:learning? (learn)) "Learn arms learn")
+      (is (:pick? (learn)))
+      (testing "a second Learn press ends it, and is not learned itself"
+        (apply input! "p3" (press 81)) (tick!)
+        (is (not (:learning? (learn))))
+        (is (nil? (:learned (learn)))))
+      (testing "over a learn a Studio row started, Learn arms a pick"
+        (show/controller-learn! runtime {:on? true})
+        (apply input! "p3" (press 81)) (tick!)
+        (is (and (:learning? (learn)) (:pick? (learn)))))
+      (swap! time + 100)
+      (apply input! "p3" (press 20)) (tick!)
+      (is (= {:device-kind :push-3 :control :lower-1 :pick? true :tab-id "tab-1"}
+             (select-keys (:learned (learn)) [:device-kind :control :pick? :tab-id]))
+          "The touched display button is learned for the claiming tab's palette")
+      (is (not (:learning? (learn))))
       (finally (show/stop! runtime)))))

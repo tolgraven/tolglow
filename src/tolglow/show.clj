@@ -328,7 +328,7 @@
         held (into #{} (remove #(contains? admitted %)) (keys configs))]
     (cond-> video (seq held) (assoc :held-sources held))))
 
-(declare device-reconnect-view push-mode-view controller-session-view controller-learn-view controller-learning? controller-learned! studio-intent-view push-save! save-show!)
+(declare device-reconnect-view push-mode-view push-button-view controller-session-view controller-learn-view controller-learning? controller-learned! controller-learn-toggle! studio-intent-view studio-claimant push-save! save-show!)
 
 (defn project-snapshot [runtime {:keys [model output status modulation-view parameter-samples] :as snapshot}]
   (let [sources (parameter-sources/source-index model (assoc parameter-samples :diagnostics (:diagnostics modulation-view)))
@@ -479,6 +479,7 @@
                                    :device-retirement (some-> (:device-retirement-state runtime) deref)
                                    :device-reconnect (device-reconnect-view runtime)
                                    :push-modes (push-mode-view runtime)
+                                   :push-buttons (push-button-view runtime)
                                    :studio-intent (studio-intent-view runtime)
                                    :controller-sessions (controller-session-view runtime)
                                    :controller-learn (controller-learn-view runtime (now-ms runtime))
@@ -2542,6 +2543,8 @@
                                                (:defaults payload) (true? (:legacy-velocity? payload)))
           updated (-> model (assoc-in [:settings :expressive] settings) (update :revision inc))]
       {:model updated :ack {:status :accepted :revision (:revision updated)}})
+    :composition-record (let [result (composition/capture-recording model (select-keys payload [:instance-ids]))]
+                          {:model (:model result) :ack (merge {:status :accepted} (dissoc result :model))})
     :composition-draft (let [result (composition/save-draft model (select-keys payload [:slots]))]
                          {:model (:model result) :ack (merge {:status :accepted} (dissoc result :model))})
     :composition-step (let [result (composition/edit-step model (:id payload) (select-keys payload [:op :step-id :after-id :new-id :muted? :duration :param :value]) time-ms)]
@@ -6943,12 +6946,24 @@
   controller-learn-ms, the next press of a free button on any connected Push
   or free control of a generic MIDI session
   runs nothing; it is published at [:status :controller-learn :learned] as
-  {:device-kind :control :session-id :at} for Studio to bind, and learn ends."
-  [runtime {:keys [on?]}]
+  {:device-kind :control :session-id :at} for Studio to bind, and learn ends.
+  With :pick? true (a Push's Learn button, #1447) the learned control also
+  carries :pick? and the Studio claimant's :tab-id, so that tab opens the
+  palette to pick its action."
+  [runtime {:keys [on? pick?]}]
   (let [now (now-ms runtime)]
     (swap! (:controller-learn runtime)
-           #(if (true? on?) (assoc (dissoc % :learned) :until (+ now controller-learn-ms) :started now) (dissoc % :until)))
+           #(if (true? on?)
+              (-> % (dissoc :learned) (assoc :until (+ now controller-learn-ms) :started now :pick? (true? pick?)))
+              (dissoc % :until :pick?)))
     {:status :accepted :learning? (true? on?)}))
+
+(defn- controller-learn-toggle!
+  "A Push's Learn button (#1447): end a pick it armed, else arm one (over a
+  learn a Studio row started, whose capture then just finds no press)."
+  [runtime]
+  (let [{:keys [pick?]} @(:controller-learn runtime)]
+    (controller-learn! runtime {:on? (not (and pick? (controller-learning? runtime nil))) :pick? true})))
 
 (defn- controller-learned! [runtime session-id {:keys [device-kind control time-ms]}]
   (let [learn (:controller-learn runtime)
@@ -6956,16 +6971,18 @@
     (swap! learn (fn [{:keys [until] :as current}]
                    (if (and until (< (or time-ms (now-ms runtime)) until))
                      (do (reset! result :accepted)
-                         (-> current (dissoc :until)
-                             (assoc :learned {:device-kind device-kind :control control :session-id session-id
-                                              :at (or time-ms (now-ms runtime))})))
+                         (-> current (dissoc :until :pick?)
+                             (assoc :learned (cond-> {:device-kind device-kind :control control :session-id session-id
+                                                      :at (or time-ms (now-ms runtime))}
+                                               (:pick? current) (assoc :pick? true :tab-id (studio-claimant runtime))))))
                      (do (reset! result :rejected) current))))
     {:status @result}))
 
 (defn- controller-learn-view [runtime now]
   (when-let [learn (some-> (:controller-learn runtime) deref not-empty)]
     (cond-> (select-keys learn [:learned])
-      (and (:until learn) (< now (:until learn))) (assoc :learning? true :until (:until learn)))))
+      (and (:until learn) (< now (:until learn))) (assoc :learning? true :until (:until learn))
+      (and (:until learn) (< now (:until learn)) (:pick? learn)) (assoc :pick? true))))
 
 (defn- controller-session-view
   "{session-id kind} for each connected session that learns and runs stored
@@ -6983,6 +7000,16 @@
                    (keep (fn [[id device]]
                            (when-let [mode-of (::push-mode device)]
                              [id (mode-of (:local @(:state device)))])))
+                   @(:devices runtime))))
+
+(defn- push-button-view
+  "{session-id {button-id \"#rrggbb\"}} for each connected Push 3: the
+  colour each button LED shows now (#1439), for Studio's mirror."
+  [runtime]
+  (not-empty (into (sorted-map)
+                   (keep (fn [[id device]]
+                           (when-let [colors (::push-button-colors device)]
+                             (when-let [shown (colors (:local @(:state device)))] [id shown]))))
                    @(:devices runtime))))
 
 (def studio-claim-ms
@@ -7515,16 +7542,26 @@
                                                                                  (push-staging/stage-operations (:op command)))
                                                              step-edit? (= :composition/step (:op command))
                                                              draft-save? (= :composition/save-draft (:op command))
+                                                             record? (= :composition/record (:op command))
                                                              velocity-target? (= :expressive/velocity-target (:op command))
                                                              learned? (= :controllers/learned (:op command))
+                                                             learn-toggle? (= :controllers/learn-toggle (:op command))
                                                              reply (cond
                                                                      learned?
                                                                      (doto (promise) (deliver (controller-learned! runtime id command)))
+
+                                                                     learn-toggle?
+                                                                     ;; A Push's Learn button (#1447): the learned control opens Studio's palette.
+                                                                     (doto (promise) (deliver (controller-learn-toggle! runtime)))
 
                                                                      velocity-target?
                                                                      ;; Hold the velocity button and touch an encoder (#470).
                                                                      (submit! runtime :expressive-velocity-target
                                                                               (select-keys payload [:device-id :cue-id :param :defaults :legacy-velocity? :expected-epoch]))
+
+                                                                     record?
+                                                                     ;; Push 3 Record (#1447) saves what it recorded through the owner.
+                                                                     (submit! runtime :composition-record (select-keys payload [:instance-ids :expected-epoch]))
 
                                                                      draft-save?
                                                                      ;; The macro draft overlay (#546) saves through the owner.
@@ -7585,7 +7622,9 @@
                      (= :push-3 kind) (assoc ::push-mode push-3-surface/mode)
                      ;; The overlay buttons push-mode-set! presses (#1326).
                      push-2-surface? (assoc ::push-mode-buttons (push-2-surface/mode-buttons options))
-                     push-3-surface? (assoc ::push-mode-buttons (push-3-surface/mode-buttons options))
+                     push-3-surface? (assoc ::push-mode-buttons (push-3-surface/mode-buttons options)
+                                            ;; Button colours for Studio's mirror (#1439).
+                                            ::push-button-colors (push-3-surface/button-colors options))
                      ;; Sessions whose free controls learn and run stored bindings (#1326).
                      ;; Same test as the learn hook above.
                      (or push-2-surface? push-3-surface? (= :midi kind)) (assoc ::controller-kind kind)

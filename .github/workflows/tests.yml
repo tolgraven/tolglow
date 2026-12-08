@@ -10,9 +10,12 @@ on:
       - '!**/*.md'
       - 'docs/research/native-agent/**'
       - 'docs/request-coverage.md'
+# A new push to a PR cancels its older run. Every PR merge to master finishes
+# its own run (Joen, 2026-12-08), so no merge shows red only because the next
+# merge cancelled it.
 concurrency:
-  group: architecture-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: architecture-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   # The full suite (what plain `lein test` runs) on the one supported JVM, split
   # into shards balanced by dev/tolglow/test_timings.edn. `lein test-pure` and

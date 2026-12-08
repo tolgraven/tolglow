@@ -181,6 +181,15 @@ jobs:
             column -t -s $'\t' "$out/runs.tsv"
             echo '```'
             echo "Load average (1 min) over the job: max $(tail -n +2 "$out/load.tsv" | cut -f2 | sort -g | tail -1)"
+            # The reports themselves, so the numbers read on the run page. The
+            # artifact keeps them, with each JVM's stderr (*.log, empty unless
+            # something warned or failed).
+            for report in "$out"/*.edn; do
+              echo "### $(basename "$report")"
+              echo '```clojure'
+              head -c 60000 "$report"
+              echo '```'
+            done
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Retain evidence including failures
         if: always()

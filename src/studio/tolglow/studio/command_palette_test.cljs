@@ -397,3 +397,20 @@
         (is (nil? (get-in fx [:db :actions :vim-mode])))
         (is (nil? (:actions/vim-mode fx)))))))
 
+
+(deftest a-push-learn-press-opens-the-palette-to-pick-its-action
+  ;; Push 3 Learn (#1447): the learned control opens the palette in bind mode.
+  (let [learned {:device-kind :push-3 :control :lower-1 :at 7 :pick? true :tab-id "tab"}
+        fx (transition connected [:palette/open-bind learned])
+        db (:db fx)]
+    (is (= {:device-kind :push-3 :control :lower-1 :at 7} (get-in db [:ui :palette :binding])))
+    (testing "only actions a Push button can take are listed"
+      (is (tolglow.studio.command-palette/bindable? :push-3 {:id :show/play}))
+      (is (not (tolglow.studio.command-palette/bindable? :push-3 {:id :palette/open})) "Studio-only")
+      (is (not (tolglow.studio.command-palette/bindable? :push-3 {:id :show/play :register "a"})) "A macro register"))
+    (testing "picking binds the action instead of running it, and closes the palette"
+      (let [fx (transition db [:palette/run :show/play])
+            body (some (fn [[k v]] (when (= :studio/http k) (:body v))) (:fx fx))]
+        (is (= {:push-3 {:lower-1 :show/play}} (get-in body [:values :action-bindings])))
+        (is (nil? (get-in fx [:db :ui :palette])))
+        (is (nil? (:dispatch-later fx)) "Nothing runs")))))

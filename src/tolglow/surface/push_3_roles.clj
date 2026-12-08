@@ -19,6 +19,15 @@
     session replaces or turns off a default; a button an action binding
     (#1326) or another part takes is not given its role.
 
+  Record (CC 86) records: the first press remembers what runs and blinks
+  red, the second saves the launches that started since and still run as
+  a composition macro, \"Push recording N\" (Joen's pick, #1447), and
+  flashes green when saved, red when refused.
+
+  Learn (CC 81) arms Studio's learn, blinking white: the next free button
+  pressed opens Studio's palette to pick the action it runs; a second press
+  ends learn (Joen's pick, #1447).
+
   Save (CC 82) saves the show again where it was last saved by hand,
   through the show's {:op :show/save}; it shows green for save-flash-ms
   when saved and red when refused (no save yet, or a write error).
@@ -28,7 +37,8 @@
   dim blue written into palette slot backlight-slot at connect (#1439), so
   the operator sees the surface."
   (:require [tolglow.surface.action-bindings :as action-bindings]
-            [tolglow.surface.push :as push]))
+            [tolglow.surface.push :as push]
+            [taoensso.timbre :as timbre]))
 
 (def factory-buttons
   "Push 3 User Mode button CCs on channel 0 by name: Ableton's Push 2 MIDI
@@ -100,6 +110,8 @@
                                    (sort-by key (:instances model))))
                  :on? #(boolean (some (fn [i] (not= :releasing (:phase i))) (vals (:instances %))))}
    :tap-tempo {:color [1 0.6 0] :off-color (mapv #(* 0.35 %) [1 0.6 0]) :tap? true}
+   :record {:color [1 0 0] :off-color (mapv #(* 0.35 %) [1 0 0]) :saved-color [0 1 0] :record? true}
+   :learn {:color [1 1 1] :off-color (mapv #(* 0.35 %) [1 1 1]) :learn? true}
    :save {:color [0 1 0] :off-color (mapv #(* 0.35 %) [0 1 0]) :saved? true
           :command (fn [_] {:op :show/save})}
    :transport {:color (:transport colors) :off-color (mapv #(* 0.35 %) (:transport colors))
@@ -108,7 +120,7 @@
 
 (def default-roles
   "Factory button -> role."
-  {:lock :blackout :play :transport :stop-clip :release-all :tap-tempo :tap-tempo :save :save})
+  {:lock :blackout :play :transport :stop-clip :release-all :tap-tempo :tap-tempo :save :save :record :record :learn :learn})
 
 (def save-flash-ms
   "How long Save shows its result: green when saved, red when refused."
@@ -159,11 +171,30 @@
   [model]
   (get-in model (conj action-bindings/settings-path :push-3)))
 
+(defn- live-instances
+  "IDs of the model's instances not releasing, sorted, without a
+  composition run's slot launches: recording one would copy the run."
+  [model]
+  (into (sorted-set)
+        (keep (fn [[id instance]]
+                (when-not (or (= :releasing (:phase instance)) (= :composition (get-in instance [:source :adapter]))) id)))
+        (:instances model)))
+
 (defn- role-input [{:keys [roles-by-button]} underlying state {:keys [type control-id pressed?] :as event} model envelope]
   (if-let [role (when (= :button type) (some->> (get roles-by-button control-id) (get roles)))]
     (cond
       (not pressed?) {:state state :commands []}
       (:commands role) {:state state :commands (push/fence model ((:commands role) model))}
+      (:learn? role)
+      ;; Learn arms a pick for the next free control, or ends the pick it armed (the show decides).
+      {:state state :commands (push/fence model [{:op :controllers/learn-toggle}])}
+      (:record? role)
+      ;; The first press remembers what runs; the second saves what started since.
+      (if-let [before (get-in state [::recording control-id])]
+        (let [recorded (vec (remove before (live-instances model)))]
+          {:state (update state ::recording dissoc control-id)
+           :commands (if (seq recorded) (push/fence model [{:op :composition/record :instance-ids recorded}]) [])})
+        {:state (assoc-in state [::recording control-id] (live-instances model)) :commands []})
       (:tap? role)
       (let [[taps bpm] (tap (get-in state [::taps control-id] []) (:time-ms envelope 0))]
         {:state (assoc-in state [::taps control-id] taps)
@@ -181,26 +212,30 @@
 
 (defn- role-value
   "The palette value role's button shows now."
-  [palette role model time saved]
-  (let [{:keys [status at]} (when (:saved? role) saved)
+  [palette role model time saved recording? learning?]
+  (let [{:keys [status at]} (when (or (:saved? role) (:record? role)) saved)
         result (when (and status at time (< (- time at) save-flash-ms)) status)
         on? (if (:tap? role)
               ;; A pulse at the show's tempo, the first fifth of each beat.
               (let [bpm (get-in model [:transport :bpm])]
                 (and (number? bpm) (pos? bpm) (< (mod (/ (* (double (or time 0)) bpm) 60000.0) 1.0) 0.2)))
-              (boolean ((:on? role (constantly false)) model)))
-        blink? (boolean ((:blink? role (constantly false)) model))
+              (or recording? (and (:learn? role) learning?) (boolean ((:on? role (constantly false)) model))))
+        blink? (or recording? (and (:learn? role) learning?) (boolean ((:blink? role (constantly false)) model)))
         dark? (and blink? (odd? (quot (long (or time 0)) blink-ms)))]
     (cond
       dark? 0
-      (= :accepted result) (push/nearest-palette-index palette (:color role))
+      (= :accepted result) (push/nearest-palette-index palette (:saved-color role (:color role)))
       result (push/nearest-palette-index palette (:danger colors))
       on? (push/nearest-palette-index palette (:color role))
       :else (push/nearest-palette-index palette (:off-color role (:color role))))))
 
-(defn- role-feedback [{:keys [roles-by-button idle layout palette save-status]} underlying state model envelope]
+(defn- role-feedback [{:keys [roles-by-button idle layout palette save-status] :as options} underlying state model envelope]
   (let [base (or (when underlying (underlying state model envelope)) {:state state})
         current (:state base state)
+        ;; A Record result flashes from the first frame after its receipt.
+        current (if (and (::record-result current) (nil? (:at (::record-result current))))
+                  (assoc-in current [::record-result :at] (:time-ms envelope 0))
+                  current)
         sent (::sent state {})
         message (fn [id value] (let [{:keys [channel controller]} (get-in layout [:buttons id])]
                                  [(bit-or 0xb0 (or channel 0)) controller value]))
@@ -214,36 +249,62 @@
                       (merge (into {} (map (fn [id] [id (message id idle-value)])) (concat idle bound))
                              (into {} (keep (fn [[id role]]
                                               (when-not (contains? stored id)
-                                                [id (message id (role-value palette (get roles role) model (:time-ms envelope) (when save-status (save-status))))])))
+                                                [id (message id (role-value palette (get roles role) model (:time-ms envelope)
+                                                                   (if (:record? (get roles role))
+                                                                     (::record-result current)
+                                                                     (when save-status (save-status)))
+                                                                   (contains? (::recording state) id)
+                                                                   (when-let [f (:learning? options)] (f (:time-ms envelope)))))])))
                                    roles-by-button)))
         ready? (and (:ready? current true) (nil? (:fault current)))
         messages (when ready? (mapv val (filter (fn [[id m]] (not= m (get sent id))) (sort-by key desired))))]
     (-> base
-        (assoc :state (cond-> (assoc current ::sent (if ready? (merge sent desired) sent))
+        (assoc :state (cond-> (assoc current ::sent (if ready? (merge sent desired) sent)
+                                     ;; Studio's mirror shows blinking buttons steady (#1439).
+                                     ::blinking (into #{} (keep (fn [[id role]]
+                                                                  (let [r (get roles role)]
+                                                                    (when (or (contains? (::recording state) id)
+                                                                              (and (:learn? r) (:learning? options) ((:learning? options) (:time-ms envelope)))
+                                                                              ((:blink? r (constantly false)) model))
+                                                                      id))))
+                                                       roles-by-button))
                         ready? (assoc ::palette-written true)))
         (update :midi (fnil into []) (concat (when ready? palette-messages) messages)))))
+
+(defn- role-ack
+  "Record's receipt: flash the result, and log what was left out."
+  [underlying state command receipt]
+  (if (= :composition/record (:op command))
+    (let [status (if (#{:accepted :pending} (:status receipt)) :accepted :rejected)]
+      (if (= :accepted status)
+        (when (seq (:ended receipt)) (timbre/info "Push recording left out ended launches" (select-keys receipt [:id :ended])))
+        (timbre/warn "Push recording was not saved" (select-keys receipt [:status :code :message])))
+      {:state (assoc state ::record-result {:status status}) :commands []})
+    (if underlying (underlying state command receipt) {:state state :commands []})))
 
 (defn- role-stop [_ state result disconnected?]
   (let [dark (keep (fn [[_ [status controller value]]] (when-not (zero? value) [status controller 0]))
                    (sort-by key (::sent state)))]
-    (cond-> (update result :state dissoc ::sent ::asked ::palette-written ::taps)
+    (cond-> (update result :state dissoc ::sent ::asked ::palette-written ::taps ::recording ::record-result ::blinking)
       (not disconnected?) (update :midi (fnil into []) dark))))
 
 (def own-keys
   "The state keys of the role LEDs sent, the toggles asked for and whether
   the backlight slot is written."
-  [::sent ::asked ::palette-written ::taps])
+  [::sent ::asked ::palette-written ::taps ::recording ::record-result ::blinking])
 
 (defn with-roles
   "Wrap a Push 3 profile with factory roles. options: :roles-by-button
   (session-roles), :idle (buttons to backlight), :layout, :palette and
-  :save-status (-> the show's last Push save {:status :at}, or nil)."
+  :save-status (-> the show's last Push save {:status :at}, or nil) and
+  :learning? (time-ms -> whether Studio's learn is on)."
   [profile options]
-  (let [{:keys [input feedback stop]} profile]
+  (let [{:keys [input feedback stop ack]} profile]
     (assoc profile
            :input (partial role-input options input)
            :feedback (partial role-feedback options feedback)
-           :stop (push/guarded-stop stop (partial role-stop options) #(dissoc % ::sent ::asked ::palette-written ::taps)))))
+           :ack (partial role-ack ack)
+           :stop (push/guarded-stop stop (partial role-stop options) #(dissoc % ::sent ::asked ::palette-written ::taps ::recording ::record-result ::blinking)))))
 
 (defn button-at
   "The layout's name for the button at channel-0 CC cc, or nil."

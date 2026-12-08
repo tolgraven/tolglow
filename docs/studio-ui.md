@@ -782,10 +782,16 @@ Some buttons have a fixed role out of the box:
 | Lock (CC 83) | Blackout on and off | red, blinking while blacked out |
 | Play (CC 85) | Play and pause the transport | green while playing, grey when stopped |
 | Tap Tempo (CC 3) | Three or more taps, each within 2 s of the last, set the tempo from the last four | amber pulse on each beat |
+| Record (CC 86) | First press starts recording; the second saves the launches that started since and still run as a composition macro, "Push recording N" (nothing new saves nothing) | red, blinking while recording; green for 1 s when saved, red when refused |
+| Learn (CC 81) | Arm learn; the next free button pressed opens the palette in the Studio tab touched last (or the focused one), listing the actions that button can take, and picking one binds it. A second Learn press ends learn | white, blinking while learning |
 | Save (CC 82) | Save the show again where it was last saved by hand (refused before the first such save) | green for 1 s when saved, red when refused |
 | Stop Clip (CC 29) | End every running launch; each releases as authored | orange while anything runs |
 | Session (CC 51) | Open the cue grid in Select (Duplicate, CC 88: Reorder; Page Left/Right: page) | the grid's button LEDs |
 | Browse (CC 111) | Open the Push Studio mode; the upper display row switches views | lit while open |
+
+The show reports the colour each Push 3 button shows at `[:status :push-buttons]`
+as `{session-id {button-id "#rrggbb"}}` (#1439), for a Studio mirror. Dark buttons
+are left out, and a blinking role button reads as its lit colour.
 
 The cue grid default applies only when the session has no other pad user
 (`:macro-editor`, `:step-editor`, `:staged-cue-launch`, `:cue-variation-pads?`).

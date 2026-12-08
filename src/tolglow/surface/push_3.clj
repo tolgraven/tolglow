@@ -94,7 +94,7 @@
   velocity button ::velocity-held and its LED ::velocity-sent."
   [::push/grid ::sent ::overlay-sent ::push/capture ::push/vector ::vector-sent ::vector-shown ::period-sent
    ::steps/steps ::macro-draft/draft ::studio/studio ::velocity-held ::velocity-sent action-bindings/held-key
-   ::roles/sent ::roles/asked ::roles/palette-written ::roles/taps])
+   ::roles/sent ::roles/asked ::roles/palette-written ::roles/taps ::roles/recording ::roles/record-result ::roles/blinking ::button-leds])
 
 (defn mode
   "The Push mode of tolglow.studio.actions/modes this session is in."
@@ -104,6 +104,60 @@
         (get-in state [::macro-draft/draft :open?]) :push/macro-draft
         (cue-grid/open? (::push/grid state)) :push/cue-grid
         :else :push/live))
+
+(def ^:private button-leds-key ::button-leds)
+
+(defn- track-button-leds
+  "state with {cc [value lit]} for each channel-0 CC message in midi: the
+  last value sent and the last lit (non-zero) one."
+  [state midi]
+  (reduce (fn [state message]
+            (if (and (vector? message) (= 3 (count message)) (= 0xb0 (first message)))
+              (update-in state [button-leds-key (second message)]
+                         (fn [[_ lit]] (let [v (nth message 2)] [v (if (pos? v) v lit)])))
+              state))
+          state midi))
+
+(defn- with-led-mirror
+  "Wrap a profile so its state keeps the last value it sent each button
+  LED (#1439), whichever layer sent it, for button-colors."
+  [profile]
+  (let [{:keys [feedback stop]} profile]
+    (cond-> profile
+      feedback (assoc :feedback (fn [state model envelope]
+                                  (let [result (feedback state model envelope)]
+                                    (cond-> result
+                                      (seq (:midi result)) (assoc :state (track-button-leds (:state result state) (:midi result)))))))
+      stop (assoc :stop (fn [state model envelope disconnected?]
+                          (let [result (or (stop state model envelope disconnected?) {:state state})]
+                            (assoc result :state (dissoc (:state result state) button-leds-key))))))))
+
+(defn- hex [[r g b]]
+  (apply format "#%02x%02x%02x" (map #(int (Math/round (* 255.0 (max 0.0 (min 1.0 (double %)))))) [r g b])))
+
+(defn button-colors
+  "(state -> {button-id \"#rrggbb\"}) for a Push 3 session's options: the
+  colour each captured button shows now, as its LED was last sent, for
+  Studio's mirror (#1439). Dark buttons are left out; a blinking role
+  button reads as its lit colour, so the mirror doesn't change on every
+  blink; the backlight slot reads as its written colour."
+  [{:keys [layout pad-leds]}]
+  (let [palette (merge (:palette default-leds) (:palette pad-leds))
+        by-cc (into {} (keep (fn [[id address]]
+                               (let [{:keys [channel controller]} (if (int? address) {:controller address} address)]
+                                 (when (and (= 0 (or channel 0)) (int? controller)) [controller id]))))
+                    (:buttons layout))
+        backlight (hex (map #(/ (double %) 255.0) (take 3 roles/backlight-rgbw)))]
+    (fn [state]
+      (not-empty
+       (into (sorted-map)
+             (keep (fn [[cc [last lit]]]
+                     (when-let [id (by-cc cc)]
+                       (when-let [value (if (contains? (::roles/blinking state) id) lit (when (pos? last) last))]
+                         (if (= value roles/backlight-slot)
+                           [id backlight]
+                           (when-let [rgb (get palette value)] (when (some pos? rgb) [id (hex rgb)])))))))
+             (get state button-leds-key))))))
 
 (defn mode-buttons
   "{mode [press release]} raw CC messages of the overlay buttons a Push 3
@@ -1025,16 +1079,21 @@
       (or (seq roles-by-button) (seq idle))
       (roles/with-roles {:roles-by-button roles-by-button :idle idle :layout (:layout options)
                          :palette (:palette (merge default-leds (:pad-leds options)))
-                         :save-status (:save-status options)})
+                         :save-status (:save-status options)
+                         :learning? (get options action-bindings/learning-key)})
       ;; Outermost: a bound button runs its registry action and nothing else.
       ;; The show's stored bindings apply live, so the wrap is always there.
       true
-      (action-bindings/wrap {:bindings (or action-bindings {})
+      (-> (action-bindings/wrap {:bindings (or action-bindings {})
                              :kind :push-3 :free? binding-free?
                              :learning? (get options action-bindings/learning-key)
+                             ;; Learn's own button ends learn instead of being learned (#1447).
+                             :learn-pass (into #{} (keep (fn [[id role]] (when (= :learn role) id))) roles-by-button)
                              :mode mode
                              :button (fn [{:keys [type control-id pressed?]}]
-                                       (when (= :button type) [control-id (boolean pressed?)]))}))))
+                                       (when (= :button type) [control-id (boolean pressed?)]))})
+          ;; Outermost: what each button LED shows, whichever layer lit it (#1439).
+          with-led-mirror))))
 
 (def grid-state
   "This session's cue grid state: :mode, :source, :shown and held pads."

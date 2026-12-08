@@ -1,7 +1,8 @@
 (ns tolglow.studio.performance
   "System controls over the shared command boundary. Snapshot groups provide
   category membership; this UI does not infer categories or run effect clocks."
-  (:require [clojure.string :as str]
+  (:require [tolglow.studio.ui.knob :as knob]
+            [clojure.string :as str]
             [tolglow.studio.surfaces]
             [clojure.set :as set]
             [re-frame.core :as rf]
@@ -349,25 +350,17 @@
   (let [form (envelope-form s key stage instances)
         title (str/capitalize (name stage))
         edit! #(rf/dispatch-sync [:performance/envelope-edit key stage %1 %2])
-        numeric (try (modulation/number-value (:value form) title) (catch :default _ 0))
-        maximum (if (= "ms" (:unit form)) 4000 16)]
+        steps (if (= "ms" (:unit form)) [0 50 100 250 500 1000 2000 4000] [0 (/ 1 8) (/ 1 4) (/ 1 2) 1 2 4 8 16])]
     [:div.performance-envelope-stage
      [:div.performance-envelope-heading [:strong title]
       [:span (cond (:mixed? form) "Mixed" (:current form) (widgets/duration-label (:current form)) :else "Authored timing")]]
      [:div.performance-duration
-      [:input {:type "text" :input-mode "decimal" :value (:value form) :disabled disabled?
-               :aria-label (str title " duration") :on-change #(edit! :value (.. % -target -value))}]
+      [knob/<step-knob> {:value (or (knob/number-value (:value form)) 0) :unit (:unit form) :steps steps :min 0
+                         :disabled? disabled? :label title :entry-label (str title " duration")
+                         :on-change (fn [_ text] (edit! :value text))}]
       [:select {:value (:unit form) :disabled disabled? :aria-label (str title " unit") :on-change #(edit! :unit (.. % -target -value))}
        [:option {:value "beats"} "Beats"] [:option {:value "bars"} "Bars"] [:option {:value "phrases"} "Phrases"]
        [:option {:value "ms"} "Milliseconds"]]]
-     [:input.performance-duration-range {:type "range" :min 0 :max (max maximum numeric) :step (if (= "ms" (:unit form)) 10 0.125)
-                                         :value numeric :disabled disabled? :aria-label (str title " duration adjustment")
-                                         :on-change #(edit! :value (.. % -target -value))}]
-     (when (not= "ms" (:unit form))
-       [:div.performance-duration-presets
-        (for [[value label] [["0" "0"] ["1/8" "⅛"] ["1/4" "¼"] ["1/2" "½"] ["1" "1"] ["2" "2"]]]
-          ^{:key value} [:button {:type "button" :disabled disabled? :aria-label (str title " " label " " (:unit form))
-                                  :on-click #(edit! :value value)} label])])
      [:button.button {:type "button" :disabled disabled? :on-click #(rf/dispatch [:performance/envelope-apply target stage])}
       (str "Apply " (str/lower-case title))]]))
 

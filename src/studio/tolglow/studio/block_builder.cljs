@@ -1,5 +1,6 @@
 (ns tolglow.studio.block-builder
-  (:require [cljs.reader :as edn]
+  (:require [tolglow.studio.ui.knob :as knob]
+            [cljs.reader :as edn]
             [cljs.tools.reader :as reader]
             [cljs.tools.reader.reader-types :as readers]
             [clojure.string :as str]
@@ -7,7 +8,6 @@
             [reagent.core :as r]
             [tolglow.authoring.parameter-controls :as controls]
             [tolglow.studio.block-trace :as trace]
-            [tolglow.studio.modulation :as motion]
             [tolglow.studio.pretty :as pretty]
             [tolglow.studio.parameter-widgets :as widget]
             [tolglow.studio.signal-picker :as signal]))
@@ -124,15 +124,10 @@
         #(case % :launch "Cue launch" :transport "Show transport")
         (:reference changes)])
      [:label "Period"
-      ^{:key (pr-str amount)}
-      [:input {:type "text" :aria-label (str label " period") :default-value (str amount)
-               :on-blur (fn [e]
-                          (let [input (.-target e)]
-                            (try
-                              (let [n (motion/number-value (.-value input) "Period")]
-                                (when-not (pos? n) (throw (js/Error. "Period must be positive.")))
-                                ((:amount changes) n))
-                              (catch :default _ (set! (.-value input) (str amount))))))}]]
+      [knob/<step-knob> {:value (knob/number-value amount) :unit (name (or unit :beats)) :positive? true :min 0
+                         :steps (remove zero? (knob/musical-steps (name (or unit :beats)) (knob/musical-steps "beats")))
+                         :label (str label " period knob") :entry-label (str label " period")
+                         :on-change (fn [n _] ((:amount changes) n))}]]
      [options ["Period unit" (str label " period unit")] (with-current [:beats :bars :phrases] unit) unit widget/label
       (:unit changes)]
      [:label "Phase (cycles)" ^{:key (pr-str phase)}
