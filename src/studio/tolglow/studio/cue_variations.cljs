@@ -1,5 +1,6 @@
 (ns tolglow.studio.cue-variations
-  "Studio controls for the shared running-cue variation grid and saved row."
+  "Studio controls for the shared running-cue variation grid, saved row and
+  auto-saved recent states (#1436)."
   (:require [clojure.string :as str]
             [cognitect.transit :as wire]
             [re-frame.core :as rf]
@@ -24,11 +25,29 @@
   (fn [{:keys [db]} [_ instance-id layout row-page]]
     (let [token (str (random-uuid)) identity (session db)
           key (path instance-id)]
-      {:db (assoc-in db key {:identity identity :token token :pending? true})
+      {:db (assoc-in db key {:identity identity :token token :pending? true
+                             :params (get-in db (conj key :watch))})
        :studio/http {:path "/api/cue-variations/preview" :typed? true :raw-response? true
                      :body (merge identity {:instance-id instance-id :layout layout :row-page row-page})
                      :on-success [::loaded instance-id token identity]
                      :on-failure [::failed instance-id token identity]}})))
+
+(defn watch-effects
+  "A knob edit in the card auto-saves a recent state (#1436): reload an open
+  panel once its last load no longer matches the cue's parameters. The first
+  watch after opening only records what that load saw."
+  [db instance-id params]
+  (let [{:keys [view pending? identity] :as state} (get-in db (path instance-id))
+        db (assoc-in db (conj (path instance-id) :watch) params)
+        open? (and state view (not pending?) (= identity (session db)))]
+    (cond
+      (and open? (nil? (:params state))) {:db (assoc-in db (conj (path instance-id) :params) params)}
+      (and open? (not= params (:params state))) {:db db :dispatch [::load instance-id (:layout view) (:row-page view 0)]}
+      :else {:db db})))
+
+(rf/reg-event-fx ::watch
+  (fn [{:keys [db]} [_ instance-id params]]
+    (watch-effects db instance-id params)))
 
 (rf/reg-event-db ::loaded
   (fn [db [_ instance-id token identity view]]
@@ -90,10 +109,51 @@
               :default-value denominator :disabled pending?}]
      [:button {:data-icon "check" :disabled pending? :type "submit"} "Apply ratio"]]))
 
+(defn- state-color
+  "The colour a saved state restores: its first colour parameter's value, in
+  the definition's authored :param-order when it has one."
+  [{:keys [params param-order]} values]
+  (let [ordered (concat (keep #(find params %) param-order) (sort-by (comp str key) params))
+        param (some (fn [[k schema]] (when (#{:color "color"} (:type schema)) k)) ordered)
+        value (get values param)]
+    (when (some? value)
+      (let [css (widgets/color-css value)]
+        (when (not= css (widgets/color-css nil)) css)))))
+
+(defn recent-row
+  "The cue's last eight edited states, newest first, the same ring the Push
+  recent-states overlay shows. A slot restores its state in one command;
+  Keep appends it to the saved states."
+  [definition recent pending? commit!]
+  [:<>
+   [:div.live-variation-actions
+    [:strong "Recent edits"]
+    [:small (if (seq recent) "Newest first · each finished edit is kept" "Each finished edit of this cue is kept here")]]
+   (when (seq recent)
+     [:div.live-variation-grid {:aria-label "Recent states"}
+      [:div.live-variation-row
+       [:span "Recent"]
+       (for [{:keys [slot digest params stale?]} recent
+             :let [color (state-color definition params)]]
+         ^{:key digest}
+         [:div.live-variation-actions.live-recent-state
+          [:button {:type "button" :disabled (or pending? stale?)
+                    :class (when stale? "stale")
+                    :style (when color {"--state-color" color})
+                    :title (if stale? "This state needs the earlier cue schema" (choice-label {:params params}))
+                    :aria-label (str "Restore recent state " (inc slot))
+                    :on-click #(commit! :cue-variation/recall-recent {:slot slot :digest digest})}
+           (inc slot)]
+          [:button {:data-icon "pin" :type "button" :disabled (or pending? stale?)
+                    :aria-label (str "Keep recent state " (inc slot) " in saved states")
+                    :title "Keep in saved states"
+                    :on-click #(commit! :cue-variation/pin-recent {:slot slot :digest digest})}]])]])])
+
 (defn panel [instance]
   (let [instance-id (:id instance)
-        {:keys [view pending? error]} @(rf/subscribe [::state instance-id])
-        {:keys [layout rows row-page row-pages ratio-mode cells ratio-parameters]} view
+        {:keys [view pending? error watch]} @(rf/subscribe [::state instance-id])
+        {:keys [layout rows row-page row-pages ratio-mode cells ratio-parameters recent]} view
+        _ (when (and view (not= watch (:params instance))) (rf/dispatch [::watch instance-id (:params instance)]))
         load! #(rf/dispatch [::load instance-id %1 %2])
         commit! #(rf/dispatch [::commit instance-id %1 %2])
         cell-at (into {} (map (juxt :position identity)) cells)
@@ -128,6 +188,7 @@
                                             :title (choice-label cell)
                                             :on-click #(commit! :cue-variation/apply {:position position})}
                                    (when cell (if (= :rows layout) (choice-label cell) (inc (+ x (* 8 (dec y))))))])])]
+        [recent-row (:definition instance) recent pending? commit!]
         [:div.live-variation-actions
          [:strong "Saved states"]
          [:button {:data-icon "plus" :type "button" :disabled pending? :on-click #(commit! :cue-variation/append {})} "Append current"]]

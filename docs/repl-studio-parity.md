@@ -1181,12 +1181,18 @@ needed. Ending an agent's look is an `undo` of its launch. Writing a
 parameter the agent wrote in the current phrase is an `override` when the
 value goes back against the agent's change, with the difference as its
 magnitude. Otherwise it is a `demonstration`, as is any write to an agent's
-look. A knob candidate reroll, keep or discard rates that candidate. These
+look. A knob candidate reroll, keep or discard rates that candidate. An agent's
+look that plays for a phrase without the operator ending it is a `survival`
+event, positioned at the beat it got there. Only played beats count: a stopped
+transport, a seek or loop, a paused or faded-out look, or one not started yet
+adds nothing. It weighs 1 when the operator gave any input, a press included,
+between the launch and that beat, and 0 otherwise. A press on the launch rates
+it instead, so it gets no survival. These
 events come from the same commands Studio, Push and the REPL already send, so
 the surfaces need nothing new.
 
-Auto an agent configured acts for that agent, so its launches and the agent's
-`configure_auto` request count as the agent's changes. A rehearsal take can
+Auto or the energy autopilot an agent configured acts for that agent, so their
+launches and the agent's `configure_auto` request count as the agent's changes. A rehearsal take can
 write its own ledger (`rehearsal/run-take` with `:preference-ledger`), and
 `:observe-frame` can script operator presses. Replaying the same seeds and
 presses writes the same ledger.
@@ -1200,8 +1206,8 @@ change it counted for and its zero-based bar, for example "Liked the agent's
 cue/launch at bar 12.", and says when it weighs 0. The REPL gets the same
 `:bound` and `:weight` in the receipt.
 
-Gaps: a Push or MIDI button gets no confirmation on the device yet. Survival
-events are a later slice of #838. Real Push qualification is open.
+Gaps: a Push or MIDI button gets no confirmation on the device yet. Real Push
+qualification is open.
 
 ## Play the showcase timeline
 

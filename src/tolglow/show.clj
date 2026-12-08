@@ -1522,9 +1522,11 @@
        held-change (held-refusal model envelope held-change)
 
        (and accepted? (not variation?))
-       (-> (hold-manual-params model result payload authority)
-           (override-ramps envelope authority)
-           (hold-human-writes envelope authority))
+       (cond-> (-> (hold-manual-params model result payload authority)
+                   (override-ramps envelope authority)
+                   (hold-human-writes envelope authority))
+         ;; Saved cue states (#1436): a human edit auto-saves the cue's state.
+         (human-write? envelope authority) (update :model #(variations/record-recent model % envelope)))
        :else result)
       envelope))))
 
@@ -6928,6 +6930,11 @@
               (and epoch (not= epoch (:epoch model))))
       (throw (ex-info "Show session changed" {:http/status 409})))
     (variations/project model request)))
+
+(defn cue-recent-states
+  "Every cue's auto-saved parameter states, running cues first (#1436)."
+  [runtime]
+  (variations/recent-states (:model @(:state runtime))))
 
 (defn- push-parameter-projector []
   (let [cache (waveforms/create-cache)

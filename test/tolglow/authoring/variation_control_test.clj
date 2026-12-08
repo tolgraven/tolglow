@@ -5,6 +5,7 @@
             [afterglow.control.devices.session :as session]
             [clojure.test :refer [deftest is testing]]
             [tolglow.authoring.variation-control :as variations]
+            [tolglow.controllers.push-variations :as push-variations]
             [tolglow.controllers.push-xyz :as push-xyz]
             [tolglow.demo :as demo]
             [tolglow.persistence :as persistence]
@@ -13,6 +14,7 @@
             [tolglow.studio.access :as access]
             [tolglow.studio.display :as display]
             [tolglow.surface.push-2 :as push-2-surface]
+            [tolglow.surface.push-2-display :as push-2-display]
             [tolglow.transit :as transit]
             [tolglow.visualization.parameter-views :as colors])
   (:import [java.awt.image BufferedImage]
@@ -1081,4 +1083,172 @@
           (is (identical? receipt (::presentation/receipt
                                    (meta (project! (with-meta view {::presentation/receipt receipt})))))
               (pr-str view))))
+      (finally (show/stop! runtime)))))
+
+(defn- at! [runtime time payload & [authority]]
+  (let [reply (show/submit! runtime :command payload authority)]
+    (show/tick! runtime time)
+    (deref reply 2000 ::missing)))
+
+(deftest human-edits-auto-save-recent-cue-states-that-restore-atomically
+  (let [runtime (show/create-runtime {:model (fixture-model) :workspace-options nil})]
+    (try
+      (let [{id :instance-id} (at! runtime 0 {:op :cue/launch :cue-id :ember})
+            level! (fn [time value & [source]]
+                     (at! runtime time (cond-> {:op :param/set :instance-id id :param :level :value value}
+                                         source (assoc :source source))))
+            recent #(get-in (model runtime) [:extensions variations/state-key :ember :recent])
+            levels #(mapv :level (recent))
+            states #(first (filter (comp #{:ember} :cue-id) (show/cue-recent-states runtime)))]
+        (testing "the launch's default state is not remembered"
+          (is (empty? (recent))))
+        (testing "three separate tweaks give three newest-first states"
+          (level! 1000 0.2) (level! 4000 0.4) (level! 8000 0.6)
+          (is (= [0.6 0.4 0.2] (levels))))
+        (testing "one Studio drag (writes within the window) stays one state"
+          (level! 12000 0.72) (level! 12500 0.75) (level! 13200 0.8)
+          (is (= [0.8 0.6 0.4 0.2] (levels))))
+        (testing "agent and automation writes never auto-save"
+          (level! 20000 0.33 {:adapter :agent :session-id "a"})
+          (is (= [0.8 0.6 0.4 0.2] (levels))))
+        (testing "a completed operator gesture is one tweak"
+          (let [gesture {:instance-id id :param :level :control-id :encoder-1 :gesture-id :g1
+                         :source {:adapter :push-3 :session-id "push"}}
+                operator {:operator-id :front-of-house}]
+            (is (= :accepted (:status (at! runtime 30000 (assoc gesture :op :gesture/begin) operator))))
+            (at! runtime 30100 (assoc gesture :op :gesture/sample :sequence 1 :value 0.9) operator)
+            (is (= [0.8 0.6 0.4 0.2] (levels)) "a sample is not yet a tweak")
+            (is (= :accepted (:status (at! runtime 30200 (assoc gesture :op :gesture/end :last-sequence 1) operator))))
+            (is (= [0.9 0.8 0.6 0.4 0.2] (levels)))))
+        (testing "the projection lists the running cue first with digests"
+          (let [{:keys [running? instance-id slots swatch]} (states)]
+            (is (true? running?))
+            (is (= id instance-id))
+            (is (string? swatch))
+            (is (= [0 1 2 3 4] (mapv :slot slots)))
+            (is (= (recent) (mapv :params slots)))
+            (is (= (mapv :params slots)
+                   (mapv :params (:recent (show/cue-variation-preview runtime {:instance-id id :layout :rows})))))))
+        (testing "a slot restores its whole state in one revision"
+          (let [{:keys [params digest]} (get-in (states) [:slots 3])
+                revision (:revision (model runtime))
+                ack (at! runtime 40000 {:op :cue-variation/recall-recent :instance-id id :slot 3 :digest digest})]
+            (is (= :accepted (:status ack)) (pr-str ack))
+            (is (= params (select-keys (get-in (model runtime) [:instances id :params]) (keys params))))
+            (is (= (inc revision) (:revision (model runtime))))
+            (is (= 0.4 (get-in (model runtime) [:instances id :params :level])))
+            (is (= [0.9 0.8 0.6 0.4 0.2] (levels)) "restoring is not a tweak, the ring keeps its order")))
+        (testing "touching an encoder without turning it is not a tweak"
+          (let [gesture {:instance-id id :param :level :control-id :encoder-1 :gesture-id :touch
+                         :source {:adapter :push-3 :session-id "push"}}
+                operator {:operator-id :front-of-house}]
+            (at! runtime 40500 (assoc gesture :op :gesture/begin) operator)
+            (at! runtime 40600 (assoc gesture :op :gesture/end :last-sequence 0) operator)
+            (is (= [0.9 0.8 0.6 0.4 0.2] (levels)))))
+        (testing "sensor streams never auto-save"
+          (level! 40700 0.55 {:adapter :sensor :device-id "watch"})
+          (is (= [0.9 0.8 0.6 0.4 0.2] (levels))))
+        (testing "the digest names the state; the slot is only a hint"
+          (let [{:keys [digest params]} (get-in (states) [:slots 1])]
+            (is (= :accepted (:status (at! runtime 40800 {:op :cue-variation/recall-recent :instance-id id
+                                                          :slot 4 :digest digest}))))
+            (is (= (:level params) (get-in (model runtime) [:instances id :params :level])))
+            (is (= :stale-variation (:code (at! runtime 41000 {:op :cue-variation/recall-recent :instance-id id
+                                                               :slot 1 :digest "gone"}))))))
+        (testing "Shift pins a recent state into the manual bank"
+          (let [{:keys [params digest]} (get-in (states) [:slots 2])]
+            (is (= :accepted (:status (at! runtime 42000 {:op :cue-variation/pin-recent :instance-id id
+                                                          :slot 2 :digest digest}))))
+            (is (= [params] (get-in (model runtime) [:extensions variations/state-key :ember :bank])))))
+        (testing "returning to the defaults saves nothing and ends the drag"
+          (level! 45000 0.7)
+          (level! 45500 0.71)
+          (is (= [0.71 0.9 0.8] (take 3 (levels))) "0.71 did not replace the completed 0.9 tweak"))
+        (testing "a drag passing through a saved state keeps that state"
+          (level! 48000 0.8)
+          (is (= [0.8 0.71 0.9] (take 3 (levels))) "0.8 moved to the front")
+          (level! 48300 0.81)
+          (is (= [0.81 0.8 0.71 0.9] (take 4 (levels)))))
+        (testing "a Studio save leaves out the write run marker"
+          (is (some? (get-in (model runtime) [:extensions variations/recent-edit-key :ember])))
+          (is (not (re-find #"recent-edit" (show/export-show-source runtime)))))
+        (testing "the ring keeps eight and survives save and restore"
+          (doseq [k (range 10)] (level! (+ 50000 (* 2000 k)) (+ 0.05 (* 0.01 k))))
+          (is (= 8 (count (recent))))
+          (let [saved (recent)
+                restore (show/submit! runtime :import {:source (show/export-show-source runtime)})]
+            (show/tick! runtime 80000)
+            (is (= :accepted (:status @restore)))
+            (is (= saved (recent)))
+            (is (= saved (mapv :params (:slots (states))))))))
+      (finally (show/stop! runtime)))))
+
+(deftest push-recent-states-overlay-pages-cues-by-column-and-restores-or-launches
+  (let [runtime (show/create-runtime {:model (fixture-model) :workspace-options nil})
+        {:keys [project input]} push-variations/pad-overlay
+        cycle {:type :control-change :controller 50 :raw-value 127}
+        next-page {:type :control-change :controller 63 :raw-value 127}]
+    (try
+      (let [{id :instance-id} (at! runtime 0 {:op :cue/launch :cue-id :ember})
+            _ (doseq [[t v] [[1000 0.2] [4000 0.4] [8000 0.6]]]
+                (at! runtime t {:op :param/set :instance-id id :param :level :value v}))
+            ember-cue (get-in (model runtime) [:registry :cues :ember])
+            extra (map #(keyword (str "copy-" %)) (range 11))
+            saved {:level 0.5 :period 1 :tint [0.2 0.4 1.0]}]
+        ;; Eleven stopped copies of Ember, each with one saved state: 12 cues.
+        (swap! (:state runtime) update :model
+               (fn [m] (reduce (fn [m cue-id]
+                                 (-> m (assoc-in [:registry :cues cue-id] (assoc ember-cue :id cue-id :name (name cue-id)))
+                                     (assoc-in [:extensions variations/state-key cue-id :recent] [saved])))
+                               m extra)))
+        (let [m (model runtime)
+              opened (:state (input {:layout :knob-presets} cycle m {}))
+              p0 (project opened m nil)
+              display (:display p0)]
+          (is (= {:layout :recent-states :page 0} opened))
+          (testing "twelve cues give two pages; the running cue is first"
+            (is (= 2 (:pages display)))
+            (is (= 8 (count (:columns display))))
+            (is (= [:ember true 3] ((juxt :cue-id :running? :count) (first (:columns display)))))
+            (is (= "#f45232" (:swatch (first (:columns display))))))
+          (testing "column x holds the cue's slots, newest at the bottom, in the colour each restores"
+            (is (= #{[0 0] [0 1] [0 2]} (set (keep #(when (= 0 (first (:position %))) (:position %)) (:cells (:view p0))))))
+            (is (= [230 102 38] (get (:colors p0) [0 0])) "Ember's tint at slot 0")
+            (is (= [15 31 77] (get (:colors p0) [1 0])) "a stopped cue's tint, dimmed"))
+          (let [p1 (project (:state (input opened next-page m {:presented (:display p0)})) m p0)]
+            (testing "paging follows the display names"
+              (is (= 1 (get-in p1 [:display :page])))
+              (is (= ["copy-6" "copy-7" "copy-8" "copy-9"] (mapv :name (get-in p1 [:display :columns]))))))
+          (let [press (fn [position record?] (:commands (input opened {:type :note-on} m
+                                                                 {:position position :presented (:view p0)
+                                                                  :record? record?})))
+                [recall] (press [0 1] false)
+                [pin] (press [0 1] true)
+                [launch] (press [1 0] false)]
+            (testing "a running cue's pad restores, Record + pad pins"
+              (is (= :cue-variation/recall-recent (:op recall)))
+              (is (= :accepted (:status (at! runtime 9000 recall))))
+              (is (= 0.4 (get-in (model runtime) [:instances id :params :level])))
+              (is (= :cue-variation/pin-recent (:op pin))))
+            (testing "a stopped cue's pad launches it with that state"
+              (is (= {:op :cue/launch :cue-id :copy-0 :launch {:params saved}} launch))
+              (let [{launched :instance-id :as ack} (at! runtime 9100 launch)]
+                (is (= :accepted (:status ack)) (pr-str ack))
+                (is (= saved (select-keys (get-in (model runtime) [:instances launched :params]) (keys saved))))))
+            (testing "a second page press waits until the first page is presented"
+              (is (= opened (:state (input opened next-page m {:presented nil})))))
+            (testing "a stopped cue's state that no longer fits its effect is pink and inert"
+              (let [m (assoc-in m [:extensions variations/state-key :copy-0 :recent] [{:level 0.5}])
+                    p (project opened m nil)
+                    cell (some #(when (= [1 0] (:position %)) %) (:cells (:view p)))]
+                (is (true? (:stale? cell)))
+                (is (= [100 20 55] (get (:colors p) [1 0])))
+                (is (empty? (:commands (input opened {:type :note-on} m {:position [1 0] :presented (:view p)}))))))
+            (testing "Cycle closes the overlay"
+              (is (nil? (:state (input opened cycle m {})))))))
+        (testing "the Push 2 display names each column's cue in its colour"
+          (let [panel (push-2-display/recent-states-panel
+                       {:pad-overlay (:display (project {:layout :recent-states :page 0} (model runtime) nil))})]
+            (is (= "Recent states  1/2" (:title panel)))
+            (is (= {:label "Ember" :text "3 saved" :rgb [244 82 50] :dim? false :value 1.0} (first (:columns panel)))))))
       (finally (show/stop! runtime)))))
