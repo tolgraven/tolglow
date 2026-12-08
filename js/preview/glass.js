@@ -254,7 +254,10 @@ export class GlassPass extends Pass {
     u.atmosphere.value = fog.target.texture;
     u.roomEnvironment.value = environmentTarget.texture;
     u.clockS.value = clock;
-    u.fogAmount.value = fogAmount;
+    // The fog target holds the march's transmission in alpha only on the
+    // raymarch path. On the haze path it is the beams' own layer (their depth
+    // sum in alpha), and no fog is taken in front of the glass, as before.
+    u.fogAmount.value = fog.path === 'haze' ? 0 : fogAmount;
     u.workLight.value = workLight;
     u.lens.value.copy(camera.projectionMatrix);
     u.nearZ.value = camera.near;

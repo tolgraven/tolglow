@@ -328,7 +328,7 @@ vec3 beams(float depth){
   float weight=spatial*exp(-abs(viewDepth(texture(sceneDepth,uv).r)-center)/max(.03,center*.012));
   vec4 beam=texture(volume,uv);
   sum+=beam.rgb*weight;total+=weight;
-  float mean=beam.a/max(dot(beam.rgb,vec3(1./3.)),1e-7),width=max(.1,.08*mean);
+  float mean=beam.a/max(dot(beam.rgb,vec3(1./3.)),1e-7),width=max(.12,.02*mean);
   front+=beam.rgb*spatial*smoothstep(mean-width,mean+width,center);
  }
  return total>.00001?sum/total:front;
