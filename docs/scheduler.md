@@ -545,8 +545,18 @@ the due frame it skips `:human-idle` predicates and variables with no current
 value (unset, or analyser energy older than 2 s); those are judged when due (measure the cost with
 `lein run -m tolglow.perf.guard-checks`; results on
 [#1559](https://github.com/tolgraven/tolglow/issues/1559)).
-Section-label and budget predicates and other event types are not in the
-scheduler yet. Moves still go by event ID.
+`{:budget {:max-lit n}}` is checked only when due: the owner takes the heads
+lit in the last committed frame, adds every head that the group's cue and
+effect launches due on that beat write a light control to (whatever their
+level; a random pick adds its widest candidate), and cancels the event if
+that estimate is over n, or if there is no committed frame for the current
+rig. It is an estimate, not a bound: running looks that light other heads on
+later frames, ramps, opacity and sets in the group, and other events'
+launches on the same frame are not in it. Auto mode's rendered forecast
+would cover more but costs 5 to 40 ms per check
+(`lein run -m tolglow.perf.budget-guard`, results on
+[#1559](https://github.com/tolgraven/tolglow/issues/1559)).
+Section-label predicates and other event types are not in the scheduler yet. Moves still go by event ID.
 
 An event ID is text. A keyword or a JSON string gives the same ID. If you omit
 it, the ID is `"<command-id>/<index>"`. An ID cannot be reused while its event

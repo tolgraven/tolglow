@@ -393,3 +393,17 @@
     (is (= (:randomize repl) (:randomize stopped)) "a stop keeps the whole selection")
     (is (= {:params :none :palette [{:color [1 0 0]}] :ranges {:level [0 1]}} (:randomize unvaried)))
     (is (= {:params "marked" :palette [{:color [1 0 0]}] :ranges {:level [0 1]}} (:randomize varied)))))
+
+(deftest lit-bound-adds-every-head-a-launch-writes-light-to
+  (let [m (assoc-in (model) [:rig :fixtures] [fixture {:id :tail :universe 1 :address 10 :channels {:dimmer 1}}
+                                               {:id :haze :universe 1 :address 20 :channels {:dimmer 1}}])
+        cue (fn [ids & {:as more}] (merge {:kind :cue :ids ids :launch {:mode :persistent}} more))
+        heads #{:head :tail}]
+    (is (= 0 (policy/lit-bound m [] #{} heads)) "nothing lit, nothing launched")
+    (is (= 1 (policy/lit-bound m [] #{:head} heads)) "the last frame's light counts")
+    (is (= 0 (policy/lit-bound m [(cue [:motion])] #{} heads)) "movement writes no light")
+    (is (= 2 (policy/lit-bound m [(cue [:red])] #{:head} heads)) "a light cue counts its targets that can emit")
+    (is (= 3 (policy/lit-bound m [(cue [:red])] #{} nil)) "without meter heads every fixture counts")
+    (is (= 1 (policy/lit-bound m [(cue [:red] :launch {:mode :persistent :targets [:head]})] #{:head} heads)) "launch targets narrow it")
+    (is (= 2 (policy/lit-bound m [(cue [:motion :red] :one-of? true)] #{} heads)) "a random pick adds its widest candidate")
+    (is (= 2 (policy/lit-bound m [{:kind :effect :ids [:emission] :launch {:mode :persistent}}] #{} heads)) "effect launches count")))

@@ -258,7 +258,15 @@
                           :message "for is one positive length in beats, bars or phrases (at most 16 bars)"}]
                         (some #(some? (field p %)) [:var :op :value :no_event])
                         [{:path [:post i :guard j] :code :invalid-decision :message "A predicate holds one kind; give two predicates"}]))
-                    (for [k [:budget :section :for_bars] :when (some? (field p k))]
+                    (when (some? (field p :budget))
+                      (let [b (field p :budget) n (when (map? b) (field b :max_lit))]
+                        (cond
+                          (not (and (map? b) (= 1 (count b)) (integer? n) (<= 0 n 4096)))
+                          [{:path [:post i :guard j :budget] :code :invalid-decision
+                            :message "budget is {max_lit n}: at most n fixtures lit with the launch"}]
+                          (some #(some? (field p %)) [:var :op :value :no_event :human_idle])
+                          [{:path [:post i :guard j] :code :invalid-decision :message "A predicate holds one kind; give two predicates"}])))
+                    (for [k [:section :for_bars] :when (some? (field p k))]
                       {:path [:post i :guard j k] :code :needs-scheduler-extension
                        :message (str (name k) " guards wait on owner state the scheduler does not keep yet (#645); var guards work")})
                     (for [k (keys p)
@@ -300,6 +308,7 @@
       (assoc :guard (mapv #(cond (not (map? %)) %
                                  (map? (:human_idle %)) {:human-idle (idle-dest (:dest (:human_idle %))) :for (idle-for (:for (:human_idle %)))}
                                  (some? (:no_event %)) {:no-event (:no_event %)}
+                                 (map? (:budget %)) {:budget {:max-lit (:max_lit (:budget %))}}
                                  :else (select-keys % [:var :op :value]))
                           guard))
       (present? group) (assoc :group group)
@@ -320,7 +329,7 @@
   {kind configuration at|at_line} becomes {:kind :request :at}, author
   passes through. What lowers to nothing today is refused by name rather than
   dropped: guard kinds the scheduler cannot evaluate
-  (section, budget, for_bars, no_event types it keeps no history for), and
+  (section, for_bars, no_event types it keeps no history for), and
   cancel by position, wait on #645 (:needs-scheduler-extension); look-views, audition,
   transient definitions and atomic false are :unsupported-part. inspect
   {what id offset limit} passes as :inspect, for decide-act! to answer. Returns

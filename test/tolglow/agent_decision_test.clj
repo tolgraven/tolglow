@@ -303,8 +303,7 @@
     (let [codes (fn [file] (set (map (juxt :path :code) (:errors (decision/lower-act (example file))))))]
       (is (= #{[[:author 0 :audition] :unsupported-part]} (codes "action.author-effect.json")))
       (is (not-any? #(= :intent (last (first %))) (codes "action.plan-phrase.json")) "intents lower (#645)")
-      (is (= #{[[:post 1 :guard 1 :budget] :needs-scheduler-extension]} (codes "action.plan-phrase.json"))
-          "rank, breakdown guards and continuous checks lower (#645); budget guards wait")
+      (is (empty? (codes "action.plan-phrase.json")) "every plan-phrase part lowers (#645)")
       (is (not-any? #(= [:post 0 :guard 0] (vec (take 4 (first %)))) (codes "action.plan-phrase.json")) "var guards lower (#645)")))
   (testing "parts map one to one"
     (is (= {:decision {:id "d1" :note "n"
@@ -354,6 +353,9 @@
                  (codes {:post [{:guard [{:var "x" :op "gt" :value 1 :for_bars 2}] :events [e]}]})))
           (is (= #{[[:post 0 :events 0 :guard] :invalid-decision]} (codes {:post [{:events [(assoc e :guard [{:var "x" :op "gt" :value 1}])]}]})))
           (is (empty? (codes {:post [{:guard [] :check false :events [e]}]})))
+          (is (= [{:budget {:max-lit 8}}]
+                 (get-in (decision/lower-act {"post" [{"guard" [{"budget" {"max_lit" 8}}] "events" [e]}]}) [:decision :events 0 :guard])))
+          (is (= #{[[:post 0 :guard 0 :budget] :invalid-decision]} (codes {:post [{:guard [{:budget {:max_lit "8"}}] :events [e]}]})))
           (is (= #{[[:post 0 :events 0 :check] :invalid-decision]} (codes {:post [{:events [(assoc e :check "continuous")]}]})))
           (is (= [{:no-event "audio/section-change"}]
                  (get-in (decision/lower-act {:post [{:guard [{:no_event "audio/section-change" :since "post"}] :events [e]}]})
