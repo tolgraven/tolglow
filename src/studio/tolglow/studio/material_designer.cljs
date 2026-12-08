@@ -31,6 +31,7 @@
          :beat 0.0 :dry 1.0 :error nil :notice nil :confirm-delete? false :preview nil :sample-token nil :preview-note nil :preview-error nil))
 
 (rf/reg-sub ::state (fn [db _] (get-in db path)))
+
 (defn- unsaved?
   "True while the designer holds a material that differs from what it
   started as: the saved one, or the template of a new one."
@@ -52,7 +53,11 @@
   (fn [{:keys [db]} [_ fresh?]]
     (let [token (random-uuid)
           form (get-in db path)
-          kept (when (= (:owner form) (owner db)) (cond-> (dissoc form :error) fresh? (dissoc :write-token)))]
+          ;; Another show's materials go; a New asked before the show had
+          ;; arrived is still wanted.
+          kept (if (= (:owner form) (owner db))
+                 (cond-> (dissoc form :error) fresh? (dissoc :write-token))
+                 (select-keys form [:new?]))]
       {:db (assoc-in db path (assoc kept :owner (owner db) :load-token token :fresh? (boolean fresh?)))
        :studio/http {:path "/api/materials" :typed? true :raw-response? true
                      :on-success [::loaded token] :on-failure [::failed token :load-token]}})))
@@ -63,15 +68,26 @@
       (let [form (assoc (get-in db path) :materials materials :presets (assoc presets :shader/custom custom-material)
                         :load-token nil :loaded? true :load-failed? false)
             id (some-> (:id form) material-id)
-            saved (when (:expected form) (get materials id))]
+            expected (:expected form)
+            saved (when expected (get materials id))]
         (cond
           ;; New was asked before the library had arrived.
           (:new? form) {:db (assoc-in db path (editing form nil (get presets initial-preset))) :dispatch [::schedule]}
-          ;; The show's copy of the material in the designer, when asked
-          ;; for, or when nothing was changed here.
-          (and saved (or (:fresh? form) (not (unsaved? form)))
-               (not= saved (:draft form)))
+          ;; The designer holds a saved material the show no longer has
+          ;; (removed elsewhere): it is a new material again, so its row
+          ;; and its ID are back and Save has nothing stale to be refused for.
+          (and expected (nil? saved))
+          {:db (assoc-in db path (assoc form :expected nil :origin nil
+                                        :notice "This material was removed from the show. Save puts it back."))}
+          ;; The show's copy when it is asked for (Reload library), or
+          ;; when it changed and nothing was changed here.
+          (and saved (not= saved (:draft form))
+               (or (:fresh? form) (and (not= saved expected) (not (unsaved? form)))))
           {:db (assoc-in db path (editing form id saved)) :dispatch [::schedule]}
+          ;; The show already has what the designer holds (a save whose
+          ;; reply was lost): the next save builds on that.
+          (and saved (not= saved expected) (= saved (:draft form)))
+          {:db (assoc-in db path (assoc form :expected saved :origin saved))}
           :else {:db (assoc-in db path form)})))))
 
 (rf/reg-event-fx ::choose
@@ -154,11 +170,16 @@
       (let [form (get-in db path)
             entries (:materials form)
             updated (assoc form :write-token nil :materials (if material (assoc entries id material) (dissoc entries id)))]
-        (if (= :accepted (:status receipt))
+        (cond
+          (not= :accepted (:status receipt))
+          {:db (update-in db path assoc :write-token nil :error "The show has not confirmed this change. Reload the library to check.")}
+          ;; Another material was chosen while this one was on its way:
+          ;; the list has the change, the designer stays where it is.
+          (not= id (material-id (:id form))) {:db (assoc-in db path updated)}
+          :else
           {:db (assoc-in db path (assoc (editing updated (when material id) (or material (get-in form [:presets initial-preset])))
                                         :notice (if material "Material saved." "Material removed.")))
-           :dispatch [::schedule]}
-          {:db (update-in db path assoc :write-token nil :error "The show has not confirmed this change. Reload the library to check.")})))))
+           :dispatch [::schedule]})))))
 
 (defn- field-value [event] (.. event -target -value))
 
@@ -240,7 +261,8 @@
 
 (defn- editor [form]
   (let [{:keys [id draft expected write-token notice error confirm-delete? sampling? preview-error]} form]
-    [:fieldset.material-edit {:disabled (some? write-token)}
+    [:<>
+     [:fieldset.material-edit {:disabled (some? write-token)}
      [:h2.definition-title (if expected (:name expected) "New material")
       [:small (if expected (str "Material · " id) "not saved")]]
      ;; A saved material is chosen from its row in the list.
@@ -261,19 +283,23 @@
        (when (:glsl draft) [add-input (:inputs draft)])
        (when (contains? draft :glsl)
          [:label "GLSL expression" [:textarea {:rows 2 :spell-check false :value (:glsl draft)
-                                              :on-change #(set-field! [:draft :glsl] (field-value %))}]])]]
-     [:footer.material-actions
-      [:button.button.primary {:data-icon "save" :disabled (or (nil? (material-id id)) (str/blank? (:name draft)) sampling? preview-error)
-                               :on-click #(rf/dispatch [::write false])} "Save material"]
-      (when expected
-        [:button.text-button {:data-icon "copy" :on-click #(rf/dispatch [::duplicate])} "Duplicate material"])
-      (when expected
-        (if confirm-delete?
-          [:<> [:button.button.danger {:data-icon "check" :on-click #(rf/dispatch [::write true])} "Confirm removal"]
-           [:button.text-button {:data-icon "check" :on-click #(set-field! [:confirm-delete?] false)} "Keep material"]]
-          [:button.text-button {:data-icon "trash-2" :on-click #(set-field! [:confirm-delete?] true)} "Remove material"]))
-      [:button.text-button {:data-icon "refresh-cw" :on-click #(rf/dispatch [::open true])} "Reload library"]
-      (when (or error notice) [:output {:role "status" :class (when error "danger")} (or error notice)])]]))
+                                              :on-change #(set-field! [:draft :glsl] (field-value %))}]])]]]
+     ;; Outside the fieldset a write disables: Reload library is the way
+     ;; out of a write that never answers.
+     (let [busy? (some? write-token)]
+       [:footer.material-actions
+        [:button.button.primary {:data-icon "save"
+                                 :disabled (or busy? (nil? (material-id id)) (str/blank? (:name draft)) sampling? preview-error)
+                                 :on-click #(rf/dispatch [::write false])} "Save material"]
+        (when expected
+          [:button.text-button {:data-icon "copy" :disabled busy? :on-click #(rf/dispatch [::duplicate])} "Duplicate material"])
+        (when expected
+          (if confirm-delete?
+            [:<> [:button.button.danger {:data-icon "check" :disabled busy? :on-click #(rf/dispatch [::write true])} "Confirm removal"]
+             [:button.text-button {:data-icon "check" :disabled busy? :on-click #(set-field! [:confirm-delete?] false)} "Keep material"]]
+            [:button.text-button {:data-icon "trash-2" :disabled busy? :on-click #(set-field! [:confirm-delete?] true)} "Remove material"]))
+        [:button.text-button {:data-icon "refresh-cw" :on-click #(rf/dispatch [::open true])} "Reload library"]
+        (when (or error notice) [:output {:role "status" :class (when error "danger")} (or error notice)])])]))
 
 (defn library
   "Reads the material library each time it mounts (Definitions coming to
@@ -324,7 +350,7 @@
            ;; back to it from a definition.
            (when (and draft (nil? expected) (or showing? (unsaved? form)))
              ^{:key "new"}
-             [row/row {:id "library/material-new" :title (or (not-empty (:name draft)) "New material") :status :faint
+             [row/row {:id "library/material-new" :title "New material" :status :faint
                        :values [["" "not saved"]] :current? showing? :keywords "material new" :on-select on-select}])]
           (cond
             (seq sorted)
@@ -348,10 +374,14 @@
 ;; before the library has arrived, it is made when it does.
 (rf/reg-event-fx ::new
   (fn [{:keys [db]} _]
-    (if-let [template (get-in db (into path [:presets initial-preset]))]
-      {:db (update-in db path editing nil template)
-       :dispatch [::schedule]}
-      {:db (assoc-in db (conj path :new?) true)})))
+    (let [form (get-in db path)
+          template (get-in form [:presets initial-preset])]
+      (cond
+        ;; The designer already holds a new material with changes: New
+        ;; shows that one. A template starts it over.
+        (and (:draft form) (nil? (:expected form)) (unsaved? form)) nil
+        template {:db (update-in db path editing nil template) :dispatch [::schedule]}
+        :else {:db (assoc-in db (conj path :new?) true)}))))
 
 (defn designer
   "The designer of the material chosen from the list, or of a new one."

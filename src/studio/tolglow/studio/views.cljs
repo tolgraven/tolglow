@@ -97,7 +97,10 @@
 
 (defn- find-id [items id] (some #(when (= (:id %) id) %) items))
 
-(defn- display-name [item] (or (:name item) (label (:id item))))
+;; Text, whatever the definition's :name holds: the show does not check
+;; it, and a name that is a list would be read as markup by every view
+;; that shows it.
+(defn- display-name [item] (str (or (:name item) (label (:id item)))))
 
 (defn- swatch [item] (widgets/swatch-css (or (:swatch item) "#a8b99a")))
 

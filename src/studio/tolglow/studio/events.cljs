@@ -1707,17 +1707,17 @@
   "What publishing `source` from the editor `definition` writes:
   {:kind .. :replaces? ..}. A new definition is what its text reads as. A
   loaded one keeps its kind, and replaces the version it was loaded at,
-  while the text still reads as that kind or still carries its identifier:
-  an effect that gains an :effect-id key stays an effect, and a cue with
-  that key misspelled is refused as a cue, by name. Text of the other kind
-  under another identifier (a cue pasted over a loaded effect) is a new
-  definition, so it replaces nothing."
+  while its text still carries its identifier (or does not read yet): an
+  effect that gains an :effect-id key stays an effect, and a cue with that
+  key misspelled is refused as a cue. Text under another identifier (the
+  loaded one saved under a new name, a cue pasted over a loaded effect) is
+  a new definition of the kind it reads as: it replaces nothing, so the
+  loaded version is not what the show checks it against."
   [{:keys [kind loaded-id]} source]
-  (let [form (definition-form source)
-        reads-as (definition-kind source kind)]
-    (cond (nil? loaded-id) {:kind reads-as :replaces? false}
-          (or (= reads-as kind) (nil? form) (= (wire-id loaded-id) (some-> (:id form) wire-id))) {:kind kind :replaces? true}
-          :else {:kind reads-as :replaces? false})))
+  (let [form (definition-form source)]
+    (if (and loaded-id (or (nil? form) (= (wire-id loaded-id) (some-> (:id form) wire-id))))
+      {:kind kind :replaces? true}
+      {:kind (definition-kind source kind) :replaces? false})))
 
 (defn definition-unsaved?
   "True while the editor's text is neither what the show runs (the text
@@ -1780,7 +1780,10 @@
 (rf/reg-event-fx :studio/auto-publish
   (fn [{:keys [db]} [_ revision]]
     (let [definition (get-in db [:ui :definition])]
+      ;; Publish valid edits is about the text: in the visual builder a
+      ;; publication sends the builder's effect, which nobody edited.
       (when (and (:auto? definition) (= revision (:edit-revision definition))
+                 (not= :form (:mode definition))
                  (not (published-source? definition (:source definition))))
         {:dispatch [:studio/definition-publish true]}))))
 (rf/reg-event-fx :studio/editor-engine
@@ -1918,10 +1921,19 @@
       (try
         (let [definition (get-in db [:ui :definition]) built? (= :form (:mode definition))
               owner (definition-owner db)
-              _ (when (and (:loaded-owner definition) (not= owner (:loaded-owner definition)))
+              moved? (and (:loaded-owner definition) (not= owner (:loaded-owner definition)))
+              ;; Loaded from a show that has been replaced. If this show has
+              ;; that definition too, its text may differ: load it again. If
+              ;; it does not, the text is a new definition here.
+              here? (and moved?
+                         (some #(= (wire-id (:loaded-id definition)) (wire-id (:id %)))
+                               (get-in db [:show (if (= "cues" (:kind definition)) :cues :effects)])))
+              _ (when here?
                   (throw (js/Error. "The show changed. Choose the definition in the list to load it again.")))
               token (assoc owner :id (str (random-uuid)))
-              pending (update-in db [:ui :definition] merge {:publication token :publishing? true})
+              pending (update-in db [:ui :definition] merge
+                                 (cond-> {:publication token :publishing? true}
+                                   moved? (assoc :loaded-id nil :loaded-owner nil :baseline nil)))
               source (if built? (builder-source db) (:source definition))]
           (if (and (= :neovim (:engine definition)) (not built?))
             {:db pending :studio/nvim-read {:on-success [:studio/publish-source token automatic? nil]

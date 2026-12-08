@@ -182,7 +182,11 @@
 }
 
 #view-library .material-edit {
-  padding: 0 0 var(--space-m);
+  padding: 0;
+}
+
+#view-library .material-designer > .material-actions {
+  padding-block-end: var(--space-m);
 }
 
 #view-library .material-edit > .definition-title {

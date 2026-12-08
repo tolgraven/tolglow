@@ -3003,6 +3003,10 @@
       (let [sent (publish {:kind "effects" :loaded-id "ember" :version 3} "{:id :warm :version 1 :effect-id :ember}")]
         (is (= "cues" (get-in sent [:studio/http :body :kind])))
         (is (not (contains? (get-in sent [:studio/http :body]) :expected-version)))))
+    (testing "the loaded effect under a new identifier is a new effect: the loaded version is not sent"
+      (let [sent (publish {:kind "effects" :loaded-id "ember" :version 3} "{:id :ember-two :version 1 :outputs {}}")]
+        (is (= "effects" (get-in sent [:studio/http :body :kind])))
+        (is (not (contains? (get-in sent [:studio/http :body]) :expected-version)))))
     (testing "text that does not read yet goes out as the loaded kind, for the show to refuse"
       (is (= "cues" (get-in (publish {:kind "cues" :loaded-id "warm" :version 1} "{:id :warm") [:studio/http :body :kind])))))
   (testing "unsaved is text that is neither published nor the untouched start"
@@ -3012,6 +3016,20 @@
       (is (not (events/definition-unsaved? fresh)))
       (is (events/definition-unsaved? (update fresh :source str " ")))
       (is (not (events/definition-unsaved? (assoc fresh :source "x" :baseline {:source "x"}))))))
+  (testing "Publish valid edits waits while the visual builder is the editor"
+    (let [edited (update-in base [:ui :definition] merge {:auto? true :edit-revision 4 :source "{:id :mine}"})]
+      (is (= [:studio/definition-publish true] (:dispatch (transition edited [:studio/auto-publish 4]))))
+      (is (nil? (:dispatch (transition (assoc-in edited [:ui :definition :mode] :form) [:studio/auto-publish 4]))))))
+  (testing "a definition loaded from a show that was replaced publishes as new when this show lacks it"
+    (let [loaded (fn [id] (update-in base [:ui :definition] merge
+                                     {:kind "effects" :loaded-id id :version 2 :loaded-owner {:epoch 1 :runtime-id "gone"}
+                                      :baseline {:source "x"} :source "{:id :elsewhere :version 1 :outputs {}}"}))
+          fresh (transition (loaded "elsewhere") [:studio/definition-publish false])
+          clash (transition (loaded "ember") [:studio/definition-publish false])]
+      (is (nil? (get-in fresh [:db :ui :definition :loaded-id])))
+      (is (get-in fresh [:db :ui :definition :publishing?]))
+      (is (= :studio/publish-source (first (:dispatch fresh))))
+      (is (= :studio/editor-error (first (:dispatch clash))) "this show has one of that name: load it again")))
   (testing "showing the material designer withdraws a definition on its way"
     (let [loading (assoc-in base [:ui :definition :load-token] {:id "t"})
           shown (transition loading [:studio/definition-pane :material])]
