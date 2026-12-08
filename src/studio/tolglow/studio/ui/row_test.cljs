@@ -1,5 +1,6 @@
 (ns tolglow.studio.ui.row-test
   (:require [cljs.test :refer-macros [deftest is testing]]
+            [tolglow.studio.events :as events]
             [tolglow.studio.ui.row :as row]))
 
 (deftest filter-matches-every-word-in-any-case
@@ -51,3 +52,14 @@
 (deftest columns-stack-their-groups
   (is (= [:div.row-columns [:div.row-column :a :b] [:div.row-column :c]]
          (row/columns [:a :b] [:c]))))
+
+(deftest an-agent-configured-row-names-the-agent-and-what-it-means
+  (is (= "agent s-12" (events/agent-label {:adapter :agent :session-id "s-12"})))
+  (is (= "agent http-agent/claude" (events/agent-label {:adapter :agent :session-id "http-agent/claude"})))
+  (is (= "agent" (events/agent-label {:adapter :agent})) "no session, bare tag")
+  (is (nil? (events/auto-agent {:enabled? false :configured-by {:adapter :agent :session-id "s-12"}}))
+      "a stopped auto keeps its mark but gets no tag")
+  (is (= "agent s-12" (events/auto-agent {:enabled? true :configured-by {:adapter :agent :session-id "s-12"}})))
+  (is (nil? (events/agent-label nil)) "nothing marked, no tag")
+  (is (= "Set up by agent s-12. What it launches can't raise your lighting limits."
+         (row/agent-note "agent s-12"))))

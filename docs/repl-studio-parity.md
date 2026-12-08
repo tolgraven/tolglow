@@ -1941,6 +1941,12 @@ command; Studio's `/api/command` and `show/submit! runtime :command` stay
 unrestricted because their source is the web surface or the REPL. A refused
 scheduled step shows as `:rejected` in `(:recent (show/schedule runtime))` and
 in Perform's schedule list.
+Auto, the energy autopilot and an event subscriber an agent set up launch as
+that agent, so they hit the same limits (#1517). Perform's **Let it wander**,
+**Plan the wandering** and **Energy autopilot** rows, and Debug's subscriber
+list, tag them with the agent's session. The REPL reads the same marks:
+`(get-in (show/snapshot runtime) [:auto :configured-by])`,
+`[:autopilot :configured-by]` and `[:event-subscribers :agent-owners]`.
 [What Chat may change](group-lighting-scenes.md#what-chat-may-change)
 
 **Tracked gap.** The **Output budget** panel shows the current budget, which
