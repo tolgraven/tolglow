@@ -1,12 +1,32 @@
 #!/usr/bin/env bash
+# Start Studio. `bin/studio --dev` also runs every frontend watcher
+# (npm run studio:dev): ClojureScript changes hot reload open pages, preview
+# and compute bundle changes rebuild for the next refresh. Other arguments go
+# to `lein run`.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source bin/lib/env.sh
 ensure lein npm
-if [[ ! -f resources/studio/js/main.js ]]; then
-  if [[ ! -d node_modules ]]; then
-    npm ci --no-audit --no-fund
-  fi
-  npm run studio:build
+
+dev=false
+args=()
+for arg in "$@"; do
+  if [[ "$arg" == "--dev" ]]; then dev=true; else args+=("$arg"); fi
+done
+
+if [[ ! -d node_modules ]]; then
+  npm ci --no-audit --no-fund
 fi
-exec lein run -- "$@"
+
+if $dev; then
+  # The watchers overwrite resources/studio/js with a development build.
+  node dev/studio/dev-watch.mjs &
+  watch_pid=$!
+  trap 'kill "$watch_pid" 2>/dev/null || true' EXIT INT TERM
+  lein run -- "${args[@]+"${args[@]}"}"
+else
+  if [[ ! -f resources/studio/js/main.js ]]; then
+    npm run studio:build
+  fi
+  exec lein run -- "${args[@]+"${args[@]}"}"
+fi
