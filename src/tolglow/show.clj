@@ -1032,6 +1032,7 @@
       :capture-auto-turns? (or (:capture-auto-turns? options) (some? (:recorded-auto-turns options)))
       :browser-observations browser-inputs
       :observers (atom {}) :response-sample-readers (atom {}) :frame-rate (get options :frame-rate 40)
+      :grid-lookahead-frames (get options :grid-lookahead-frames 0)
       :publisher publisher :presentation-clock (volatile! 0) :wire-retirement (atom nil)
       ;; Owner only: counts the clock discontinuities that move grid launches,
       ;; every presentation-clock step except a phase nudge (#936).
@@ -1153,6 +1154,10 @@
   capability verdict on an owned thread as soon as it is scheduled; admission
   at the beat installs that work when nothing it read has changed, and is
   otherwise unchanged (`start!` turns it on). A function receives each task.
+  :grid-lookahead-frames n admits grid launches over the n owner cycles
+  before their boundary instead of all in the cycle that reaches it; each
+  starts at its boundary and renders as it would have (#918). `start!` uses
+  4; 0 (the default here) admits at the boundary.
   :spatial-sampling {:workers n :partitions n :min-fixtures n} bounds the
   workers that sample volume fields on a large patch; {:workers 1} is serial.
   An enabled :section-patterns policy publishes pattern intents from opted-in
@@ -5824,7 +5829,10 @@
                  ;; Staged cues follow their cue's definition before a grid launch fires (#477).
                  model (cue-staging/refresh model)
                  model (if (cue-timing/active? model)
-                         (cue-timing/advance model (cue-clock-identity runtime model) time-ms @(:leases runtime) command)
+                         (cue-timing/advance model (cue-clock-identity runtime model) time-ms @(:leases runtime) command
+                                             (when (pos? (:grid-lookahead-frames runtime))
+                                               {:period-ms (/ 1000.0 (:frame-rate runtime))
+                                                :frames (:grid-lookahead-frames runtime)}))
                          model)
                  ;; A quantized Room draft fires at the same point as grid cue launches.
                  model (if (and (not restored?) (:pending-apply @draft-view))
@@ -9487,7 +9495,8 @@
    (let [recovery-options (recovery/options (:recovery options))
          sink (open-sink! options)
          runtime (try (create-runtime (merge {:adaptive-keyframes {:enabled? true} :background-compile true :background-observers true
-                                              :prepare-launches true :preference-ledger (preference/default-path)} options
+                                              :prepare-launches true :grid-lookahead-frames 4
+                                              :preference-ledger (preference/default-path)} options
                                              {:sink sink :independent-output? true}))
                       (catch Throwable error
                         (when sink
