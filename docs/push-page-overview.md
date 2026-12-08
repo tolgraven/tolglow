@@ -50,15 +50,18 @@ encoder gesture, a vector edit, or a run of Studio writes on one cue without
 a gap longer than 1.5 s. Each cue keeps its last eight states, newest first, as
 `:recent` next to the saved bank. A state equal to the defaults, or one that
 is already in the ring (which moves it to the front), never takes a second
-slot. Agent and automation writes never auto-save. Restoring a state is not
-an edit, so the slots keep their order. The ring is part of the show file.
+slot. Only edits that change the cue count: touching an encoder without
+turning it saves nothing. Agent, automation, sensor and REPL writes never
+auto-save. Restoring a state is not an edit, so the slots keep their order.
+Instances of the same cue share its ring. The ring is part of the show file.
 
 `(show/cue-recent-states runtime)` lists running cues first, then other cues
 that have states. Each slot carries a `:digest`. Submit
 `{:op :cue-variation/recall-recent :instance-id id :slot n :digest d}` to
 write that state in one command, or `:cue-variation/pin-recent` to append it
-to the saved bank. If the ring moved since the projection, the command is
-refused as `:stale-variation`. Running cue variation previews also return
+to the saved bank. The digest names the state and the slot is only a hint.
+A state that has left the ring, or no longer fits the cue, is refused as
+`:stale-variation`. Running cue variation previews also return
 the selected cue's `:recent` slots.
 
 **Scales** toggles Preferred and Free beat ratios while the overlay is open.

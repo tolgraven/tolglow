@@ -1523,7 +1523,7 @@
                    (override-ramps envelope authority)
                    (hold-human-writes envelope authority))
          ;; Saved cue states (#1436): a human edit auto-saves the cue's state.
-         (human-write? envelope authority) (update :model variations/record-recent envelope))
+         (human-write? envelope authority) (update :model #(variations/record-recent model % envelope)))
        :else result)
       envelope))))
 

@@ -1136,10 +1136,23 @@
             (is (= (inc revision) (:revision (model runtime))))
             (is (= 0.4 (get-in (model runtime) [:instances id :params :level])))
             (is (= [0.9 0.8 0.6 0.4 0.2] (levels)) "restoring is not a tweak, the ring keeps its order")))
-        (testing "a stale digest is refused instead of restoring a moved slot"
-          (let [{:keys [digest]} (get-in (states) [:slots 0])]
+        (testing "touching an encoder without turning it is not a tweak"
+          (let [gesture {:instance-id id :param :level :control-id :encoder-1 :gesture-id :touch
+                         :source {:adapter :push-3 :session-id "push"}}
+                operator {:operator-id :front-of-house}]
+            (at! runtime 40500 (assoc gesture :op :gesture/begin) operator)
+            (at! runtime 40600 (assoc gesture :op :gesture/end :last-sequence 0) operator)
+            (is (= [0.9 0.8 0.6 0.4 0.2] (levels)))))
+        (testing "sensor streams never auto-save"
+          (level! 40700 0.55 {:adapter :sensor :device-id "watch"})
+          (is (= [0.9 0.8 0.6 0.4 0.2] (levels))))
+        (testing "the digest names the state; the slot is only a hint"
+          (let [{:keys [digest params]} (get-in (states) [:slots 1])]
+            (is (= :accepted (:status (at! runtime 40800 {:op :cue-variation/recall-recent :instance-id id
+                                                          :slot 4 :digest digest}))))
+            (is (= (:level params) (get-in (model runtime) [:instances id :params :level])))
             (is (= :stale-variation (:code (at! runtime 41000 {:op :cue-variation/recall-recent :instance-id id
-                                                               :slot 1 :digest digest}))))))
+                                                               :slot 1 :digest "gone"}))))))
         (testing "Shift pins a recent state into the manual bank"
           (let [{:keys [params digest]} (get-in (states) [:slots 2])]
             (is (= :accepted (:status (at! runtime 42000 {:op :cue-variation/pin-recent :instance-id id
@@ -1149,6 +1162,14 @@
           (level! 45000 0.7)
           (level! 45500 0.71)
           (is (= [0.71 0.9 0.8] (take 3 (levels))) "0.71 did not replace the completed 0.9 tweak"))
+        (testing "a drag passing through a saved state keeps that state"
+          (level! 48000 0.8)
+          (is (= [0.8 0.71 0.9] (take 3 (levels))) "0.8 moved to the front")
+          (level! 48300 0.81)
+          (is (= [0.81 0.8 0.71 0.9] (take 4 (levels)))))
+        (testing "a Studio save leaves out the write run marker"
+          (is (some? (get-in (model runtime) [:extensions variations/recent-edit-key :ember])))
+          (is (not (re-find #"recent-edit" (show/export-show-source runtime)))))
         (testing "the ring keeps eight and survives save and restore"
           (doseq [k (range 10)] (level! (+ 50000 (* 2000 k)) (+ 0.05 (* 0.01 k))))
           (is (= 8 (count (recent))))

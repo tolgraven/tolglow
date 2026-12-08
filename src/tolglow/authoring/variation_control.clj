@@ -119,11 +119,14 @@
       (reject! :unavailable-variation "This variation is empty or incompatible with the running cue"))
     (write-params model instance (or (:params choice) {(:param choice) (:value choice)}))))
 
-(defn- recent-choice [{:keys [schemas recent]} {:keys [slot] :as command}]
-  (let [choice (try (variations/recall-recent recent schemas slot)
-                    (catch clojure.lang.ExceptionInfo _ nil))]
-    (when-not (and choice (= (:digest command) (state-digest (get recent slot))))
-      (reject! :stale-variation "That recent state moved or no longer fits the running cue. Refresh the states"))
+(defn- recent-choice
+  "Find the pressed state by its digest; the slot is only where it was shown."
+  [{:keys [schemas recent]} {:keys [digest]}]
+  (let [slot (first (keep-indexed (fn [i saved] (when (= digest (state-digest saved)) i)) recent))
+        choice (when slot (try (variations/recall-recent recent schemas slot)
+                               (catch clojure.lang.ExceptionInfo _ nil)))]
+    (when-not choice
+      (reject! :stale-variation "That recent state is gone or no longer fits the running cue. Refresh the states"))
     choice))
 
 (defn- operation [model {:keys [op instance-id position slot mode param numerator denominator] :as command}]
@@ -183,44 +186,73 @@
   (and (map? cues)
        (every? (fn [[id {:keys [bank recent ratio-mode] :or {bank [] recent [] ratio-mode :preferred} :as state}]]
                  (and (or (keyword? id) (and (string? id) (seq id))) (map? state)
-                      (every? #{:bank :recent :recent-edit :ratio-mode} (keys state))
+                      (every? #{:bank :recent :ratio-mode} (keys state))
                       (#{:preferred :free} ratio-mode)
                       (vector? bank) (<= (count bank) variations/bank-capacity)
                       (vector? recent) (<= (count recent) variations/recent-capacity)
                       (every? #(and (map? %) (every? keyword? (keys %))) (concat bank recent))))
                cues)))
 
+(def recent-edit-key
+  "Transient marker of the Studio write run in progress, by cue. Never saved."
+  ::recent-edit)
+
+(def ^:private non-operator-adapters
+  "Human-flagged sources that stream values rather than make edits."
+  #{:sensor :repl :agent})
+
+(defn- authored [instance]
+  (let [schemas (get-in instance [:definition :params])]
+    (select-keys (:params instance) (keys schemas))))
+
 (defn record-recent
   "Auto-save the edited cue's authored state after an accepted human edit
-  (#1436). A completed gesture or vector edit is one tweak. Human :param/set
-  writes on the same instance within recent-edit-window-ms of each other are
-  one continuing tweak and update the newest entry. Automation and agent
-  writes never auto-save; the caller decides what counts as human. Driven by
-  commands and their :time-ms only, so replays remember the same states."
-  [model {:keys [op instance-id edit-target time-ms]}]
-  (let [{:keys [cue-id definition params phase]} (when (and (some? instance-id) (nil? edit-target))
-                                                   (get-in model [:instances instance-id]))
+  (#1436). A gesture or vector edit that recorded an undo step is one tweak.
+  Human :param/set writes that changed the cue, on the same instance within
+  recent-edit-window-ms of each other with nothing else writing in between,
+  are one continuing tweak and update the entry that run created. Sensor,
+  REPL and agent streams never auto-save; the caller passes only writes it
+  counts as human. Driven by commands and their :time-ms only, so replays
+  remember the same states."
+  [before model {:keys [op instance-id edit-target time-ms source]}]
+  (let [instance (when (and (some? instance-id) (nil? edit-target)) (get-in model [:instances instance-id]))
+        {:keys [cue-id definition phase]} instance
         schemas (:params definition)
-        path [:extensions state-key cue-id]]
-    (if-not (and (#{:gesture/end :history/set-vector :param/set} op) (= :running phase) (some? cue-id) (seq schemas))
+        params (authored instance)
+        prior (authored (get-in before [:instances instance-id]))
+        edited? (case op
+                  (:gesture/end :history/set-vector)
+                  (not= (get-in before [:control :edit-history :cursor])
+                        (get-in model [:control :edit-history :cursor]))
+                  :param/set (not= prior params)
+                  false)]
+    (if-not (and edited? (= :running phase) (some? cue-id) (seq schemas)
+                 (not (non-operator-adapters (:adapter source))))
       model
-      (let [{:keys [recent recent-edit]} (get-in model path)
-            continuing? (and (= :param/set op) (number? time-ms)
-                             (= instance-id (:instance-id recent-edit))
-                             (number? (:time-ms recent-edit))
-                             (<= 0 (- time-ms (:time-ms recent-edit)) recent-edit-window-ms)
-                             (= (:head recent-edit) (some-> (first recent) state-digest)))
-            next-recent (try (variations/remember-recent recent schemas (select-keys params (keys schemas))
-                                                         :replace-head? continuing?)
+      (let [path [:extensions state-key cue-id :recent]
+            recent (get-in model path [])
+            edit (get-in model [:extensions recent-edit-key cue-id])
+            continuing? (and (= :param/set op) (number? time-ms) (:created? edit)
+                             (= instance-id (:instance-id edit))
+                             (number? (:time-ms edit))
+                             (<= 0 (- time-ms (:time-ms edit)) recent-edit-window-ms)
+                             (= (:params edit) (state-digest prior))
+                             (= (:head edit) (some-> (first recent) state-digest)))
+            next-recent (try (variations/remember-recent recent schemas params :replace-head? continuing?)
                              (catch clojure.lang.ExceptionInfo _ recent))
-            ;; A write that saved nothing (back at the defaults) ends the edit, so
-            ;; the next write cannot replace the previous, completed tweak.
-            edit (when (and (= :param/set op) (number? time-ms) (not= next-recent recent))
-                   {:instance-id instance-id :time-ms time-ms :head (state-digest (first next-recent))})]
+            older (if continuing? (rest recent) recent)
+            head (first next-recent)
+            ;; Only a run that created its entry may keep replacing it. A state
+            ;; already in the ring moved to the front and must stay a separate tweak.
+            marker (when (and (= :param/set op) (number? time-ms) (not= next-recent recent))
+                     {:instance-id instance-id :time-ms time-ms :head (state-digest head)
+                      :params (state-digest params) :created? (not-any? #{head} older)})]
         (-> model
-            (assoc-in (conj path :recent) (vec next-recent))
-            (as-> m (if edit (assoc-in m (conj path :recent-edit) edit)
-                        (update-in m path dissoc :recent-edit))))))))
+            (assoc-in path (vec next-recent))
+            (as-> m (cond marker (assoc-in m [:extensions recent-edit-key cue-id] marker)
+                          (get-in m [:extensions recent-edit-key cue-id])
+                          (update-in m [:extensions recent-edit-key] dissoc cue-id)
+                          :else m)))))))
 
 (defn recent-states
   "Project every cue's auto-saved states for the Push States overlay and
