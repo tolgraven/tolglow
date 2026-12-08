@@ -21,6 +21,8 @@
             [tolglow.legacy-show.effects :as effects]
             [tolglow.legacy-show.chases :as chases]
             [tolglow.legacy-show.dimmer :as dimmer]
+            [tolglow.legacy-show.channels :as channels]
+            [tolglow.legacy-show.color-page :as color-page]
             [tolglow.legacy-show.movement :as movement]
             [tolglow.registry :as registry]
             [tolglow.venues.gig-2023 :as gig]))
@@ -38,8 +40,14 @@
       (into (for [[kind {:keys [page prefix]}] (sort-by (comp :page val) movement/pointing-kinds)]
               {:id (keyword (str "pointing-" (name kind))) :name (str "Pointing " prefix) :page page
                :cells (movement/pointing-page kind)}))
-      (conj {:id :effects :name "Effects" :page [0 2] :cells effects/effects-page}
-            {:id :effects-2 :name "Effects 2" :page [1 2] :cells chases/effects-2-page})))
+      (conj {:id :color :name "Color" :page [0 1] :cells color-page/main-page}
+            {:id :color-units :name "Color (units)" :page [1 1] :cells color-page/units-page}
+            {:id :channels-color :name "Channels: color" :page [2 1] :cells (channels/page :color)}
+            {:id :channels-global :name "Channels: global" :page [3 1] :cells (channels/page :global)}
+            {:id :effects :name "Effects" :page [0 2] :cells effects/effects-page}
+            {:id :effects-2 :name "Effects 2" :page [1 2] :cells chases/effects-2-page}
+            {:id :modulator :name "Modulator" :page [2 2] :cells color-page/modulator-page}
+            {:id :channels-pixtol :name "Channels: pixTol" :page [0 3] :cells (channels/page :pixtol)})))
 
 (defn- cue-id [page {:keys [effect cue-suffix]}]
   (keyword (str (name (:id effect)) cue-suffix)))

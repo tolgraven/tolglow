@@ -10,10 +10,13 @@ pages land in slices, and this page lists what each slice brought.
 [Movement and pointing](../src/tolglow/legacy_show/movement.clj) ·
 [Effects](../src/tolglow/legacy_show/effects.clj) ·
 [Effects 2](../src/tolglow/legacy_show/chases.clj) ·
+[Colour and modulator](../src/tolglow/legacy_show/color_page.clj) ·
+[Channels](../src/tolglow/legacy_show/channels.clj) ·
 [Test](../test/tolglow/legacy_show_test.clj) ·
 [Effects test](../test/tolglow/legacy_show_effects_test.clj) ·
 [Effects 2 test](../test/tolglow/legacy_show_chases_test.clj) ·
-[Dimmer test](../test/tolglow/legacy_show_dimmer_test.clj)
+[Dimmer test](../test/tolglow/legacy_show_dimmer_test.clj) ·
+[Colour test](../test/tolglow/legacy_show_colors_test.clj)
 
 ## Run it
 
@@ -440,8 +443,60 @@ Differences from the legacy cues:
   own offset) with the chance of at least one legacy spark in that time,
   hashed from the head, the slot and `:seed`.
 
+## Colour pages
+
+Legacy pages `[0 1]` (all fixtures, then each legacy group) and `[1 1]` (a
+column per main fixture unit), built by `tolglow.page/color`: one
+`tolglow.cue/color` per column and per colour, rows from the bottom royal
+blue, purple, orange, red, forest green, pink, white and black. Column *i*,
+row *j* runs at priority *i* × *j*, as the page set it, so higher columns and
+rows win where groups overlap. Each cue has the legacy `:color` and `:alpha`
+variables and replaces the colour beneath. The legacy page spread each colour
+with `color/like`; the import takes the named colour. The `:cob`, `:strip` and
+`:tube` columns (page `[0 1]`) and `:moving-3`/`:moving-4` (page `[1 1]`) are
+skipped: never patched at the gig.
+
+Colour cues for one group shared a legacy effect key, so launching one ended
+the colour running in its column. Tolglow has no such exclusive group; the
+higher row's priority wins instead, and the lower cue keeps running beneath.
+
+## Modulator page
+
+Legacy page `[2 2]` (`tolglow.page/modulator`): four post-effects that grade
+every colour beneath them through a `:color-grade` layer transform.
+
+| Pad | Cue | Does |
+| --- | --- | --- |
+| 3, 4 | `modulator-saturation-saw` (10000) | desaturates by a sawtooth between `:min` and `:max` (0–1) |
+| 3, 2 | `modulator-saturation-square` (10000) | desaturates by a square wave between `:min` and `:max` percent where negative |
+| 3, 1 | `modulator-hsl` (30000) | turns hue by `:hue` turns, takes away `:saturation` and `:lightness` where negative |
+| 3, 0 | `modulator-hue-sine` (30000) | swings hue by a sine between `:min` and `:max` degrees |
+
+As written, the legacy transformers passed the colour beneath to
+`param/color` under `:color`, a key it never read, so every colour came out
+black. The import does what the code evidently meant (and what
+`sat-transformer`'s docstring describes). A colour grade can only take
+saturation and lightness away, so positive saturation and lightness values
+leave the colour as it is.
+
+## Channel-control pages
+
+Legacy pages `[2 1]` (red, green, blue, white, amber, UV), `[3 1]` (fog,
+movement speed, pan, tilt, white, strobe, focus) and `[0 3]` (the pixTol
+strip control channels), built by `tolglow.page/channel-control`: a column per
+channel and a row per oscillator type (held, level, random, sawtooth,
+triangle, sine, square), each a `tolglow.cue/auto` with `tolglow.fx/channel`.
+Each cue writes the channel's native attribute untargeted, so it reaches
+exactly the heads with that channel, and uses the main dimmer page's
+oscillators and variables (DMX bounds as unit levels). Like `fx/channel` it
+replaces what is beneath, at priority 10.
+
+Skipped: amber and UV (no gig fixture had them), fog and focus (likewise),
+movement speed (no native attribute), and the whole pixTol page (the strips
+were not patched).
+
 ## Not yet imported
 
-The colour, modulator and channel-control pages follow in later slices of
-#1483. The 19 saved compound cues in the legacy `macros.clj` live in Joen's
-private archive, not in this repository.
+Every page in `tolglow.config/pages` is imported except `:testing` (`[3 2]`),
+whose builder created no cues. The 19 saved compound cues in the legacy
+`macros.clj` live in Joen's private archive, not in this repository.
