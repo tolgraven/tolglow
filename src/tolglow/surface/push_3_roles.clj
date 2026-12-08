@@ -316,7 +316,7 @@
   "Buttons a session already gives to a part or binding, which the
   defaults leave alone."
   [{:keys [capture-button period-button period-buttons velocity-button studio-mode vector-encoders
-           staged-cue-launch pad-overlay action-bindings history-button cue-grid step-editor macro-editor
+           staged-cue-launch pad-overlay action-bindings history-button cue-grid step-editor macro-editor auto-page
            button-roles button-bindings temporary-encoder-modifier]} stored]
   (into #{} (filter keyword?)
         (concat [capture-button period-button velocity-button history-button (:host-button pad-overlay)
@@ -327,6 +327,8 @@
                 (when (map? step-editor) (concat (vals (dissoc step-editor :page-buttons :sequence-id :duration-encoder))
                                                  (:page-buttons step-editor)))
                 (when (map? macro-editor) (vals macro-editor))
+                (when (map? auto-page) (concat [(:button auto-page)] (:filter-buttons auto-page)
+                                               (:type-buttons auto-page) (:page-buttons auto-page)))
                 (when (map? studio-mode) (:view-buttons studio-mode))
                 (keys period-buttons) (:buttons vector-encoders)
                 (when (map? staged-cue-launch) (vals staged-cue-launch))
@@ -342,9 +344,11 @@
   that the show's stored bindings (stored, {button binding}) take, is left
   out. Clip opens the step editor over the grid: Mute, Delete and
   Duplicate held edit steps, Page Left/Right page them, all left to the grid
-  and effect selection while it is closed. validate maps :cue-grid,
-  :step-editor and :studio-mode to fns that throw ex-info on options they
-  refuse; a part without one is not defaulted."
+  and effect selection while it is closed. Sets opens the auto page
+  (#1437): upper row 1-6 pick the filter, 7-8 step the type, Page
+  Left/Right page. validate maps :cue-grid, :step-editor, :studio-mode and
+  :auto-page to fns that throw ex-info on options they refuse; a part
+  without one is not defaulted."
   ([options validate] (with-default-modes options validate nil))
   ([options validate stored]
    (if (or (false? (:factory-buttons? options)) (not (map? (:layout options))))
@@ -389,11 +393,32 @@
            views (into [] (keep (partial at taken)) (range 102 110))
            ;; User opens the User page of pads bound from Learn (#1447).
            user (at taken 59)
-           with-user #(cond-> % user (assoc :user-button user))]
-       (if (or (contains? options :studio-mode) (nil? browse))
+           with-user #(cond-> % user (assoc :user-button user))
+           options (if (or (contains? options :studio-mode) (nil? browse))
+                     options
+                     (or (when (= 8 (count views)) (attempt options :studio-mode (with-user {:button browse :view-buttons views})))
+                         (when (= 8 (count views)) (attempt options :studio-mode {:button browse :view-buttons views}))
+                         (attempt options :studio-mode (with-user {:button browse}))
+                         (attempt options :studio-mode {:button browse})
+                         options))
+           ;; Sets opens the auto page (#1437): upper row 1-6 filter, 7-8 step the type, Page Left/Right page;
+           ;; it takes the display rows and paging only while open, so it shares them.
+           taken (taken-buttons options stored)
+           shared (into (set (keys (get-in options [:cue-grid :buttons])))
+                        (concat (when (map? (:step-editor options)) (:page-buttons (:step-editor options)))
+                                (when (map? (:studio-mode options)) (:view-buttons (:studio-mode options)))))
+           usable (fn [cc] (let [id (button-at (:layout options) cc)]
+                             (when (and id (or (contains? shared id) (not (contains? taken id)))
+                                        (not (contains? (:button-bindings options) id))
+                                        (not= id (:temporary-encoder-modifier options)))
+                               id)))
+           pick (fn [ccs] (let [ids (mapv usable ccs)] (when (every? some? ids) ids)))
+           auto (when-let [sets (at taken 80)]
+                  (cond-> {:button sets}
+                    (pick (range 102 108)) (assoc :filter-buttons (pick (range 102 108)))
+                    (pick [108 109]) (assoc :type-buttons (pick [108 109]))
+                    (pick [62 63]) (assoc :page-buttons (pick [62 63]))))]
+       (if (or (contains? options :auto-page) (nil? auto) (not (contains? validate :auto-page))
+               (true? (:cue-variation-pads? options)))
          options
-         (or (when (= 8 (count views)) (attempt options :studio-mode (with-user {:button browse :view-buttons views})))
-             (when (= 8 (count views)) (attempt options :studio-mode {:button browse :view-buttons views}))
-             (attempt options :studio-mode (with-user {:button browse}))
-             (attempt options :studio-mode {:button browse})
-             options))))))
+         (or (attempt options :auto-page auto) options))))))

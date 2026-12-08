@@ -30,7 +30,7 @@
       (str/capitalize (str/replace (name id) "-" " "))))
 
 (def ^:private mode-labels
-  {"live" "Live" "cue-grid" "Cue grid" "step-editor" "Step editor" "macro-draft" "Macro draft" "studio" "Studio mode" "user" "User pads"})
+  {"live" "Live" "cue-grid" "Cue grid" "step-editor" "Step editor" "macro-draft" "Macro draft" "studio" "Studio mode" "user" "User pads" "auto-page" "Auto page"})
 
 (defn mode-label
   "The Push mode a session reports (tolglow.studio.actions/modes), as text."

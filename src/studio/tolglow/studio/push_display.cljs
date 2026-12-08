@@ -112,6 +112,11 @@
                                 (assoc (select-keys overlay [:layout :title :page :pages])
                                        :columns (mapv #(select-keys % [:cue-id :name :swatch :running? :count])
                                                       (take 8 (:columns overlay))))
+                                ;; The auto page (#1437): filter, type, page and the visible cues by pad.
+                                (#{:auto-page "auto-page"} (:layout overlay))
+                                (assoc (select-keys overlay [:layout :title :type :page :pages :count :empty :type-buttons?])
+                                       :filters (mapv #(select-keys % [:label :current?]) (take 6 (:filters overlay)))
+                                       :cells (mapv #(select-keys % [:name :color :running?]) (take 64 (:cells overlay))))
                                 ;; Knob looks (#547): the top pad row's eight saved knob positions.
                                 (#{:knob-presets "knob-presets"} (:layout overlay))
                                 (assoc (select-keys overlay [:layout :title])
@@ -694,6 +699,28 @@
                    :style (when color {"--cell-color" (widgets/color-css color)})}
          [:span (or title "—")]])]]))
 
+(defn- auto-page-overlay
+  "The Push auto page (#1437): the filter and type buttons' labels under
+  the buttons above the screen, then the cues by pad, top row first, each
+  marked in its colour and filled while it runs, and a pager on the right."
+  [{:keys [title type page pages count filters cells type-buttons?] empty-text :empty}]
+  [:section.push-auto-page {:aria-label (str "Auto page: " title ", " type)}
+   [:div.push-auto-buttons
+    (for [i (range 6) :let [{:keys [label current?]} (get filters i)]]
+      ^{:key i} [:span {:class (cond current? "current" (nil? label) "empty")} label])
+    (when type-buttons?
+      [:span.push-auto-type [:b "◀"] [:span type] [:b "▶"]])]
+   (if (zero? count)
+     [:p.push-auto-empty (or empty-text "No cues.")]
+     [:ol.push-auto-cells
+      (for [[i {:keys [name color running?]}] (map-indexed vector cells)]
+        ^{:key i} [:li {:class (when running? "running") :aria-current (when running? "true")
+                        :style {"--cell-color" (widgets/color-css color)}}
+                   [:span name]])])
+   (when (> pages 1)
+     [:div.push-auto-pager {:role "img" :aria-label (str "Page " page " of " pages)}
+      (for [p (range 1 (inc pages))] ^{:key p} [:i {:class (when (= p page) "current")}])])])
+
 (defn- step-editor-overlay
   "The Push step editor (#554): which sequence and page the pads show, and
   the step a plain tap picked."
@@ -757,6 +784,7 @@
        (#{:macro-draft "macro-draft"} (get-in view [:pad-overlay :layout])) [macro-draft-overlay (:pad-overlay view)]
        (#{:studio "studio"} (get-in view [:pad-overlay :layout])) [studio-overlay (:pad-overlay view)]
        (#{:step-editor "step-editor"} (get-in view [:pad-overlay :layout])) [step-editor-overlay (:pad-overlay view)]
+       (#{:auto-page "auto-page"} (get-in view [:pad-overlay :layout])) [auto-page-overlay (:pad-overlay view)]
        (and (:pad-overlay view) (not (#{:cue-grid "cue-grid"} (get-in view [:pad-overlay :layout]))))
        [variation-overlay (:pad-overlay view)]
        (get-in view [:target-picker :open?]) [target-choices (:target-picker view)]
