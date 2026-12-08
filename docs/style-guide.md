@@ -459,10 +459,18 @@ variant to the primitive.
   native app host provides there (SQLite or a JSON file). `:auto` comes from
   the container's width, measured with a ResizeObserver against the
   breakpoint table, not from the window. Collapsed is a slim icon rail, never
-  hidden (the Studio sidebar's current 1000px rail is the model). Width
-  animates at `--duration-fast` and closing gets a `:closing?` step so it can
-  animate (polytope has the manual rail and a local-storage db scope but
-  never wired the automatic part; the pattern is chosen here).
+  hidden: labels hide, icons grow to about `1.33em`, the logo switches to its
+  icon-only form and section titles may abbreviate. Width animates at
+  `--duration-fast` and closing gets a `:closing?` step so it can animate.
+  The panel's collapsed state is passed down as a `:collapsed?` prop, not
+  subscribed to by each child, and the width observer writes only when the
+  state changes.
+  Provenance: Joen built the automatic collapse in polytope (2024, later
+  removed in a navbar rewrite): a ResizeObserver set `narrow?` at 800px or
+  less and the rail went from 11rem to 2.8rem over 0.15s. Its effective value
+  was `(or manual-collapsed? narrow?)`, so a narrow window could not be forced
+  open, and nothing was persisted. The tri-state override fixes both (chosen
+  here).
 - **Terminals**: the xterm theme derives from the palette's code colours
   with a transparent background, so the surface shows through (polytope).
 - **States from data**: render loading, empty, failed and stale states from
