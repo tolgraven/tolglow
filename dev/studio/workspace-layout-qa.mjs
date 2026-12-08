@@ -91,26 +91,34 @@ async function terminalPane(page,height) {
   await pane('Files').click();
 }
 
-// Field title placements under review (?field-label=), captured for the PR.
-async function fieldVariants(page) {
+// Field titles sit inside the control's top-right corner and never overlap
+// the value: the control reserves room for the title on its right.
+async function fieldTitles(page) {
   const pane=name=>page.getByRole('navigation',{name:'Development workspace views'}).getByRole('button',{name,exact:true});
-  for (const variant of ['inset','right','inside']) {
-    await page.goto(origin+'/develop?field-label='+variant);
-    await page.waitForFunction(()=>document.querySelector('.workspace-selection select')?.value==='studio-layout');
-    assert.equal(await page.evaluate(()=>document.documentElement.dataset.fieldLabel),variant);
-    await page.locator('.workspace-file[title="src/core.clj"]').click();
-    await page.locator('#workspace-source').waitFor();
-    await page.locator('.workspace-tabs').screenshot({path:join(out,`field-${variant}-files.png`),clip:undefined});
-    await pane('Terminal').click();
-    await endShell(page);
-    await page.getByRole('button',{name:'Terminal launch options'}).click();
-    const options=page.locator('.studio-terminal__popover');
-    await options.locator('select:has(option[value="tmux"])').selectOption('tmux');
-    await options.screenshot({path:join(out,`field-${variant}-terminal.png`)});
-    await options.locator('select:has(option[value="tmux"])').selectOption('shell');
-    await page.keyboard.press('Escape');
-    await pane('Files').click();
+  await page.goto(origin+'/develop');
+  await page.waitForFunction(()=>document.querySelector('.workspace-selection select')?.value==='studio-layout');
+  await pane('Terminal').click();
+  await endShell(page);
+  await page.getByRole('button',{name:'Terminal launch options'}).click();
+  const options=page.locator('.studio-terminal__popover');
+  await options.locator('select:has(option[value="tmux"])').selectOption('tmux');
+  const fields=await options.evaluate(root=>[...root.querySelectorAll('.field')].map(field=>{
+    const title=field.querySelector('.field__title').getBoundingClientRect();
+    const control=field.querySelector('input,select').getBoundingClientRect();
+    const pad=parseFloat(getComputedStyle(field.querySelector('input,select')).paddingRight);
+    return {title:field.querySelector('.field__title').textContent,
+            inside:title.left>=control.left&&title.right<=control.right&&title.top>=control.top&&title.bottom<=control.bottom,
+            clear:control.right-pad<=title.left+1};
+  }));
+  assert.ok(fields.length>=4,'terminal options show their fields');
+  for (const f of fields) {
+    assert.ok(f.inside,`${f.title} title sits inside its control`);
+    assert.ok(f.clear,`${f.title} value stops before its title`);
   }
+  await options.screenshot({path:join(out,'field-terminal.png')});
+  await options.locator('select:has(option[value="tmux"])').selectOption('shell');
+  await page.keyboard.press('Escape');
+  await pane('Files').click();
 }
 
 // Hold the provider response in the browser to exercise the pane lifetime without starting an external agent.
@@ -196,7 +204,7 @@ async function verifySize(name,width,height) {
     if (name==='ipad') await exerciseEditor(page);
     if (name==='desktop') await terminalPane(page,height);
     if (name==='desktop') await delayedStart(page);
-    if (name==='desktop') await fieldVariants(page);
+    if (name==='desktop') await fieldTitles(page);
     assert.deepEqual(errors,[]);
   } finally {await page.close();}
 }

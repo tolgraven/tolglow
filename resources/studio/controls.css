@@ -17,12 +17,22 @@ select:not([multiple]):not([size]) {
   text-overflow: ellipsis;
 }
 
+/* Field: the control is the box, its title sits small in the box's top-right
+   corner (Joen's pick, 2026-12-08). The value keeps its normal centre line;
+   instead of pushing it down, the control reserves room on its right for the
+   title, sized from the title's length (--field-title-ch, set by <field>). */
 .field {
+  --field-title-size: var(--font-3xs);
+  --field-title-inset: .4rem;
+  --field-title-max: 45%;
+  /* Never more than the title's own cap: a long title ellipsises instead of
+     eating the value. Padding percentages resolve against the field width. */
+  --field-title-room: min(calc(var(--field-title-ch, 0) * var(--field-title-size) * .62), var(--field-title-max));
   color: var(--muted);
   display: grid;
   font-size: var(--font-xs);
-  gap: var(--space-3xs);
   min-width: 0;
+  position: relative;
 }
 
 .field > :is(input, select, textarea) {
@@ -31,43 +41,26 @@ select:not([multiple]):not([size]) {
   width: 100%;
 }
 
-/* Title placement is one document-wide choice, data-field-label on the
-   root element: inset (default), right or inside. */
+.field > :is(input, textarea) {
+  padding-right: calc(2 * var(--control-pad-x) + var(--field-title-room));
+}
+
+/* The chevron stays on the value's centre line, under the title. */
+.field > select:not([multiple]):not([size]) {
+  padding-right: calc(2 * var(--control-pad-x) + max(var(--chevron-size), var(--field-title-room)));
+}
+
 .field__title {
-  line-height: 1.35;
+  font-size: var(--field-title-size);
+  letter-spacing: .02em;
+  line-height: 1;
+  max-width: var(--field-title-max);
   overflow: hidden;
-  padding-inline: var(--control-pad-x);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-[data-field-label=right] .field__title {
-  text-align: right;
-}
-
-[data-field-label=inside] .field {
-  gap: 0;
-  position: relative;
-}
-
-[data-field-label=inside] .field__title {
-  font-size: var(--font-3xs);
-  letter-spacing: .03em;
-  max-width: 60%;
-  padding: 0;
   pointer-events: none;
   position: absolute;
   right: var(--control-pad-x);
-  top: var(--space-3xs);
+  text-overflow: ellipsis;
+  top: var(--field-title-inset);
+  white-space: nowrap;
   z-index: var(--z-raised);
-}
-
-/* The value sits below the title band so a long value never runs under it. */
-[data-field-label=inside] .field > input {
-  padding-bottom: calc(var(--control-pad-y) - .2rem);
-  padding-top: calc(var(--control-pad-y) + .45rem);
-}
-
-[data-field-label=inside] .field > select {
-  background-position: right var(--control-pad-x) bottom calc(var(--control-h) / 2 - .55rem);
 }
