@@ -9,10 +9,10 @@
   background:linear-gradient(145deg,color-mix(in srgb,var(--cue-color) 34%,#263022),color-mix(in srgb,var(--cue-color) 14%,#192317))}
 .cue-stage[data-status=stale]{border-color:var(--status-warning-line);background:linear-gradient(150deg,var(--status-warning-bg),var(--bg-1))}
 .cue-stage-head{display:flex;justify-content:space-between;align-items:baseline;gap:.5715rem}
-.cue-stage-state{min-width:0;font-size:.7858rem;color:var(--muted);text-align:right;overflow-wrap:anywhere}
-.cue-stage-note{margin:0;font-size:.7858rem;color:var(--status-warning)}
+.cue-stage-state{min-width:0;font-size:var(--font-xs);color:var(--muted);text-align:right;overflow-wrap:anywhere}
+.cue-stage-note{margin:0;font-size:var(--font-xs);color:var(--status-warning)}
 .cue-stage-params{display:grid;gap:.4286rem}
-.cue-stage-param{display:grid;grid-template-columns:minmax(4.2858rem,auto) 1fr 3.5em;align-items:center;gap:.5715rem;font-size:.8572rem}
+.cue-stage-param{display:grid;grid-template-columns:minmax(4.2858rem,auto) 1fr 3.5em;align-items:center;gap:.5715rem;font-size:var(--font-s)}
 .cue-stage-param input[type=range]{width:100%;min-width:0}
 .cue-stage-param output{font-variant-numeric:tabular-nums;text-align:right;color:var(--muted)}
 .cue-stage-params .param-row{margin:.2858rem 0}

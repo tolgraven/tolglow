@@ -2,7 +2,7 @@
 #video-strips { margin-top: 1.7143rem; overflow: hidden }
 #video-strips .form-body { display: grid; gap: 1.1429rem }
 #video-strips .form-row { display: flex; flex-wrap: wrap; gap: .8572rem; align-items: end }
-#video-strips label { display: grid; gap: .4286rem; font-size: .7858rem; color: var(--muted) }
+#video-strips label { display: grid; gap: .4286rem; font-size: var(--font-xs); color: var(--muted) }
 #video-strips button, #video-strips select { min-height: 3.1429rem }
 .video-source-list { list-style: none; margin: 0; padding: 0; display: grid; gap: .5715rem }
 .video-source { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .2858rem .8572rem; align-items: center;
@@ -10,13 +10,13 @@
 .video-source.selected { border-color: var(--accent) }
 .video-source .text-button { text-align: left; padding: 0 }
 .video-source p { grid-column: 1 / -1; margin: 0 }
-.video-state { font-size: .7143rem; letter-spacing: .0429rem; text-transform: uppercase; color: var(--s, var(--fg-4)) }
+.video-state { font-size: var(--font-xxs); letter-spacing: .0429rem; text-transform: uppercase; color: var(--s, var(--fg-4)) }
 .video-source-actions, .syphon-server { display: flex; flex-wrap: wrap; gap: .5715rem; align-items: center }
-.syphon-list { display: grid; gap: .4286rem; font-size: .8572rem }
+.syphon-list { display: grid; gap: .4286rem; font-size: var(--font-s) }
 .video-canvas { position: relative; width: 100%; max-width: 68.5715rem; background: #000; border: var(--line-width-hair) solid var(--line);
   border-radius: .5715rem; overflow: hidden; touch-action: none; user-select: none }
 .video-frame { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: fill; opacity: .82 }
-.video-empty { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; font-size: .8572rem; color: var(--muted) }
+.video-empty { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; font-size: var(--font-s); color: var(--muted) }
 .video-overlay { position: absolute; inset: 0; width: 100%; height: 100% }
 .video-strip polygon { stroke: #000a; stroke-width: 1; vector-effect: non-scaling-stroke }
 .video-strip-line { fill: none; stroke: #fff9; stroke-width: 10; stroke-linecap: round; vector-effect: non-scaling-stroke;
@@ -28,28 +28,28 @@
 .video-strip-editor { border-top: var(--line-width-hair) solid var(--line); padding-top: .8572rem; display: grid; gap: .8572rem }
 #video-strips label.video-check { display: flex; flex-direction: row; align-items: center; gap: .5715rem; min-height: 3.1429rem }
 #video-strips label.video-check input { flex: none; margin: 0; width: 1.2858rem; min-width: 1.2858rem; height: 1.2858rem; min-height: 1.2858rem }
-.video-strip-editor h3 { margin: 0; font-size: .9286rem; font-weight: 500 }
-.video-strip-editor output { font-size: .7858rem; color: var(--text) }
-@media (max-width: 37.5rem) { #video-strips .form-row > * { flex: 1 1 10rem } #video-strips select { font-size: 1.1429rem } }
+.video-strip-editor h3 { margin: 0; font-size: var(--font-s); font-weight: 500 }
+.video-strip-editor output { font-size: var(--font-xs); color: var(--text) }
+@media (max-width: 37.5rem) { #video-strips .form-row > * { flex: 1 1 10rem } #video-strips select { font-size: var(--font-l) } }
 
 /* Video on 3D surfaces (#674) */
 #video-surfaces { margin-top: 1.7143rem; overflow: hidden }
 #video-surfaces .form-body { display: grid; gap: 1.1429rem }
 #video-surfaces .form-row { display: flex; flex-wrap: wrap; gap: .8572rem; align-items: end }
-#video-surfaces label { display: grid; gap: .4286rem; font-size: .7858rem; color: var(--muted) }
+#video-surfaces label { display: grid; gap: .4286rem; font-size: var(--font-xs); color: var(--muted) }
 #video-surfaces button, #video-surfaces select { min-height: 3.1429rem }
 #video-surfaces input[type=number] { width: 7em; min-height: 3.1429rem }
 #video-surfaces fieldset { display: flex; flex-wrap: wrap; gap: .8572rem; align-items: end; border: var(--line-width-hair) solid var(--line);
   border-radius: .5715rem; padding: .5715rem .8572rem; margin: 0 }
-#video-surfaces legend { font-size: .7858rem; color: var(--muted); padding: 0 .2858rem }
+#video-surfaces legend { font-size: var(--font-xs); color: var(--muted); padding: 0 .2858rem }
 #video-surfaces button[aria-pressed=true] { color: var(--accent) }
 .video-surface-editor { border-top: var(--line-width-hair) solid var(--line); padding-top: .8572rem; display: grid; gap: .8572rem }
-.video-surface-editor h3 { margin: 0; font-size: .9286rem; font-weight: 500 }
-.video-surface-contacts h4 { margin: 0 0 .4286rem; font-size: .8572rem; font-weight: 500 }
-.video-surface-contacts ul { list-style: none; margin: 0; padding: 0; display: grid; gap: .5715rem; font-size: .8572rem }
+.video-surface-editor h3 { margin: 0; font-size: var(--font-s); font-weight: 500 }
+.video-surface-contacts h4 { margin: 0 0 .4286rem; font-size: var(--font-s); font-weight: 500 }
+.video-surface-contacts ul { list-style: none; margin: 0; padding: 0; display: grid; gap: .5715rem; font-size: var(--font-s) }
 .video-surface-contacts li { display: flex; flex-wrap: wrap; gap: .5715rem .8572rem; align-items: end }
 @media (max-width: 37.5rem) { #video-surfaces .form-row > *, #video-surfaces fieldset > * { flex: 1 1 8.5715rem }
-  #video-surfaces select, #video-surfaces input { font-size: 1.1429rem } }
+  #video-surfaces select, #video-surfaces input { font-size: var(--font-l) } }
 #video-surfaces .form-row > label, #video-surfaces .video-surface-contacts label { flex: 0 0 auto }
 #video-surfaces .form-row select { min-width: 12em }
 
@@ -69,10 +69,10 @@
 }
 .video-slot-grid>.param-row>label {
   display: flex; flex-direction: row; align-items: baseline; justify-content: space-between; gap: .2858rem; min-width: 0; margin: 0;
-  font-size: .8572rem; font-weight: 550; line-height: 1.1429rem; color: var(--text);
+  font-size: var(--font-s); font-weight: 550; line-height: 1.1429rem; color: var(--text);
 }
 .video-slot-grid>.param-row>label>span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-.video-slot-grid>.param-row>label>output { font-size: .7858rem; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.video-slot-grid>.param-row>label>output { font-size: var(--font-xs); color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 .video-slot-grid>.param-row>:not(label) { grid-row: 2; align-self: stretch; min-width: 0; min-height: 0; margin: 0 }
 .video-slot-grid .param-row>.parameter-number-layout {
   container-type: size; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: center; justify-items: center; gap: .2858rem;
@@ -96,16 +96,16 @@
 .video-overlay .video-draw-area { fill: transparent; cursor: crosshair }
 .video-overlay .video-draw-rect, .video-overlay .video-pending-rect { fill: rgb(255 201 128 / .12); stroke: #ffc980; stroke-width: 2; stroke-dasharray: 8 6; pointer-events: none; vector-effect: non-scaling-stroke }
 .video-history { display: inline-flex; gap: .2858rem; margin-left: auto }
-.video-history button { min-height: 2.2858rem; font-size: .8572rem }
-.video-targets h4 { margin: 0 0 .4286rem; font-size: .8572rem; font-weight: 500 }
+.video-history button { min-height: 2.2858rem; font-size: var(--font-s) }
+.video-targets h4 { margin: 0 0 .4286rem; font-size: var(--font-s); font-weight: 500 }
 .video-target-list { margin: 0; padding: 0; list-style: none; display: grid; gap: .2858rem; max-height: 18.5715rem; overflow: auto }
-.video-target { display: grid; grid-template-columns: 2em minmax(0, 1fr) repeat(3, 3.1429rem); align-items: center; gap: .2858rem; font-size: .8572rem }
+.video-target { display: grid; grid-template-columns: 2em minmax(0, 1fr) repeat(3, 3.1429rem); align-items: center; gap: .2858rem; font-size: var(--font-s) }
 .video-target-index { color: var(--muted); font-variant-numeric: tabular-nums }
 .video-target .icon-button { min-height: 2.5715rem }
-.video-group-builder summary { cursor: pointer; min-height: 2.2858rem; font-size: .8572rem }
+.video-group-builder summary { cursor: pointer; min-height: 2.2858rem; font-size: var(--font-s) }
 .video-group-choices { display: flex; flex-wrap: wrap; gap: 0 1.1429rem; max-height: 15.7143rem; overflow: auto }
 .video-surface-handles { display: grid; gap: .7143rem; align-content: start }
 .video-surface-handles .video-history { margin-left: 0 }
 /* The panels' own label layout must not reach the cards. */
 :is(#video-strips, #video-surfaces, #shader-cues, .rig-editor) .video-slot-grid>.param-row>label {
-  display: flex; flex-direction: row; align-items: baseline; justify-content: space-between; font-size: .8572rem; color: var(--text) }
+  display: flex; flex-direction: row; align-items: baseline; justify-content: space-between; font-size: var(--font-s); color: var(--text) }
