@@ -19,14 +19,14 @@ if [[ ! -d node_modules ]]; then
 fi
 
 if $dev; then
-  # The watchers overwrite resources/studio/js with a development build.
+  # The watchers overwrite resources/studio/js with a development build. They
+  # stop when this process (lein, after exec) goes away, however it ends.
   node dev/studio/dev-watch.mjs &
-  watch_pid=$!
-  trap 'kill "$watch_pid" 2>/dev/null || true' EXIT INT TERM
-  lein run -- "${args[@]+"${args[@]}"}"
 else
-  if [[ ! -f resources/studio/js/main.js ]]; then
+  # A development build left by --dev loads cljs-runtime/ files and looks for
+  # shadow-cljs; a plain start serves the production build.
+  if [[ ! -f resources/studio/js/main.js ]] || grep -q cljs-runtime resources/studio/js/main.js; then
     npm run studio:build
   fi
-  exec lein run -- "${args[@]+"${args[@]}"}"
 fi
+exec lein run -- "${args[@]+"${args[@]}"}"
