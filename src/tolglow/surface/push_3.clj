@@ -49,6 +49,7 @@
             [afterglow.control.devices.push-launch :as launch]
             [afterglow.control.views :as views]
             [tolglow.controllers.push-variations :as push-variations]
+            [tolglow.studio.actions :as actions]
             [tolglow.surface.action-bindings :as action-bindings]
             [tolglow.surface.cue-grid :as cue-grid]
             [tolglow.surface.descriptor :as descriptor]
@@ -99,7 +100,7 @@
 (defn mode
   "The Push mode of tolglow.studio.actions/modes this session is in."
   [state]
-  (cond (get-in state [::studio/studio :open?]) :push/studio
+  (cond (get-in state [::studio/studio :open?]) (if (= :user (get-in state [::studio/studio :page])) :push/user :push/studio)
         (get-in state [::steps/steps :open?]) :push/step-editor
         (get-in state [::macro-draft/draft :open?]) :push/macro-draft
         (cue-grid/open? (::push/grid state)) :push/cue-grid
@@ -160,6 +161,30 @@
                            (when-let [rgb (get palette value)] (when (some pos? rgb) [id (hex rgb)])))))))
              (get state button-leds-key))))))
 
+(def ^:private user-pads-cache
+  "[stored actions] of the last stored bindings read: they change only when
+  the show's settings do, and feedback reads them every frame."
+  (atom [::none nil]))
+
+(defn user-pad-actions
+  "The User page's pad actions for model (#1447): {:id :target :title
+  :category} per pad from the show's stored Push 3 bindings of :pad-1 (top
+  left) to :pad-64, in their :push/user row (else their row for every
+  mode), nil where a pad has none."
+  [model]
+  (let [stored (get-in model (conj action-bindings/settings-path :push-3))
+        [cached actions] @user-pads-cache]
+    (if (identical? cached stored)
+      actions
+      (let [actions (mapv (fn [i]
+                            (when-let [target (some-> (get stored (keyword (str "pad-" (inc i)))) (actions/device-target :push/user))]
+                              (let [id (if (vector? target) (first target) target)]
+                                (when-let [action (actions/by-id id)]
+                                  {:id id :target target :title (:title action) :category (:category action)}))))
+                          (range 64))]
+        (reset! user-pads-cache [stored actions])
+        actions))))
+
 (defn bindable-buttons
   "The buttons of a Push 3 session's state that a stored binding takes:
   free of every other part, and not its Learn button. Studio's mirror
@@ -182,6 +207,7 @@
                      {:push/step-editor (:button step-editor)
                       :push/macro-draft (:button macro-editor)
                       :push/studio (:button studio-mode)
+                      :push/user (:user-button studio-mode)
                       :push/cue-grid select}))))
 
 ;; ---------------------------------------------------------------------------
@@ -898,8 +924,8 @@
                         {:push-3/error :invalid-macro-editor :macro-editor macro-editor})))
       macro-editor)))
 
-(defn- studio-buttons [{:keys [button view-buttons]}]
-  (remove nil? (into [button] view-buttons)))
+(defn- studio-buttons [{:keys [button view-buttons user-button]}]
+  (remove nil? (into [button user-button] view-buttons)))
 
 (defn validate-studio-mode!
   "Check :studio-mode (#1415) before any port opens: a captured, unbound
@@ -911,19 +937,20 @@
   (when (some? studio-mode)
     (let [button (when (map? studio-mode) (:button studio-mode))
           view-buttons (when (map? studio-mode) (:view-buttons studio-mode))
-          ids (remove nil? (into [button] (when (sequential? view-buttons) view-buttons)))
+          user-button (when (map? studio-mode) (:user-button studio-mode))
+          ids (remove nil? (into [button user-button] (when (sequential? view-buttons) view-buttons)))
           taken (set (remove nil? (concat [capture-button (history-button! options)]
                                           (vals (staging-options! options)) (:buttons vector-encoders)
                                           (keys period-buttons) (step-editor-buttons step-editor) (vals macro-editor)
                                           (keys (:buttons cue-grid)) [(:host-button pad-overlay)])))]
       (when-not (and (map? studio-mode) (every? studio/option-keys (keys studio-mode))
-                     (keyword? button) (or (nil? view-buttons) (and (vector? view-buttons) (<= (count view-buttons) 8)))
+                     (keyword? button) (or (nil? user-button) (keyword? user-button)) (or (nil? view-buttons) (and (vector? view-buttons) (<= (count view-buttons) 8)))
                      (every? keyword? ids) (apply distinct? ids)
                      (every? (partial free-button? options) ids) (not-any? taken ids)
                      (or (nil? (:report studio-mode)) (fn? (:report studio-mode)))
                      (or (nil? (:refusal studio-mode)) (fn? (:refusal studio-mode)))
                      (seq (:pads layout)) (#{:poly-aftertouch :mono-aftertouch} expression-mode))
-        (throw (ex-info (str "A Push 3 Studio mode needs a captured, unbound :button (and up to 8 :view-buttons) "
+        (throw (ex-info (str "A Push 3 Studio mode needs a captured, unbound :button (and an optional :user-button and up to 8 :view-buttons) "
                              "no other part owns, and captured pads in an aftertouch mode")
                         {:push-3/error :invalid-studio-mode :studio-mode studio-mode})))
       studio-mode)))
@@ -1058,6 +1085,8 @@
                                       :pad-message pad-message :button-message button-message
                                       :session-id (:session-id options)
                                       :modes (set (keys (mode-buttons options)))
+                                      :user-actions user-pad-actions
+                                      :learning? (get options action-bindings/learning-key)
                                       :pad-caches (cond-> [::overlay-sent]
                                                     (:cue-grid options) (conj ::sent)
                                                     step-editor (conj [::steps/steps :sent])

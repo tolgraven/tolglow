@@ -139,7 +139,7 @@
                                          {:cue-grid (constantly nil) :studio-mode #(when (:view-buttons (:studio-mode %))
                                                                                      (throw (ex-info "taken" {})))})]
       (is (= {:buttons {:select :cue-grid/select}} (:cue-grid with)))
-      (is (= {:button :browse} (:studio-mode with)))
+      (is (= {:button :browse :user-button :user} (:studio-mode with)))
       (is (nil? (:studio-mode (roles/with-default-modes {:layout layout :factory-buttons? false} {}))))
       (let [ok {:cue-grid (constantly nil) :studio-mode (constantly nil)}
             named (roles/factory-layout layout)]
@@ -229,4 +229,41 @@
              (select-keys (:learned (learn)) [:device-kind :control :pick? :tab-id]))
           "The touched display button is learned for the claiming tab's palette")
       (is (not (:learning? (learn))))
+      (finally (show/stop! runtime)))))
+
+(deftest user-opens-a-page-of-pads-bound-from-learn
+  (let [{:keys [input! runtime tick!] :as h} (#'capture/harness)
+        mode #(get-in (show/snapshot runtime) [:status :push-modes "p3"])
+        tap-pad #(do (input! "p3" [0x90 36 100]) (input! "p3" [0x80 36 0]) (tick!))]
+    (try
+      (#'capture/connect-3! h "p3" {:layout layout :vector-encoders nil :encoder-bindings {}})
+      (#'capture/submit! h {:op :transport/set :transport {:playing? false}})
+      ;; The one captured pad, [0 0], is the bottom-left pad: :pad-57.
+      (let [reply (show/submit! runtime :settings {:scope :controllers :values {:action-bindings {:push-3 {:pad-57 :show/play}}}})]
+        (tick!)
+        (is (= :accepted (:status (deref reply 1000 ::missing)))))
+      (apply input! "p3" (press 59)) (tick!)
+      (is (= :push/user (mode)) "User opens the pad page")
+      (tap-pad)
+      (is (playing? runtime) "The bound pad runs its action")
+      (testing "while learning, a User page pad is learned instead"
+        (#'capture/submit! h {:op :transport/set :transport {:playing? false}})
+        (apply input! "p3" (press 81)) (tick!)
+        (tap-pad)
+        (is (= {:device-kind :push-3 :control :pad-57}
+               (select-keys (get-in (show/snapshot runtime) [:status :controller-learn :learned]) [:device-kind :control])))
+        (is (not (playing? runtime)) "Learning runs nothing"))
+      (testing "Browse switches to Studio's page; User again closes"
+        (show/controller-learn! runtime {:on? false})
+        (apply input! "p3" (press 111)) (tick!)
+        (is (= :push/studio (mode)))
+        (apply input! "p3" (press 59)) (tick!)
+        (is (= :push/user (mode)))
+        (apply input! "p3" (press 59)) (tick!)
+        (is (= :push/live (mode))))
+      (testing "the registry's mode actions reach the User page, and leave it for Studio's"
+        (is (= :accepted (:status (show/push-mode-set! runtime {:mode :push/user}))))
+        (is (= :push/user (mode)))
+        (is (= :accepted (:status (show/push-mode-set! runtime {:mode :push/studio}))))
+        (is (= :push/studio (mode))))
       (finally (show/stop! runtime)))))
