@@ -110,7 +110,8 @@
                 :spaced? (every? true? (map #(>= (- %2 %1) 12.49) sent (rest sent)))
                 :lit? (boolean (some #(some pos? (:sink-bytes %)) measured))}]
     (when-not (every? true? (vals checks))
-      (throw (ex-info "Physical replay lost its on-time source, spacing or lit output"
+      (throw (ex-info (str "Physical replay lost its on-time source, spacing or lit output: "
+                           (pr-str (keys (remove (comp true? val) checks))))
                       {:renders (count renders) :outputs (count measured) :deliveries (count sent)
                        :checks checks})))))
 
