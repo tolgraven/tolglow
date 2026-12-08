@@ -47,6 +47,8 @@ export const CONFIGS = {
   // The Studio default amount, with the developed cloud and with the room at rest.
   'fog-full': {fog: 1},
   'fog-even': {fog: 1, even: true},
+  // The same room at rest, marched: what the even path saves.
+  'fog-even-march': {fog: 1, even: true, fogMode: 'raymarch'},
   'no-bloom': {bloom: false, delta: 'bloom'},
   'no-shadows': {shadows: 0, delta: 'shadow maps + shadow sampling'},
   'no-spots': {spots: 0, delta: 'forward spotlights in opaque shading'},

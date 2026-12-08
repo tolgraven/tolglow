@@ -22,7 +22,7 @@
   replays one take with the show measuring lighting activity and keeps each
   committed frame in a bar window as {beat, snapshot, meters}, and
   `write-clip-passage!` writes it as the passage file
-  dev/preview/room-clip.mjs renders (room-clip/1). This namespace never
+  dev/preview/room-clip.mjs renders (room-clip/2). This namespace never
   renders."
   (:require [clojure.data.json :as json]
             [clojure.edn :as edn]
@@ -247,7 +247,7 @@
      (append! path (choice-event session trial-id picked (str (java.time.Instant/now)))))))
 
 (defn- clip-frame
-  "One committed frame as room-clip/1 reads it: its beat, the snapshot fields
+  "One committed frame as room-clip/2 reads it: its beat, the snapshot fields
   the Room draws (rig and per-fixture output values) and the L0 flashing and
   strobe meters of the same frame, null when unmeasured."
   [runtime record]
@@ -261,11 +261,11 @@
 (defn clip-passage
   "Replay take (:a or :b) of pair with the show measuring lighting activity,
   keeping the committed frames from bar from-bar for bars bars (default the
-  whole passage) as room-clip/1 frames, starting with the last frame at or
+  whole passage) as room-clip/2 frames, starting with the last frame at or
   before the window's first beat, which the clip shows until the next one.
   The owner commits its first frame after beat 0, so a window from bar 0
   shows that first frame from beat 0, stamped :held-from-beat. The frames run
-  through the first one at or after the window's last beat, which room-clip/1
+  through the first one at or after the window's last beat, which room-clip/2
   needs to show the window's final samples without freezing (it renders two
   to eight bars).
 

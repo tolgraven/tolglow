@@ -284,3 +284,42 @@ test('tier field work is bounded; record local CPU timings without device claims
   }
   t.diagnostic(JSON.stringify({ environment: 'Node CPU only; excludes GPU, shadows and compositing', results }));
 });
+
+test('an even room takes the haze path once its owner draws the beams; a plume is marched', () => {
+  const fog = new VolumetricFog({}, {quality: 'desktop'});
+  const lights = [{}, {}];
+  const host = (mixed, local) => ({'sample-time-ms': 1000, epoch: 1, 'volume-m3': 600, 'mixed-m3': mixed * 600, 'mixed-density': mixed,
+    sources: local ? [{'fixture-id': 'fog-1', position: [0, .3, 0], direction: [1, 0, 0], 'local-m3': local, 'emitted-m3': local, 'flow-m3-s': 0}] : []});
+  try {
+    // The constructor's opening burst is a plume.
+    assert.equal(fog.even, false);
+    fog.field.clear(STANDING_HAZE); fog.field.evenOut();
+    assert.equal(fog.even, true);
+    // Alone the fog cannot draw beams on the haze path, so it keeps marching.
+    fog.update(0, lights);
+    assert.deepEqual([fog.path, fog.lights.length, fog.stats().path], ['raymarch', 2, 'raymarch']);
+    fog.evenPath = true;
+    assert.equal(fog.choosePath(), 'haze');
+    fog.update(0, lights);
+    assert.deepEqual([fog.mode, fog.path, fog.lights.length, fog.stats().raySteps], ['raymarch', 'haze', 0, 8]);
+    // A burst is in the air from the moment it is asked for.
+    fog.burst();
+    assert.equal(fog.choosePath(), 'raymarch');
+    fog.update(0, lights);
+    assert.equal(fog.lights.length, 2);
+    // The frame keeps the path it was lit for even when its own step evens the room out.
+    fog.update(.05, lights, true);
+    assert.deepEqual([fog.field.settled, fog.path], [true, 'raymarch']);
+    assert.equal(fog.choosePath(), 'haze');
+    // A host venue is even while no fogger plume is in the air.
+    fog.setAtmosphere('venue', host(.1, 0));
+    assert.deepEqual([fog.even, fog.choosePath(), fog.mixedDensity], [true, 'haze', .1]);
+    fog.setAtmosphere('venue', {...host(.1, 3), 'sample-time-ms': 1500});
+    assert.deepEqual([fog.even, fog.choosePath()], [false, 'raymarch']);
+    fog.setAtmosphere('venue', {...host(.1, 0), 'sample-time-ms': 2000});
+    assert.equal(fog.choosePath(), 'haze');
+    // The low tier never marches.
+    fog.setAtmosphere(null, null); fog.evenPath = false; fog.setQuality('phone');
+    assert.deepEqual([fog.even, fog.choosePath()], [false, 'haze']);
+  } finally {fog.dispose();}
+});

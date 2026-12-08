@@ -168,8 +168,23 @@ lights. A slot handover cross-fades over 0.3 s: the outgoing light's SpotLight,
 shadow and raymarched beam ramp down while its faked beam and footprint ramp up,
 then the newcomer does the reverse. A light that stops emitting releases its
 slot at once, and a light that just turned on takes a free slot at full weight.
-`getTelemetry().lightLod` reports the split. Every other lit fixture is a faked
-beam cone (`beams.js`) drawn into the fog's reduced raster, and its footprint on
+`getTelemetry().lightLod` reports the split. Every other lit fixture is an
+analytic beam (`beams.js`) drawn into the fog's reduced raster: one closed
+frustum per light bounds its cone and halo, and each covered pixel solves its
+view ray against the cone and integrates the raymarch's own light model over
+that interval (spot profile, lens disk, halo, 1 / distance², extinction on both
+paths, and the light's shadow map when it has one), with six samples spaced by
+equal angle about the light's apex and three per halo segment
+(`BEAM_SAMPLES`). It matches a raymarched beam within a few percent from any
+angle, so a handover does not change a beam's brightness or width. A room
+whose fog is even (`VolumetricFog.even`: a settled preview field, or a host
+venue with no fogger plume in the air) has nothing to march, so there every
+beam is analytic and the fog draws through the haze composite
+(`fog.path === 'haze'`, also on the raymarch tiers); the spots keep lighting
+surfaces and casting shadows. A plume switches the frame back to the march.
+`SceneRenderer` picks the path before it lights the frame, and builds every
+program of both paths up front (`warm()`), so the switch costs no compile.
+The beam's footprint on
 the floor, walls, stage top and stage front is accumulated into an irradiance
 atlas (`footprints.js`, 256-texel tiles, 512 above 12.8 m) that the room
 materials sample. The atlas redraws only when its float32 light table changes or
@@ -179,7 +194,7 @@ a tile a light's axis hits, usually the floor, takes the light without the
 cone-edge rays, and a tile whose bounding sphere lies outside the widened cone
 or beyond range skips the 7×7 grid. That cut the CPU culling from about 1.7 ms
 to 0.08 ms per redraw for 120 faked lights in node (`dev/preview/footprint-cull-bench.mjs`)
-with identical tile lists and atlas texels. Faked lights cast no shadows. Camera tours visit the
+with identical tile lists and atlas texels. Footprints cast no shadows. Camera tours visit the
 brightest lit fixtures, independent of the view-ranked slots. The host projects up to 128
 emitting targets across universes, ranked by moving-head channels, peak
 emitted RGB, then stable ID hash. Up to 16 fixed emitters retain coverage when moving
@@ -291,7 +306,7 @@ from compilation or these controlled captures.
 
 ### Look views (`look.js`, #851)
 
-`LookRenderer` renders the agent's fixed-camera views (`room-look/1`) from
+`LookRenderer` renders the agent's fixed-camera views (`room-look/2`) from
 committed frames: front of house, top down and a three-quarter side view,
 derived from the room and rig bounds by `lookCameras`. It wraps its own
 `SceneRenderer` with everything history- or clock-dependent pinned: Low tier
@@ -331,14 +346,14 @@ and let the look's readback absorb the Room's work. Results go on #851.
 ### Clips (`clip.js`, #840)
 
 `ClipRenderer` renders a replayed passage for blind comparison of agent takes
-(`room-clip/1`; "Clips for the reward model" in
+(`room-clip/2`; "Clips for the reward model" in
 `docs/research/native-agent/interface.md`). Input is the passage's committed
 frames as `{beat, snapshot, meters?}` in beat order and a window of two to
 eight whole bars. `clipSchedule` samples beat subdivisions (eight a beat by
 default), each showing the latest committed frame at or before that beat, so a
 clip is tempo-invariant. One declared camera (a `lookCameras` name or an
-explicit pose), a fixed tier (desktop by default, so full lights, shadows and
-raymarched fog), one uniform haze with a stopped field clock, held lighting
+explicit pose), a fixed tier (desktop by default, so full lights and shadows),
+one uniform haze with a stopped field clock (even, so every beam is analytic), held lighting
 and no grain. Light-detail fades and glass motion read the renderer's virtual
 clock (`platform.now`), which advances `secondsPerBeat` (0.5 s) per beat
 whatever the passage tempo. Each clip starts from a fresh renderer's state
@@ -348,7 +363,7 @@ one. The manifest records renderer revision, tier, haze, fog, camera, size,
 the window, each frame's beat, committed frame and digest, and `clipMeters`:
 the L0 flashing and strobe values of every committed frame in the window,
 because a sampled frame can miss a strobe. A clip is never mixed with
-`room-look/1` views.
+`room-look/2` views.
 
 `dev/preview/room-clip.mjs` writes one clip's PNG frames and manifest from a
 passage file or the synthetic dense rig. Seeded replay of decision logs (#670),

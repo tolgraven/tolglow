@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import {prominence, rankLights, assignSlots, crossfadeSlots, holdEmission, screenCoverage, viewFromMatrix, LOD_DEFAULTS} from '../../../js/preview/light-lod.js';
 import {TIERS, lightBudget, MAX_FULL_LIGHTS} from '../../../js/preview/render-quality.js';
 import {FOG_QUALITY, fogRasterScale} from '../../../js/preview/fog-field.js';
-import {roomExit} from '../../../js/preview/beams.js';
+import {roomExit, roomReach} from '../../../js/preview/beams.js';
 
 // Audience camera looking at the stage from the front of a 12 × 5 × 10 m room.
 function audienceView(position = [0, 1.7, 6.5], target = [0, 1.6, -2]) {
@@ -154,6 +154,18 @@ test('faked cones end at the first room surface along the beam', () => {
   assert.ok(Math.abs(roomExit([0, 2, 0], [1, 0, 0], room) - 6) < 1e-9);
   assert.ok(Math.abs(roomExit([0, 4, -4], [0, 0, -1], room) - 1) < 1e-9);
   assert.ok(Math.abs(roomExit([0, 4, 0], [.6, -.8, 0], room) - 5) < 1e-9);
+});
+
+test('a beam volume reaches the farthest room corner along its axis', () => {
+  const room = [12, 5, 10];
+  // Straight down from the grid: the floor. The cone's far side never passes it.
+  assert.equal(roomReach([0, 3.5, 0], [0, -1, 0], room), 3.5);
+  // A tilted beam: its axis leaves the room after 5 m, the cone's far edge runs on to the corner.
+  const tilted = roomReach([0, 4, 0], [.6, -.8, 0], room);
+  assert.ok(Math.abs(tilted - (6 * .6 + 4 * .8)) < 1e-9 && tilted > roomExit([0, 4, 0], [.6, -.8, 0], room));
+  // Direction length does not matter, and a beam aimed out of the room keeps a volume.
+  assert.ok(Math.abs(roomReach([0, 4, 0], [6, -8, 0], room) - tilted) < 1e-9);
+  assert.equal(roomReach([0, 6, 0], [0, 1, 0], room), .1);
 });
 
 test('shadow slots keep their lights while near-equal scores cross the shadow boundary', () => {

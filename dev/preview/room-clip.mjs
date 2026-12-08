@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Render a Room clip (#840, room-clip/1) to PNG frames and a manifest.
+// Render a Room clip (#840, room-clip/2) to PNG frames and a manifest.
 //
 //   CHROMIUM_PATH=... node dev/preview/room-clip.mjs [--passage frames.json] \
 //     [--from-bar 0] [--bars 2] [--size 640x360] [--quality desktop] [--camera foh] \
