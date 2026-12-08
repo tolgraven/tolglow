@@ -328,7 +328,7 @@
         held (into #{} (remove #(contains? admitted %)) (keys configs))]
     (cond-> video (seq held) (assoc :held-sources held))))
 
-(declare device-reconnect-view push-mode-view controller-session-view controller-learn-view controller-learning? controller-learned! studio-intent-view studio-claimant push-save! save-show!)
+(declare device-reconnect-view push-mode-view controller-session-view controller-learn-view controller-learning? controller-learned! controller-learn-toggle! studio-intent-view studio-claimant push-save! save-show!)
 
 (defn project-snapshot [runtime {:keys [model output status modulation-view parameter-samples] :as snapshot}]
   (let [sources (parameter-sources/source-index model (assoc parameter-samples :diagnostics (:diagnostics modulation-view)))
@@ -6957,6 +6957,13 @@
               (dissoc % :until :pick?)))
     {:status :accepted :learning? (true? on?)}))
 
+(defn- controller-learn-toggle!
+  "A Push's Learn button (#1447): end a pick it armed, else arm one (over a
+  learn a Studio row started, whose capture then just finds no press)."
+  [runtime]
+  (let [{:keys [pick?]} @(:controller-learn runtime)]
+    (controller-learn! runtime {:on? (not (and pick? (controller-learning? runtime nil))) :pick? true})))
+
 (defn- controller-learned! [runtime session-id {:keys [device-kind control time-ms]}]
   (let [learn (:controller-learn runtime)
         result (atom nil)]
@@ -7527,14 +7534,14 @@
                                                              record? (= :composition/record (:op command))
                                                              velocity-target? (= :expressive/velocity-target (:op command))
                                                              learned? (= :controllers/learned (:op command))
-                                                             learn-toggle? (= :controllers/learn (:op command))
+                                                             learn-toggle? (= :controllers/learn-toggle (:op command))
                                                              reply (cond
                                                                      learned?
                                                                      (doto (promise) (deliver (controller-learned! runtime id command)))
 
                                                                      learn-toggle?
                                                                      ;; A Push's Learn button (#1447): the learned control opens Studio's palette.
-                                                                     (doto (promise) (deliver (controller-learn! runtime {:on? (true? (:on? command)) :pick? true})))
+                                                                     (doto (promise) (deliver (controller-learn-toggle! runtime)))
 
                                                                      velocity-target?
                                                                      ;; Hold the velocity button and touch an encoder (#470).

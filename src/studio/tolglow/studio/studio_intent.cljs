@@ -153,10 +153,11 @@
   "The control a Push's Learn button learned (#1447) that this tab should
   open the palette for, between old and db, or nil: a new :pick? press for
   this tab, or for the focused tab when no tab held the claim. focused? is
-  whether this window has focus."
+  whether this window has focus. A row capturing a binding takes no pick."
   [old db focused?]
   (let [{:keys [pick? tab-id at] :as current} (learned db)]
     (when (and pick? (some? at) (some? (get-in old [:server-projection :view]))
+               (nil? (get-in db [:ui :palette :capturing]))
                (not= at (:at (learned old)))
                (if (some? tab-id) (= (str tab-id) (str (:session db))) focused?))
       current)))

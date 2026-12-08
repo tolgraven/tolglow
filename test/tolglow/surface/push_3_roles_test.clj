@@ -209,7 +209,10 @@
         (apply input! "p3" (press 81)) (tick!)
         (is (not (:learning? (learn))))
         (is (nil? (:learned (learn)))))
-      (apply input! "p3" (press 81)) (tick!)
+      (testing "over a learn a Studio row started, Learn arms a pick"
+        (show/controller-learn! runtime {:on? true})
+        (apply input! "p3" (press 81)) (tick!)
+        (is (and (:learning? (learn)) (:pick? (learn)))))
       (swap! time + 100)
       (apply input! "p3" (press 20)) (tick!)
       (is (= {:device-kind :push-3 :control :lower-1 :pick? true :tab-id "tab-1"}

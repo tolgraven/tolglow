@@ -180,15 +180,14 @@
                 (when-not (or (= :releasing (:phase instance)) (= :composition (get-in instance [:source :adapter]))) id)))
         (:instances model)))
 
-(defn- role-input [{:keys [roles-by-button] :as options} underlying state {:keys [type control-id pressed?] :as event} model envelope]
+(defn- role-input [{:keys [roles-by-button]} underlying state {:keys [type control-id pressed?] :as event} model envelope]
   (if-let [role (when (= :button type) (some->> (get roles-by-button control-id) (get roles)))]
     (cond
       (not pressed?) {:state state :commands []}
       (:commands role) {:state state :commands (push/fence model ((:commands role) model))}
       (:learn? role)
-      ;; Learn arms Studio's learn for the next free control, or ends it.
-      {:state state
-       :commands (push/fence model [{:op :controllers/learn :on? (not (boolean ((:learning? options (constantly false)) (:time-ms envelope))))}])}
+      ;; Learn arms a pick for the next free control, or ends the pick it armed (the show decides).
+      {:state state :commands (push/fence model [{:op :controllers/learn-toggle}])}
       (:record? role)
       ;; The first press remembers what runs; the second saves what started since.
       (if-let [before (get-in state [::recording control-id])]

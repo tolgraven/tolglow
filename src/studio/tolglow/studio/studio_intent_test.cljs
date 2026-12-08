@@ -101,4 +101,6 @@
     (is (nil? (studio-intent/pick-for old (with-learned old (dissoc learned :tab-id)) false)))
     (is (nil? (studio-intent/pick-for old (with-learned old (dissoc learned :pick?)) true)) "Studio's own learn")
     (is (nil? (studio-intent/pick-for (with-learned old learned) (with-learned old learned) false)) "Seen already")
-    (is (nil? (studio-intent/pick-for {} (with-learned old learned) false)) "Not on the first projection")))
+    (is (nil? (studio-intent/pick-for {} (with-learned old learned) false)) "Not on the first projection")
+    (is (nil? (studio-intent/pick-for old (assoc-in (with-learned old learned) [:ui :palette :capturing] :show/play) false))
+        "A row capturing a binding")))

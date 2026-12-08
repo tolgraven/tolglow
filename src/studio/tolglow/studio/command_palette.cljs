@@ -775,8 +775,9 @@
   [_ _ _]
   (let [check (fn [this]
                 (let [[_ id learned before] (r/argv this)]
-                  ;; Learn status reaches every window; the focused one binds.
-                  (when (and learned (not= (:at learned) before) (.hasFocus js/document))
+                  ;; Learn status reaches every window; the focused one binds. A Push
+                  ;; Learn press (:pick?) opens its own palette instead (#1447).
+                  (when (and learned (not (:pick? learned)) (not= (:at learned) before) (.hasFocus js/document))
                     (rf/dispatch [:actions/device-rebind id learned]))))]
     (r/create-class
      {:display-name "learn-watcher"
@@ -922,9 +923,10 @@
                                            (when-let [action (nth results selected nil)]
                                              (cond
                                                ;; Alt/Option+Enter changes the row's shortcut.
-                                               (.-altKey e) (when (actions/rebindable? action)
+                                               (.-altKey e) (when (and (not binding) (actions/rebindable? action))
                                                               (rf/dispatch [:palette/capture (:id action)]))
-                                               (:available? action) (rf/dispatch [:palette/run (:id action)]))))
+                                               ;; Binding needn't run now, so availability doesn't gate it.
+                                               (or binding (:available? action)) (rf/dispatch [:palette/run (:id action)]))))
                                "F2" (when-let [register (:register (nth results selected nil))]
                                       (.preventDefault e) (rf/dispatch [:palette/edit register]))
                                nil))}]
@@ -943,13 +945,13 @@
                             :aria-selected (= i selected) :aria-disabled (not available?)
                             :class [(when (= i selected) "selected") (when-not available? "unavailable")]
                             :on-mouse-move #(when (not= i selected) (rf/dispatch [:palette/select i]))
-                            :on-click #(when available? (rf/dispatch [:palette/run id]))}
+                            :on-click #(when (or binding available?) (rf/dispatch [:palette/run id]))}
                        (if (and register (= register editing))
                          [macro-title-editor register title]
                          [:span.palette-title title])
                        (when register [macro-controls register])
                        [:span.palette-category (actions/category-labels category (name category))]
-                       (when keyboard?
+                       (when (and keyboard? (not binding))
                          (if (and capturing (= id capturing))
                            [binding-capture id (actions/overridden? overrides id)]
                            [:<> [key-hints action mac? hint-bindings device-labels]
