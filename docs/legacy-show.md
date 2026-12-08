@@ -451,33 +451,45 @@ column per main fixture unit), built by `tolglow.page/color`: one
 blue, purple, orange, red, forest green, pink, white and black. Column *i*,
 row *j* runs at priority *i* × *j*, as the page set it, so higher columns and
 rows win where groups overlap. Each cue has the legacy `:color` and `:alpha`
-variables and replaces the colour beneath. The legacy page spread each colour
+variables and replaces the colour beneath. `:alpha` scales the colour toward
+black, as on the other imported pages; the legacy alpha faded from the colour
+beneath. The legacy page spread each colour
 with `color/like`; the import takes the named colour. The `:cob`, `:strip` and
 `:tube` columns (page `[0 1]`) and `:moving-3`/`:moving-4` (page `[1 1]`) are
 skipped: never patched at the gig.
 
 Colour cues for one group shared a legacy effect key, so launching one ended
-the colour running in its column. Tolglow has no such exclusive group; the
-higher row's priority wins instead, and the lower cue keeps running beneath.
+the colour running in its column. Tolglow has no such exclusive group: the
+higher priority wins and the other cue keeps running beneath. Column 0 and
+row 0 all run at priority 0, so there the last launched colour wins.
 
 ## Modulator page
 
-Legacy page `[2 2]` (`tolglow.page/modulator`): four post-effects that grade
-every colour beneath them through a `:color-grade` layer transform.
+Legacy page `[2 2]` (`tolglow.page/modulator`): four post-effects that change
+every colour beneath them through a layer program.
 
 | Pad | Cue | Does |
 | --- | --- | --- |
-| 3, 4 | `modulator-saturation-saw` (10000) | desaturates by a sawtooth between `:min` and `:max` (0–1) |
-| 3, 2 | `modulator-saturation-square` (10000) | desaturates by a square wave between `:min` and `:max` percent where negative |
-| 3, 1 | `modulator-hsl` (30000) | turns hue by `:hue` turns, takes away `:saturation` and `:lightness` where negative |
-| 3, 0 | `modulator-hue-sine` (30000) | swings hue by a sine between `:min` and `:max` degrees |
+| 3, 4 | `modulator-saturation-saw` (10000) | adds saturation by a rising sawtooth between `:min` and `:max` (0–1) |
+| 3, 2 | `modulator-saturation-square` (10000) | adds saturation by a square wave between `:min` and `:max`, clamped to −1..1 |
+| 3, 1 | `modulator-hsl` (30000) | turns hue by `:hue` radians, takes away `:saturation` and `:lightness` where negative |
+| 3, 0 | `modulator-hue-sine` (30000) | swings hue by a sine between `:min` and `:max` radians |
 
 As written, the legacy transformers passed the colour beneath to
 `param/color` under `:color`, a key it never read, so every colour came out
-black. The import does what the code evidently meant (and what
-`sat-transformer`'s docstring describes). A colour grade can only take
-saturation and lightness away, so positive saturation and lightness values
-leave the colour as it is.
+black (grey with a positive HSL lightness). The import does what the code does
+once that key is fixed: `sat-transformer` and `color-transformer` added to the
+HSL saturation, lightness and hue, hue in radians (thi.ng's `rotate-hue`).
+With the defaults the square holds +1 (fully saturated) for the first quarter
+of each cycle and −1 (grey) for the rest, and the hue sine spins the hue
+round several times a cycle.
+
+A layer can raise saturation toward a floor (`:color-guard`) or dim,
+desaturate and turn the hue (`:color-grade`), so the HSL cue scales and
+desaturates rather than shifting HSL, positive HSL saturation and lightness
+do nothing, and raised saturation eases toward its value. The legacy
+`color-transformer` also left colours darker than 10% lightness alone; here
+every colour is graded.
 
 ## Channel-control pages
 
@@ -489,7 +501,9 @@ triangle, sine, square), each a `tolglow.cue/auto` with `tolglow.fx/channel`.
 Each cue writes the channel's native attribute untargeted, so it reaches
 exactly the heads with that channel, and uses the main dimmer page's
 oscillators and variables (DMX bounds as unit levels). Like `fx/channel` it
-replaces what is beneath, at priority 10.
+replaces what is beneath, at priority 10. The legacy rows of one channel
+shared an effect key (both `:white` columns too), so launching one ended the
+others; here they stack by launch order.
 
 Skipped: amber and UV (no gig fixture had them), fog and focus (likewise),
 movement speed (no native attribute), and the whole pixTol page (the strips

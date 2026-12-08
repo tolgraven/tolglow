@@ -42,8 +42,8 @@
     (#{:attack :release :dimmer-attack :dimmer-release :bleed :noise :rotate-back :rotate-fwd} channel)
     "A pixTol LED strip control channel; the strips were not patched at the 2023 gig."
     (not (registry/attributes channel))
-    (str (name channel) " has no native output attribute (the minis' :movement-speed channel "
-         "is not one of them), so a cue cannot write it.")
+    (str (name channel) " has no native output attribute, so a cue cannot write it "
+         "(the moving heads' :movement-speed channel is not one).")
     (empty? (heads-with channel))
     (str "No fixture at the 2023 gig had a " (name channel) " channel.")))
 

@@ -93,16 +93,21 @@
         (is (not (close? base-color (base start))) "-30 degrees at the start of the cycle")
         (is (< (Math/abs (- (apply max (base start)) (apply max base-color))) 1.0e-3) "keeping the value")
         (is (not= (base start) (base quarter)))))
-    (testing "the saturation saw washes the colour out over its cycle"
+    (testing "the saturation saw saturates the colour more as it rises"
       (let [[start late] (run [[:test-base] [:modulator-saturation-saw]] [0 (Math/round (* 3.5 beat-ms))])
-            spread (fn [c] (- (apply max c) (apply min c)))]
-        (is (close? base-color (base start)))
-        (is (< (spread (base late)) (* 0.3 (spread base-color))))))
+            saturation (fn [c] (let [hi (apply max c)] (/ (- hi (apply min c)) hi)))]
+        (is (close? base-color (base start)) "The saw starts at :min 0")
+        (is (< (saturation base-color) (saturation (base late))))))
+    (testing "the saturation square saturates for :width of the cycle, then turns grey"
+      (let [[on off] (run [[:test-base] [:modulator-saturation-square]] [25 (Math/round (* 2 beat-ms))])]
+        (is (< (second (base on)) 0.2) "Saturation rises toward the floor of 1")
+        (is (close? [0.8] [(first (base on))]) "keeping the value")
+        (is (apply = (map #(/ (Math/round (* 1000.0 %)) 1000.0) (base off))) "grey")))
     (testing "HSL takes away lightness where it is negative and turns hue"
       (let [[s] (run [[:test-base] [:modulator-hsl {:lightness -0.5}]] [25])]
         (is (close? (mapv #(* 0.5 %) base-color) (base s))))
-      (let [[s] (run [[:test-base] [:modulator-hsl {:hue (/ 1.0 3.0)}]] [25])]
-        (is (close? [0.2 0.8 0.2] (base s)) "A third of a turn takes red to green")))))
+      (let [[s] (run [[:test-base] [:modulator-hsl {:hue 1.0}]] [25])]
+        (is (close? [0.8 0.77296 0.2] (base s)) "One radian (57.3 degrees) turns red toward yellow")))))
 
 (deftest channel-cues-write-raw-channels
   (let [id (fn [page at] (:cue-id ((cells-of page) at)))]

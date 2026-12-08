@@ -74,66 +74,97 @@
   (color-page dimmer/main-fixture-units "-units"))
 
 ;; ------------------------------------------------------------------ modulator
+;;
+;; The legacy transformers (`tolglow.fx/sat-transformer`, `color-transformer`)
+;; added to the HSL saturation, lightness and hue (radians, thi.ng's
+;; `rotate-hue`) of every colour beneath. A layer can only grade a colour
+;; (`:color-grade`: dim, desaturate, turn hue) or raise its saturation toward a
+;; floor (`:color-guard`), so each cue's colour output carries the settings
+;; and its layer program applies them.
+
+(def ^:private previous {:op :previous :attribute :color :default [0.0 0.0 0.0]})
+
+(def ^:private incoming {:op :incoming :attribute :color})
+
+(defn- op [operator a b] {:op operator :args [a b]})
+
+(def ^:private raise-layer
+  "Raise the colour beneath toward the saturation floor in the output's red
+  component."
+  {:transforms [{:attribute :color
+                 :value (op :color-guard previous (op :multiply incoming [1.0 0.0 0.0]))}]})
 
 (def ^:private grade-layer
-  "Replaces the colour beneath with `:color-grade` of it: this effect's
-  colour output carries `[dim desaturate hue-turns]`."
-  {:transforms [{:attribute :color
-                 :value {:op :color-grade
-                         :args [{:op :previous :attribute :color :default [0.0 0.0 0.0]}
-                                {:op :incoming :attribute :color}]}}]})
+  "Grade the colour beneath by the output's `[dim desaturate hue-turns]`."
+  {:transforms [{:attribute :color :value (op :color-grade previous incoming)}]})
 
-(defn- grade
-  "A modulator cue: every head's colour beneath graded by `dim`, `desaturate`
-  and `hue` (turns)."
-  [id name params dim desaturate hue]
-  (look id {:name name :targets rig/all-fixtures :params params :layer grade-layer :post-effect? true}
-        (fx/color (fx/rgb (fx/clamp dim) (fx/clamp desaturate) (ir/fract hue)))))
+(def ^:private signed-saturation-layer
+  "Add a signed saturation: the output's red raises the colour toward that
+  saturation floor, its green desaturates it."
+  {:transforms [{:attribute :color
+                 :value (op :color-guard previous (op :multiply incoming [1.0 0.0 0.0]))}
+                {:attribute :color
+                 :value (op :color-grade {:op :field :attribute :color} (op :multiply incoming [0.0 1.0 0.0]))}]})
+
+(defn- modulator [id name params layer color]
+  (look id {:name name :targets rig/all-fixtures :params params :layer layer :post-effect? true}
+        (fx/color color)))
 
 (defn- lfo
-  "`param/auto-vm` of `type` between `:min` and `:max` on the transport."
-  [type]
-  (let [cycles (fx/add (ir/accumulator :lfo (ir/ratio)) (p :phase))
+  "`param/auto-vm` of `type` between `:min` and `:max` on the transport,
+  offset by `phase`."
+  [type phase]
+  (let [cycles (fx/add (ir/accumulator :lfo (ir/ratio)) phase)
         wave (case type
                "sawtooth" (ir/unit-saw cycles)
-               "square" (ir/unit-square cycles (fx/divide 1.0 (ir/maximum (p :width) 1.0)))
+               "square" (ir/unit-square cycles (ir/maximum (p :width) 1.0e-3))
                "sine" (ir/unit-sine cycles))]
     (ir/lerp (p :min) (p :max) wave)))
 
-(def ^:private lfo-params {:beats [4.0 1.0 32.0] :cycles [1.0 1.0 8.0] :phase [0.0 0.0 1.0]})
+(def ^:private beats-cycles {:beats [4.0 1.0 32.0] :cycles [1.0 1.0 8.0]})
+
+(defn- radians->turns [x] (fx/divide x (* 2.0 Math/PI)))
 
 (def saturation-saw
-  "`:transform-saturation-saw`: a sawtooth between `:min` and `:max` (0-1)
-  desaturating every colour, as `sat-transformer`'s docstring describes
-  (saturated at the start of the cycle, washed out by its end)."
-  (grade :modulator-saturation-saw "Saturation saw"
-         (merge lfo-params {:min [0.0 0.0 1.0] :max [1.0 0.0 1.0]})
-         0.0 (lfo "sawtooth") 0.0))
+  "`:transform-saturation-saw`: saturation added by a rising sawtooth between
+  `:min` and `:max` (0-1, the legacy `:min-num`/`:max-num`): grey colours
+  stay, coloured ones saturate toward the saw's value."
+  (modulator :modulator-saturation-saw "Saturation saw"
+             (merge beats-cycles {:min [0.0 0.0 1.0] :max [1.0 0.0 1.0]})
+             raise-layer
+             (fx/rgb (fx/clamp (lfo "sawtooth" 0.0)) 0.0 0.0)))
 
 (def saturation-square
-  "`:transform-saturation-square`: a square wave between `:min` and `:max`
-  percent of saturation (−30 and 10). Negative values desaturate; the colour
-  grade cannot add saturation, so positive ones leave the colour."
-  (grade :modulator-saturation-square "Saturation square"
-         (merge lfo-params {:min [-30.0 -100.0 100.0] :max [10.0 -100.0 100.0] :width [4.0 1.0 16.0]})
-         0.0 (fx/divide (ir/maximum (fx/subtract 0.0 (lfo "square")) 0.0) 100.0) 0.0))
+  "`:transform-saturation-square`: saturation added by a square wave between
+  `:min` and `:max` (−30 and 10), clamped to −1..1 as `sat-transformer` did,
+  so with the defaults colours are fully saturated for the first `:width` of
+  each cycle and grey for the rest."
+  (modulator :modulator-saturation-square "Saturation square"
+             (merge beats-cycles {:min [-30.0 -100.0 100.0] :max [10.0 -100.0 100.0]
+                                  :width [0.25 0.0 1.0] :phase [0.0 0.0 1.0]})
+             signed-saturation-layer
+             (let [signed (fx/clamp (lfo "square" (p :phase)) -1.0 1.0)]
+               (fx/rgb (fx/clamp signed) (fx/clamp (fx/subtract 0.0 signed)) 0.0))))
 
 (def hsl
-  "`:transform-hsl`: turn every colour's hue by `:hue` turns, and take away
-  `:saturation` and `:lightness` where they are negative (the colour grade
-  cannot add either)."
-  (grade :modulator-hsl "HSL"
-         {:hue [0.0 -1.0 1.0] :saturation [0.0 -0.5 0.5] :lightness [0.0 -0.5 0.5]}
-         (ir/maximum (fx/subtract 0.0 (p :lightness)) 0.0)
-         (ir/maximum (fx/subtract 0.0 (p :saturation)) 0.0)
-         (p :hue)))
+  "`:transform-hsl`: turn every colour's hue by `:hue` radians, and take away
+  `:saturation` and `:lightness` where they are negative. The grade scales
+  and desaturates rather than shifting HSL, and cannot add either."
+  (modulator :modulator-hsl "HSL"
+             {:hue [0.0 -1.0 1.0] :saturation [0.0 -0.5 0.5] :lightness [0.0 -0.5 0.5]}
+             grade-layer
+             (fx/rgb (fx/clamp (fx/subtract 0.0 (p :lightness)))
+                     (fx/clamp (fx/subtract 0.0 (p :saturation)))
+                     (ir/fract (radians->turns (p :hue))))))
 
 (def hue-sine
   "`:transform-hue`: every colour's hue swings by a sine between `:min` and
-  `:max` degrees (−30 and 30)."
-  (grade :modulator-hue-sine "Hue sine"
-         (merge lfo-params {:min [-30.0 -720.0 720.0] :max [30.0 -720.0 720.0]})
-         0.0 0.0 (fx/divide (lfo "sine") 360.0)))
+  `:max` (−30 and 30), in radians as thi.ng's `rotate-hue` read them, so the
+  defaults spin the hue round several times a cycle."
+  (modulator :modulator-hue-sine "Hue sine"
+             (merge beats-cycles {:min [-30.0 -720.0 720.0] :max [30.0 -720.0 720.0] :phase [0.0 0.0 1.0]})
+             grade-layer
+             (fx/rgb 0.0 0.0 (ir/fract (radians->turns (lfo "sine" (p :phase)))))))
 
 (def modulator-page
   "Cells of `tolglow.page/modulator` (page [2 2] of the legacy grid)."
