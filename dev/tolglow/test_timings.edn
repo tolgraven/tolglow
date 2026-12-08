@@ -211,6 +211,7 @@
  tolglow.sensors.osc-test 0.0
  tolglow.shared-fields-host-test 6.2
  tolglow.show.look-test 0.6
+ tolglow.show.preview-selection-test 0.5
  tolglow.show.publication-test 0.4
  tolglow.show.recovery-test 4.3
  tolglow.show.rig-edit-test 5.5
