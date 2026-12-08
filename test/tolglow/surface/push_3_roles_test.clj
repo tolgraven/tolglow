@@ -1,5 +1,6 @@
 (ns tolglow.surface.push-3-roles-test
   (:require [clojure.test :refer [deftest is testing]]
+            [tolglow.show.recovery]
             [tolglow.show :as show]
             [tolglow.surface.push :as push]
             [tolglow.surface.push-3 :as push-3]
@@ -151,4 +152,27 @@
         (reset! time t)
         (apply input! "p3" (press 3)) (tick!))
       (is (= 150.0 (get-in @(:state runtime) [:model :transport :bpm])))
+      (finally (show/stop! runtime)))))
+
+(deftest save-saves-where-the-show-was-last-saved
+  (let [{:keys [input! runtime tick!] :as h} (#'capture/harness)
+        saved #(:status (show/push-save-status runtime))]
+    (try
+      (#'capture/connect-3! h "p3" {:layout layout :vector-encoders nil :encoder-bindings {}})
+      (with-redefs [show/save-show! (fn [_ path] path)]
+        (testing "no save yet: refused, and the button shows red"
+          (apply input! "p3" (press 82)) (tick!)
+          (await-for 2000 @#'show/push-save-queue)
+          (is (= :rejected (saved))))
+        (testing "after a save by hand, Save writes there again"
+          (with-redefs [show/push-save! (let [f show/push-save!]
+                                          (fn [rt payload]
+                                            (with-redefs [tolglow.show.recovery/latest-file (fn [& _] (java.io.File. "/tmp/show.edn"))]
+                                              (f (assoc rt :recovery (atom {})) payload))))]
+            (apply input! "p3" (press 82)) (tick!)
+            (await-for 2000 @#'show/push-save-queue)
+            (is (= :accepted (saved)))))
+        (testing "agents can't save from a controller"
+          (is (= :human-only (:code (show/push-save! runtime {:source {:adapter :agent}}))))
+          (is (= :human-only (:code (show/push-save! runtime {}))) "Nor anything without a source")))
       (finally (show/stop! runtime)))))
