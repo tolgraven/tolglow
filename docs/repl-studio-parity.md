@@ -2012,6 +2012,24 @@ stale basis (`agent-wire/check-basis` against the request record).
 ;; => {:status :accepted :cancelled ["a"] :moved [{:event-id "b" :due-beat 32}] :event-ids ["lift"] ...}
 ```
 
+A decision can also configure, ahead of its schedule parts and in the same
+all-or-nothing step: `:configure [{:kind .. :request .. :at ..}]`, where the
+kind is `:auto`, `:autopilot`, `:budget`, `:lighting-scene` or
+`:energy-scene` and the request is what that kind's agent tool takes
+(`configure_auto`, `configure_energy_autopilot`, `set_lighting_budget`,
+`set_lighting_scene`, `configure_energy_scene`). Each part goes through its
+tool's owner message, so the budget and #901 policies apply unchanged, and a
+refused part refuses the decision with its path (`:path [:configure 0]`).
+Configure needs the `:configure` scope. Only auto may wait for a line (`:at`,
+as `configure_auto`'s); a timed budget, autopilot or scene part is refused as
+`:timed-configure-unsupported`.
+
+```clojure
+(decision/decide! runtime {:id "d3" :configure [{:kind :budget :request {:limit 0.6}}]
+                           :events [{:op :cue/launch :id "lift" :cue-id :wash :at {:bar 4}}]}
+                  {:session "chat-1" :scopes #{:control :configure}})
+```
+
 A master or blackout write (`master/set`, `blackout/set`, a ramp on the
 master) is refused as `:human-authority`, and an event on a scene or
 show-control instance as `:operator-protected`; the code is on the ack and on

@@ -2190,6 +2190,47 @@
         result (admit-gesture model (cond-> payload sequence (assoc :last-sequence sequence)) time-ms authority)]
     (cond-> result (seq (:events prior)) (update :events #(into (vec (:events prior)) %)))))
 
+(declare apply-message)
+
+(defn- decision-configure-message
+  "[type payload] for one configure part of an agent decision (#853), built
+  as the agent tool of that kind builds it, so the same policies apply."
+  [model {:keys [kind request at]} source command-id]
+  (let [request (or request {})
+        envelope {:source source :command-id command-id}]
+    (when (and at (not= :auto (keyword kind)))
+      (throw (ex-info "Only auto can wait for a musical line; other configure parts apply now"
+                      {:control/error :timed-configure-unsupported})))
+    (case (some-> kind keyword)
+      :auto [:auto (merge request (when at {:at at}) envelope)]
+      :autopilot [:settings (merge (venue-tools/autopilot-request model request) envelope)]
+      :budget [:settings (merge (venue-tools/budget-request model request) envelope)]
+      :lighting-scene [:lighting-scene (merge (venue-tools/scene-request model request) envelope)]
+      :energy-scene [:event-subscriber (merge (venue-tools/energy-binding model request) envelope)]
+      (throw (ex-info "A configure part is auto, autopilot, budget, lighting-scene or energy-scene"
+                      {:control/error :invalid-configure})))))
+
+(defn- configure-decision
+  "model with an agent decision's configure parts applied in order, each
+  through its own owner message. A refused or failing part throws with its
+  path, so the decision is refused whole."
+  [runtime model {:keys [configure source command-id]} time-ms authority]
+  (reduce (fn [m [i part]]
+            (let [fail (fn [message data]
+                         (throw (ex-info (str "Configure part " i ": " message)
+                                         (merge {:control/error :invalid-configure} data {:path [:configure i]}))))
+                  result (try
+                           (let [[type p] (decision-configure-message m part source (str command-id "/configure/" i))]
+                             (apply-message m {:type type :payload p :authority authority} time-ms runtime))
+                           (catch clojure.lang.ExceptionInfo e
+                             (fail (ex-message e) (select-keys (ex-data e) [:control/error :code :details]))))
+                  ack (:ack result)]
+              (when (= :rejected (:status ack))
+                (fail (:message ack "refused") {:control/error (or (:code ack) :invalid-configure)
+                                               :details (:details ack)}))
+              (:model result)))
+          model (map-indexed vector configure)))
+
 (defn- dispatch-owner-command [runtime model payload time-ms authority]
   (let [authority (cond-> authority
                     (and (:operator-id authority) (edit-history-ops (:op payload)))
@@ -2255,10 +2296,19 @@
     (= :schedule/post (:op payload))
     (command model (prepare-auto-events model payload) time-ms authority)
 
-    ;; One agent decision (#853): its post part gets the same auto preparation.
+    ;; One agent decision (#853): configure parts first, each through its
+    ;; own owner message, then cancel, move and post on that model; a refusal
+    ;; anywhere leaves the model as it was. The post part gets the same auto
+    ;; preparation. A repeated decision ID answers from history.
     (= :schedule/decide (:op payload))
-    (command model (assoc (prepare-auto-events model (assoc payload :op :schedule/post)) :op :schedule/decide)
-             time-ms authority)
+    (let [decide #(command % (assoc (prepare-auto-events % (assoc payload :op :schedule/post)) :op :schedule/decide)
+                           time-ms authority)]
+      (if (and (seq (:configure payload)) (not (get-in model [:control :history (:command-id payload)])))
+        (let [result (decide (configure-decision runtime model payload time-ms authority))]
+          (if (= :accepted (get-in result [:ack :status]))
+            result
+            (assoc result :model model)))
+        (decide model)))
 
     (= :cue/cancel-launch (:op payload))
     (cue-timing/cancel-owned model (cue-clock-identity runtime model) time-ms payload command)

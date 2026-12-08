@@ -241,7 +241,7 @@
 (defn- case-keys
   "The keyword test constants of the first `(case dispatch …)` in `defn-name`."
   [path ns-name defn-name dispatch]
-  (let [form (some #(when (and (seq? %) (= defn-name (second %))) %) (source-forms path ns-name))
+  (let [form (some #(when (and (seq? %) (#{'defn 'defn-} (first %)) (= defn-name (second %))) %) (source-forms path ns-name))
         case-form (some #(when (and (seq? %) (= 'case (first %)) (= dispatch (second %))) %) (tree-seq coll? seq form))]
     (into #{} (comp (map first) (mapcat #(if (seq? %) % [%])) (filter keyword?))
           (partition 2 (drop 2 case-form)))))
@@ -249,7 +249,7 @@
 (defn- set-in-defn
   "The keywords of the set literal in `defn-name`'s body."
   [path ns-name defn-name]
-  (let [form (some #(when (and (seq? %) (= defn-name (second %))) %) (source-forms path ns-name))]
+  (let [form (some #(when (and (seq? %) (#{'defn 'defn-} (first %)) (= defn-name (second %))) %) (source-forms path ns-name))]
     (into #{} (comp (filter set?) (mapcat seq) (filter keyword?)) (tree-seq coll? seq form))))
 
 (def ^:private classified-types
