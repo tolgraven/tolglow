@@ -251,6 +251,13 @@
   (#784). Bound only by the owner around its own command, never from a payload."
   nil)
 
+;; Bound only by the show owner around its own command, never from a payload.
+(def ^:dynamic *owner-checked*
+  "The command envelope the show owner has already passed through
+  `operator-owned/refusal` against this model with this source. `apply-command`
+  skips its own check for that identical envelope (#940)."
+  nil)
+
 (defn- publication-errors
   "Tolglow's definition checks for a new :registry/publish or :cue/put, which
   Afterglow's structural publish does not run: the definition must validate, an
@@ -280,7 +287,7 @@
   rejected with code :invalid-definition and the errors' definition paths."
   ([model command] (apply-command model command nil))
   ([model command authority]
-   (if-let [owned (operator-owned/refusal model command)]
+   (if-let [owned (when-not (identical? command *owner-checked*) (operator-owned/refusal model command))]
      ;; Every Tolglow surface reaches here: subscribers, macro slots, scene
      ;; drafts, audio returns and the show owner itself (#479).
      {:model model :events []

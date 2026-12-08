@@ -1463,7 +1463,9 @@
                    ;; Operator reactions to agent decisions (#838).
                    (preference/operations operation)
                    (control/apply-domain-command model envelope preference/apply-operation)
-                   :else (spatial/apply-command model envelope authority)))
+                   ;; The owner check above saw this envelope's own source (#940).
+                   :else (binding [spatial/*owner-checked* (when (contains? payload :source) envelope)]
+                           (spatial/apply-command model envelope authority))))
          ;; A gesture takes over a ramped parameter from the ramp's current frame
          ;; value. Its begin writes nothing, so without this the parameter would
          ;; return to the ramp's start value until the first sample.
