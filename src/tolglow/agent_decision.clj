@@ -160,7 +160,7 @@
 
 (def ^:private group-extension-fields
   "Group header fields that wait on the scheduler extensions of #645."
-  [:rank :optional :on_failure :until :check :guard])
+  [:rank :optional :check :guard])
 
 (def ^:private cancel-extension-fields [:after :before])
 
@@ -187,44 +187,59 @@
   (let [intent (field g :intent)
         events (field g :events)]
     (concat
+     (let [f (field g :on_failure)]
+       (when-not (contains? #{nil "continue" "cancel-rest" :continue :cancel-rest} f)
+         [{:path [:post i :on_failure] :code :invalid-decision :message "on_failure is continue or cancel-rest"}]))
+     (let [until (field g :until)]
+       (when-not (or (nil? until)
+                     (and (map? until) (seq until) (every? #{:beat :bar :phrase} (keys until))
+                          (every? #(and (number? %) (Double/isFinite (double %)) (not (neg? %))) (vals until))))
+         [{:path [:post i :until] :code :invalid-decision :message "until is a position such as {bar 40}"}]))
      (when (and (some? intent)
                 (not (and (sequential? intent) (<= (count intent) 4)
                           (every? (comp events/intent-tag? tag-text) intent))))
        [{:path [:post i :intent] :code :invalid-decision
          :message "intent is a list of up to four lowercase tags, such as build or section:c"}])
      (for [[j e] (map-indexed vector (when (sequential? events) events))
-           k [:group :intent]
+           k [:group :intent :on_failure :until]
            :when (and (map? e) (present? (field g k)) (some? (field e k)))]
        {:path [:post i :events j k] :code :invalid-decision
         :message (str "This event's group sets " (name k) "; give it on the group, not the event")}))))
 
 (defn- lower-event
   "An act/1 event in the schedule_events vocabulary: now drops its timing,
-  and the group header's ID and intent tags go on each of its events."
-  [group intent e]
+  and the group header's ID, intent tags, failure policy and expiry go on
+  each of its events."
+  [group intent on-failure until e]
   (if (map? e)
     (cond-> (dissoc e :now)
       (present? group) (assoc :group group)
+      (contains? #{"cancel-rest" :cancel-rest} on-failure) (assoc :on-failure :cancel-rest)
+      (map? until) (assoc :until until)
       (and (sequential? intent) (seq intent)) (assoc :intent (mapv tag-text intent)))
     e))
 
 (defn lower-act
   "Lower one `tolglow-agent-act/1` decision (domain form, keyword or string
   keys) to the form decide! takes. Parts map one to one: post groups' events
-  become :events, each carrying the group's ID and intent tags (#645), cancel
+  become :events, each carrying the group's ID, intent tags, on_failure
+  (:on-failure :cancel-rest) and until (#645); a cancel-rest group without an
+  ID gets <decision>/<index>, default-id standing in for a missing :id. Cancel
   selectors {ids|group|intent|label|destination|mine} become {:event-ids|
   :group|:intent|:label|:destination|:mine?}, move {id at|in|grid} becomes
   {:event-id ..}, configure
   {kind configuration at|at_line} becomes {:kind :request :at}, author
   passes through. What lowers to nothing today is refused by name rather than
-  dropped: group guards, ranks, failure policy and expiry, and cancel by
+  dropped: group guards, check, rank and optional, and cancel by
   position, wait on #645 (:needs-scheduler-extension); look-views, audition,
   transient definitions and atomic false are :unsupported-part. inspect
   {what id offset limit} passes as :inspect, for decide-act! to answer. Returns
   {:decision .. :errors [{:path :code :message}]}, paths in the act form."
-  [act]
+  ([act] (lower-act act nil))
+  ([act default-id]
   ;; Keyword keys throughout, so the host checks read events as the owner will.
   (let [act (if (map? act) (walk/keywordize-keys act) {})
+        decision-id (let [id (or (field act :id) default-id)] (if (keyword? id) (subs (str id) 1) id))
         schema (field act :schema)
         posts (field act :post)
         cancels (field act :cancel)
@@ -264,6 +279,10 @@
                       e (if (map? g)
                           (concat (extension-refusals [:post i] g group-extension-fields)
                                   (group-header-refusals i g)
+                                  (when (and (nil? decision-id) (nil? (field g :group))
+                                             (contains? #{"cancel-rest" :cancel-rest} (field g :on_failure)))
+                                    [{:path [:post i :group] :code :invalid-decision
+                                      :message "on_failure cancel-rest needs a group ID or a decision ID"}])
                                   (when-not (and (sequential? (field g :events)) (seq (field g :events)))
                                     [{:path [:post i :events] :code :invalid-decision :message "A post group lists its events"}]))
                           [{:path [:post i] :code :invalid-decision :message "A post group is a map with events"}])]
@@ -282,12 +301,17 @@
                 (for [[i c] (map-indexed vector (when (sequential? configures) configures))
                       :when (and (map? c) (some? (field c :at)) (some? (field c :at_line)))]
                   {:path [:configure i] :code :invalid-configure :message "A configure part waits for at or at_line, not both"}))
-        group-events (fn [g] (mapv #(lower-event (field g :group) (field g :intent) %) (field g :events)))
+        ;; A group with a failure policy needs an ID; it defaults to <decision>/<index>.
+        group-id (fn [i g] (or (field g :group)
+                               (when (and decision-id (contains? #{"cancel-rest" :cancel-rest} (field g :on_failure)))
+                                 (str decision-id "/" i))))
+        group-events (fn [[i g]] (mapv #(lower-event (group-id i g) (field g :intent) (field g :on_failure) (field g :until) %)
+                                       (field g :events)))
         decision (cond-> {}
                    ;; JSON normalization makes an :id a keyword; a decision ID is text.
                    (some? (field act :id)) (assoc :id (let [id (field act :id)] (if (keyword? id) (subs (str id) 1) id)))
                    (some? (field act :note)) (assoc :note (field act :note))
-                   (sequential? posts) (assoc :events (into [] (comp (filter map?) (mapcat group-events)) posts))
+                   (sequential? posts) (assoc :events (into [] (comp (map-indexed vector) (filter (comp map? second)) (mapcat group-events)) posts))
                    (sequential? cancels)
                    (assoc :cancel (mapv (fn [c]
                                           (if (map? c)
@@ -323,7 +347,7 @@
                    (assoc :author (mapv (fn [a] (if (map? a) (dissoc a :audition :transient) a))
                                         authors)))]
     {:decision (into {} (remove (fn [[k v]] (and (#{:events :cancel :move :configure :author :inspect} k) (empty? v)))) decision)
-     :errors (vec errors)}))
+     :errors (vec errors)})))
 
 (defn record!
   "List decision's outcome (result, a receipt) for Studio (#853), as
@@ -489,7 +513,7 @@
   :errors} with paths in the act form. opts as decide!, plus :decision-id,
   used when act names no :id."
   [runtime act {:keys [decision-id] :as opts}]
-  (let [{:keys [decision errors]} (lower-act act)
+  (let [{:keys [decision errors]} (lower-act act decision-id)
         decision (cond-> decision (and (nil? (:id decision)) decision-id) (assoc :id decision-id))
         inspect (:inspect decision)
         acts? (some #(seq (get decision %)) [:author :configure :cancel :move :events])]

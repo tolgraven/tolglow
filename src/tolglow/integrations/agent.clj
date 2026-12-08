@@ -220,7 +220,8 @@
                       "Give launches and ramps at, in or grid so they land on the music; now applies on the next cycle. Milliseconds are refused. "
                       "inspect [{what fixtures|effect|cue|instance|schedule|lighting, id, offset, limit}] returns those views under inspect, read after the rest applied; a decision may only inspect. "
                       "A post group's id and intent tags go on its events, and cancel takes group and intent. "
-                      "Group rank, optional, guard, until, check and on_failure, cancel by position, and look-views are refused by name for now. "
+                      "A group's until {bar|beat|phrase} cancels its members still pending there (reason expired); on_failure cancel-rest cancels its pending members once one is rejected, missed or cancelled (reason group-failed). "
+                      "Group rank, optional, guard and check, cancel by position, and look-views are refused by name for now. "
                       "id names the decision: sending the same id again returns the first receipt and applies nothing twice; "
                       "the same id with different parts is refused. basis {obs} refuses the decision if that observation no longer holds.")
     :parameters {:type "object"
