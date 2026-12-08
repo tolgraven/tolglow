@@ -62,15 +62,33 @@ try {
       // A jump is a move of more than 2rem that starts and finishes in one
       // frame: the card was still the frame before and is still the frame
       // after. Any other move is a glide frame.
+      // Skips the first half second (page warm-up under SwiftShader drops
+      // frames mid-glide) and cards already faded out.
       const still = other => !(other?.get(card.id) > 0.5);
-      if (moved > 2 * rem && still(moves[index - 1]) && still(moves[index + 1])) jumps += 1; else glides += 1;
+      const counted = frame.t - frames[0].t > 500 && card.opacity > 0.05;
+      if (counted && moved > 2 * rem && still(moves[index - 1]) && still(moves[index + 1])) jumps += 1; else glides += 1;
+    }
+  });
+  // Order changes are reported, not asserted: the show's effective order
+  // itself reshuffles releasing launches now and then. An ended card's fade
+  // never restarts.
+  let swaps = 0, restarts = 0;
+  frames.forEach((frame, index) => {
+    if (!index) return;
+    const was = frames[index - 1].cards.map(card => card.id), now = frame.cards.map(card => card.id);
+    const kept = now.filter(id => was.includes(id));
+    if (kept.join() !== was.filter(id => now.includes(id)).join()) swaps += 1;
+    const before = new Map(frames[index - 1].cards.map(card => [card.id, card]));
+    for (const card of frame.cards) {
+      const prior = before.get(card.id);
+      if (prior && prior.ended > 0.9 && card.ended > 0.9 && card.opacity > prior.opacity + 0.2) restarts += 1;
     }
   });
   const born = [...cards.values()].filter(card => card.first > frames[0].t);
   const ended = [...cards.values()].filter(card => card.maxEnded > 0.9);
   const summary = {seconds, frames: frames.length, cards: cards.size, born: born.length,
     fadedIn: born.filter(card => card.fadedIn).length, endedRed: ended.length,
-    fadedOut: ended.filter(card => card.minOpacity < 0.5).length, jumps, glides,
+    fadedOut: ended.filter(card => card.minOpacity < 0.5).length, jumps, glides, swaps, restarts,
     meanVisibleMs: Math.round(born.reduce((sum, card) => sum + card.last - card.first, 0) / Math.max(1, born.length)),
     errors};
   console.log('mix-churn', JSON.stringify(summary));
@@ -91,6 +109,7 @@ try {
     assert.ok(summary.fadedIn >= born.length * 0.6, 'new cards fade in');
     assert.ok(summary.endedRed >= 3 && summary.fadedOut >= 3, 'ended cards linger red, then fade out');
     assert.equal(jumps, 0, 'cards glide to a new place instead of jumping');
+    assert.equal(restarts, 0, 'an ended card fades out once');
     assert.ok(glides > 0, 'cards moved while the show changed');
   }
 } finally {

@@ -21,21 +21,29 @@
   min-width:0; padding:0; border:var(--line-width-hair) solid var(--line); border-radius:var(--radius);
   background:linear-gradient(120deg,color-mix(in srgb,var(--cue-color) 4%,var(--panel)),var(--panel) 68%);
 }
-/* In the mix under a busy show (performance.cljs loose-cards): a card fades
-   in softly; an ended launch's card turns red, holds, then fades out a little
-   slower, 0.7 s in all (ended-linger-ms). */
+/* In the mix under a busy show (performance.cljs loose-cards): a new card
+   fades in softly (data-entering, so a card already on screen never replays
+   it); an ended launch's card turns red, holds, then fades out a little
+   slower, 0.7 s in all (ended-linger-ms, a literal: it is how long the card
+   stays, so reduced motion keeps the red card static instead). */
 @property --ended { syntax:'<number>'; inherits:false; initial-value:0; }
 @keyframes live-card-in { from { opacity:0; } }
 /* The fade is a filter so it multiplies the card's own opacity: a releasing
    card (opacity .75) doesn't brighten when it ends. */
+/* It runs 0.75 s but is transparent from 0.7 s, so the card is removed
+   mid-animation rather than at its end (Chrome can paint one unfilled frame
+   at the boundary). */
 @keyframes live-card-ended {
   0% { --ended:0; filter:opacity(1); }
-  21% { --ended:1; filter:opacity(1); }
-  43% { --ended:1; filter:opacity(1); }
-  100% { --ended:1; filter:opacity(0); }
+  20% { --ended:1; filter:opacity(1); }
+  40% { --ended:1; filter:opacity(1); }
+  93%, 100% { --ended:1; filter:opacity(0); }
 }
-#view-perform .live-effect-grid>.live-effect-card { animation:live-card-in .22s ease-out both; }
-#view-perform .live-effect-grid>.live-effect-card[data-ended] { animation:live-card-ended .7s ease-in-out forwards; pointer-events:none; }
+#view-perform .live-effect-grid>.live-effect-card[data-entering] { animation:live-card-in var(--duration) var(--ease-out) both; }
+#view-perform .live-effect-grid>.live-effect-card[data-ended] { --ended:1; pointer-events:none; }
+@media (prefers-reduced-motion: no-preference) {
+  #view-perform .live-effect-grid>.live-effect-card[data-ended] { animation:live-card-ended .75s ease-in-out forwards; }
+}
 #view-perform .live-effect-card[data-ended] .live-effect-phase { color:var(--status-error); }
 #view-perform .live-effect-grid>.live-effect-card {
   background:linear-gradient(color-mix(in srgb,var(--status-error) calc(var(--ended,0) * 22%),transparent) 0 0),
