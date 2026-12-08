@@ -42,6 +42,8 @@
   border-radius: var(--radius);
   background: transparent;
   color: var(--fg-0);
+  /* Press-and-hold randomizes; keep the iOS callout out of its way. */
+  -webkit-touch-callout: none;
   font-weight: 600;
   font-size: calc(var(--knob-size) * .25);
   line-height: 1.2;

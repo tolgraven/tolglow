@@ -222,6 +222,9 @@
                ;; hold or force click is already handled.
                hold (atom nil)
                swallow-click? (atom false)
+               ;; After a force click on the dial, the rest of that press
+               ;; must not turn the knob away from the reset.
+               turn-locked? (atom false)
                cancel-hold! (fn [] (some-> @hold js/clearTimeout) (reset! hold nil))
                ;; WebKit force click: stop macOS Look Up, reset instead.
                on-force-will-begin (fn [^js event] (.preventDefault event))
@@ -234,6 +237,8 @@
                                 pixels (geometry/wheel-pixels (.-deltaX event) (.-deltaY event) (.-deltaMode event))]
                             (when (and pixels @node (not (blocked?)) (.contains @node (.. @node -ownerDocument -activeElement)))
                               (.preventDefault event)
+                              ;; A turn means the next readout tap selects.
+                              (reset! armed nil)
                               (let [[n carried] (geometry/wheel-steps @remainder pixels)]
                                 (reset! remainder carried)
                                 (when-not (zero? n)
@@ -282,8 +287,9 @@
                             :force-reset! (fn [target]
                                             (cancel-hold!)
                                             ;; The click that ends a force click on the readout is done.
-                                            (when (= target (entry)) (reset! swallow-click? true))
-                                            (reset-to-default!))})
+                                            (if (= target (entry)) (reset! swallow-click? true) (reset! turn-locked? true))
+                                            (reset-to-default!))
+                            :randomize! randomize!})
           turn! (fn [^js event]
                   (let [bounds (.getBoundingClientRect (.-currentTarget event))
                         scale (/ 100 (cljs.core/max 1 (.-width bounds)))
@@ -304,9 +310,11 @@
                           (when (not= next value) (emit! next))))
          ;; Inside a <label>, a click would focus the readout instead.
          :on-click (fn [^js event] (.preventDefault event))
-         :on-pointer-down (fn [event] (when (and (not (blocked?)) (capture! event)) (turn! event)))
-         :on-pointer-move (fn [event] (when (captured? event) (turn! event)))
-         :on-pointer-up release!
+         :on-pointer-down (fn [event]
+                            (reset! turn-locked? false)
+                            (when (and (not (blocked?)) (capture! event)) (turn! event)))
+         :on-pointer-move (fn [event] (when (and (captured? event) (not @turn-locked?)) (turn! event)))
+         :on-pointer-up (fn [event] (reset! turn-locked? false) (release! event))
          :on-lost-pointer-capture release!}
         [dial steps value unit]]
        [:input
@@ -320,18 +328,29 @@
                      (reset! draft {:text (amount-text value unit) :value value})
                      (select-all! (.-target event)))
          :on-pointer-down (fn [^js event]
-                            (reset! press {:x (.-clientX event) :y (.-clientY event)})
+                            (reset! press {:x (.-clientX event) :y (.-clientY event) :touch? (= "touch" (.-pointerType event))})
                             (reset! swallow-click? false)
                             (cancel-hold!)
-                            (when (or (= "touch" (.-pointerType event)) (= 0 (.-button event)))
-                              (reset! hold (js/setTimeout (fn [] (reset! hold nil) (reset! swallow-click? true) (randomize!)) hold-ms))))
+                            ;; Ctrl-click on a Mac opens the context menu instead.
+                            (when (or (= "touch" (.-pointerType event)) (and (= 0 (.-button event)) (not (.-ctrlKey event))))
+                              (reset! hold (js/setTimeout (fn []
+                                                            (reset! hold nil)
+                                                            (reset! swallow-click? true)
+                                                            ;; This render's closure may be 500 ms old.
+                                                            (some-> @latest :randomize! (apply [])))
+                                                          hold-ms))))
          :on-pointer-move (fn [^js event]
                             (when-let [{:keys [x y]} (and @hold @press)]
                               (when (> (js/Math.hypot (- (.-clientX event) x) (- (.-clientY event) y)) tap-slop) (cancel-hold!))))
          :on-pointer-up cancel-hold!
          :on-pointer-cancel cancel-hold!
-         ;; A long press on touch would otherwise open the context menu.
-         :on-context-menu (fn [^js event] (when @swallow-click? (.preventDefault event)))
+         :on-pointer-leave cancel-hold!
+         ;; A touch long press opens the context menu (Android, from 400 ms)
+         ;; unless the hold has it; any other context menu ends the hold.
+         :on-context-menu (fn [^js event]
+                            (if (or @swallow-click? (and @hold (:touch? @press)))
+                              (.preventDefault event)
+                              (cancel-hold!)))
          ;; The first tap selects the text so typing replaces it (a click
          ;; would otherwise drop the caret where it landed); a second tap
          ;; before any typing or turn (a double-click included, as on a
@@ -351,8 +370,13 @@
                          :else (do (reset! armed {:value value}) (select-all-after-click! input)))))
          ;; Leaving the field reverts invalid text, so clear its error too:
          ;; a stale one would block the surrounding form's submit.
-         :on-blur (fn [^js event] (.setCustomValidity (.-target event) "") (reset! draft nil) (reset! press nil) (reset! armed nil))
-         :on-key-down (fn [^js event] (when (= "Enter" (.-key event)) (.preventDefault event) (.blur (.-target event))))
+         :on-blur (fn [^js event] (.setCustomValidity (.-target event) "") (reset! draft nil) (reset! press nil) (reset! armed nil) (cancel-hold!))
+         :on-key-down (fn [^js event]
+                        (case (.-key event)
+                          "Enter" (do (.preventDefault event) (.blur (.-target event)))
+                          "Tab" nil
+                          ;; Caret keys and the like count as editing: the next tap places the caret.
+                          (reset! armed {:typed? true})))
          :on-change (fn [^js event]
                       (let [typed (.. event -target -value)
                             trimmed (.replace typed (js/RegExp. "\\s+" "g") "")

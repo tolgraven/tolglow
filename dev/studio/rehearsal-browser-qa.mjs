@@ -112,6 +112,10 @@ async function rehearsalPhase(page) {
   assert.ok(steps.includes(held), `hold picks a step, got ${held}`);
   await eventually(async () => {const s = await selection(); return s && s[0] === 0 && s[1] === s[2];}, 'random value selected');
   // A force click (WebKit only; synthesized here) resets to the default.
+  if (held === '0') {
+    await latency.fill('8');
+    await eventually(async () => (await latency.inputValue()) === '8', 'non-zero before the force click');
+  }
   await latency.dispatchEvent('webkitmouseforcedown');
   await eventually(async () => (await latency.inputValue()) === '0', 'force click resets');
   await latency.press('Enter');
