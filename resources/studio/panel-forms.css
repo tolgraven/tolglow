@@ -7,18 +7,22 @@
     column-gap: var(--panel-stack-gap);
     columns: 2;
     display: block;
-    margin-block-end: calc(-1 * var(--panel-stack-gap));
   }
 
   .connections-layout>* {
     break-inside: avoid;
-    margin-block: 0 var(--panel-stack-gap);
+  }
+
+  /* Top margins drop at a column break, so column 2 stays level with column 1
+     and the last panel adds no trailing gap. */
+  #view-connections .connections-layout>*+* {
+    margin-block-start: var(--panel-stack-gap);
   }
 }
 
 /* A checkbox inside a plain label: `.connections-layout input` makes every
    input full width and 2.86rem tall, which drew checkboxes as grey slabs. */
-.connections-layout label:has(> input[type=checkbox]) {
+.connections-layout label:not(.checkbox-label):has(> input[type=checkbox]) {
   align-items: center;
   display: flex;
   flex-direction: row;
@@ -26,9 +30,9 @@
   min-block-size: var(--control-h);
 }
 
-.connections-layout label>input[type=checkbox] {
+.connections-layout label:not(.checkbox-label)>input[type=checkbox] {
+  inline-size: 1.0715rem;
   min-height: 0;
-  width: auto;
 }
 
 /* Render compute: the token field and its button on one row with a gap. */
