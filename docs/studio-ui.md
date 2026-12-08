@@ -385,6 +385,28 @@ are counted in the Fixtures heading, not listed. Fixture and truss rows, the
 Floor plan and the three Other rigs rows mount their fields only while the
 row is open or under the pointer, so the filter matches them by their line. Checked by `bin/studio-qa rows`.
 
+### Pickers
+
+Every single-choice picker opens Studio's own list instead of the browser's
+menu. Press the picker, or focus it and press an arrow key, Enter or Space.
+Arrows, Home, End and Page keys move the highlight, typing jumps to an
+option, Enter chooses, Escape closes without choosing, Tab chooses and moves
+to the next control. The list hangs flush from the picker, opens upward near
+the bottom of the window and scrolls when it is long.
+
+With a mouse the list also opens when the pointer rests on a picker and
+closes when it leaves both picker and list. Nothing is chosen until you
+click an option, and a list that has just opened by hover ignores a click
+for a moment, so a click aimed at the control it now covers changes
+nothing. Inside a row that is only peeking, press the picker instead; that
+pins the row. This is an experiment: "Open dropdowns on hover" in the
+command palette (Leader `h` with Vim-style keys on) turns it off or on for
+this browser.
+
+On a touch screen a tap opens the same list with full-height options. This
+is checked in emulated touch only; real iPad and iPhone Safari still need a
+look, since a phone can insist on its own picker.
+
 ### Arranging the Perform panels
 
 **Edit layout** in the Perform heading enters an explicit layout edit mode for

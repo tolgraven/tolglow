@@ -47,6 +47,10 @@
     {:id :studio/filter :title "Filter this view" :category :studio
      :keywords ["search" "find" "rows" "narrow"] :run [:row/focus-filter]
      :recordable? false :repeatable? false}
+    {:id :studio/dropdown-hover :title "Open dropdowns on hover" :category :studio
+     ;; An experiment (#1538): toggles; the choice is stored in this browser.
+     :keywords ["picker" "select" "list" "menu" "mouse" "setting"] :run [:dropdown/toggle-hover]
+     :recordable? false :repeatable? false}
     {:id :action/repeat-last :title "Repeat last action" :category :studio
      :keywords ["again" "redo" "vim" "@@"] :run [:actions/repeat-last]
      :recordable? false :repeatable? false}
@@ -480,7 +484,7 @@
   "Mnemonic <Leader> maps (key steps after Leader) -> action id (#1424):
   g go to a view, s show, a agent, m macro, t tab, p Push, d develop;
   Leader Leader opens the palette, as in many Vim setups."
-  (into {"\\" :palette/open "?" :palette/shortcuts "/" :studio/filter "." :action/repeat-last "v" :vim/style
+  (into {"\\" :palette/open "?" :palette/shortcuts "/" :studio/filter "." :action/repeat-last "v" :vim/style "h" :studio/dropdown-hover
          "s b" :show/blackout-toggle "s t" :show/transport-toggle "s p" :show/play "s s" :show/pause
          "s e" :show/end-all "s h" :show/clear-holds "s x" :show/export "s c" :show/checkpoints
          "s o" :show/operator-history "s f" :room/fog

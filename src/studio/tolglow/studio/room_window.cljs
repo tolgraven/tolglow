@@ -14,6 +14,7 @@
             [re-frame.core :as rf]
             [reagent.core :as r]
             [tolglow.studio.state-socket :as socket]
+            [tolglow.studio.ui.dropdown :as dropdown]
             [tolglow.studio.ui.icons :as icons]))
 
 ;; ---------------------------------------------------------------------------
@@ -172,6 +173,8 @@
     (set! (.-id root) "view-perform")
     (set! (.. doc -body -className) "room-window")
     (.replaceChildren (.-body doc) root)
+    ;; The Room window's selects open our list too.
+    (dropdown/install! doc)
     root))
 
 (defn- keep-rendering!
