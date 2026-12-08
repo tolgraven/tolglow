@@ -36,10 +36,8 @@
             [tolglow.studio.knob-candidates :as knob-candidates]
             [tolglow.studio.knobs :as knobs]
             [tolglow.studio.knob-presets :as knob-presets]
-            [tolglow.studio.agent-access :as agent-access]
             [tolglow.studio.agent-goals :as agent-goals]
             [tolglow.studio.reactive-editor :as reactive-editor]
-            [tolglow.studio.expressive-mapping :as expressive]
             [tolglow.studio.effect-group-mixer :as effect-group-mixer]
             [tolglow.studio.fixture-library :as fixture-library]
             [tolglow.studio.fog-fields :as fog-fields]
@@ -1520,8 +1518,6 @@
   [[:show :cues] [:show :transport]
    [:show :settings :output :presentation] [:show :settings :controllers :push-display]])
 
-(defn- expressive-panel [db] [expressive/panel (:show db)])
-
 (def ^:private kept-mounted
   "Views that stay mounted, hidden, while another view shows."
   #{:perform :library :assistant})
@@ -1541,9 +1537,7 @@
       :rig [db-slice/view-as as rig-paths rig-view]
       :library [db-slice/view-as as definition-paths definition-view]
       :assistant [db-slice/view-as as chat-paths chat/panel]
-      :connections [:<> [db-slice/view connections-paths connections/panel]
-                    [agent-access/panel] ; HTTP agent credential (#930)
-                    [db-slice/view [[:show]] expressive-panel]]
+      :connections [db-slice/view connections-paths connections/panel]
       :develop [with-db workspace/panel]
       :debug [debug/panel]
       nil)))

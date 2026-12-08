@@ -9086,7 +9086,7 @@
   the bridge's companion under the bridge's own sync session, in order with
   its polls, so they never take the companion's callbacks from the bridge.
   Refused as :not-connected until the bridge is connected (sync-action!
-  :start, or Studio's Connect enabled adapters). An optional predicate
+  :start, or Connect on Studio's Adapters row). An optional predicate
   fences requests that belong to a particular show session."
   ([runtime] (live-bridge-connection runtime nil))
   ([runtime admit?]

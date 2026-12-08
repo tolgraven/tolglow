@@ -736,7 +736,7 @@ track once. One companion hosts either the launcher or Capture's cue track
 
 ```clojure
 (show/live-launcher runtime :pads)                          ; the 64 pads Studio shows
-(show/sync-action! runtime :start {})                       ; or Studio's Connect enabled adapters
+(show/sync-action! runtime :start {})                       ; or Connect on Studio's Adapters row
 (show/setup-live-launcher! runtime {:page-id :pads})        ; Studio: Set up in Live
 (show/write-live-launcher-clip! runtime {:page-id :pads :from-beat 0 :to-beat 16})  ; Studio: Write pad clip
 ```

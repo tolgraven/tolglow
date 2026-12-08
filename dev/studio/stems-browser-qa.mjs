@@ -63,6 +63,8 @@ const cards = page => page.evaluate(() => [...document.querySelectorAll('.stem-c
 })));
 
 async function openStems(page) {
+  // Connections rows start closed; open them all for the checks below (ui/row.cljs).
+  await page.addInitScript(() => localStorage.setItem('tolglow.rows-open', '{"*":true}'));
   await page.goto(origin + '/connections', {waitUntil: 'domcontentloaded'});
   const panel = page.locator('.stem-panel');
   await panel.waitFor({timeout: 20000});

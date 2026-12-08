@@ -647,7 +647,7 @@ t transport, p play, s pause, e end all, h clear holds, x export, c
 checkpoints, o operator history); `\ a` the agent (l like, d dislike, k keep);
 `\ m` macros (r record, s stop); `\ t` tabs (n next, p previous, u reopen);
 `\ p` the Push (c cue grid, s step editor, m macro draft, o Studio, x close);
-`\ d r` the REPL; `\ \` the palette, `\ ?` the shortcut list (which lists
+`\ d r` the REPL; `\ /` the view's filter; `\ \` the palette, `\ ?` the shortcut list (which lists
 every map), `\ .` repeat and `\ v` vim-style keys. `, e` toggles cue grid
 editing on Perform. Agent and Push maps work in Normal too; show maps only in
 Control. Unbinding an action's keys removes its maps as well, `\` and `,`
@@ -1291,7 +1291,15 @@ conversations show their status and can be continued by sending another message.
 
 ## Connections and musical modulation
 
-The sixth view keeps sync pairing and audio capture explicit. Read-only opening
+The sixth view is a status board: each adapter, device and venue service is one
+row with its live state and readings, grouped under Timing, Ableton Live, Audio,
+Controllers and sensors, Venue, Output and Agents. Resting the pointer on a row
+peeks at its settings, clicking (or tapping) pins them open, and the pin is
+remembered in that browser. The filter above the rows (`/`) narrows them by any
+word in a row or its settings. Enabled switches and Connect sit on the row
+itself. Row conventions: [style guide, section 11](style-guide.md#11-shared-components).
+
+The view keeps sync pairing and audio capture explicit. Read-only opening
 loads port/input lists and status. Saving a sync configuration never connects it;
 Connect starts only enabled adapters, and audio capture has its own Start button.
 Configured MIDI ports retain exact name guards, and missing or renamed ports need
