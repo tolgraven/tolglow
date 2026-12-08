@@ -394,7 +394,7 @@
                                                    (cond-> instance (seq reduced) (assoc :gradient-reductions reduced))))
                                   (dissoc ::effect-selection/selected)
                                   (update :system (fn [s] (merge {:opacity 1.0 :paused? false}
-                                                               (select-keys s [:opacity :gain :paused? :attack :release])))))
+                                                               (select-keys s [:opacity :gain :paused? :attack :release :steps])))))
                              (sort-by :order (vals (:instances model))))
             :effect-selection (effect-selection/projection model)
             :pending-cue-launches (cue-timing/pending model)

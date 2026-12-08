@@ -33,6 +33,7 @@
             [tolglow.surface.mixer :as mixer]
             [tolglow.surface.period-buttons :as period-buttons]
             [tolglow.surface.pad-takeover :as takeover]
+            [tolglow.surface.step-gate :as step-gate]
             [tolglow.surface.push :as push]))
 
 (def option-keys
@@ -54,17 +55,13 @@
   "The step pattern's pad row."
   1)
 
-(def step-count
-  "Steps on the row, one per pad."
-  8)
+(def step-count step-gate/step-count)
 
 (def default-step
   "Step length until a period button picks another: an eighth note."
   {:beats 1/2})
 
-(def duration-ladder
-  "Run lengths on the duration row, left to right, in bars (beats with Shift)."
-  [1 2 4 6 8 12 16 32])
+(def duration-ladder step-gate/duration-ladder)
 
 (def initial-state {:on? false :down-at nil :was-on? false :instance-id nil :page 0 :pending #{} :step default-step
                     :takeover takeover/initial :sent {} :shown nil})
@@ -167,28 +164,9 @@
 (defn duration-intent [instance x beats?]
   {:color (if (= (:duration instance) (duration-for x beats?)) [1 1 1] (dim duration-color 0.3))})
 
-(defn- row-pattern
-  "A gate pattern as the row edits it: repeated out to eight steps when
-  shorter (it sounds the same: the gate repeats it), kept whole when longer."
-  [pattern]
-  (cond (nil? pattern) (vec (repeat step-count true))
-        (< (count pattern) step-count) (vec (take step-count (cycle pattern)))
-        :else (vec pattern)))
+(def step-pattern step-gate/step-pattern)
 
-(defn step-pattern
-  "The eight steps on the row for a gate (nil: every step open): its first
-  eight steps, a shorter pattern repeated as the gate plays it."
-  [gate]
-  (subvec (row-pattern (:pattern gate)) 0 step-count))
-
-(defn toggle-step
-  "The :instance/steps-set :steps after pressing step x on gate: that step
-  flipped, nil (no gate) once every step is open."
-  [gate x step]
-  (let [pattern (row-pattern (:pattern gate))
-        pattern (assoc pattern x (not (nth pattern x)))]
-    (when-not (every? true? pattern)
-      {:pattern pattern :step (or (:step gate) step)})))
+(def toggle-step step-gate/toggle-step)
 
 (defn- edited-gate
   "The gate the row edits: the last one this overlay sent for the launch

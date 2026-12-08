@@ -367,3 +367,18 @@
   (is (performance/inline-fits? 1 200 168 6))
   (is (not (performance/inline-fits? 0 400 168 6)) "an empty strip has nothing to lay out")
   (is (not (performance/inline-fits? 2 0 168 6)) "an unmeasured strip keeps stacked slots"))
+
+(deftest run-row-sets-length-and-steps-on-the-instance
+  (let [target {:instance-id "a"}]
+    (is (= ["instance/set-duration" {:duration {:bars 8} :instance-id "a"}]
+           (performance/command-payload target "instance/set-duration" {:duration {:bars 8}})))
+    (is (= ["instance/steps-set" {:steps nil :instance-id "a"}]
+           (performance/command-payload target "instance/steps-set" {:steps nil}))))
+  (is (= [["Length" "Open"] ["Steps" "All"]] (performance/run-summary {:id "a"})))
+  (is (= [["Length" "8 bars"] ["Steps" "6/8"]]
+         (performance/run-summary {:duration {:bars 8}
+                                   :system {:steps {:pattern [true false true true] :step {:beats 0.5}}}}))
+      "A short pattern counts as the gate repeats it")
+  (is (= "1/8" (performance/step-length-label {:beats 0.5})))
+  (is (= "1 bar" (performance/step-length-label {:bars 1})))
+  (is (= "3 beats" (performance/step-length-label {:beats 3}))))
