@@ -52,6 +52,7 @@
             [tolglow.controllers.push-variations :as push-variations]
             [tolglow.studio.actions :as actions]
             [tolglow.surface.action-bindings :as action-bindings]
+            [tolglow.surface.preference-confirm :as preference-confirm]
             [tolglow.surface.cue-grid :as cue-grid]
             [tolglow.surface.descriptor :as descriptor]
             [tolglow.surface.push :as push]
@@ -99,7 +100,9 @@
   [::push/grid ::sent ::overlay-sent ::push/capture ::push/vector ::vector-sent ::vector-shown ::period-sent
    ::steps/steps ::macro-draft/draft ::studio/studio ::velocity-held ::velocity-sent action-bindings/held-key
    ::roles/sent ::roles/asked ::roles/palette-written ::roles/taps ::roles/recording ::roles/record-result ::roles/blinking ::button-leds
-   ::live-pads/sent ::live-pads/written ::auto-page/auto])
+   ::live-pads/sent ::live-pads/written ::auto-page/auto
+   ::preference-confirm/pressed ::preference-confirm/confirm ::preference-confirm/below ::preference-confirm/view-below ::preference-confirm/drawn
+   ::preference-confirm/flashed ::preference-confirm/sent-value])
 
 (defn mode
   "The Push mode of tolglow.studio.actions/modes this session is in."
@@ -1243,6 +1246,11 @@
                              :mode mode
                              :button (fn [{:keys [type control-id pressed?]}]
                                        (when (= :button type) [control-id (boolean pressed?)]))})
+          ;; A like/dislike/keep press shows what it counted for and flashes its button (#838).
+          (preference-confirm/wrap {:button (fn [{:keys [type control-id pressed?]}] (when (and (= :button type) pressed?) control-id))
+                                    :address #(let [a (get-in options [:layout :buttons %])] (if (int? a) {:controller a} a))
+                                    :palette (merge (:palette default-leds) (:palette (:pad-leds options)))
+                                    :display? (some? (:display options))})
           ;; Outermost: what each button LED shows, whichever layer lit it (#1439).
           (with-led-mirror (into (sorted-set)
                                  (filter #(and (binding-free? %) (not (contains? action-bindings %))

@@ -113,8 +113,10 @@
   (testing "level starts at the legacy 200 of 255"
     (is (near? (/ 200.0 255.0) (value (peek (run [[:dimmer-level-all]] [0 25])) :wash-2-1 :intensity))))
   (testing "dimmers combine highest-takes-precedence, as Afterglow's HTP dimmer-effect"
-    (let [s (peek (run [[:dimmer-level-wash {:level 0.6}] [:dimmer-held-wash {:level 0.3}]] [0 25]))]
-      (is (near? 0.6 (value s :wash-1 :intensity)))))
+    ;; Different columns: a column's rows share a legacy effect key and end each other.
+    (let [s (peek (run [[:dimmer-level-wash {:level 0.6}] [:dimmer-held-all {:level 0.3}]] [0 25]))]
+      (is (near? 0.6 (value s :wash-1 :intensity)))
+      (is (near? 0.3 (value s :moving-1 :intensity)) "the all-fixture pad runs too")))
   (testing "random holds a hashed level per step from launch and the seed replays it"
     ;; The first tick is the launch; steps last beats / cycles = 4 beats.
     (let [levels (fn [seed] (mapv #(value % :wash-1 :intensity)

@@ -403,6 +403,13 @@
                                [(k v suffix) value]))}
            (pointing-output kind id values))))
 
+(defn- pointing-key
+  "The legacy effect key of a head's pointing pads: `cue/pointing` keyed
+  `<id>-<head>` and `cue/pointing-lfo` the lower-cased `<name-prefix>-<head>`,
+  the same keyword, so every pad in a head's column ended the others."
+  [kind head]
+  (keyword (str (name kind) "-" (name head))))
+
 (defn pointing-page
   "Cells of `tolglow.page/pointing` for `kind`: one column per legacy moving
   head, rows for the head alone (0), with group A (1, 2 flipped) and group B
@@ -423,14 +430,16 @@
           (cell at (pointing-effect kind legacy-name (when (not= :none id) id) flip?)
                 {:name (str (name legacy-name) (when (not= :none id) (str " " (.toUpperCase (name id))))
                             (when flip? " flip"))
-                 :color (tint color (if flip? {:s -0.35} {})) :tags [:movement] :priority 20}
+                 :color (tint color (if flip? {:s -0.35} {})) :tags [:movement] :priority 20
+                 :effect-key (pointing-key kind legacy-name)}
                 legacy)))
       (for [[column legacy-name] (map-indexed vector rig/legacy-moving-names)
             :let [at [column 7] legacy (str "tolglow.cue/pointing-lfo " legacy-name " " kind)]]
         (if (empty? (rig/resolve-name legacy-name))
           (skip at legacy (str (name legacy-name) " was not patched at the 2023 gig."))
           (cell at (pointing-lfo kind legacy-name)
-                {:name (str (name legacy-name) " LFO") :color :dodgerblue :tags [:movement] :priority 30}
+                {:name (str (name legacy-name) " LFO") :color :dodgerblue :tags [:movement] :priority 30
+                 :effect-key (pointing-key kind legacy-name)}
                 legacy)))
       (for [{:keys [id row]} (rest pointing-groups)
             [offset flip] [[0 "X"] [1 "XY"]]]

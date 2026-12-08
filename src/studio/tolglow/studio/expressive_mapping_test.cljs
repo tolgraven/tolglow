@@ -1,5 +1,8 @@
 (ns tolglow.studio.expressive-mapping-test
   (:require [cljs.test :refer-macros [deftest is testing]]
+            [clojure.string :as str]
+            ["react-dom/server" :refer [renderToStaticMarkup]]
+            [reagent.core :as r]
             [re-frame.db :as rf-db]
             [re-frame.interceptor :as interceptor]
             [re-frame.registrar :as registrar]
@@ -152,3 +155,12 @@
         wire (js/JSON.parse (js/JSON.stringify (clj->js (expressive/wire-data policy))))]
     (is (nil? (aget (aget wire "params") "user/level")))
     (is (= "pressure" (aget (aget (aget (aget (aget wire "cues") "user/wash") "params") "user/color") "axis")))))
+
+(deftest a-fallback-mapping-is-labelled-and-explained
+  (let [db (assoc-in ready [:expressive-mapping :preview :mappings]
+                     [{:param "user/level" :axis "pressure" :origin "fallback" :schema schema}])
+        html (renderToStaticMarkup (r/as-element [#'expressive/parameter-row db (expressive/state db) :user/level schema]))]
+    (is (str/includes? html "Fallback"))
+    (is (str/includes? html "took the next number parameter"))
+    (is (not (str/includes? (renderToStaticMarkup (r/as-element [#'expressive/parameter-row ready (expressive/state ready) :user/level schema]))
+                            "took the next number parameter")))))

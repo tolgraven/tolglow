@@ -160,6 +160,12 @@ Differences from the legacy cues:
 - The global `:lfo-metro-mul`/`:lfo-metro-div` rate multipliers, the
   `:strobe-dimmers` show variable (always 255 here) and the oscillators' pad
   colour animation are not carried over.
+- Not a difference: legacy effect keys carry over as cue `:effect-key`, so
+  launching a pad ends the running pad with the same key, as before. Each strobe has its own (`:strobe`,
+  `:moving-strobe`, …). A column's seven oscillator rows share one key,
+  `<group>-dimmer-effect` (legacy `cue/auto` keyed by the printed
+  `dimmer-effect` function), and every all-fixture oscillator pad on both
+  pages shares `:dimmer-effect`.
 
 ## Movement page
 
@@ -228,6 +234,10 @@ flip. Column 7 rows 1–4 held the legacy flip cues, which set the group's
 transform show variable. A cue cannot write a show variable yet, so those pads
 are skipped; set the mirror variables from Compose, **Show variable chains**,
 or a knob. Raw pan/tilt cannot be mirrored, as in the legacy code.
+
+Every pad in a head's column, the LFO included, shares the legacy effect key
+`<kind>-<head>` (`:aim-moving-1`, `:pt-raw-moving-mini-2`, …), so launching
+one ends the head's other pointing pad on that page.
 
 ## Effects page
 
@@ -449,6 +459,9 @@ Differences from the legacy cues:
 - Sparkles drew per frame; here each head draws once per `fade-time` (at its
   own offset) with the chance of at least one legacy spark in that time,
   hashed from the head, the slot and `:seed`.
+- Pads sharing a legacy effect key end each other on launch, as before: the
+  three Chase Tests (`:chase`), the three colour chases (`:color-chase`) and
+  the six shoots (`:shoot`). The other chases keep their own keys.
 
 ## Colour pages
 
@@ -465,10 +478,11 @@ with `color/like`; the import takes the named colour. The `:cob`, `:strip` and
 `:tube` columns (page `[0 1]`) and `:moving-3`/`:moving-4` (page `[1 1]`) are
 skipped: never patched at the gig.
 
-Colour cues for one group shared a legacy effect key, so launching one ended
-the colour running in its column. Tolglow has no such exclusive group: the
-higher priority wins and the other cue keeps running beneath. Column 0 and
-row 0 all run at priority 0, so there the last launched colour wins.
+Colour cues for one group shared a legacy effect key, `<group>-color`
+(`:color` for all fixtures), and still do: launching one ends the colour
+running in its column. Colours in different columns run together, and the
+higher priority wins where groups overlap. Column 0 and row 0 all run at
+priority 0, so there the last launched colour wins.
 
 ## Modulator page
 
@@ -509,8 +523,8 @@ Each cue writes the channel's native attribute untargeted, so it reaches
 exactly the heads with that channel, and uses the main dimmer page's
 oscillators and variables (DMX bounds as unit levels). Like `fx/channel` it
 replaces what is beneath, at priority 10. The legacy rows of one channel
-shared an effect key (both `:white` columns too), so launching one ended the
-others; here they stack by launch order.
+shared an effect key (both `:white` columns too), and still do: launching one
+ends the others with the same key, `<channel>-channel`.
 
 Skipped: amber and UV (no gig fixture had them), fog and focus (likewise),
 movement speed (no native attribute), and the whole pixTol page (the strips

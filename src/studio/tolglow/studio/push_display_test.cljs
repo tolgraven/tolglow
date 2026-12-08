@@ -597,3 +597,27 @@
     (is (str/includes? resting ">Resting</span>"))
     (is (str/includes? resting "resting: live signal is low"))
     (is (not (str/includes? plain "Stand-in")))))
+
+(deftest the-auto-page-names-cues-where-their-pads-sit
+  (let [view {:pad-overlay {:layout "auto-page" :title "Toggles" :type "Every type" :page 1 :pages 2 :count 70
+                            :type-buttons? true :ignored "x"
+                            :filters (map #(hash-map :label % :current? (= % "Toggles") :x 1) ["All" "One-shots" "Toggles" "Held" "Active" "Recent" "Extra"])
+                            :cells (map #(hash-map :name (str "Cue " %) :color "#ff0000" :running? (= % 2)) (range 70))}}
+        shown (:pad-overlay (display/normalize-view view))
+        html (renderToStaticMarkup (r/as-element [display/display (display/normalize-view view)]))]
+    (is (= 6 (count (:filters shown))) "Six filter buttons at most")
+    (is (= 64 (count (:cells shown))) "One page of pads at most")
+    (is (nil? (:ignored shown)))
+    (is (str/includes? html "class=\"current\">Toggles"))
+    (is (str/includes? html "aria-current=\"true\""))
+    (is (str/includes? html "Page 1 of 2"))
+    (is (str/includes? (renderToStaticMarkup (r/as-element [display/display (display/normalize-view (assoc-in view [:pad-overlay :count] 0))]))
+                       "No cues.")
+        "Nothing matching without a sentence from the show still says so")))
+
+(deftest a-controller-notice-sits-over-the-view
+  (let [view {:cue {:name "Ember"} :notice {:text "Liked the agent's cue/launch at bar 4." :tone "liked" :x 1}}
+        html (renderToStaticMarkup (r/as-element [display/display (display/normalize-view view)]))]
+    (is (= {:text "Liked the agent's cue/launch at bar 4." :tone "liked"} (:notice (display/normalize-view view))))
+    (is (str/includes? html "class=\"push-notice liked\""))
+    (is (nil? (:notice (display/normalize-view {:notice {:tone "liked"}}))) "No text, no strip")))
