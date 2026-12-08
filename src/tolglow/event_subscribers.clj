@@ -836,8 +836,8 @@
                   :destination (:destination ramp) :at-beat (double (get-in model [:transport :beat] 0))
                   :time-ms now}
                  ;; The planned span and curve let the timeline draw a finished ramp (#646).
-                 (select-keys ramp [:label :source :to :from :curve :handover :handover-decay :unit :over :start :end :started-ms
-                                    :posting-id :decision-id])
+                 (select-keys ramp [:label :intent :group :source :to :from :curve :handover :handover-decay :unit :over :start :end
+                                    :started-ms :posting-id :decision-id])
                  extra)
     ;; An outcome's instance or schema may disappear before it is drawn. Keep
     ;; only the inputs here so the owner never samples a timeline curve.
@@ -1099,6 +1099,8 @@
                                 (and (= :ms unit) (registry/finite-number? (:due-beat run)))
                                 (assoc :due-start-ms (double (- now (beats->ms model (- beat (:due-beat run))))))
                                 (get-in run [:scheduled :label]) (assoc :label (get-in run [:scheduled :label]))
+                                (get-in run [:scheduled :intent]) (assoc :intent (get-in run [:scheduled :intent]))
+                                (get-in run [:scheduled :group]) (assoc :group (get-in run [:scheduled :group]))
                                 (get-in run [:scheduled :decision-id]) (assoc :decision-id (get-in run [:scheduled :decision-id])))]
                      ;; A linear integer ramp plans its step crossings (#667), from the
                      ;; position the handover gave it (:origin).
@@ -1607,6 +1609,8 @@
                     :at-beat (double (get-in model [:transport :beat] 0)) :time-ms now
                     :source (if scheduled (:source scheduled) (run-source run))}
              (:label scheduled) (assoc :label (:label scheduled))
+             (:intent scheduled) (assoc :intent (:intent scheduled))
+             (:group scheduled) (assoc :group (:group scheduled))
              ;; Joins the outcome to the agent decision that posted it (#853).
              (:decision-id scheduled) (assoc :decision-id (:decision-id scheduled))
              (:timing-revision scheduled) (assoc :timing-revision (:timing-revision scheduled))
@@ -1923,16 +1927,35 @@
 
 (defn- position-text [at] (pr-str at))
 
+(defn intent-tag?
+  "An intent tag (#645): lowercase, up to 48 characters, starting with a
+  letter or digit, then letters, digits and : _ . / -, such as section:c."
+  [tag]
+  (and (string? tag) (<= 1 (count tag) 48) (boolean (re-matches #"[a-z0-9][a-z0-9:_./-]*" tag))))
+
+(defn- tag-text
+  "JSON normalization reads an :intent as a keyword; a tag is text."
+  [tag]
+  (if (keyword? tag) (subs (str tag) 1) tag))
+
+(defn- group-id? [group]
+  (and (string? group) (<= 1 (count group) 256) (not (str/blank? group))))
+
 (defn- prepare-event [model command beat meter index event]
   (try
     (check (map? event) "An event must be a map" {})
     (let [id (id-text (or (:id event) (str (:command-id command) "/" index)))
           label (:label event)
+          intent (let [i (:intent event)] (cond (sequential? i) (mapv tag-text i) (some? i) i))
+          group (:group event)
           late (:late-beats event)
-          action (->> (validate-action (normalize-action (dissoc event :id :label :late-beats)))
+          action (->> (validate-action (normalize-action (dissoc event :id :label :intent :group :late-beats)))
                       (resolve-references model))]
       (check (identifier? id) "Event ID must be a keyword or nonblank string" {})
       (check (or (nil? label) (and (string? label) (<= (count label) 128))) "Label must be text up to 128 characters" {})
+      (check (or (nil? intent) (and (vector? intent) (<= 1 (count intent) 4) (every? intent-tag? intent)))
+             "Intent is a list of up to four lowercase tags, such as build or section:c" {})
+      (check (or (nil? group) (group-id? group)) "Group must be text up to 256 characters" {})
       (check (not= :callback (:op action)) "Scheduled events use built-in actions; register middleware as a subscriber" {})
       (check (or (nil? late) (and (= :auto/configure (:op action)) (registry/finite-number? late) (pos? late)))
              "Only an auto configure that arrived after its line carries :late-beats" {})
@@ -1945,7 +1968,7 @@
                (str "Position " (position-text (:at action)) " (beat " (double due) ") has already passed; the transport is at beat "
                     (double beat) ". Positions are zero-based: {:bar 0} is the first bar.")
                {:due-beat due :beat beat})
-        {:id id :label label :action action :due due :anchor anchor :late late}))
+        {:id id :label label :intent (some-> intent distinct vec) :group group :action action :due due :anchor anchor :late late}))
     (catch clojure.lang.ExceptionInfo error
       (throw (ex-info (str "Event " index ": " (.getMessage error))
                       (cond-> {:index index :errors [(cond-> {:path [:events index] :message (.getMessage error)}
@@ -1963,12 +1986,14 @@
                 counts)))
           (select-keys (get-in model [:event-subscribers :launch-lines]) beats) runs))
 
-(defn- posted-run [serial source command-id beat {:keys [id label action due anchor late]}]
+(defn- posted-run [serial source command-id beat {:keys [id label intent group action due anchor late]}]
   {:id serial :steps [action] :index 0 :due-beat due :anchor anchor
    :event {:type :schedule/posted :category :control :data {:event-id id}}
    :scheduled (cond-> {:event-id id :source source :category (get categories (:op action))
                        :command-id command-id :posted-beat (double beat)}
                 label (assoc :label label)
+                intent (assoc :intent intent)
+                group (assoc :group group)
                 late (assoc :late-beats (double late)))})
 
 (defn- rate-limited! [refusal]
@@ -2097,10 +2122,13 @@
   (and (map? actual) (map? wanted)
        (= (update-vals wanted id-text) (update-vals (select-keys actual (keys wanted)) id-text))))
 
-(defn- selection-match? [{:keys [event-ids posted-by label destination]} event-id run-source run-label dest ids]
+(defn- selection-match? [{:keys [event-ids posted-by label intent group destination]}
+                         {:keys [event-id source] run-label :label run-intent :intent run-group :group} dest ids]
   (and (or (nil? event-ids) (contains? (set (map id-text event-ids)) event-id))
-       (or (nil? posted-by) (same-source? posted-by run-source))
+       (or (nil? posted-by) (same-source? posted-by source))
        (or (nil? label) (= label run-label))
+       (or (nil? intent) (boolean (some #{intent} run-intent)))
+       (or (nil? group) (= group run-group))
        (or (nil? destination) (and dest (destination-match? destination dest ids)))))
 
 (defn- owner?
@@ -2113,16 +2141,19 @@
 
 (defn cancel
   "Cancel scheduled events and running ramps selected by every supplied
-  criterion: :event-ids, :posted-by (a source submap), :label or :destination.
+  criterion: :event-ids, :posted-by (a source submap), :label, :intent (one
+  tag the event carries), :group or :destination.
   A human operator surface may cancel anything; any other requester (an agent,
   a reactive action) only what it posted itself. A cancelled ramp commits its
   current frame value, so its destination holds where the ramp left it."
   [model {:keys [event-ids reason source] :as request}]
   ;; A nil criterion is not a criterion: a request with none would match everything.
-  (check (some #(some? (get request %)) [:event-ids :posted-by :label :destination])
-         "Cancel by event IDs, source, label or destination" {})
+  (check (some #(some? (get request %)) [:event-ids :posted-by :label :intent :group :destination])
+         "Cancel by event IDs, source, label, intent, group or destination" {})
+  (check (or (nil? (:intent request)) (intent-tag? (tag-text (:intent request)))) "Cancel by one intent tag, such as build" {})
   (check (or (nil? event-ids) (and (vector? event-ids) (every? identifier? event-ids))) "Event IDs must be a vector" {})
-  (let [criteria (select-keys request [:event-ids :posted-by :label :destination])
+  (let [criteria (cond-> (select-keys request [:event-ids :posted-by :label :intent :group :destination])
+                   (keyword? (:intent request)) (update :intent tag-text))
         ;; JSON callers name the target, parameter and variable as text, as events do.
         textual #(cond-> % (contains? % :target) (update :target textual-keyword)
                    (contains? % :param) (update :param textual-keyword)
@@ -2136,17 +2167,17 @@
         now (:time-ms request (:time-ms model 0))
         s (state model)
         run-hit? (fn [run]
-                   (when-let [{:keys [event-id label] posted :source} (:scheduled run)]
+                   (when-let [{posted :source :as scheduled} (:scheduled run)]
                      (let [action (first (:steps run))]
                        (and (may-cancel? posted)
-                            (selection-match? criteria event-id posted label
+                            (selection-match? criteria scheduled
                                               (when (destination-target action) (action-destination action))
                                               (get-in action [:select :ids]))))))
         {gone true kept false} (group-by (comp boolean run-hit?) (:runs s))
         model (reduce #(remember %1 (run-entry %1 %2 :cancelled {:reason reason} now))
                       (assoc-in model [:event-subscribers :runs] (vec kept)) gone)
         ramp-hit? #(and (may-cancel? (:source %))
-                        (selection-match? criteria (:event-id %) (:source %) (:label %) (:destination %) nil))
+                        (selection-match? criteria % (:destination %) nil))
         {stopped true kept false} (group-by (comp boolean ramp-hit?) (get-in model [:event-subscribers :ramps]))
         ;; An agent's cancellations of its own work are an allowance per phrase (#831).
         ;; Standing down (withdrawing everything it still has pending) is never
@@ -2265,7 +2296,7 @@
                   (at-part :cancel i
                            #(do (check (map? selection) "A cancel part is a selection map" {})
                                 (let [r (cancel model (merge {:reason :agent-decision}
-                                                             (select-keys selection [:event-ids :posted-by :label :destination])
+                                                             (select-keys selection [:event-ids :posted-by :label :intent :group :destination])
                                                              base))
                                       missed (remove (set (:event-ids r)) (map id-text (:event-ids selection)))]
                                   ;; A named event that is gone, or not this source's, would
@@ -2506,6 +2537,8 @@
                     :step (:index run) :steps (count (:steps run))
                     :source (if scheduled (:source scheduled) (run-source run))}
              (:label scheduled) (assoc :label (:label scheduled))
+             (:intent scheduled) (assoc :intent (:intent scheduled))
+             (:group scheduled) (assoc :group (:group scheduled))
              (:late-beats scheduled) (assoc :late-beats (:late-beats scheduled))
              (:posted-beat scheduled) (assoc :posted-beat (:posted-beat scheduled))
              (:timing-revision scheduled) (assoc :timing-revision (:timing-revision scheduled))
@@ -2596,7 +2629,7 @@
                    beats)})))
 
 (defn- ramp-view [ramp]
-  (-> (select-keys ramp [:event-id :posting-id :label :source :category :destination :from :to :curve :handover :handover-decay
+  (-> (select-keys ramp [:event-id :posting-id :label :intent :group :source :category :destination :from :to :curve :handover :handover-decay
                          :unit :over :started-ms])
       (assoc :start (double (:start ramp)) :end (double (:end ramp)))))
 

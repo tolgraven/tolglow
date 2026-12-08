@@ -6894,7 +6894,7 @@
           "knob" [:command (merge (knob-candidates/knob-tool-command model arguments (:source envelope)) envelope)]
           "schedule_events" [:command (merge envelope {:op :schedule/post :events (vec (:events arguments))}
                                              (select-keys arguments [:suggestion]))]
-          "cancel_scheduled" [:command (merge envelope (select-keys arguments [:event-ids :label :destination])
+          "cancel_scheduled" [:command (merge envelope (select-keys arguments [:event-ids :label :group :intent :destination])
                                               (when (:mine? arguments) {:posted-by (select-keys (:source envelope) [:adapter :session-id])})
                                               {:op :schedule/cancel})]
           "decide" [:decide arguments]

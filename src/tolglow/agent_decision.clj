@@ -159,9 +159,9 @@
 
 (def ^:private group-extension-fields
   "Group header fields that wait on the scheduler extensions of #645."
-  [:intent :rank :optional :on_failure :until :check :guard])
+  [:rank :optional :on_failure :until :check :guard])
 
-(def ^:private cancel-extension-fields [:intent :after :before])
+(def ^:private cancel-extension-fields [:after :before])
 
 (def ^:private inspect-views #{:fixtures :effect :cue :instance :schedule :lighting})
 
@@ -178,23 +178,24 @@
 
 (defn- lower-event
   "An act/1 event in the schedule_events vocabulary: now drops its timing,
-  and the group header names it as its label (lower-act refuses an event
-  in a group that brings its own)."
-  [group e]
+  and the group header's ID and intent tags go on each of its events."
+  [group intent e]
   (if (map? e)
     (cond-> (dissoc e :now)
-      (present? group) (assoc :label group))
+      (present? group) (assoc :group group)
+      (present? intent) (assoc :intent (vec intent)))
     e))
 
 (defn lower-act
   "Lower one `tolglow-agent-act/1` decision (domain form, keyword or string
   keys) to the form decide! takes. Parts map one to one: post groups' events
-  become :events (a group ID becomes their label), cancel selectors
-  {ids|group|label|destination|mine} become {:event-ids|:label|:destination
-  |:mine?}, move {id at|in|grid} becomes {:event-id ..}, configure
+  become :events, each carrying the group's ID and intent tags (#645), cancel
+  selectors {ids|group|intent|label|destination|mine} become {:event-ids|
+  :group|:intent|:label|:destination|:mine?}, move {id at|in|grid} becomes
+  {:event-id ..}, configure
   {kind configuration at|at_line} becomes {:kind :request :at}, author
   passes through. What lowers to nothing today is refused by name rather than
-  dropped: group intents, guards, ranks and expiry, and cancel by intent or
+  dropped: group guards, ranks, failure policy and expiry, and cancel by
   position, wait on #645 (:needs-scheduler-extension); look-views, audition,
   transient definitions and atomic false are :unsupported-part. inspect
   {what id offset limit} passes as :inspect, for decide-act! to answer. Returns
@@ -244,17 +245,9 @@
                                     [{:path [:post i :events] :code :invalid-decision :message "A post group lists its events"}]))
                           [{:path [:post i] :code :invalid-decision :message "A post group is a map with events"}])]
                   e)
-                (for [[i g] (map-indexed vector (when (sequential? posts) posts))
-                      :when (and (map? g) (present? (:group g)) (sequential? (:events g)))
-                      [j e] (map-indexed vector (:events g))
-                      :when (and (map? e) (some? (:label e)))]
-                  {:path [:post i :events j :label] :code :invalid-decision
-                   :message "An event in a group is labelled by the group; drop its own label"})
                 (for [[i c] (map-indexed vector (when (sequential? cancels) cancels))
                       e (if (map? c)
                           (concat (extension-refusals [:cancel i] c cancel-extension-fields)
-                                  (when (and (some? (:group c)) (some? (:label c)))
-                                    [{:path [:cancel i] :code :invalid-decision :message "Cancel by group or by label, not both"}])
                                   (when (and (some? (:ids c)) (not (sequential? (:ids c))))
                                     [{:path [:cancel i :ids] :code :invalid-decision :message "ids is a list"}]))
                           [{:path [:cancel i] :code :invalid-decision :message "A cancel selector is a map"}])]
@@ -266,8 +259,7 @@
                 (for [[i c] (map-indexed vector (when (sequential? configures) configures))
                       :when (and (map? c) (some? (field c :at)) (some? (field c :at_line)))]
                   {:path [:configure i] :code :invalid-configure :message "A configure part waits for at or at_line, not both"}))
-        group-events (fn [g] (let [group (field g :group)]
-                               (mapv #(lower-event group %) (field g :events))))
+        group-events (fn [g] (mapv #(lower-event (field g :group) (field g :intent) %) (field g :events)))
         decision (cond-> {}
                    ;; JSON normalization makes an :id a keyword; a decision ID is text.
                    (some? (field act :id)) (assoc :id (let [id (field act :id)] (if (keyword? id) (subs (str id) 1) id)))
@@ -279,8 +271,8 @@
                                             (cond-> {}
                                               (sequential? (field c :ids)) (assoc :event-ids (vec (field c :ids)))
                                               (some? (field c :label)) (assoc :label (field c :label))
-                                              ;; A group ID is its events' label (see lower-event).
-                                              (some? (field c :group)) (assoc :label (field c :group))
+                                              (some? (field c :group)) (assoc :group (field c :group))
+                                              (some? (field c :intent)) (assoc :intent (field c :intent))
                                               (some? (field c :destination)) (assoc :destination (field c :destination))
                                               (true? (field c :mine)) (assoc :mine? true))
                                             c))

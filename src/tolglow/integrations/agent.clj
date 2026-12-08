@@ -192,7 +192,8 @@
     :description (str "Post up to 64 show events ahead of time on the beat clock. One invalid event rejects the whole batch. "
                       "The shared per-beat agent budget can drop cue or effect launches. The event-ids field lists the scheduled events. "
                       "The refusals field lists drops with event-id, due-beat and reason over-budget. Leave those launches out of the plan for that beat. "
-                      "Each event is an action {op, ...} with optional id, label and one timing key: at {bar|beat|phrase} (zero-based transport position), "
+                      "Each event is an action {op, ...} with optional id, label, group (an ID shared by events that mean one thing) and intent (up to four lowercase tags such as build or section:c) "
+                      "and one timing key: at {bar|beat|phrase} (zero-based transport position), "
                       "in {beats|bars|phrases} from now, or grid {bars:1} for the next boundary. "
                       "Ops: cue/launch {cue-id, launch}, effect/launch {effect-id, launch}, instance/end {instance-id}, "
                       "param/set {instance-id|cue-id, param, value}, param/ramp {instance-id|cue-id, param, to, over {beats:8}, curve} "
@@ -203,8 +204,10 @@
                                              :suggestion suggestion-argument}
                  :required ["events"] :additionalProperties false}}
    {:name "cancel_scheduled"
-    :description "Cancel pending scheduled events and running ramps by event-ids, label, destination {target, instance-id, param}, or mine?=true for everything this run posted. A cancelled ramp holds its current value."
+    :description "Cancel pending scheduled events and running ramps by event-ids, label, group, intent (one tag), destination {target, instance-id, param}, or mine?=true for everything this run posted; every criterion given must match. A cancelled ramp holds its current value."
     :parameters {:type "object" :properties {:event-ids {:type "array" :items id-schema} :label {:type "string"}
+                                             :group {:type "string" :minLength 1 :maxLength 256}
+                                             :intent {:type "string" :minLength 1 :maxLength 48}
                                              :destination {:type "object"} :mine? {:type "boolean"}}
                  :additionalProperties false}}
    {:name "decide"
@@ -216,7 +219,8 @@
                       "move [{id, at|in|grid}]. post [{group, events}] posts schedule_events events; a group ID labels its events. "
                       "Give launches and ramps at, in or grid so they land on the music; now applies on the next cycle. Milliseconds are refused. "
                       "inspect [{what fixtures|effect|cue|instance|schedule|lighting, id, offset, limit}] returns those views under inspect, read after the rest applied; a decision may only inspect. "
-                      "Group intent, rank, guard, until and check, cancel by intent or position, and look-views are refused by name for now. "
+                      "A post group's id and intent tags go on its events, and cancel takes group and intent. "
+                      "Group rank, guard, until, check and on_failure, cancel by position, and look-views are refused by name for now. "
                       "id names the decision: sending the same id again returns the first receipt and applies nothing twice; "
                       "the same id with different parts is refused. basis {obs} refuses the decision if that observation no longer holds.")
     :parameters {:type "object"
