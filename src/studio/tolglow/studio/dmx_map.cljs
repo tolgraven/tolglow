@@ -38,7 +38,7 @@
 (defn label
   "Readable attribute name: :warm-white -> \"Warm white\"."
   [attribute]
-  (str/capitalize (str/replace (name attribute) "-" " ")))
+  (if (= :uv attribute) "UV" (str/capitalize (str/replace (name attribute) "-" " "))))
 
 (def ^:private labels
   {:saturation "Sat" :shutter "Shutter" :strobe "Strobe" :color-wheel "Wheel" :color-temperature "CCT"})
@@ -72,39 +72,53 @@
   [{:keys [universe address]} offset]
   (+ (* 512 universe) (dec address) (dec offset)))
 
+(defn display-name
+  "A fixture's name, else its ID without a keyword colon."
+  [{:keys [id name]}]
+  (or name (if (keyword? id) (subs (str id) 1) (str id))))
+
 (defn universe-slots
-  "Vector of 512 entries for `universe`: nil, or {:fixture n :id :name
-  :attribute :part} where :part is :coarse, :fine or :reserved (a footprint
-  channel with no mapped attribute). The first claim wins on collisions,
-  which a valid rig never has."
+  "Vector of 512 entries for `universe`: nil, or {:fixture n :order n :id
+  :name :attribute :part :style} where :part is :coarse, :fine or :reserved
+  (a footprint channel with no mapped attribute), :order numbers fixtures by
+  first slot in this universe, and :before?/:after? mark a fixture whose span
+  starts in an earlier universe or runs on into the next. The first claim
+  wins on collisions, which a valid rig never has."
   [fixtures universe]
-  (let [base (* 512 universe)]
-    (reduce
-     (fn [slots [index {:keys [id channels footprint] :as fixture}]]
-       (if-not (and (integer? (:universe fixture)) (integer? (:address fixture)) (map? channels))
-         slots
-         (let [owner {:fixture index :id id :name (or (:name fixture) (:label fixture))}
-               claims (concat
-                       (for [[attribute spec] (sort-by (comp str key) channels)
-                             :let [{:keys [offset fine-offset]} (channel-spec spec)]
-                             [part o] [[:coarse offset] [:fine fine-offset]]
-                             :when (and (integer? o) (pos? o))]
-                         [(linear-slot fixture o) (assoc owner :attribute attribute :part part)])
-                       (when (and (integer? footprint) (pos? footprint))
-                         (for [o (range 1 (inc footprint))]
-                           [(linear-slot fixture o) (assoc owner :part :reserved)])))]
-           (reduce (fn [slots [slot claim]]
-                     (let [i (- slot base)]
-                       (if (and (<= 0 i 511) (nil? (nth slots i))) (assoc slots i claim) slots)))
-                   slots claims))))
-     (vec (repeat 512 nil))
-     (map-indexed vector fixtures))))
+  (let [base (* 512 universe)
+        slots
+        (reduce
+         (fn [slots [index {:keys [channels footprint] :as fixture}]]
+           (if-not (and (integer? (:universe fixture)) (integer? (:address fixture)) (map? channels))
+             slots
+             (let [claims (concat
+                           (for [[attribute spec] (sort-by (comp str key) channels)
+                                 :let [{:keys [offset fine-offset]} (channel-spec spec)]
+                                 [part o] [[:coarse offset] [:fine fine-offset]]
+                                 :when (and (integer? o) (pos? o))]
+                             [(linear-slot fixture o) {:attribute attribute :part part
+                                                       :style (channel-style attribute)}])
+                           (when (and (integer? footprint) (pos? footprint))
+                             (for [o (range 1 (inc footprint))]
+                               [(linear-slot fixture o) {:part :reserved}])))
+                   linear (map first claims)
+                   owner {:fixture index :id (:id fixture) :name (display-name fixture)
+                          :before? (boolean (some #(< % base) linear))
+                          :after? (boolean (some #(> % (+ base 511)) linear))}]
+               (reduce (fn [slots [slot claim]]
+                         (let [i (- slot base)]
+                           (if (and (<= 0 i 511) (nil? (nth slots i))) (assoc slots i (merge owner claim)) slots)))
+                       slots claims))))
+         (vec (repeat 512 nil))
+         (map-indexed vector fixtures))
+        order (zipmap (distinct (keep :fixture slots)) (range))]
+    (mapv #(some-> % (assoc :order (order (:fixture %)))) slots)))
 
 (defn bank-runs
   "Contiguous runs of one fixture's channels inside a bank, cut at row ends:
-  [{:fixture :id :name :row :column :span :continued? :continues?}]. A run is
-  continued? when the same fixture owns the slot just before it (previous row
-  or bank) and continues? when it owns the slot just after."
+  [{:fixture :order :id :name :row :column :span :continued? :continues?}].
+  A run is continued? when the same fixture owns the slot just before it
+  (previous row, bank or universe) and continues? when it owns the one after."
   [slots start]
   (let [owner #(when (<= 0 % 511) (:fixture (nth slots %)))]
     (->> (range start (min 512 (+ start bank-size)))
@@ -112,11 +126,13 @@
          (keep (fn [run]
                  (let [first-i (first run) last-i (last run) fixture (owner first-i)]
                    (when fixture
-                     (merge (select-keys (nth slots first-i) [:fixture :id :name])
+                     (merge (select-keys (nth slots first-i) [:fixture :order :id :name])
                             {:row (quot (- first-i start) columns) :column (mod (- first-i start) columns)
                              :span (count run)
-                             :continued? (= fixture (owner (dec first-i)))
-                             :continues? (= fixture (owner (inc last-i)))})))))
+                             :continued? (or (= fixture (owner (dec first-i)))
+                                             (and (zero? first-i) (:before? (nth slots first-i))))
+                             :continues? (or (= fixture (owner (inc last-i)))
+                                             (and (= 511 last-i) (:after? (nth slots last-i))))})))))
          vec)))
 
 (defn bank-label
@@ -124,7 +140,7 @@
   [slots bank]
   (let [start (* bank bank-size)
         names (->> (bank-runs slots start) (remove :continued?)
-                   (map #(str (or (:name %) (:id %)))) distinct)]
+                   (map :name) distinct)]
     (str (inc start) "–" (+ start bank-size)
          (when (seq names)
            (str ": " (str/join ", " (take 3 names)) (when (< 3 (count names)) (str " +" (- (count names) 3))))))))

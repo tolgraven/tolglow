@@ -14,7 +14,8 @@
   (let [u0 (dmx-map/universe-slots fixtures 0)
         u1 (dmx-map/universe-slots fixtures 1)]
     (is (= 512 (count u0)))
-    (is (= {:fixture 0 :id "par-1" :name nil :attribute :red :part :coarse} (nth u0 0)))
+    (is (= {:fixture 0 :order 0 :id "par-1" :name "par-1" :attribute :red :part :coarse
+            :before? false :after? false :style (dmx-map/channel-style :red)} (nth u0 0)))
     (is (= [:dimmer :coarse] ((juxt :attribute :part) (nth u0 4))))
     (is (nil? (nth u0 5)) "gap between fixtures stays empty")
     (is (= [:pan :coarse] ((juxt :attribute :part) (nth u0 6))))
@@ -34,14 +35,25 @@
   (let [u0 (dmx-map/universe-slots fixtures 0)
         runs (dmx-map/bank-runs u0 0)
         last-bank (dmx-map/bank-runs u0 448)]
-    (is (= [{:fixture 0 :id "par-1" :name nil :row 0 :column 0 :span 5 :continued? false :continues? false}
-            {:fixture 1 :id :spot :name "Spot left" :row 0 :column 6 :span 2 :continued? false :continues? true}
-            {:fixture 1 :id :spot :name "Spot left" :row 1 :column 0 :span 6 :continued? true :continues? false}]
+    (is (= [{:fixture 0 :order 0 :id "par-1" :name "par-1" :row 0 :column 0 :span 5 :continued? false :continues? false}
+            {:fixture 1 :order 1 :id :spot :name "Spot left" :row 0 :column 6 :span 2 :continued? false :continues? true}
+            {:fixture 1 :order 1 :id :spot :name "Spot left" :row 1 :column 0 :span 6 :continued? true :continues? false}]
            runs))
-    (is (= [{:fixture 2 :id "wrap" :name nil :row 7 :column 6 :span 2 :continued? false :continues? false}]
-           last-bank) "the next universe is out of view, so the run does not claim to continue")
+    (is (= [{:fixture 2 :order 2 :id "wrap" :name "wrap" :row 7 :column 6 :span 2 :continued? false :continues? true}]
+           last-bank) "the span runs on into the next universe")
+    (is (= [{:fixture 2 :order 0 :id "wrap" :name "wrap" :row 0 :column 0 :span 2 :continued? true :continues? false}]
+           (dmx-map/bank-runs (dmx-map/universe-slots fixtures 1) 0)) "and arrives there continued")
+    (is (= "1–64" (dmx-map/bank-label (dmx-map/universe-slots fixtures 1) 0)) "a carried-in fixture does not start in bank 1")
     (is (= "1–64: par-1, Spot left" (dmx-map/bank-label u0 0)))
     (is (= "65–128" (dmx-map/bank-label u0 1)))))
+
+(deftest order-and-names-follow-the-universe-not-the-rig-list
+  (let [rig [{:id :a :universe 1 :address 1 :channels {:dimmer 1}}
+             {:id :b :universe 2 :address 1 :channels {:dimmer 1}}
+             {:id :c :universe 1 :address 2 :channels {:dimmer 1}}]
+        runs (dmx-map/bank-runs (dmx-map/universe-slots rig 1) 0)]
+    (is (= [[0 "a"] [1 "c"]] (map (juxt :order :name) runs)) "neighbours alternate even with another universe between them in the rig list")
+    (is (= "1–64: a, c" (dmx-map/bank-label (dmx-map/universe-slots rig 1) 0)) "keyword IDs without a name drop the colon")))
 
 (deftest channel-styles-separate-colour-from-function
   (is (= {:kind :emitter :label "UV" :tint "oklch(.6 .14 300)"} (dmx-map/channel-style :uv)))

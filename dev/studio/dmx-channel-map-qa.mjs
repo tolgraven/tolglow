@@ -57,7 +57,10 @@ async function check(name,width,height) {
     await page.screenshot({path:join(output,name+'-bank-1.png'),fullPage:true});
     await page.getByRole('combobox',{name:'Channel bank'}).selectOption('1');
     await page.locator('.debug-channel[aria-label^="Channel 101,"]').waitFor();
-    assert.equal(await page.locator('.debug-channel[aria-label^="Channel 106,"]').getAttribute('style').then(s=>/--tint: oklch\(\.6 \.14 300\)/.test(s)),true);
+    const uv=page.locator('.debug-channel[aria-label^="Channel 106,"]');
+    assert.equal(await uv.getAttribute('data-kind'),'emitter');
+    assert.match(await uv.evaluate(el=>getComputedStyle(el).getPropertyValue('--tint').trim()),/^oklch\(/);
+    assert.match(await uv.getAttribute('aria-label'),/Wash 7ch · UV$/);
     assert.equal(await page.locator('.debug-channel[aria-label^="Channel 108,"]').getAttribute('data-kind'),'reserved');
     assert.equal(await page.locator('.debug-channel[aria-label^="Channel 109,"]').getAttribute('data-kind'),null);
     await page.screenshot({path:join(output,name+'-bank-2.png'),fullPage:true});
