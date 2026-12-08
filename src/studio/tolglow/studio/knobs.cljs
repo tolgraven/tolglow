@@ -132,14 +132,16 @@
 (defn- bounded-knob
   "A knob for a bounded number (Joen on #1493: bounded number boxes become
   knobs); its centre still takes a typed value, Enter sets it. on-change gets
-  [number text]."
-  [schema {:keys [label entry-label value on-change disabled?]}]
+  [number text]. A second tap on the centre resets to `default`, else the
+  schema's default."
+  [schema {:keys [label entry-label value on-change disabled? default]}]
   (let [[lo hi] (:bounds schema)
         beats? (beat-schema? schema)]
     [knob/<step-knob> {:class "knob-bounded" :steps (bounded-steps schema) :min lo :max hi
                        :fine (cond beats? 0.125 (= :integer (type-of schema)) 1 :else (tidy (/ (- hi lo) 100)))
                        :unit (when beats? "beats") :decimal? (not beats?)
                        :label label :entry-label entry-label :disabled? disabled?
+                       :default (if (number? default) default (let [d (:default schema)] (when (number? d) d)))
                        ;; Form fields hold text; a negative \"-1\" is a number only to parse-number.
                        :value (if (string? value) (parse-number value) value)
                        :on-change on-change}]))
@@ -850,7 +852,7 @@
       [envelope-fields form nil (accelerate-offered? schema form) false edit!]
       [:label "Knob start" [bounded-knob window-schema {:label "Knob start knob" :entry-label "Knob start"
                                                         :value (:input-low form) :on-change (put! :input-low)}]]
-      [:label "Knob end" [bounded-knob window-schema {:label "Knob end knob" :entry-label "Knob end"
+      [:label "Knob end" [bounded-knob window-schema {:label "Knob end knob" :entry-label "Knob end" :default 1
                                                       :value (:input-high form) :on-change (put! :input-high)}]]]
      [:button.button {:data-icon "link" :type "button" :disabled (or (not connected?) (str/blank? (str choice-key)))
                       :on-click #(do (when-not (get-in db (into ui-path [:forms form-key :form]))

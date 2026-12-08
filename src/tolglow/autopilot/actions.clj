@@ -193,4 +193,7 @@
                       (let [req (request model state decision)]
                         (assoc (outcome model (assoc state :pending req) :author-requested) :author-request req)))
             (outcome model state :idle))
-          (catch Exception e (outcome model state {:op (:op decision) :error :action-failed :message (.getMessage e)})))))))
+          (catch Exception e
+            ;; A refused command names why, e.g. :agent-budget-loosening (#901).
+            (outcome model state (cond-> {:op (:op decision) :error :action-failed :message (.getMessage e)}
+                                   (get-in (ex-data e) [:ack :code]) (assoc :code (get-in (ex-data e) [:ack :code]))))))))))

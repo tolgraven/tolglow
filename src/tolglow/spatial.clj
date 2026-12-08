@@ -128,10 +128,12 @@
 (defn- launch-key
   "What resolution and the capability verdict read from the command itself.
   Launch parameters are left out: admission reads them inline, so a host may
-  still set them as the launch fires (a staged cue does, #477)."
+  still set them as the launch fires (a staged cue does, #477). So is the
+  :start-at-beat stamp admit-ahead adds (#918): when an instance starts
+  changes neither its targets nor its verdict."
   [command]
   (-> (select-keys command [:op :cue-id :effect-id :launch])
-      (update :launch #(not-empty (dissoc % :params)))))
+      (update :launch #(not-empty (dissoc % :params :start-at-beat)))))
 
 (defn- launched-definition [model {:keys [op cue-id effect-id]}]
   (if (= :cue/launch op)
