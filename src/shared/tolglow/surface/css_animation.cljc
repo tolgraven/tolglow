@@ -14,7 +14,7 @@
 
       (sample (parse-animation \"blink 1bar steps(2) infinite\")
               (parse-keyframes \"@keyframes blink { from { color: red } to { color: black } }\")
-              {:beat 2.5 :beats-per-bar 4})
+              {:beat 1.5 :beats-per-bar 4})
       ;; => {:color [255 0 0 1.0]}"
   (:require [afterglow.render.easing :as easing]
             [clojure.string :as str]))
@@ -30,14 +30,39 @@
 (defn- clamp [lo hi x] (max lo (min hi x)))
 
 (def named-colors
-  "The CSS colour keywords this parser knows (sRGB 0-255)."
-  {"black" [0 0 0] "white" [255 255 255] "red" [255 0 0] "lime" [0 255 0] "green" [0 128 0]
-   "blue" [0 0 255] "yellow" [255 255 0] "cyan" [0 255 255] "aqua" [0 255 255] "magenta" [255 0 255]
-   "fuchsia" [255 0 255] "orange" [255 165 0] "purple" [128 0 128] "pink" [255 192 203]
-   "gray" [128 128 128] "grey" [128 128 128] "silver" [192 192 192] "maroon" [128 0 0] "navy" [0 0 128]
-   "teal" [0 128 128] "olive" [128 128 0] "gold" [255 215 0] "indigo" [75 0 130] "violet" [238 130 238]
-   "crimson" [220 20 60] "coral" [255 127 80] "salmon" [250 128 114] "tomato" [255 99 71]
-   "turquoise" [64 224 208] "skyblue" [135 206 235] "royalblue" [65 105 225]})
+  "The CSS Color 4 colour keywords, as hex."
+  {"aliceblue" "f0f8ff" "antiquewhite" "faebd7" "aqua" "00ffff" "aquamarine" "7fffd4" "azure" "f0ffff"
+   "beige" "f5f5dc" "bisque" "ffe4c4" "black" "000000" "blanchedalmond" "ffebcd" "blue" "0000ff"
+   "blueviolet" "8a2be2" "brown" "a52a2a" "burlywood" "deb887" "cadetblue" "5f9ea0" "chartreuse" "7fff00"
+   "chocolate" "d2691e" "coral" "ff7f50" "cornflowerblue" "6495ed" "cornsilk" "fff8dc" "crimson" "dc143c"
+   "cyan" "00ffff" "darkblue" "00008b" "darkcyan" "008b8b" "darkgoldenrod" "b8860b" "darkgray" "a9a9a9"
+   "darkgreen" "006400" "darkgrey" "a9a9a9" "darkkhaki" "bdb76b" "darkmagenta" "8b008b"
+   "darkolivegreen" "556b2f" "darkorange" "ff8c00" "darkorchid" "9932cc" "darkred" "8b0000"
+   "darksalmon" "e9967a" "darkseagreen" "8fbc8f" "darkslateblue" "483d8b" "darkslategray" "2f4f4f"
+   "darkslategrey" "2f4f4f" "darkturquoise" "00ced1" "darkviolet" "9400d3" "deeppink" "ff1493"
+   "deepskyblue" "00bfff" "dimgray" "696969" "dimgrey" "696969" "dodgerblue" "1e90ff" "firebrick" "b22222"
+   "floralwhite" "fffaf0" "forestgreen" "228b22" "fuchsia" "ff00ff" "gainsboro" "dcdcdc"
+   "ghostwhite" "f8f8ff" "gold" "ffd700" "goldenrod" "daa520" "gray" "808080" "green" "008000"
+   "greenyellow" "adff2f" "grey" "808080" "honeydew" "f0fff0" "hotpink" "ff69b4" "indianred" "cd5c5c"
+   "indigo" "4b0082" "ivory" "fffff0" "khaki" "f0e68c" "lavender" "e6e6fa" "lavenderblush" "fff0f5"
+   "lawngreen" "7cfc00" "lemonchiffon" "fffacd" "lightblue" "add8e6" "lightcoral" "f08080"
+   "lightcyan" "e0ffff" "lightgoldenrodyellow" "fafad2" "lightgray" "d3d3d3" "lightgreen" "90ee90"
+   "lightgrey" "d3d3d3" "lightpink" "ffb6c1" "lightsalmon" "ffa07a" "lightseagreen" "20b2aa"
+   "lightskyblue" "87cefa" "lightslategray" "778899" "lightslategrey" "778899" "lightsteelblue" "b0c4de"
+   "lightyellow" "ffffe0" "lime" "00ff00" "limegreen" "32cd32" "linen" "faf0e6" "magenta" "ff00ff"
+   "maroon" "800000" "mediumaquamarine" "66cdaa" "mediumblue" "0000cd" "mediumorchid" "ba55d3"
+   "mediumpurple" "9370db" "mediumseagreen" "3cb371" "mediumslateblue" "7b68ee" "mediumspringgreen" "00fa9a"
+   "mediumturquoise" "48d1cc" "mediumvioletred" "c71585" "midnightblue" "191970" "mintcream" "f5fffa"
+   "mistyrose" "ffe4e1" "moccasin" "ffe4b5" "navajowhite" "ffdead" "navy" "000080" "oldlace" "fdf5e6"
+   "olive" "808000" "olivedrab" "6b8e23" "orange" "ffa500" "orangered" "ff4500" "orchid" "da70d6"
+   "palegoldenrod" "eee8aa" "palegreen" "98fb98" "paleturquoise" "afeeee" "palevioletred" "db7093"
+   "papayawhip" "ffefd5" "peachpuff" "ffdab9" "peru" "cd853f" "pink" "ffc0cb" "plum" "dda0dd"
+   "powderblue" "b0e0e6" "purple" "800080" "rebeccapurple" "663399" "red" "ff0000" "rosybrown" "bc8f8f"
+   "royalblue" "4169e1" "saddlebrown" "8b4513" "salmon" "fa8072" "sandybrown" "f4a460" "seagreen" "2e8b57"
+   "seashell" "fff5ee" "sienna" "a0522d" "silver" "c0c0c0" "skyblue" "87ceeb" "slateblue" "6a5acd"
+   "slategray" "708090" "slategrey" "708090" "snow" "fffafa" "springgreen" "00ff7f" "steelblue" "4682b4"
+   "tan" "d2b48c" "teal" "008080" "thistle" "d8bfd8" "tomato" "ff6347" "turquoise" "40e0d0" "violet" "ee82ee"
+   "wheat" "f5deb3" "white" "ffffff" "whitesmoke" "f5f5f5" "yellow" "ffff00" "yellowgreen" "9acd32"})
 
 (defn- channel [s]
   (if (str/ends-with? s "%")
@@ -55,6 +80,15 @@
                         a (* s (min l (- 1.0 l)))]
                     (* 255.0 (- l (* a (max -1.0 (min (- k 3.0) (- 9.0 k) 1.0)))))))]
     [(f 0) (f 8) (f 4)]))
+
+(defn- hue
+  "Degrees of a CSS <hue>: a number, deg, turn, rad or grad."
+  [s]
+  (when-let [[_ n unit] (re-matches #"([+-]?(?:\d+\.?\d*|\.\d+))(deg|turn|rad|grad)?" (str s))]
+    (let [n (parse-number n)]
+      (case unit
+        "turn" (* 360.0 n) "rad" (/ (* 180.0 n) Math/PI) "grad" (* 0.9 n)
+        n))))
 
 (defn- function-args [s]
   ;; "1 2 3 / 0.5", "1, 2, 3, 0.5" -> ["1" "2" "3" "0.5"]
@@ -77,14 +111,16 @@
       (if-let [[_ f args] (re-matches #"(rgba?|hsla?)\((.*)\)" s)]
         (let [[a b c d] (function-args args)]
           (if (str/starts-with? f "rgb")
-            (let [rgb (mapv #(some->> % channel (clamp 0.0 255.0)) [a b c])]
-              (when (every? some? rgb) (conj rgb (if d (some->> (alpha d) (clamp 0.0 1.0)) 1.0))))
-            (let [h (some-> a (str/replace #"deg$" "") parse-number)
+            (let [rgb (mapv #(some->> % channel (clamp 0.0 255.0)) [a b c])
+                  a (if d (some->> (alpha d) (clamp 0.0 1.0)) 1.0)]
+              (when (and (every? some? rgb) a) (conj rgb a)))
+            (let [h (hue a)
                   sat (some-> b (str/replace #"%$" "") parse-number)
-                  light (some-> c (str/replace #"%$" "") parse-number)]
-              (when (and h sat light)
-                (conj (hue->rgb h (/ sat 100.0) (/ light 100.0)) (if d (some->> (alpha d) (clamp 0.0 1.0)) 1.0))))))
-        (some-> (named-colors s) (->> (mapv double)) (conj 1.0))))))
+                  light (some-> c (str/replace #"%$" "") parse-number)
+                  a (if d (some->> (alpha d) (clamp 0.0 1.0)) 1.0)]
+              (when (and h sat light a)
+                (conj (hue->rgb h (/ sat 100.0) (/ light 100.0)) a)))))
+        (some-> (named-colors s) (->> (str "#")) parse-color)))))
 
 (defn- rgb-css [[r g b a]]
   (let [byte #(long (Math/round (double (clamp 0.0 255.0 %))))]
@@ -116,7 +152,7 @@
               {:type :cubic-bezier :points points})))
         (when-let [[_ args] (re-matches #"steps\((.*)\)" s)]
           (let [[n position] (function-args args)
-                n (some-> n parse-number long)
+                n (when-let [x (some-> n parse-number)] (when (== x (Math/floor x)) (long x)))
                 position (case (or position "end")
                            ("end" "jump-end") :jump-end ("start" "jump-start") :jump-start
                            "jump-none" :jump-none "jump-both" :jump-both nil)]
@@ -160,9 +196,9 @@
 
 (defn- in-beats
   "A time in beats, given the transport's beats per bar and tempo."
-  [t {:keys [beats-per-bar bpm] :or {beats-per-bar 4}}]
+  [t {:keys [beats-per-bar bpm]}]
   (cond (:beats t) (double (:beats t))
-        (:bars t) (* (double (:bars t)) beats-per-bar)
+        (:bars t) (* (double (:bars t)) (or beats-per-bar 4))
         (and (:ms t) bpm (pos? bpm)) (/ (* (double (:ms t)) bpm) 60000.0)
         (zero? (double (:ms t 0))) 0.0))
 
@@ -180,17 +216,23 @@
 ;; ---------------------------------------------------------------------------
 ;; Parsing
 
-(defn- strip-comments [css] (str/replace (str css) #"(?s)/\*.*?\*/" ""))
+(defn- strip-comments [css] (str/replace (str css) #"/\*[\s\S]*?\*/" ""))
+
+(defn- declaration-list
+  "\"color: red; opacity: .5\" -> [[\"color\" \"red\" false] [\"opacity\" \".5\" false]]
+  in order, the last element whether it was !important."
+  [body]
+  (keep (fn [decl]
+          (let [[k v] (str/split decl #":" 2)]
+            (when (and k v (not (str/blank? k)))
+              [(str/lower-case (str/trim k)) (str/trim (str/replace v #"(?i)!\s*important" ""))
+               (boolean (re-find #"(?i)!\s*important" v))])))
+        (str/split (str body) #";")))
 
 (defn- declarations
-  "\"color: red; opacity: .5\" -> {\"color\" \"red\" \"opacity\" \".5\"}, keeping
-  commas and parentheses inside values."
+  "{property value} of a declaration block, the last one winning."
   [body]
-  (into {} (keep (fn [decl]
-                   (let [[k v] (str/split decl #":" 2)]
-                     (when (and k v (not (str/blank? k)))
-                       [(str/lower-case (str/trim k)) (str/trim (str/replace v #"(?i)!important" ""))]))))
-        (str/split (str body) #";")))
+  (into {} (map (fn [[k v]] [k v])) (declaration-list body)))
 
 (defn- blocks
   "[[prelude body]] for each top-level {...} in css, nested braces kept in body."
@@ -210,13 +252,18 @@
   "Animatable properties this parser keeps, by CSS name."
   {"color" :color "background-color" :background-color "background" :background-color "opacity" :opacity})
 
-(defn- keyframe-props [decls]
-  (into {} (keep (fn [[k v]]
-                   (when-let [prop (properties k)]
+(defn- keyframe-props
+  "Valid declarations of a keyframe, the last valid one winning; !important
+  ones are ignored there (CSS Animations 1)."
+  [decls]
+  (into {} (keep (fn [[k v important?]]
+                   (when-let [prop (and (not important?) (properties k))]
                      (if (= :opacity prop)
                        (some->> (alpha v) (clamp 0.0 1.0) (vector prop))
                        (some->> (parse-color v) (vector prop))))))
         decls))
+
+(defn- unquote-name [s] (str/replace (str s) #"^['\"]|['\"]$" ""))
 
 (defn- offset [selector]
   (case (str/lower-case (str/trim selector))
@@ -227,23 +274,28 @@
 (defn parse-keyframes
   "{name [{:offset 0-1 :props {:color [r g b a] ...} :timing curve-or-nil} ...]}
   for each @keyframes in css, keyframes sorted by offset; a selector list
-  repeats its block, and blocks at the same offset merge, later winning."
+  repeats its block (or drops it when any selector is invalid), and blocks
+  at the same offset and timing function merge, later winning."
   [css]
   (into {}
         (keep (fn [[prelude body]]
                 (when-let [[_ name] (re-matches #"(?is)@(?:-webkit-)?keyframes\s+(\S+)" prelude)]
-                  [(str/replace name #"^['\"]|['\"]$" "")
+                  [(unquote-name name)
                    (->> (blocks body)
-                        (mapcat (fn [[selectors decls]]
-                                  (let [decls (declarations decls)
-                                        frame {:props (keyframe-props decls)
-                                               :timing (some-> (get decls "animation-timing-function") parse-timing)}]
-                                    (keep #(some->> (offset %) (assoc frame :offset)) (str/split selectors #",")))))
-                        (reduce (fn [m {:keys [offset props timing]}]
-                                  (update m offset (fn [f] (cond-> (update (or f {:offset offset :props {}}) :props merge props)
-                                                             timing (assoc :timing timing)))))
-                                (sorted-map))
-                        vals vec)])))
+                        (mapcat (fn [[selectors body]]
+                                  (let [decls (declaration-list body)
+                                        timing (some (fn [[k v important?]]
+                                                       (when (and (= "animation-timing-function" k) (not important?)) (parse-timing v)))
+                                                     (reverse decls))
+                                        frame (cond-> {:props (keyframe-props decls)} timing (assoc :timing timing))
+                                        offsets (map offset (str/split selectors #","))]
+                                    (when (every? some? offsets) (map #(assoc frame :offset %) offsets)))))
+                        ;; A keyframe is its offset and timing function (CSS Animations 1).
+                        (reduce (fn [m {:keys [offset props timing] :as frame}]
+                                  (update m [offset (pr-str timing)]
+                                          (fn [f] (if f (update f :props merge props) (assoc frame :order (count m))))))
+                                {})
+                        vals (sort-by (juxt :offset :order)) (mapv #(dissoc % :order)))])))
         (blocks (strip-comments css))))
 
 (defn- split-top-level
@@ -273,9 +325,9 @@
                 (and (nil? (:direction a)) (directions lower)) (assoc a :direction (keyword lower))
                 (and (nil? (:fill a)) (fill-modes lower)) (assoc a :fill (keyword lower))
                 (and (nil? (:iterations a)) (= "infinite" lower)) (assoc a :iterations ##Inf)
-                (and (nil? (:iterations a)) (parse-number token)) (assoc a :iterations (parse-number token))
-                (#{"running" "paused"} lower) (assoc a :play-state (keyword lower))
-                (nil? (:name a)) (assoc a :name token)
+                (and (nil? (:iterations a)) (some-> (parse-number token) (>= 0))) (assoc a :iterations (parse-number token))
+                (and (nil? (:play-state a)) (#{"running" "paused"} lower)) (assoc a :play-state (keyword lower))
+                (nil? (:name a)) (assoc a :name (unquote-name token))
                 :else (update a :unknown (fnil conj []) token))))
           {} (tokens s)))
 
@@ -297,13 +349,18 @@
 
 (defn- lerp [a b t] (+ a (* (- b a) t)))
 
-(defn- mix-color [[r1 g1 b1 a1] [r2 g2 b2 a2] t]
-  (let [a (lerp a1 a2 t)]
-    (if (zero? a)
+(defn- mix-color
+  "Premultiplied sRGB mix; an overshooting curve clamps alpha, then the
+  channels (CSS Color 4, \"Interpolating with alpha\")."
+  [[r1 g1 b1 a1] [r2 g2 b2 a2] t]
+  (let [raw (lerp a1 a2 t)
+        a (clamp 0.0 1.0 raw)
+        channel #(clamp 0.0 255.0 (/ (lerp (* %1 a1) (* %2 a2) t) raw))]
+    (if (<= raw 0.0)
       [0.0 0.0 0.0 0.0]
-      [(/ (lerp (* r1 a1) (* r2 a2) t) a) (/ (lerp (* g1 a1) (* g2 a2) t) a) (/ (lerp (* b1 a1) (* b2 a2) t) a) a])))
+      [(channel r1 r2) (channel g1 g2) (channel b1 b2) a])))
 
-(defn- mix [prop a b t] (if (= :opacity prop) (lerp a b t) (mix-color a b t)))
+(defn- mix [prop a b t] (if (= :opacity prop) (clamp 0.0 1.0 (lerp a b t)) (mix-color a b t)))
 
 (defn- property-value
   "The value of prop at keyframe progress p: between the keyframes that set
@@ -318,10 +375,13 @@
               (and (some? (get base prop)) (not= 1.0 (:offset (peek set))))
               (conj {:offset 1.0 :props {prop (get base prop)}}))]
     (when (seq set)
-      (let [[from to] (or (first (keep (fn [[a b]] (when (<= (:offset a) p (:offset b)) [a b])) (partition 2 1 set)))
-                          (if (< p (:offset (first set))) [(first set) (first set)] [(peek set) (peek set)]))
+      ;; The interval starts at the last keyframe at or before p, short of 100%
+      ;; (Web Animations 1, "the effect value of a keyframe effect").
+      (let [i (last (keep-indexed (fn [i f] (when (and (<= (:offset f) p) (< (:offset f) 1.0)) i)) set))
+            from (if i (nth set i) (first set))
+            to (if i (get set (inc i) from) from)
             span (- (:offset to) (:offset from))
-            local (if (pos? span) (/ (- p (:offset from)) span) 0.0)
+            local (if (pos? span) (clamp 0.0 1.0 (/ (- p (:offset from)) span)) 0.0)
             curve (or (:timing from) timing)
             eased (if (= :steps (:type curve)) (steps curve local before?) (ease curve local))]
         (mix prop (get-in from [:props prop]) (get-in to [:props prop]) eased)))))
@@ -343,22 +403,26 @@
             (throw (ex-info "Mixing seconds and beats needs the tempo (:bpm)" {:duration duration :delay delay})))
         t (- now start)
         n (double iterations)
-        active (* d n)
+        ;; Zero either way is zero, not 0 x infinity (Web Animations 1).
+        active (if (or (zero? d) (zero? n)) 0.0 (* d n))
         phase (cond (neg? t) :before (and (>= t active) (not (infinite? active))) :after :else :active)
         overall (cond (zero? d) (if (= :before phase) 0.0 n)
                       (= :before phase) 0.0
                       (= :after phase) n
                       :else (/ t d))
-        iteration (if (and (= :after phase) (pos? n) (zero? (mod n 1.0))) (dec n) (Math/floor overall))
-        simple (if (and (= :after phase) (pos? n) (zero? (mod n 1.0))) 1.0 (- overall (Math/floor overall)))
-        forward? (case direction
-                   :normal true :reverse false
-                   :alternate (even? (long iteration)) :alternate-reverse (odd? (long iteration)))]
+        end? (and (= :after phase) (pos? n) (not (infinite? n)) (zero? (mod n 1.0)))
+        iteration (cond (infinite? overall) ##Inf end? (dec n) :else (Math/floor overall))
+        simple (cond (infinite? overall) 1.0 end? 1.0 :else (- overall (Math/floor overall)))
+        forward? (if (infinite? iteration)
+                   true
+                   (case direction
+                     :normal true :reverse false
+                     :alternate (even? (long iteration)) :alternate-reverse (odd? (long iteration))))]
     (when (or (= :active phase)
               (and (= :before phase) (#{:backwards :both} fill))
               (and (= :after phase) (#{:forwards :both} fill)))
       ;; The before flag of CSS step easing (Web Animations, "transformed progress").
-      {:progress (if forward? simple (- 1.0 simple)) :iteration (long iteration)
+      {:progress (if forward? simple (- 1.0 simple)) :iteration (if (infinite? iteration) iteration (long iteration))
        :before? (boolean (or (and (= :before phase) forward?) (and (= :after phase) (not forward?))))})))
 
 (defn sample
@@ -401,7 +465,8 @@
   "The animation shorthand for a parsed animation; musical times become
   seconds at context's :bpm (and :beats-per-bar)."
   ([animation] (animation-css animation {}))
-  ([{:keys [name duration delay timing iterations direction fill]} context]
-   (str/join " " [name (time-css duration context) (timing-css timing) (time-css delay context)
+  ([{:keys [name duration delay timing iterations direction fill play-state]} context]
+   ;; The name last, so one like \"reverse\" stays a name (CSS Animations 1).
+   (str/join " " [(time-css duration context) (timing-css timing) (time-css delay context)
                   (if (infinite? (double iterations)) "infinite" (str iterations))
-                  (clojure.core/name direction) (clojure.core/name fill)])))
+                  (clojure.core/name direction) (clojure.core/name fill) (clojure.core/name (or play-state :running)) name])))

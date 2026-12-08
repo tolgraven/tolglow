@@ -60,4 +60,73 @@
             [1199 "rgba(0, 130, 125, 0.698)" "rgba(0, 0, 0, 0)" "1"]
             [1200 "rgba(0, 129, 126, 0.698)" "rgba(0, 0, 0, 0)" "1"]
             [2000 "rgba(0, 129, 126, 0.698)" "rgba(0, 0, 0, 0)" "1"]]}
+ {:id "zero-duration-infinite" :base "rgb(0, 0, 0)"
+  :keyframes "@keyframes z { from { color: red } to { color: blue } }"
+  :animation "z 0s infinite alternate both"
+  :samples [[0 "rgb(0, 0, 255)" "rgba(0, 0, 0, 0)" "1"]
+            [10 "rgb(0, 0, 255)" "rgba(0, 0, 0, 0)" "1"]
+            [500 "rgb(0, 0, 255)" "rgba(0, 0, 0, 0)" "1"]]}
+ {:id "exact-interior-offset" :base "rgb(0, 0, 0)"
+  :keyframes "@keyframes m { 0% { color: red } 50% { color: blue; animation-timing-function: steps(2, jump-start) } 100% { color: lime } }"
+  :animation "m 1s linear"
+  :samples [[0 "rgb(255, 0, 0)" "rgba(0, 0, 0, 0)" "1"]
+            [250 "rgb(128, 0, 128)" "rgba(0, 0, 0, 0)" "1"]
+            [500 "rgb(0, 128, 128)" "rgba(0, 0, 0, 0)" "1"]
+            [750 "rgb(0, 255, 0)" "rgba(0, 0, 0, 0)" "1"]]}
+ {:id "overshooting-bezier" :base "rgb(0, 0, 0)"
+  :keyframes "@keyframes o { from { background-color: rgba(255, 0, 0, .5); opacity: .5 } to { background-color: blue; opacity: 1 } }"
+  :animation "o 1s cubic-bezier(0.5, -1, 0.5, 2)"
+  :samples [[0 "rgb(0, 0, 0)" "rgba(255, 0, 0, 0.5)" "0.5"]
+            [100 "rgb(0, 0, 0)" "rgba(255, 0, 0, 0.424)" "0.421933"]
+            [300 "rgb(0, 0, 0)" "rgba(255, 0, 0, 0.443)" "0.44004"]
+            [500 "rgb(0, 0, 0)" "rgba(85, 0, 170, 0.753)" "0.75"]
+            [800 "rgb(0, 0, 0)" "rgb(0, 0, 255)" "1"]
+            [999 "rgb(0, 0, 0)" "rgb(0, 0, 255)" "1"]]}
+ {:id "steps-before-flag" :base "rgb(0, 0, 0)"
+  :keyframes "@keyframes bf { from { color: red } to { color: blue } }"
+  :animation "bf 1s steps(2, jump-start) 500ms backwards"
+  :samples [[0 "rgb(255, 0, 0)" "rgba(0, 0, 0, 0)" "1"]
+            [250 "rgb(255, 0, 0)" "rgba(0, 0, 0, 0)" "1"]
+            [600 "rgb(128, 0, 128)" "rgba(0, 0, 0, 0)" "1"]
+            [1000 "rgb(0, 0, 255)" "rgba(0, 0, 0, 0)" "1"]
+            [1499 "rgb(0, 0, 255)" "rgba(0, 0, 0, 0)" "1"]]}
+ {:id "steps-reverse-forwards" :base "rgb(0, 0, 0)"
+  :keyframes "@keyframes rf { from { color: red } to { color: blue } }"
+  :animation "rf 1s steps(4) reverse forwards"
+  :samples [[0 "rgb(0, 0, 255)" "rgba(0, 0, 0, 0)" "1"]
+            [999 "rgb(255, 0, 0)" "rgba(0, 0, 0, 0)" "1"]
+            [1000 "rgb(255, 0, 0)" "rgba(0, 0, 0, 0)" "1"]
+            [1500 "rgb(255, 0, 0)" "rgba(0, 0, 0, 0)" "1"]]}
+ {:id "negative-delay" :base "rgb(0, 0, 0)"
+  :keyframes "@keyframes nd { from { color: red } to { color: blue } }"
+  :animation "nd 1s linear -0.25s 2 alternate"
+  :samples [[0 "rgb(191, 0, 64)" "rgba(0, 0, 0, 0)" "1"]
+            [250 "rgb(128, 0, 128)" "rgba(0, 0, 0, 0)" "1"]
+            [750 "rgb(0, 0, 255)" "rgba(0, 0, 0, 0)" "1"]
+            [1500 "rgb(191, 0, 64)" "rgba(0, 0, 0, 0)" "1"]
+            [1749 "rgb(255, 0, 0)" "rgba(0, 0, 0, 0)" "1"]
+            [2000 "rgb(0, 0, 0)" "rgba(0, 0, 0, 0)" "1"]]}
+ {:id "named-colours-hue-units" :base "rgb(0, 0, 0)"
+  :keyframes "@keyframes nc { from { color: darkred; background-color: hsl(0.5turn 100% 50%) } to { color: rebeccapurple; background-color: hsl(3.14159rad 50% 50%) } }"
+  :animation "nc 1s linear"
+  :samples [[0 "rgb(139, 0, 0)" "rgb(0, 255, 255)" "1"]
+            [500 "rgb(121, 26, 77)" "rgb(32, 223, 223)" "1"]]}
+ {:id "same-offset-timing" :base "rgb(0, 0, 0)"
+  :keyframes "@keyframes so { 0% { color: red; animation-timing-function: linear } 0% { opacity: 0; animation-timing-function: ease-in } 100% { color: blue; opacity: 1 } }"
+  :animation "so 1s ease"
+  :samples [[250 "rgb(191, 0, 64)" "rgba(0, 0, 0, 0)" "0.0934647"]
+            [500 "rgb(128, 0, 128)" "rgba(0, 0, 0, 0)" "0.315357"]]}
+ {:id "important-and-invalid-selector" :base "rgb(0, 0, 0)"
+  :keyframes "@keyframes im { from { color: red !important; background-color: lime } 0%, 150% { opacity: 0 } to { color: blue } }"
+  :animation "im 1s linear"
+  :samples [[0 "rgb(0, 0, 0)" "rgb(0, 255, 0)" "1"]
+            [500 "rgb(0, 0, 128)" "rgba(0, 255, 0, 0.5)" "1"]]}
+ {:id "keyword-name" :base "rgb(0, 0, 0)"
+  :keyframes "@keyframes reverse { from { color: red } to { color: blue } }"
+  :animation "1s linear normal reverse"
+  :samples [[500 "rgb(128, 0, 128)" "rgba(0, 0, 0, 0)" "1"]]}
+ {:id "quoted-name" :base "rgb(0, 0, 0)"
+  :keyframes "@keyframes q { from { color: red } to { color: blue } }"
+  :animation "\"q\" 1s linear"
+  :samples [[500 "rgb(128, 0, 128)" "rgba(0, 0, 0, 0)" "1"]]}
 ]

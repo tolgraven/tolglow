@@ -40,6 +40,7 @@
          (css/parse-animation "pulse 1bar linear .5beat infinite alternate both"))
       "Musical durations and delays")
   (is (= "pulse" (:name (css/parse-animation "animation: pulse 2s; color: red"))) "From a declaration block")
+  (is (= "paused" (:name (css/parse-animation "1s linear running paused"))) "The second play state is the name")
   (is (= ["a" "b"] (sort (keys (css/parse-keyframes "/* x */ @keyframes a { to { color: red } } @keyframes b { 50% { opacity: .5 } }"))))))
 
 (deftest musical-time-follows-the-beat
@@ -60,5 +61,21 @@
     (is (= "@keyframes a {\n  0.0% { color: rgb(255, 0, 0); animation-timing-function: cubic-bezier(0.42, 0.0, 1.0, 1.0); }\n  100.0% { color: rgba(0, 0, 255, 0.5); opacity: 0.5; }\n}"
            (css/keyframes-css "a" frames)))
     (is (= frames (get (css/parse-keyframes (css/keyframes-css "a" frames)) "a")) "Round trip")
-    (is (= "a 2.0s linear 0.25s infinite alternate none"
-           (css/animation-css (css/parse-animation "a 1bar linear .5beat infinite alternate") {:bpm 120.0})))))
+    (is (= "2.0s linear 0.25s infinite alternate none running a"
+           (css/animation-css (css/parse-animation "a 1bar linear .5beat infinite alternate") {:bpm 120.0})))
+    (is (= "reverse" (:name (css/parse-animation (css/animation-css (assoc (css/parse-animation "x 1s") :name "reverse")))))
+        "A name like a keyword survives the round trip")))
+
+(deftest edge-cases
+  (is (= {:progress 1.0 :iteration ##Inf :before? false} (css/progress (css/parse-animation "z 0s infinite both") {:time-ms 10}))
+      "Zero duration, infinite count: the end, not a crash")
+  (is (= ["a"] (keys (css/parse-keyframes "/* two\n lines */ @keyframes a { to { /* x\n y */ color: red } }"))))
+  (is (= [{:offset 1.0 :props {:color [255.0 0.0 0.0 1.0]}}]
+         (get (css/parse-keyframes "@keyframes a { to { color: red; color: notacolor } }") "a"))
+      "An invalid later declaration leaves the valid one")
+  (is (nil? (css/parse-timing "steps(2.5)")))
+  (is (= 1.0 (:iterations (css/parse-animation "a 1s -2"))) "A negative count is not a count")
+  (is (= [102.0 51.0 153.0 1.0] (css/parse-color "rebeccapurple")))
+  (is (some? (:color (css/sample (css/parse-animation "x 1bar") (get (css/parse-keyframes "@keyframes x { to { color: red } }") "x")
+                                 {:beat 1.0 :beats-per-bar nil} {:color [0.0 0.0 0.0 1.0]})))
+      "A nil meter counts 4/4"))
