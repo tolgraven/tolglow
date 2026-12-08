@@ -156,8 +156,6 @@ fails the build on any other radius. The Push 3 framebuffer
 - Type steps are chosen here, after polytope's ladder: `m` is Studio body
   text at the 1rem root, `l` and `xl` keep polytope's values. `3xs` (8.75px) is the floor: Studio's current
   6–8px labels are below it and move up when touched.
-- Radius values are polytope's. Controls use `xs`, cards and cue pads `s`,
-  panels `l`, popups and the palette `m`.
 - Breakpoints are polytope's px table converted to rem. They can't be custom
   properties (CSS forbids `var()` in media conditions), so the table lives
   here and in a comment at the top of `tokens.css`.
