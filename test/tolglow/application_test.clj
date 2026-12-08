@@ -79,7 +79,7 @@
       (spit config-file (pr-str config))
       (let [runtime (app/launch! ["--config" (.getPath config-file) "--headless" "true"])]
         (try
-          (is (= [:show :show-state :sensor-osc :expressive :warm-up] (get-in runtime [:application :loaded-components])))
+          (is (= [:show :show-state :sensor-osc :expressive :warm-up :nrepl] (get-in runtime [:application :loaded-components])))
           (is (empty? @(:observers runtime)))
           (is (pos? (get-in runtime [:application :modules :sensor-osc :port])))
           (is (false? (get-in @(:state runtime) [:model :settings :expressive :devices "test-pad" :enabled?])))
@@ -114,7 +114,7 @@
     (try
       (is (= [:desk] (mapv :id (get-in (show/snapshot runtime) [:rig :fixtures]))))
       (is (= "Desk" (get-in @(:state runtime) [:model :pages :desk-page :name])))
-      (is (= [:show :fixtures :cue-pages :waveforms :agents :warm-up] (get-in runtime [:application :loaded-components])))
+      (is (= [:show :fixtures :cue-pages :waveforms :agents :warm-up :nrepl] (get-in runtime [:application :loaded-components])))
       (is (= :flat (get-in (show/waveform-action! runtime :registry {}) [:waveforms :flat :id])))
       (is (= "venue-model" (:model (agents/public-config (show/agent-manager runtime)))))
       (finally (app/stop! runtime)))))
@@ -287,8 +287,8 @@
       (with-open [conn ((requiring-resolve 'nrepl.core/connect) :host host :port port)]
         (let [client ((requiring-resolve 'nrepl.core/client) conn 10000)
               reply ((requiring-resolve 'nrepl.core/message) client {:op "eval" :code "(identical? user/runtime user/runtime)"})]
-          (is (= ["true"] ((requiring-resolve 'nrepl.core/response-values) reply)))))
-      (is (identical? runtime @(resolve 'user/runtime)))
+          (is (= [true] ((requiring-resolve 'nrepl.core/response-values) reply)))))
+      (is (identical? (get-in runtime [:application :modules :show]) @(resolve 'user/runtime)))
       (finally (app/stop! runtime)))
     (is (not (.exists port-file)))
     (is (= config (app/with-nrepl config "ignored")))
