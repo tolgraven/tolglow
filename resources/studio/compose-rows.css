@@ -5,15 +5,47 @@
    variable-blocks.css keep styling the forms inside. */
 
 /* The editor's step lines want 50rem to stay on one line each, so the two
-   groups stack until both fit: from 88rem the editor's column is that
-   wide beside the chains, which need less. */
+   groups stack until both fit: from the widest breakpoint the editor's
+   column is that wide beside the chains, which need less. */
 #view-compose > .row-columns {
   grid-template-columns: minmax(0, 1fr);
 }
 
-@media (width >= 88rem) {
+@media (width >= 87.5rem) {
   #view-compose > .row-columns {
     grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr);
+  }
+}
+
+/* A macro's slots have no duration, so they fit one line from 38rem of
+   editor (a portrait tablet's row); authoring-layout.css takes over at
+   50rem, and keeps the phone's stacked slot below 37.5rem of window. */
+@media (width > 37.5rem) {
+  @container (38rem <= width < 50rem) {
+    #view-compose .composition-slot.macro-slot {
+      grid-template-columns: 1.4286rem minmax(5.7143rem, 1fr) minmax(15.5rem, 1.2fr) auto;
+    }
+
+    #view-compose .macro-slot .slot-title {
+      grid-column: 2;
+      grid-row: 1;
+    }
+
+    #view-compose .macro-slot .slot-actions {
+      grid-column: -2;
+      grid-row: 1;
+    }
+
+    #view-compose .macro-slot .slot-editors {
+      gap: .5715rem;
+      grid-column: 3;
+      grid-row: 1;
+    }
+
+    #view-compose .macro-slot .slot-editors:has(details[open]) {
+      grid-column: 2 / -1;
+      grid-row: 2;
+    }
   }
 }
 
@@ -22,6 +54,14 @@
   #view-compose .row-group__meta {
     display: none;
   }
+}
+
+/* A sequence adds a cue or an empty step: a picker and two buttons, which
+   take a second line where one is too short (a phone). */
+#view-compose .slots-heading .add-slot {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  max-inline-size: 100%;
 }
 
 /* What a saved composition holds: its cues in order, one line each. */

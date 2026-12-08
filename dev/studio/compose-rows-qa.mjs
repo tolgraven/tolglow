@@ -26,6 +26,13 @@ const state = async () => (await (await fetch(origin + '/api/state', {headers: {
 const saved = async id => (await state()).compositions.find(item => item.id === id);
 const shown = (page, selector) => page.locator(selector).first().evaluate(el => el.checkVisibility());
 const open = row => row.evaluate(el => el.hasAttribute('data-open'));
+// ui/row's id-part: an identifier as part of an element id.
+const part = id => id.replace(/[^A-Za-z0-9-]/g, c => '_' + c.charCodeAt(0).toString(16));
+// In the window and under nothing (a fixed bar, a toast).
+const inView = locator => locator.evaluate(el => {
+  const box = el.getBoundingClientRect();
+  return el.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+});
 
 // Unpin an open row and wait until its body has left the layout (it fades
 // out first), so the next click lands where it was aimed.
@@ -57,6 +64,10 @@ async function make(page, name, cues, {mode, loop} = {}) {
   await page.waitForFunction(() => document.querySelector('#composition-name').value === 'New composition'
                                    && !document.querySelector('.composition-slot'));
   assert.ok(await open(draft), 'New opens the draft row');
+  // New may be far from the draft's row, and its own button keeps no focus worth having.
+  await page.locator('#composition-name:focus').waitFor();
+  assert.ok(await inView(draft.locator('#composition-name')), 'New brings the draft into view');
+  assert.match(await draft.locator('.composition-identifier').textContent(), /^Will save as /, 'an unsaved draft says what it will save as');
   await page.locator('#composition-name').fill(name);
   for (const [index, cue] of cues.entries()) {
     await page.locator('#slot-cue').selectOption(cue);
@@ -69,8 +80,11 @@ async function make(page, name, cues, {mode, loop} = {}) {
   const reply = page.waitForResponse(response => new URL(response.url()).pathname === '/api/composition');
   await page.locator('#save-composition').click();
   assert.ok((await reply).ok(), 'the host accepts the composition');
-  const row = page.locator('#row-compose-composition-' + expected.replace(/[^A-Za-z0-9_-]+/g, '-'));
+  const row = page.locator('#row-compose-composition-' + part(expected));
   await row.waitFor();
+  // The editor arrives in the saved row, which opens for it.
+  await row.locator('#composition-name').waitFor();
+  assert.match(await row.locator('.composition-identifier').textContent(), /^Saved as /);
   return {row, id: expected};
 }
 
@@ -100,6 +114,12 @@ try {
   assert.equal((await saved(drift.id)).slots.length, 4, 'the first composition is untouched');
   assert.equal((await saved(twin.id)).slots.length, 1);
   assert.match(await twin.row.locator('.row__line').textContent(), /macro1 cue(?!s)/);
+  // Two rows of one name tell themselves apart by identifier.
+  assert.ok((await drift.row.locator('.row__line').textContent()).includes(drift.id), 'a twin shows its identifier');
+  assert.ok((await twin.row.locator('.row__line').textContent()).includes(twin.id));
+
+  // Identifiers that differ only in punctuation are different rows.
+  assert.equal(new Set(['dot.x', 'dot/x', 'dot-x'].map(part)).size, 3);
 
   // Renaming a saved composition keeps its identifier: no second one appears.
   const before = (await state()).compositions.length;
@@ -109,6 +129,7 @@ try {
   await page.locator('#save-composition').click();
   assert.ok((await renamed).ok());
   await page.locator(`${compositions} .row__title`, {hasText: `Blackout hit ${run}`}).waitFor();
+  assert.equal((await drift.row.locator('.row__line').textContent()).includes(drift.id), false, 'a name of its own needs no identifier');
   assert.equal((await state()).compositions.length, before, 'renaming made no new composition');
   assert.equal((await saved(twin.id)).name, `Blackout hit ${run}`);
 
@@ -121,10 +142,16 @@ try {
   await close(page, drift.row);   // it was pinned by the save
   await page.mouse.move(5, 600);
   await drift.row.locator('.row__head').hover();
-  await page.waitForFunction(id => document.getElementById(id)?.querySelector('.compose-summary')?.checkVisibility(),
-                             await drift.row.getAttribute('id'));
-  assert.deepEqual(await drift.row.locator('.compose-steps li').allTextContents(),
-                   ['Amber1 beat', 'Breathe1 beat', 'Ember1 beat', 'Moon1 beat'], 'the peek lists the steps in order');
+  // The peek waits out its delay hidden, so wait for what a person sees.
+  await page.waitForFunction(id => {
+    const body = document.getElementById(id)?.querySelector('.row__body');
+    const style = body && getComputedStyle(body);
+    return style && style.display !== 'none' && style.visibility === 'visible' && Number(style.opacity) > 0.99
+      && body.getBoundingClientRect().height > 40;
+  }, await drift.row.getAttribute('id'));
+  assert.equal(await open(drift.row), false, 'a peek does not pin the row');
+  assert.deepEqual((await drift.row.locator('.compose-steps').innerText()).split('\n').filter(Boolean),
+                   ['Amber', '1 beat', 'Breathe', '1 beat', 'Ember', '1 beat', 'Moon', '1 beat'], 'the peek lists the steps in order');
   assert.equal(await drift.row.locator('.compose-summary input, .compose-summary select').count(), 0, 'the peek has no fields');
   await page.screenshot({path: join(directory, 'desktop-peek.png')});
   await page.mouse.move(5, 600);
@@ -133,7 +160,8 @@ try {
   await drift.row.locator('.row__head').hover();
   await drift.row.getByRole('button', {name: 'Edit'}).click();
   await drift.row.locator('#composition-name').waitFor();
-  assert.ok(await open(drift.row), 'Edit opens the row');
+  await page.waitForFunction(id => document.getElementById(id).hasAttribute('data-open'), await drift.row.getAttribute('id'));
+  assert.ok(await drift.row.evaluate(el => el.contains(document.activeElement)), 'Edit leaves focus in the row');
   assert.equal(await page.locator('#view-compose .composition-editor').count(), 1);
   assert.equal(await build.row.locator('.composition-editor').count(), 0, 'the editor left the row it was in');
   assert.equal(await page.locator('#composition-loop').inputValue(), 'loop');
@@ -168,6 +196,8 @@ try {
   await page.locator('#view-compose .view-filter__count').waitFor();
   assert.equal(await shown(page, `#${await build.row.getAttribute('id')}`), true, 'a row matches by a step inside it');
   assert.equal(await shown(page, `#${await twin.row.getAttribute('id')}`), false, 'rows without the word are hidden');
+  // The row being edited lists every cue in its "Cue to add" picker; that is not a match.
+  assert.equal(await shown(page, `#${await drift.row.getAttribute('id')}`), false, 'a picker\'s other choices do not match');
   await page.keyboard.press('Escape');
   assert.equal(await shown(page, `#${await twin.row.getAttribute('id')}`), true);
 
@@ -193,6 +223,7 @@ try {
   assert.equal(await chain.locator('.variable-block-editor').count(), 1, 'and holds the editor');
   assert.match(await chain.locator('.row__line').textContent(), /1 stage(?!s).*editing/);
   assert.equal(await group.getByRole('button', {name: 'Add chain'}).count(), 1, 'the group offers Add chain again');
+  await close(page, chain);   // the operator may close it; it is still the chain in the editor
 
   // Another session sees the chain as a read-only peek with Edit.
   const elsewhere = await browser.newContext({viewport: {width: 1440, height: 900}});   // its own stored pins
@@ -210,7 +241,27 @@ try {
   await other.getByRole('button', {name: 'Remove chain'}).click();
   await second.locator(variables).getByText('Variable chain removed.').waitFor();
   await other.waitFor({state: 'detached'});
-  await chain.waitFor({state: 'detached'});   // and the first session loses the row too
+  // The first session was editing that chain in a row it had closed. The
+  // row is gone; its editor is not lost: it shows in the finder's row.
+  await chain.waitFor({state: 'detached'});
+  await finder.locator('.variable-block-editor').waitFor();
+  assert.ok(await open(finder), 'an editor whose chain was removed elsewhere stays in view');
+  // Saved elsewhere again, the chain gets its row back, and the editor
+  // arrives in it open, though nothing here asked for that row.
+  await second.locator(variables).getByRole('button', {name: 'Add chain'}).click();
+  const refinder = second.locator('#row-compose-variable-new');
+  await refinder.getByText('Enter a variable path').click();
+  await refinder.getByLabel('Nested keys, separated by spaces').fill(path);
+  await refinder.getByRole('button', {name: 'Use path'}).click();
+  await refinder.getByLabel('New block').selectOption({label: 'Pulse'});
+  await refinder.getByRole('button', {name: 'Add stage'}).click();
+  await refinder.getByRole('button', {name: 'Save variable chain'}).click();
+  await second.locator(variables).getByText('Variable chain saved.').waitFor();
+  await chain.locator('.variable-block-editor').waitFor();
+  await page.waitForFunction(id => document.getElementById(id)?.hasAttribute('data-open'), await chain.getAttribute('id'));
+  assert.equal(await finder.count(), 0, 'and the finder row is gone again');
+  await other.getByRole('button', {name: 'Remove chain'}).click();
+  await other.waitFor({state: 'detached'});
   await elsewhere.close();
 
   // Closed, the view fits one screen at this size with no sideways scroll.
@@ -240,13 +291,24 @@ try {
     await row.locator('.compose-summary').waitFor();
     await row.getByRole('button', {name: 'Edit'}).tap();
     await row.locator('#composition-name').waitFor();
+    // The editor is taller than the screen: its row starts below the shell's top bar, not under it.
+    await touch.waitForFunction(id => document.getElementById(id).contains(document.activeElement), await row.getAttribute('id'));
+    assert.ok(await inView(row.locator('.row__head .row__title')), `${label}: Edit leaves the row's head in view`);
+    const add = await row.locator('.add-slot').evaluate(el => [...el.children].every(child => child.getBoundingClientRect().right <= innerWidth));
+    assert.ok(add, `${label}: the controls that add a step stay inside the window`);
     const control = await row.locator('.row__control button').evaluate(el => el.getBoundingClientRect().height);
     assert.ok(control >= 43.5, `${label}: Play is a touch target (${control})`);
     const sizes = await row.locator('.composition-editor').locator('button, select, #composition-name')
       .evaluateAll(els => els.filter(el => el.checkVisibility()).map(el => Math.round(el.getBoundingClientRect().height)));
-    assert.ok(sizes.every(size => size >= 43), `${label}: editor controls are touch targets (${sizes})`);
+    assert.ok(sizes.every(size => size >= 43), `${label}: the editor's buttons, pickers and name are touch targets (${sizes})`);
     assert.equal(await touch.evaluate(() => document.documentElement.scrollWidth), viewport.width, `${label}: no sideways scroll`);
     await touch.screenshot({path: join(directory, `${label}-editing.png`)});
+    // New, from the top of a list that fills the screen: the draft's row is in view, ready to name.
+    await touch.evaluate(() => scrollTo(0, 0));
+    await touch.locator('#new-composition').tap();
+    await touch.locator('#row-compose-draft #composition-name:focus').waitFor();
+    assert.ok(await inView(touch.locator('#row-compose-draft #composition-name')), `${label}: New brings the draft into view`);
+    assert.equal(await touch.evaluate(() => document.documentElement.scrollWidth), viewport.width);
     await context.close();
   }
 

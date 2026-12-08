@@ -1106,7 +1106,10 @@
      [:div.button-row
       [button "save-composition" "Save composition" [:studio/composition-save false] "button primary"]
       [button "run-composition" "Save & play" [:studio/composition-save true]]
-      [:span.composition-identifier "Saved as " [:code#composition-id (:id composition)]]]]))
+      ;; The identifier follows the name until the first save, then stays.
+      [:span.composition-identifier
+       (if (some? (get-in db [:ui :composition-saved-id])) "Saved as " "Will save as ")
+       [:code#composition-id (events/composition-save-id db)]]]]))
 
 (defn slot-length
   "A step's duration as text: \"2 bars\", \"1 beat\", \"250 ms\"."
@@ -1136,7 +1139,10 @@
     "macro"
     (get {"loop" "loop" "ping-pong" "back and forth" "random" "random order"} (some-> (:loop item) name) "sequence")))
 
-(defn- composition-row [db item editing?]
+(defn- composition-row
+  "The row of a saved composition. `twin?` says another composition has the
+  same name, so the row also shows its identifier."
+  [db item editing? twin?]
   (let [id (:id item) running? (boolean (:running? item))
         macro? (= "macro" (some-> (:mode item) name))
         n (count (:slots item))]
@@ -1144,19 +1150,24 @@
               :status (if running? :running :faint)
               :values [["" (composition-kind item)]
                        ["" (str n (if macro? " cue" " step") (when (not= 1 n) "s"))]
-                       ["" (when running? "playing")]
-                       ["" (when editing? "editing")]]
+                       ["" (cond running? "playing" editing? "editing")]
+                       ["" (when twin? (events/wire-id id))]]
               :control [:button.button {:type "button" :data-icon (if running? "square" "play")
                                         :data-composition-id id
                                         :aria-label (str (if running? "Stop " "Play ") (display-name item))
                                         :on-click #(send! (if running? [:studio/composition-stop id] [:studio/composition-run id]))}
                         (if running? "Stop" "Play")]}
+     ;; The editor can arrive here from a save or an Edit; never in a closed row.
+     [row/hold (events/composition-row id) editing?]
      (if editing? [composition-editor db] [composition-summary (get-in db [:show :cues]) item])]))
 
 (defn- composition-view [db]
   (let [show (:show db) draft (get-in db [:ui :composition])
         editing (events/composition-editing db)
-        compose? (= :compose (get-in db [:ui :view]))]
+        compose? (= :compose (get-in db [:ui :view]))
+        ;; By name, as the operator reads them; the identifier settles ties.
+        compositions (sort-by (juxt (comp str/lower-case str display-name) (comp events/wire-id :id)) (:compositions show))
+        named (frequencies (map display-name compositions))]
     [:section#view-compose.view {:hidden (not compose?)}
      [:div.view-heading
       [:h1 "Compose"]
@@ -1168,8 +1179,9 @@
                                   [button "capture-macro" "Capture running" [:studio/capture-macro] "text-button"]
                                   [button "new-composition" "New" [:studio/composition-new] "text-button"]]}]
              (concat
-               (for [item (:compositions show)]
-                 ^{:key (:id item)} [composition-row db item (= (:id item) (:id editing))])
+               (for [item compositions]
+                 ^{:key (events/composition-row (:id item))}
+                 [composition-row db item (= (:id item) (:id editing)) (< 1 (named (display-name item)))])
                ;; A composition that has not been saved has no row of its own
                ;; yet. The draft Studio starts with shows only once it holds
                ;; something, or while there is nothing else to open.
@@ -1178,7 +1190,7 @@
                               ;; Only once the show has arrived: while it loads, no compositions
                               ;; is not yet known, and the row would flash.
                               (and (or (some? (:compositions show)) (some? (:cues show))) (empty? (:compositions show)))))
-                 [^{:key "draft"}
+                 [^{:key events/composition-draft-row}
                   [row/row {:id events/composition-draft-row :title (or (not-empty (:name draft)) "New composition")
                             :status :info :open? true
                             :values [["" "not saved"]

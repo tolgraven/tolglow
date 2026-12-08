@@ -19,6 +19,7 @@
             [tolglow.studio.audio-lfo-drafts :as audio-lfo-drafts]
             [tolglow.studio.spatial-drafts :as spatial-drafts]
             [tolglow.studio.show-window :as show-window]
+            [tolglow.studio.ui.row :as row]
             [tolglow.studio.view-tabs :as view-tabs]
             [tolglow.transit :as transit]
             [tolglow.studio.parameter-widgets :as widgets]
@@ -1407,11 +1408,21 @@
 (defn composition-row
   "The Compose row of the saved composition `id` (ui/row id)."
   [id]
-  (str "compose/composition/" (wire-id id)))
+  (str "compose/composition/" (row/id-part (wire-id id))))
 
 (def composition-draft-row
   "The Compose row of a composition that has not been saved yet."
   "compose/draft")
+
+(defn- name-slug
+  "A name as an identifier: lower case, letters and digits of any script,
+  one `-` between runs of them. No `.` or `/`, which mean something in a
+  keyword."
+  [title]
+  (let [s (-> (str/lower-case (str title))
+              (.replace (js/RegExp. "[^\\p{L}\\p{N}]+" "gu") "-")
+              (str/replace #"^-+|-+$" ""))]
+    (if (seq s) s "untitled")))
 
 (defn composition-draft-id
   "The identifier a new composition named `title` saves under: the name as a
@@ -1419,7 +1430,7 @@
   taken identifier would replace that composition."
   [title compositions]
   (let [taken (into #{} (map (comp wire-id :id)) compositions)
-        base (slug (str title))]
+        base (name-slug title)]
     (first (remove taken (cons base (map #(str base "-" %) (iterate inc 2)))))))
 
 (defn composition-editing
@@ -1429,14 +1440,18 @@
   (when-let [saved (some-> (get-in db [:ui :composition-saved-id]) wire-id)]
     (some #(when (= saved (wire-id (:id %))) %) (get-in db [:show :compositions]))))
 
-;; The name of the draft. A draft that has not been saved takes its
-;; identifier from the name; a saved one keeps the identifier it has, so
-;; renaming it never makes a second composition.
+(defn composition-save-id
+  "The identifier the draft saves under now. Once a save has been sent the
+  draft keeps that identifier (`:composition-saved-id`), whatever its name
+  becomes; until then it follows the name, past the identifiers the show
+  holds at this moment."
+  [db]
+  (if (some? (get-in db [:ui :composition-saved-id]))
+    (get-in db [:ui :composition :id])
+    (composition-draft-id (get-in db [:ui :composition :name]) (get-in db [:show :compositions]))))
+
 (rf/reg-event-db :studio/composition-name
-  (fn [db [_ title]]
-    (cond-> (assoc-in db [:ui :composition :name] title)
-      (nil? (composition-editing db))
-      (assoc-in [:ui :composition :id] (composition-draft-id title (get-in db [:show :compositions]))))))
+  (fn [db [_ title]] (assoc-in db [:ui :composition :name] title)))
 
 (rf/reg-event-fx :studio/composition-open
   (fn [{:keys [db]} [_ composition]]
@@ -1450,11 +1465,11 @@
                           (some? (get-in typed [:slots i :transforms]))
                           (assoc :transforms (get-in typed [:slots i :transforms]))))
                       (range) (:slots composition))]
-      ;; The editor sits in the composition's row, so that row opens.
+      ;; The editor moves into the composition's row, which opens for it
+      ;; (the view's row/hold).
       {:db (-> db
                (assoc-in [:ui :composition] (assoc (dissoc composition :running? :playback :layer-id :member-slots) :slots slots))
-               (assoc-in [:ui :composition-saved-id] (:id composition)))
-       :dispatch [:row/pin (composition-row (:id composition)) true]})))
+               (assoc-in [:ui :composition-saved-id] (:id composition)))})))
 
 (rf/reg-event-fx :studio/composition-new
   (fn [{:keys [db]} _]
@@ -1464,30 +1479,37 @@
                (assoc-in [:ui :composition-started?] true)
                (assoc-in [:ui :composition] {:id (composition-draft-id title (get-in db [:show :compositions]))
                                              :name title :mode "sequence" :loop "once" :slots []}))
-       :dispatch [:row/pin composition-draft-row true]})))
+       ;; The draft's row may be closed, or below the fold of a long list.
+       :dispatch [:row/pin composition-draft-row true]
+       :row/reveal [composition-draft-row "#composition-name"]})))
 (rf/reg-event-fx :studio/composition-save
   (fn [{:keys [db]} [_ run?]]
     ;; The show keeps a macro's card arrangement when a save omits it (#795).
-    (let [draft (dissoc (get-in db [:ui :composition]) :cards)
+    (let [first-save? (nil? (get-in db [:ui :composition-saved-id]))
           ;; A first save must not land on a saved composition's identifier:
-          ;; that would replace it. Later saves keep the identifier.
-          id (if (some? (get-in db [:ui :composition-saved-id]))
-               (:id draft)
-               (composition-draft-id (:name draft) (get-in db [:show :compositions])))
-          composition (assoc draft :id id)]
+          ;; that would replace it. From here on the draft keeps this one.
+          id (composition-save-id db)
+          composition (assoc (dissoc (get-in db [:ui :composition]) :cards) :id id)]
       (if (seq (:slots composition))
         {:db (-> db (assoc-in [:ui :composition :id] id) (assoc-in [:ui :composition-saved-id] id))
-         :studio/http {:path "/api/composition" :body composition :on-success [:studio/composition-saved id run?]}}
+         :studio/http {:path "/api/composition" :body composition
+                       :on-success [:studio/composition-saved id run?]
+                       :on-failure [:studio/composition-save-failed id first-save?]}}
         {:dispatch [:studio/failure "Add at least one cue to the composition."]}))))
+
+;; A first save that did not go through leaves a draft: its identifier
+;; follows its name again, so it cannot later land on a composition another
+;; session makes under the identifier this attempt reserved.
+(rf/reg-event-fx :studio/composition-save-failed
+  (fn [{:keys [db]} [_ id first-save? message]]
+    {:db (cond-> db
+           (and first-save? (= id (get-in db [:ui :composition-saved-id])) (nil? (composition-editing db)))
+           (assoc-in [:ui :composition-saved-id] nil))
+     :dispatch [:studio/failure message]}))
+
 (rf/reg-event-fx :studio/composition-saved
-  (fn [{:keys [db]} [_ id run? _]]
-    (let [current? (= (wire-id id) (wire-id (get-in db [:ui :composition :id])))]
-      {:db (cond-> db current? (assoc-in [:ui :composition-saved-id] id))
-       ;; A first save moves the editor from the draft row to the saved one.
-       :fx [(when current? [:dispatch [:row/pin (composition-row id) true]])
-            (if run?
-              [:dispatch [:studio/composition-run id]]
-              [:dispatch [:studio/toast "Composition saved."]])]})))
+  (fn [_ [_ id run? _]]
+    {:dispatch (if run? [:studio/composition-run id] [:studio/toast "Composition saved."])}))
 
 (rf/reg-event-fx :studio/composition-run
   (fn [_ [_ id]] {:studio/http {:path "/api/composition/run" :body {:id id} :on-success [:studio/success "Composition playing."]}}))

@@ -10,6 +10,7 @@
             [reagent.core :as r]
             ["react-dom/server" :refer [renderToStaticMarkup]]
             [tolglow.studio.events :as events]
+            [tolglow.studio.ui.row :as row]
             [tolglow.studio.checkpoints :as checkpoints]
             [tolglow.studio.operator-history :as history]
             [tolglow.studio.projection :as projection]
@@ -1663,24 +1664,31 @@
       (is (= "evening-drift-2" (events/composition-draft-id "Evening drift" saved)))
       (is (= "chase-2" (events/composition-draft-id "Chase" saved)))
       (is (= "evening-drift-3" (events/composition-draft-id "Evening drift" (conj saved {:id "evening-drift-2"}))))
-      (is (= "untitled" (events/composition-draft-id "  " saved))))
-    (testing "New starts a draft that is nobody's saved composition and opens its row"
+      (is (= "untitled" (events/composition-draft-id "  " saved)))
+      (is (= "untitled" (events/composition-draft-id "!!" saved))))
+    (testing "letters and digits of any script, and nothing a keyword reads as structure"
+      (is (= "blå-timme" (events/composition-draft-id "Blå timme" saved)))
+      (is (= "set-2-drop-v1-5" (events/composition-draft-id "Set 2 / drop v1.5" saved))))
+    (testing "rows of different identifiers are different elements"
+      (is (= 3 (count (distinct (map (comp row/dom-id events/composition-row) ["dot.x" "dot/x" "dot-x"])))))
+      (is (not= (row/dom-id (events/composition-row "draft")) (row/dom-id events/composition-draft-row))))
+    (testing "New starts a draft that is nobody's saved composition, opens its row and brings it into view"
       (let [made (transition db [:studio/composition-new])]
-        (is (= "new-composition" (get-in made [:db :ui :composition :id])))
         (is (nil? (get-in made [:db :ui :composition-saved-id])))
         (is (nil? (events/composition-editing (:db made))))
         (is (= [:row/pin events/composition-draft-row true] (:dispatch made)))
+        (is (= [events/composition-draft-row "#composition-name"] (:row/reveal made)))
+        (is (= "new-composition" (events/composition-save-id (:db made))))
         (testing "and its identifier follows the name until it is saved"
           (let [named (:db (transition (:db made) [:studio/composition-name "Evening drift"]))]
             (is (= "Evening drift" (get-in named [:ui :composition :name])))
-            (is (= "evening-drift-2" (get-in named [:ui :composition :id])))))))
+            (is (= "evening-drift-2" (events/composition-save-id named)))))))
     (testing "a saved composition keeps its identifier when renamed"
       (let [opened (transition db [:studio/composition-open (first saved)])
             renamed (:db (transition (:db opened) [:studio/composition-name "Dusk"]))]
-        (is (= [:row/pin (events/composition-row "evening-drift") true] (:dispatch opened)))
         (is (= "evening-drift" (:id (events/composition-editing (:db opened)))))
         (is (= "Dusk" (get-in renamed [:ui :composition :name])))
-        (is (= "evening-drift" (get-in renamed [:ui :composition :id])))
+        (is (= "evening-drift" (events/composition-save-id renamed)))
         (is (= "evening-drift" (get-in (transition renamed [:studio/composition-save false]) [:studio/http :body :id])))))
     (testing "a first save never lands on a saved composition, and a second keeps the first's identifier"
       (let [draft (assoc-in db [:ui :composition] {:id "evening-drift" :name "Evening drift" :mode "sequence"
@@ -1690,13 +1698,26 @@
         (is (= "evening-drift-2" (get-in first-save [:studio/http :body :id])))
         (is (= [:studio/composition-saved "evening-drift-2" false] (get-in first-save [:studio/http :on-success])))
         (is (= "evening-drift-2" (get-in again [:studio/http :body :id])))
-        (is (= "evening-drift-2" (get-in again [:db :ui :composition-saved-id])))))
-    (testing "a save opens the saved row, and Save & play then plays it"
+        (is (= "evening-drift-2" (get-in again [:db :ui :composition-saved-id])))
+        (testing "renaming while that first save is on its way does not make a second composition"
+          (let [renamed (:db (transition (:db first-save) [:studio/composition-name "Dusk"]))]
+            (is (= "evening-drift-2" (events/composition-save-id renamed)))
+            (is (= "evening-drift-2" (get-in (transition renamed [:studio/composition-save false]) [:studio/http :body :id])))))
+        (testing "a first save that fails leaves a draft whose identifier follows its name again"
+          (let [failed (transition (:db first-save) [:studio/composition-save-failed "evening-drift-2" true "No reply."])]
+            (is (= [:studio/failure "No reply."] (:dispatch failed)))
+            (is (nil? (get-in failed [:db :ui :composition-saved-id])))
+            (is (= "evening-drift-2" (events/composition-save-id (:db failed))))))
+        (testing "a failed save of a saved composition keeps it the one being edited"
+          (let [opened (:db (transition db [:studio/composition-open (first saved)]))
+                failed (transition opened [:studio/composition-save-failed "evening-drift" false "No reply."])]
+            (is (= "evening-drift" (get-in failed [:db :ui :composition-saved-id])))))))
+    (testing "Save & play plays what was saved"
       (let [draft (assoc-in db [:ui :composition :id] "slow-build")
             saved-fx (transition draft [:studio/composition-saved "slow-build" true nil])]
-        (is (= [[:dispatch [:row/pin (events/composition-row "slow-build") true]]
-                [:dispatch [:studio/composition-run "slow-build"]]]
-               (remove nil? (:fx saved-fx))))
+        (is (= [:studio/composition-run "slow-build"] (:dispatch saved-fx)))
+        (is (= [:studio/toast "Composition saved."]
+               (:dispatch (transition draft [:studio/composition-saved "slow-build" false nil]))))
         (is (= "/api/composition/run" (get-in (transition draft [:studio/composition-run "slow-build"]) [:studio/http :path])))
         (is (= "slow-build" (get-in (transition draft [:studio/composition-run "slow-build"]) [:studio/http :body :id])))
         (is (= :chase (get-in (transition draft [:studio/composition-stop :chase]) [:studio/http :body :id])))

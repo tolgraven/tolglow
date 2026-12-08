@@ -20,25 +20,27 @@
   (is (= ["Through water" "pulse"]
          (blocks/stage-names {:qa/water {:name "Through water"}} (:stages chain))))
   (is (= [] (blocks/stage-names nil [])))
-  (is (= "compose/variable/weather / density" (blocks/row-id density))))
+  (is (= "compose/variable/weather__density" (blocks/row-id density)))
+  (testing "different variables never share a row"
+    (is (= 3 (count (distinct (map blocks/row-id [[:variables (keyword "a b") :c] [:variables :a (keyword "b c")]
+                                                   [:variables :a-b :c]])))))))
 
 (deftest the-editor-sits-in-the-row-of-the-chain-it-edits
   (let [db (db-with {density chain})]
     (testing "Add chain opens the finder's row and looks for sources"
       (let [opened (transition db [::blocks/toggle])]
         (is (:open? (form (:db opened))))
-        (is (= [[:dispatch [::blocks/search]] [:dispatch [:row/pin blocks/new-row true]]] (:fx opened)))
+        (is (= [[:dispatch [::blocks/search]] [:dispatch [:row/pin blocks/new-row true]]] (take 2 (:fx opened))))
         (is (nil? (:fx (transition (:db opened) [::blocks/toggle]))))))
-    (testing "editing a saved chain opens its row"
+    (testing "editing a saved chain loads it; its row opens for the editor (row/hold, in the view)"
       (let [chosen (transition db [::blocks/choose density nil])]
         (is (= density (:path (form (:db chosen)))))
-        (is (= (:stages chain) (:stages (form (:db chosen)))))
-        (is (= [:row/pin (blocks/row-id density) true] (:dispatch chosen)))))
+        (is (= (:stages chain) (:stages (form (:db chosen)))))))
     (testing "a variable without a chain stays in the finder's row"
       (let [chosen (transition db [::blocks/choose wind :number])]
         (is (= wind (:path (form (:db chosen)))))
         (is (nil? (:dispatch chosen)))))
-    (testing "a first save closes the finder and opens the new chain's row"
+    (testing "a first save closes the finder and keeps the chain in the editor"
       (let [finding (:db (transition (:db (transition db [::blocks/toggle])) [::blocks/choose wind :number]))
             sent (transition finding [::blocks/submit :put])
             token (:pending (form (:db sent)))
@@ -47,14 +49,14 @@
         (is (= "/api/variable-block" (get-in sent [:studio/http :path])))
         (is (false? (:open? (form (:db done)))))
         (is (= "Variable chain saved." (:notice (form (:db done)))))
-        (is (= [:row/pin (blocks/row-id wind) true] (:dispatch done)))))
+        (is (= wind (:path (form (:db done)))) "the editor stays loaded, and moves to the chain's own row")))
     (testing "saving a chain that already has a row leaves the finder as it is"
       (let [editing (:db (transition (:db (transition db [::blocks/toggle])) [::blocks/choose density nil]))
             sent (transition editing [::blocks/submit :put])
             done (transition (:db sent) [::blocks/submitted (:owner (form (:db sent))) (:pending (form (:db sent)))
                                          chain {:status :accepted :revision 5}])]
         (is (:open? (form (:db done))))))
-    (testing "removing a chain clears the editor and pins nothing"
+    (testing "removing a chain clears the editor"
       (let [editing (:db (transition db [::blocks/choose density nil]))
             sent (transition editing [::blocks/submit :remove])
             done (transition (:db sent) [::blocks/submitted (:owner (form (:db sent))) (:pending (form (:db sent)))

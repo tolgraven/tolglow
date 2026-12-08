@@ -1,21 +1,98 @@
 /* Show variable chains live in Compose rows (compose-rows.css); the row
    body carries .variable-chain. The finder's row stacks the finder over
    the editor of a chain that has no row of its own yet. */
-.variable-chain fieldset {border: 0; margin: 0; padding: 0; min-width: 0}
-.variable-block-workspace {display: grid; gap: var(--space-m); grid-template-columns: minmax(0, 1fr)}
-.variable-block-workspace > fieldset .form-row {display: grid; grid-template-columns: minmax(0, 1fr); gap: .5rem}
-.variable-block-workspace > fieldset label {margin: 0}
-.variable-block-workspace > fieldset button {justify-self: start}
-.variable-chain .form-body {display: grid; gap: .85rem; padding: 0}
-.variable-chain .form-row {margin: 0}
-.variable-chain select, .variable-chain input {max-width: 100%; min-width: 0}
-.variable-chain button, .variable-chain select, .variable-chain input {min-height: 3.1429rem}
-.variable-chain summary {cursor: pointer; min-height: 3.1429rem; align-content: center}
-.variable-block-workspace .variable-block-editor {border-block-start: var(--line-width-hair) solid var(--line); padding-block-start: var(--space-m)}
-.variable-chain .block-trace-viewport {min-height: 2.2858rem}
-.variable-block-editor .button-row {display: flex; gap: .5rem; flex-wrap: wrap}
-.variable-chain [role=alert] {color: var(--danger)}
-.variable-chain .secondary {border: var(--line-width-hair) solid #48553f; border-radius: var(--radius); background: #283322; color: var(--text); padding: .55rem .9rem; font-size: var(--font-xs)}
-.variable-chain .secondary:hover {background: #35452d}
-.variable-chain .block-stage-blend, .variable-chain .block-input, .variable-chain .block-stage-add {gap: .5rem .8rem}
-.variable-chain .block-stage label {display: inline-flex; align-items: center; gap: .45rem}
+
+.variable-chain fieldset {
+  border: 0;
+  margin: 0;
+  min-width: 0;
+  padding: 0;
+}
+
+.variable-block-workspace {
+  display: grid;
+  gap: var(--space-m);
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.variable-block-workspace > fieldset .form-row {
+  display: grid;
+  gap: var(--space-xs);
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.variable-block-workspace > fieldset label {
+  margin: 0;
+}
+
+.variable-block-workspace > fieldset button {
+  justify-self: start;
+}
+
+/* Below the finder, the editor of the variable it found. */
+.variable-block-workspace > fieldset + * .variable-block-editor {
+  border-block-start: var(--line-width-hair) solid var(--line-color);
+  padding-block-start: var(--space-m);
+}
+
+.variable-chain .form-body {
+  display: grid;
+  gap: .85rem;
+  padding: 0;
+}
+
+.variable-chain .form-row {
+  margin: 0;
+}
+
+.variable-chain :is(select, input) {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.variable-chain :is(button, select, input) {
+  min-height: 3.1429rem;
+}
+
+.variable-chain summary {
+  align-content: center;
+  cursor: pointer;
+  min-height: 3.1429rem;
+}
+
+.variable-chain .block-trace-viewport {
+  min-height: 2.2858rem;
+}
+
+.variable-block-editor .button-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+}
+
+.variable-chain [role="alert"] {
+  color: var(--status-error);
+}
+
+.variable-chain .secondary {
+  background: var(--bg-4);
+  border: var(--line-width-hair) solid var(--bg-6);
+  border-radius: var(--radius);
+  color: var(--fg-0);
+  font-size: var(--font-xs);
+  padding: .55rem .9rem;
+}
+
+.variable-chain .secondary:hover {
+  background: var(--bg-5);
+}
+
+.variable-chain :is(.block-stage-blend, .block-input, .block-stage-add) {
+  gap: var(--space-xs) .8rem;
+}
+
+.variable-chain .block-stage label {
+  align-items: center;
+  display: inline-flex;
+  gap: .45rem;
+}

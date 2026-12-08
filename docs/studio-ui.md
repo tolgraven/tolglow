@@ -71,27 +71,35 @@ loop, ping-pong or random traversal. Save, save-and-play, play, stop and
 reopening saved compositions all invoke the corresponding local API.
 
 Compose is a sheet of rows under a filter (`/`). **Macros & sequences** has
-one row per saved composition: its name, how it plays (macro, sequence,
-loop, back and forth, random order), how many steps it holds, and **Play**
-or **Stop** on the line. Resting the pointer on a row peeks at its steps,
+one row per saved composition, by name: its name, how it plays (macro,
+sequence, loop, back and forth, random order), how many steps it holds, and
+**Play** or **Stop** on the line. Two compositions of one name also show
+their identifiers. Resting the pointer on a row peeks at its steps,
 read only; clicking pins it open. **Edit** loads the composition into the
 editor, which then sits inside that row. There is one draft at a time, so
-one row holds the editor; editing another replaces the draft. **New** starts
-a draft in a row of its own until its first save. **Capture running** saves
+one row holds the editor, and that row opens whenever the editor arrives in
+it; editing another replaces the draft, unsaved changes included. **New**
+starts a draft in a row of its own until its first save, and puts the
+cursor in its name. **Capture running** saves
 the cues that are playing as a macro.
 
 A composition's identifier is not a field. A new one is saved under its name
-as a slug (`Evening drift` becomes `evening-drift`), numbered when that is
-taken, so a new composition never replaces a saved one. A saved composition
-keeps its identifier when renamed. The editor shows it beside Save
-("Saved as …") because the API and agents name compositions by it.
+as a slug of its letters and digits (`Evening drift` becomes
+`evening-drift`), numbered when this Studio knows that one is taken, so a
+new composition does not replace a saved one. The host itself saves under
+whatever identifier it is given: two Studios that save new compositions of
+one name at the same moment can still land on one identifier, and the later
+save wins. Once a save has been sent the composition keeps its identifier,
+renamed or not. The editor shows it beside Save ("Will save as …", then
+"Saved as …") because the API and agents name compositions by it.
 
 **Variable chains** has one row per show variable that passes through
 stages before effects read it: the row names the variable and its stage
 count, its peek reads the chain as a sentence and plots the live value.
 **Edit** opens the stage editor in that row. **Add chain** opens a row that
 finds a variable (search the live sources, or type a path); its first save
-gives the chain its own row and closes the finder. The outcome of a save or
+gives the chain its own row and closes the finder. If another Studio removes
+the chain being edited, its editor moves to the New chain row and says so. The outcome of a save or
 removal is written under the group, since a removal takes its row with it.
 
 In **Definitions**, search the registry by effect or cue name or ID. The selected

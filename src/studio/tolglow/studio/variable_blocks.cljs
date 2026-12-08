@@ -47,7 +47,9 @@
 (defn row-id
   "The Compose row of the chain bound to `path` (ui/row id)."
   [path]
-  (str "compose/variable/" (label path)))
+  ;; Each part spelled apart, so `a b / c` and `a / b c` are two rows.
+  (str "compose/variable/"
+       (str/join "__" (map #(row/id-part (if (keyword? %) (subs (str %) 1) (str %))) (rest path)))))
 
 (def new-row
   "The Compose row that finds a variable for a new chain."
@@ -58,7 +60,8 @@
   (fn [{:keys [db]} _]
     (let [open? (not (:open? (form db)))]
       (cond-> {:db (update-form db assoc :open? open?)}
-        open? (assoc :fx [[:dispatch [::search]] [:dispatch [:row/pin new-row true]]])))))
+        open? (assoc :fx [[:dispatch [::search]] [:dispatch [:row/pin new-row true]]
+                          [:row/reveal [new-row "input[type=search], input"]]])))))
 
 (rf/reg-event-fx ::search
   (fn [{:keys [db]} _]
@@ -86,12 +89,12 @@
                                 :fixed? (contains? spec :base) :base-str (if (some? base) (pr-str base) "0.0"))))))
 
 ;; Loads the chain of `path` into the editor. A saved chain's editor sits
-;; in its row, so that row opens; a new one stays in the finder's row.
+;; in its row, which opens for it (the row's row/hold); a new one stays in
+;; the finder's row.
 (rf/reg-event-fx ::choose
   (fn [{:keys [db]} [_ path type]]
     (when (and path (nil? (:pending (form db))))
-      (cond-> {:db (choose db path type)}
-        (contains? (:bindings (settings db)) path) (assoc :dispatch [:row/pin (row-id path) true])))))
+      {:db (choose db path type)})))
 
 (defn- read-base [source]
   (let [input (readers/string-push-back-reader source)
@@ -124,19 +127,16 @@
                            :on-failure [::failed owner token]}})
           (catch js/Error e {:db (update-form db assoc :error (.-message e))}))))))
 
-
 (rf/reg-event-fx ::submitted
   (fn [{:keys [db]} [_ identity token value receipt]]
     (when (matches? db identity token :pending)
       (if (= :accepted (:status receipt))
-        (cond-> {:db (update-form db #(cond-> (assoc % :pending nil :expected value :confirmed (:revision receipt)
-                                                      :notice (if value "Variable chain saved." "Variable chain removed."))
-                                        (nil? value) (assoc :path nil :stages [])
-                                        ;; A first save ends the search for a variable.
-                                        (and value (nil? (:expected %))) (assoc :open? false)))}
-          ;; A first save gives the chain a row of its own: the editor moves
-          ;; there, so it opens.
-          value (assoc :dispatch [:row/pin (row-id (:path (form db))) true]))
+        ;; A first save ends the search for a variable and gives the chain a
+        ;; row of its own; the editor moves there once the show holds it.
+        {:db (update-form db #(cond-> (assoc % :pending nil :expected value :confirmed (:revision receipt)
+                                              :notice (if value "Variable chain saved." "Variable chain removed."))
+                                (nil? value) (assoc :path nil :stages [])
+                                (and value (nil? (:expected %))) (assoc :open? false)))}
         {:db (update-form db assoc :pending nil :error (or (:message receipt) "The change has not been confirmed."))}))))
 
 (rf/reg-event-db ::failed
@@ -235,6 +235,9 @@
                        ["" (when (contains? spec :base) "fixed input")]
                        ["" (when (and (:type spec) (not= :number (:type spec))) (name (:type spec)))]
                        ["" (when editing? "editing")]]}
+     ;; The editor can arrive from Edit, a first save or another session's
+     ;; save; never in a closed row.
+     [row/hold (row-id path) editing?]
      [watch-visibility
       (fn [visible?]
         (if editing?
@@ -247,7 +250,10 @@
   []
   (let [ui @(rf/subscribe [::ui]) saved @(rf/subscribe [::settings])
         bindings (:bindings saved)
-        new? (and (:path ui) (not (contains? bindings (:path ui))))]
+        new? (and (:path ui) (not (contains? bindings (:path ui))))
+        ;; The editor of a chain the show does not hold has no row of its
+        ;; own: a new chain's, or one another session removed meanwhile.
+        finder? (or (:open? ui) new?)]
     (into [row/group {:id "compose/variables" :title "Variable chains"
                       :meta "stages a show variable passes through"
                       :action [:button.text-button {:data-icon (if (:open? ui) "x" "plus") :type "button"
@@ -257,15 +263,15 @@
           (concat
             (for [path (sort-by pr-str (keys bindings))]
               ^{:key (pr-str path)} [chain-row path (get bindings path) ui saved])
-            [(when (:open? ui)
+            [(when finder?
                ^{:key "new"}
                [row/row {:id new-row :title "New chain" :status :info :open? true :body-class "variable-chain"
                          :values [["" (if new? (label (:path ui)) "choose a variable")]]}
                 [:div.variable-block-workspace
-                 [:fieldset {:disabled (boolean (:pending ui))} [find-variable ui]]
+                 (when (:open? ui) [:fieldset {:disabled (boolean (:pending ui))} [find-variable ui]])
                  (when new?
                    [watch-visibility (fn [visible?] [chain-editor ui saved visible?])])]])
-             (when (and (empty? bindings) (not (:open? ui)))
+             (when (and (empty? bindings) (not finder?))
                ^{:key "empty"}
                [:p.row-group__empty "No chains yet. Add chain binds a show variable to stages such as smoothing or delay."])
              (when-let [error (:error ui)] ^{:key "error"} [:p.row-group__note {:role "alert"} error])
