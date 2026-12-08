@@ -99,7 +99,7 @@ fails `choose-mac`; its log and simulator captures are in the private
 tolglow-ci run. Public workflows never name a self-hosted runner. Repository
 variables `LOCAL_MAC_NATIVE_IMAGE`, `LOCAL_MAC_NATIVE_APPS` and
 `LOCAL_MAC_PREVIEW_GPU` set to `disabled` turn each offer off. New Macs join
-with tolglow-ci's `bin/setup-mac`.
+with tolglow-ci's `bin/setup-mac`; naut is the first (Dec 2026).
 
 `studio-qa.yml` runs every nightly Studio browser QA entry (`bin/studio-qa`)
 on a hosted runner at 02:17 UTC, or chosen entries on workflow dispatch, and
