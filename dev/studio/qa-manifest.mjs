@@ -38,6 +38,7 @@ const manual = (name, script, reason, extra = {}) => ({name, status: 'manual', s
 export const entries = [
   // tolglow.qa.performance-layout scenarios.
   performanceLayout('performance-layout', null, 'performance-layout-qa.mjs'),
+  performanceLayout('mix-churn', 'mix-churn', 'mix-churn-qa.mjs'),
   performanceLayout('cue-gesture', 'gestures', 'cue-gesture-qa.mjs'),
   performanceLayout('cue-action', 'cue-actions', 'cue-action-qa.mjs'),
   performanceLayout('compose-rig-layout', 'authoring', 'compose-rig-layout-qa.mjs'),
