@@ -8,6 +8,11 @@ options:
 packages:
   TolglowSensorCore:
     path: Core
+  # Prebuilt libghostty surface with host-managed IO (MIT), for the Mac app's
+  # native terminal pane (#1335). NativeTerminal.swift builds without it.
+  GhosttyKit:
+    url: https://github.com/Lakr233/libghostty-spm.git
+    exactVersion: 1.5.2
 settings:
   base:
     AUDIENCE_DOMAIN: tolgraven.se
@@ -32,6 +37,10 @@ targets:
         INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription: Host an audience stage while its invitation is active.
         INFOPLIST_KEY_NSLocalNetworkUsageDescription: Connect to lighting equipment configured by the show operator.
         INFOPLIST_KEY_NSMicrophoneUsageDescription: Analyze the audio input you select for your show.
+    dependencies:
+      - package: TolglowSensorCore
+      - package: GhosttyKit
+        product: GhosttyTerminal
   TolglowPhone:
     type: application
     platform: iOS

@@ -76,7 +76,17 @@ retained byte history, so the session continues. ghostty-web is pinned to
 `0.4.0-next.25.g835eb27`: the older `0.4.0` stable build crashes the whole tab
 after about 1,000 lines of multi-codepoint graphemes (#1334). Compare engines with
 `node dev/studio/terminal-bench.mjs [out-dir] [reps]`; results go on #1334.
-A native libghostty surface for the macOS app is tracked in #1335.
+### Native pane in the Mac app
+
+The macOS app can show the same shell in a native Ghostty pane under the web
+view (#1335). It uses the prebuilt libghostty surface from
+[libghostty-spm](https://github.com/Lakr233/libghostty-spm) (pinned in
+`native/project.yml`) with host-managed IO (`InMemoryTerminalSession`), so the JVM stays the only PTY owner:
+- The page's Terminal pane opens the session as usual. **Native pane** in its toolbar, or ⌃` (Window › Show Terminal Pane), shows that session in the native pane.
+- `native/macOS/NativeTerminal.swift` reads the session's byte history from `GET /api/terminal?session-id&cursor`. It feeds the retained history first, then live bytes. The 1.5.2 Swift API has no replay entry point, so the pane drops any replies the emulator writes while history is parsed (`waitForPendingOutput` marks the end). Without that, queries the shell sent to an earlier view would be answered again. Keystrokes go to `/api/terminal/input` in ordered 4 KiB chunks, and resizes to `/api/terminal/resize`. The cursor and paging rules live in Core (`ShellOutput.swift`).
+- While the pane shows a session it owns the PTY size. The app sends `tolglow-native-terminal` events, and the web view stops resizing until the pane closes, then fits again.
+- Hiding the pane leaves the shell running in Studio. A build without the package shows a notice in place of the surface.
+
 
 `shell-test` runs the real bridge: account-shell resolution, a login bash PTY with
 cwd, resize and byte replay, natural exit, and tmux create-then-reuse against a

@@ -28,6 +28,7 @@ struct TolglowStudioApp: App {
 private struct ShowWindow: View {
     @StateObject private var show = LocalShow()
     @StateObject private var page = StudioPage()
+    @StateObject private var terminal = NativeTerminal()
 
     private var title: String { show.folder?.lastPathComponent ?? "Tolglow Studio" }
     private var subtitle: String {
@@ -44,7 +45,18 @@ private struct ShowWindow: View {
                         Text(show.message).font(.callout).foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity).padding(6).background(.bar)
                     }
-                    StudioWindow(url: url, runtimeId: runtime, folder: folder, page: page).id(runtime)
+                    VSplitView {
+                        StudioWindow(url: url, runtimeId: runtime, folder: folder, page: page).id(runtime)
+                            .frame(minHeight: 240)
+                        if terminal.visible {
+                            NativeTerminalPane(terminal: terminal).frame(minHeight: 120, idealHeight: 280)
+                        }
+                    }
+                    .onAppear {
+                        terminal.bind(origin: url)
+                        terminal.page = page
+                        page.showNativeTerminal = { [weak terminal] in terminal?.show(sessionId: $0) }
+                    }
                 }
             } else {
                 VStack(spacing: 16) {
@@ -77,6 +89,7 @@ private struct ShowWindow: View {
         .background(WindowReader { show.window = $0 })
         .focusedSceneObject(show)
         .focusedSceneObject(page)
+        .focusedSceneObject(terminal)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in show.stop() }
         .onAppear { show.startFromArguments() }
         // Closing a window stops its show; other windows keep theirs.
@@ -88,6 +101,7 @@ private struct ShowWindow: View {
 private struct StudioCommands: Commands {
     @FocusedObject private var show: LocalShow?
     @FocusedObject private var page: StudioPage?
+    @FocusedObject private var terminal: NativeTerminal?
 
     var body: some Commands {
         CommandGroup(after: .newItem) {
@@ -110,6 +124,10 @@ private struct StudioCommands: Commands {
                 .keyboardShortcut(.tab, modifiers: .control).disabled((page?.tabCount ?? 0) < 2)
             Button("Show Previous Tab") { page?.send("previous") }
                 .keyboardShortcut(.tab, modifiers: [.control, .shift]).disabled((page?.tabCount ?? 0) < 2)
+            Divider()
+            // The native Ghostty pane (#1335) shows the shell the page's Terminal opened.
+            Button(terminal?.visible == true ? "Hide Terminal Pane" : "Show Terminal Pane") { terminal?.toggle() }
+                .keyboardShortcut("`", modifiers: .control).disabled(terminal?.sessionId == nil)
             Divider()
         }
     }
@@ -146,6 +164,7 @@ private struct StudioWindow: NSViewRepresentable {
     }
     func makeCoordinator() -> Coordinator { Coordinator(url: url, page: page) }
     func makeNSView(context: Context) -> WKWebView {
+        page.nativeTerminalAvailable = NativeTerminal.available
         let view = studioWebView(origin: url, navigation: context.coordinator.navigation,
                                  qualification: context.coordinator.qualification, rooms: context.coordinator.rooms) {
             page.configure($0, origin: url, runtimeId: runtimeId, show: folder.lastPathComponent, folder: folder)

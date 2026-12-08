@@ -20,6 +20,10 @@ final class StudioPage: NSObject, ObservableObject, WKScriptMessageHandler {
     weak var view: WKWebView?
     private var folderPath: String?
     private var origin: URL?
+    /// Whether this build has the native Ghostty pane (#1335); set before `configure`.
+    var nativeTerminalAvailable = false
+    /// Called with a session ID when the page's Terminal asks the native pane to show it.
+    var showNativeTerminal: ((String) -> Void)?
 
     /// Install the binding before the page's first script runs. `runtimeId`
     /// is the show this window started; Studio sends it with every command and
@@ -31,7 +35,7 @@ final class StudioPage: NSObject, ObservableObject, WKScriptMessageHandler {
     func configure(_ configuration: WKWebViewConfiguration, origin: URL, runtimeId: String, show: String, folder: URL) {
         self.origin = origin
         folderPath = folder.standardizedFileURL.path
-        var binding: [String: Any] = ["runtimeId": runtimeId, "show": show]
+        var binding: [String: Any] = ["runtimeId": runtimeId, "show": show, "nativeTerminal": nativeTerminalAvailable]
         if let folderPath {
             if let tabs = FolderStore.tabs.value(for: folderPath) { binding["tabs"] = tabs }
             if let layouts = FolderStore.layouts.value(for: folderPath) { binding["layouts"] = layouts }
@@ -56,6 +60,8 @@ final class StudioPage: NSObject, ObservableObject, WKScriptMessageHandler {
             viewLabel = body["label"] as? String
             tabCount = body["count"] as? Int ?? 0
             if let folderPath, let tabs = body["tabs"] as? String { FolderStore.tabs.save(tabs, for: folderPath) }
+        case "native-terminal":
+            if let sessionId = body["sessionId"] as? String { showNativeTerminal?(sessionId) }
         case "room-view":
             if let roomView = body["room-view"] as? String { MachineStore.roomView.save(roomView) }
         case "layouts":
@@ -87,6 +93,10 @@ final class StudioPage: NSObject, ObservableObject, WKScriptMessageHandler {
     func send(_ action: String) {
         view?.evaluateJavaScript(
             "window.dispatchEvent(new CustomEvent('tolglow-view-tabs', {detail: {action: '\(action)'}}))")
+    }
+
+    func evaluate(_ script: String) {
+        view?.evaluateJavaScript(script)
     }
 
     func detach() {
