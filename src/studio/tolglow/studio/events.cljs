@@ -2002,12 +2002,25 @@
   (fn [{:keys [db]} _]
     {:db (assoc-in db [:ui :preview-settings :camera] "audience") :studio/preview [:reset nil]}))
 ;; More fog now (#1531). A rig without profiled foggers pumps the preview's own
-;; room. One with them makes fog through DMX: a fog cue or the venue fog
-;; control drives the pump, and the preview shows what that delivered.
+;; room. One with them makes fog through DMX, and the preview shows what that
+;; delivered: the rig's fog cue runs once, immediately, for its own duration.
+(defn fog-cue
+  "The cue a rig makes fog with: the first whose effect drives a fog channel,
+  else the first that it or its effect files under atmosphere."
+  [db]
+  (let [cues (get-in db [:show :cues])
+        of (fn [cue] (effect db (:effect-id cue)))
+        drives? (fn [cue] (some #{:fog "fog"} (keys (:outputs (of cue)))))
+        filed? (fn [cue] (some #{:atmosphere "atmosphere"}
+                               (concat (:tags cue) [(:category cue)] (:tags (of cue)) (:categories (of cue)))))]
+    (or (some #(when (drives? %) %) cues) (some #(when (filed? %) %) cues))))
+
 (rf/reg-event-fx :studio/preview-burst
   (fn [{:keys [db]} _]
     (if (get-in db [:show :output :atmosphere])
-      {:dispatch [:studio/toast "This rig makes fog through its DMX foggers: run a fog cue or arm venue fog control."]}
+      (if-let [cue (fog-cue db)]
+        {:dispatch [:studio/launch (:id cue) "one-shot" {:grid "off"}]}
+        {:dispatch [:studio/toast "This rig makes fog through its DMX foggers, and no cue drives them yet: add a cue with a fog output or arm venue fog control."]})
       {:studio/preview [:burst nil]})))
 
 (rf/reg-event-fx :studio/preview-resize (fn [_ [_ value]] {:studio/preview [:resize value]}))

@@ -19,19 +19,48 @@ empty to use the model’s default of zero air changes per hour or a 180-second
 half-life. Room dimensions remain in metres. The model combines the natural
 decay and the air exchange, and derives emission from delivered fog DMX.
 
+## The built-in show
+
+The built-in demo show has a floor fog machine upstage left: one DMX channel
+(universe 1, address 97) after its eight beams, profiled at 420 m³/min (#1531).
+
+- The room opens in an even haze of 0.1: fog volume at rated output density per
+  cubic metre of room air. At the default extinction of 1.25 m⁻¹ that removes
+  about 12% of the light per metre of sightline.
+- [Venue fog control](venue-fog.md#hold-a-venue-fog-level) is armed at that
+  level. The haze clears with the model's
+  180-second half-life, and the control tops it up through the fog channel in
+  half-second bursts with at least six seconds between them. **Debug → DMX
+  output** shows the channel pulse, and the bursts show as small puffs at the
+  machine.
+- The **Fog** cue on the page runs the machine at full for twelve beats, six
+  seconds at 120 BPM. That is about 42 m³, 0.07 in the 12 × 5 × 10 m room. Held
+  or toggled it keeps pumping, as a real machine would: the room goes to
+  whiteout within minutes. A running fog cue takes the machine from the
+  automatic control.
+- **Fog** under the preview, and **Pump fog into the room** in the command
+  palette, run that cue once, immediately. On any rig with profiled foggers
+  they run the first cue whose effect has a fog output, or failing that the
+  first cue filed under atmosphere. A rig with foggers and no such cue hides the
+  button, and the palette action says what is missing.
+- On a physical sink the built-in show still opens hazed, but the automatic
+  control starts disarmed. Arm it under **Connections → Venue fog**.
+
+`tolglow.demo/model` alone is the same rig in clear air with the control
+unarmed. `tolglow.demo/hazed` adds the haze and the armed control; a runtime
+created without a model uses it.
+
 ## A rig without a fog machine
 
-A rig with no profiled fogger, such as the built-in demo show, has no venue fog
-to model. The Room preview then keeps a room of its own so the beams still read
-(#1531). It uses the same unit as the venue model: fog volume at rated output
-density per cubic metre of room air.
+A rig with no profiled fogger, such as an imported show whose fixtures have no
+fog channel, has no venue fog to model. The Room preview then keeps a room of
+its own so the beams still read (#1531). It uses the same unit as the venue
+model.
 
-- The room stands in an even haze of 0.1. At the default extinction of
-  1.25 m⁻¹ that removes about 12% of the light per metre of sightline.
+- The room stands in an even haze of 0.1.
 - **Fog** under the preview pumps about 43 m³ from a floor nozzle over six
   seconds. Pressing again while it runs extends the burst, up to eight seconds
-  queued. The same action is in the command palette as **Pump fog into the
-  room**, so it can take a key, a pad or a macro step.
+  queued. The palette action does the same.
 - The cloud spreads through the room in about a minute and is even after about
   two and a half. The room is closed, so no fog leaves through a wall: one
   press adds 0.07 to the mean of a 12 × 5 × 10 m room.
@@ -46,8 +75,8 @@ density per cubic metre of room air.
 The work light also lights the haze. Turn it down for the dark-venue look.
 
 Once the rig has a fogger with **Model fog output** on, that room is replaced by
-the venue model. Fog then comes from delivered fog DMX: a fog cue, or the
-venue fog control below. The **Fog** button hides and the palette action says so.
+the venue model. Fog then comes from delivered fog DMX: a fog cue, or
+[venue fog control](venue-fog.md#hold-a-venue-fog-level).
 
 ## Reading the room preview
 

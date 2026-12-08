@@ -15,8 +15,9 @@
             [tolglow.agents :as agents])
   (:import [java.util.concurrent LinkedBlockingQueue]))
 
+;; The eight beams in clear air. The built-in show's venue fog is covered by tolglow.demo-test.
 (defmacro with-runtime [[name] & body]
-  `(let [~name (show/create-runtime)]
+  `(let [~name (show/create-runtime {:model (demo/model)})]
      (try ~@body (finally (app/stop! ~name)))))
 
 (defn apply-at! [runtime type payload time]

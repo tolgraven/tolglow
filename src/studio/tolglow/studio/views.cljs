@@ -701,6 +701,9 @@
 
 (rf/reg-sub ::room-input (fn [db _] (interop/room-input (events/room-show db))))
 
+;; Name and id only: the Fog button re-renders when the rig's fog cue changes, not on every cue edit.
+(rf/reg-sub ::fog-cue (fn [db _] (some-> (events/fog-cue db) (select-keys [:id :name]))))
+
 (rf/reg-sub ::spatial-settings (fn [db _] (get-in db [:server-projection :view :settings :spatial])))
 
 (defn room-scene
@@ -763,10 +766,14 @@
     [:input#fog-density {:type "range" :aria-label "Preview fog density" :min 0 :max 1 :step 0.01
                          :value (or (get-in db [:ui :fog]) 1)
                          :on-change #(when-let [value (number-value %)] (send! [:studio/preview-fog value]))}]
-    (when-not (get-in db [:show :output :atmosphere])
-      [:button#fog-burst.text-button {:type "button" :data-icon "cloud-fog"
-                                      :title "Pump more fog into the room. It spreads, mixes into even haze and slowly clears back to the standing level."
-                                      :on-click #(send! [:studio/preview-burst])} "Fog"])
+    (let [dmx? (get-in db [:show :output :atmosphere]) cue (when dmx? @(rf/subscribe [::fog-cue]))]
+      (when (or (not dmx?) cue)
+        [:button#fog-burst.text-button
+         {:type "button" :data-icon "cloud-fog"
+          :title (if cue
+                   (str "Run the " (:name cue) " cue once: the rig's fog machine pumps through its DMX channel.")
+                   "Pump more fog into the room. It spreads, mixes into even haze and slowly clears back to the standing level.")
+          :on-click #(send! [:studio/preview-burst])} "Fog"]))
     [:button#reset-camera.icon-button {:aria-label "Reset preview camera" :title "Reset preview camera"
                                        :on-click #(send! [:studio/preview-reset])} "⟳"]]])
 
