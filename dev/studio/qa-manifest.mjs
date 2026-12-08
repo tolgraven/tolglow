@@ -47,6 +47,7 @@ export const entries = [
   studioBrowser('agent-observation', 'agent-observation-browser-qa.mjs'),
   studioBrowser('assistant-layout', 'assistant-layout-qa.mjs'),
   studioBrowser('audience-zones', 'audience-zones-qa.mjs'),
+  studioBrowser('dmx-channel-map', 'dmx-channel-map-qa.mjs'),
   studioBrowser('event-feed-layout', 'event-feed-layout-qa.mjs'),
   studioBrowser('keyframe-ceilings', 'keyframe-browser-qa.mjs'),
   studioBrowser('reactive-effect-authoring', 'reactive-effect-authoring-qa.mjs'),
