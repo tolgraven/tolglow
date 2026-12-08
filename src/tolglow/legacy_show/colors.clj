@@ -5,7 +5,7 @@
   the import takes the named colour itself so the show replays the same.")
 
 (def ^:private x11
-  {:antiquewhite2 [238 223 204] :black [0 0 0] :blue [0 0 255] :cadetblue [95 158 160]
+  {:antiquewhite2 [238 223 204] :aquamarine [127 255 212] :black [0 0 0] :blue [0 0 255] :cadetblue [95 158 160]
    :cyan [0 255 255] :darkblue [0 0 139] :darkseagreen4 [105 139 105] :dodgerblue [30 144 255]
    :forestgreen [34 139 34] :green [0 255 0] :indianred [205 92 92] :khaki [240 230 140]
    :lightgoldenrodyellow [250 250 210] :lightgreen [144 238 144] :lightpink1 [255 174 185]
@@ -63,3 +63,8 @@
   [color]
   (let [c (if (vector? color) color (rgb color))]
     (apply format "#%02x%02x%02x" (map #(Math/round (* 255.0 (double %))) c))))
+
+(defn hsl
+  "Hue in turns, saturation and lightness of a colour name or RGB vector."
+  [color]
+  (->hsl (if (vector? color) color (rgb color))))
