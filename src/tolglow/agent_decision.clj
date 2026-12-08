@@ -69,6 +69,33 @@
                      (when (map? (:request part)) (ms-leaves [:configure i :request] (:request part))))]
     path))
 
+(def author-kinds #{:effect :cue})
+
+(def ^:private author-limit
+  "The most definitions one decision publishes."
+  4)
+
+(defn- author-refusals [author scopes]
+  (concat
+   (when (and (some? author) (not (sequential? author)))
+     [{:path [:author] :code :invalid-author :message "Author parts are a vector"}])
+   (when (and (sequential? author) (> (count author) author-limit))
+     [{:path [:author] :code :invalid-author :message (str "A decision publishes at most " author-limit " definitions")}])
+   (when (and (seq author) (not (contains? scopes :author-data)))
+     [{:path [:author] :code :out-of-scope :message "This session does not hold the author-data scope"}])
+   (for [[i part] (map-indexed vector (when (sequential? author) author))
+         :let [kind (when (map? part) (some-> (:kind part) keyword))
+               body (when (map? part) (if (= :cue kind) (:cue part) (:definition part)))]
+         refusal [(cond
+                    (not (map? part)) {:code :invalid-author :message "An author part is a map {:kind :definition|:cue}"}
+                    (not (author-kinds kind)) {:code :invalid-author :message "An author part is an effect or a cue"}
+                    (and (some? (:tier part)) (not= :dsl (keyword (:tier part))))
+                    {:code :out-of-scope :message "Only data (dsl) definitions can be authored in a decision"}
+                    (not (and (map? body) (some? (:id body))))
+                    {:code :invalid-author :message (if (= :cue kind) "A cue part carries :cue with an :id" "An effect part carries :definition with an :id")})]
+         :when refusal]
+     (assoc refusal :path [:author i]))))
+
 (def ^:private configure-limit
   "The most configure parts one decision carries (show's own cap)."
   8)
@@ -80,7 +107,7 @@
   checked with agent-wire/check-basis."
   [model decision {:keys [scopes record]}]
   (let [scopes (set scopes)
-        {:keys [id events configure]} decision]
+        {:keys [id events configure author]} decision]
     (vec
      (concat
       (when-not (and (string? id) (re-matches #"[A-Za-z0-9_.:-]{1,64}" id))
@@ -92,6 +119,7 @@
         (for [[i e] (map-indexed vector events) :when (not-any? #(contains? e %) timing-keys)]
           {:path [:events i] :code :out-of-scope
            :message "An event without :at, :in, :grid or :delay needs the immediate scope"}))
+      (author-refusals author scopes)
       (when (and (some? configure) (not (sequential? configure)))
         [{:path [:configure] :code :invalid-configure :message "Configure parts are a vector"}])
       (when (and (sequential? configure) (> (count configure) configure-limit))
@@ -121,6 +149,14 @@
   "Check decision for session and submit it as one :schedule/decide owner
   command. Returns the owner's receipt, or {:status :rejected :code ..
   :errors [..]} when a host check refuses it (nothing reaches the owner).
+
+  :author parts ({:kind :effect :definition ..} or {:kind :cue :cue ..},
+  data only, the author-data scope) publish first, each as publish_effect
+  or put_cue would, because a definition is checked on the compile worker
+  before it commits. Only when all are accepted is the rest submitted; a
+  refused author part, or a later refusal, leaves the definitions already
+  published in place, launched by nothing. The receipt lists them under
+  :authored.
   opts: :session (required), :scopes, :record (the request record it answers),
   :timeout-ms (default 2000)."
   [runtime decision {:keys [session timeout-ms] :or {timeout-ms 2000} :as opts}]
@@ -131,6 +167,12 @@
         command-id (str session "/" (:id decision))
         command (cond-> {:op :schedule/decide :command-id command-id :decision-id (:id decision)
                          :source {:adapter :agent :session-id session}}
+                  (seq (:author decision))
+                  (assoc :authored (if (sequential? (:author decision))
+                                     (mapv #(when (map? %) [(some-> (:kind %) keyword)
+                                                            (:id (if (= :cue (some-> (:kind %) keyword)) (:cue %) (:definition %)))])
+                                           (:author decision))
+                                     []))
                   (seq (:configure decision))
                   (assoc :configure (if (sequential? (:configure decision))
                                       (mapv #(cond-> % (and (map? %) (some? (:kind %))) (update :kind keyword))
@@ -145,16 +187,39 @@
       ;; A repeated delivery: its basis has moved on because of the decision
       ;; itself, so answer from the owner's history before any host check.
       cached
-      (if (= (select-keys command [:op :source :configure :cancel :move :events])
-             (select-keys (:command cached) [:op :source :configure :cancel :move :events]))
+      (if (= (select-keys command [:op :source :authored :configure :cancel :move :events])
+             (select-keys (:command cached) [:op :source :authored :configure :cancel :move :events]))
         (:ack cached)
         {:status :rejected :code :command-id-conflict :command-id command-id
          :message "Decision ID reused with different parts"})
       (seq refused)
       {:status :rejected :code (:code (first refused)) :errors refused :message (:message (first refused))}
       :else
-      ;; With a basis, the owner refuses the decision if anything committed
-      ;; after the revision these checks saw.
-      (let [reply (show/submit! runtime :command
-                                (cond-> command (:record opts) (assoc :expected-revision (:revision model))))]
-        (deref reply timeout-ms {:status :rejected :code :timeout :message "The show owner did not answer in time"})))))
+      (let [timeout {:status :rejected :code :timeout :message "The show owner did not answer in time"}
+            source (:source command)
+            ;; Publish each authored definition, stopping at the first refusal.
+            authored (reduce (fn [done [i part]]
+                               (let [kind (keyword (:kind part))
+                                     sub-id (str command-id "/author/" i)
+                                     ack (deref (if (= :cue kind)
+                                                  (show/submit! runtime :agent-cue {:cue (:cue part) :source source :command-id sub-id})
+                                                  (show/submit! runtime :definition {:kind :effects :definition (:definition part)
+                                                                                     :source source :command-id sub-id}))
+                                                timeout-ms timeout)]
+                                 (if (= :rejected (:status ack))
+                                   (reduced (assoc done :refused (assoc ack :path [:author i])))
+                                   (update done :acks conj ack))))
+                             {:acks []} (map-indexed vector (:author decision)))]
+        (if-let [refused (:refused authored)]
+          {:status :rejected :code (or (:code refused) :invalid-author) :command-id command-id
+           :message (str "author " (last (:path refused)) ": " (:message refused "refused"))
+           :details {:path (:path refused) :authored (count (:acks authored))}}
+          ;; With a basis, the owner refuses the decision if anything committed
+          ;; after the revision these checks saw, or after its own publications.
+          (let [revision (or (some :revision (rseq (:acks authored))) (:revision model))
+                reply (show/submit! runtime :command
+                                    (cond-> command (:record opts) (assoc :expected-revision revision)))
+                ack (deref reply timeout-ms timeout)]
+            (cond-> ack
+              (seq (:acks authored))
+              (assoc :authored (mapv #(select-keys % [:kind :id :version :command-id]) (:acks authored))))))))))
