@@ -5,6 +5,7 @@
             [reagent.core :as r]
             [tolglow.studio.agent-observation :as observation]
             [tolglow.studio.debug-socket]
+            [tolglow.studio.dmx-map :as dmx-map]
             [tolglow.studio.pretty :as pretty]
             [tolglow.studio.subscriber-editor :as editor]))
 
@@ -107,6 +108,8 @@
 
 (rf/reg-sub :debug/state (fn [db _] (:debug db)))
 (rf/reg-sub :debug/universes (fn [db _] (get-in db [:show :output :universes])))
+
+(rf/reg-sub :debug/rig-fixtures (fn [db _] (get-in db [:show :rig :fixtures])))
 (def filter-fields [[:type "Event type"] [:category "Category"] [:emitter "Emitter"] [:subscribers "Subscriber"]])
 
 (defn- emitter-label [id]
@@ -205,10 +208,65 @@
        [:button.button {:data-icon "eye" :on-click #(emit! [:debug/more])} "Show older events"])
      ]))
 
+(defn- level-pct [v] (str (* 100 (/ v 255)) "%"))
+
+(defn- channel-tip [n v {:keys [id name attribute part]}]
+  (str "Channel " n ", value " v
+       (when id (str " · " (or name id) " · "
+                     (case part :reserved "reserved by footprint"
+                           :fine (str (dmx-map/label attribute) " fine")
+                           (dmx-map/label attribute))))))
+
+(defn- channel-cell [i v slot]
+  (let [{:keys [kind label tint icon axis]} (some-> slot :attribute dmx-map/channel-style)
+        part (:part slot)
+        n (inc i)]
+    [:div.debug-channel
+     {:aria-label (channel-tip n v slot)
+      :title (channel-tip n v slot)
+      :data-kind (cond (= part :reserved) "reserved" kind (name kind))
+      :data-part (some-> part name)
+      :data-axis (some-> axis name)
+      :style (cond-> {"--level" (level-pct v)
+                      "gridRow" (+ 2 (* 2 (quot (mod i dmx-map/bank-size) dmx-map/columns)))
+                      "gridColumn" (inc (mod i dmx-map/columns))}
+               tint (assoc "--tint" tint)
+               (= kind :hue) (assoc "--tint" (str "oklch(.72 .1 " (js/Math.round (* 360 (/ v 255))) ")")))}
+     [:small n] [:strong v]
+     (when (and slot (not= part :reserved))
+       [:span.debug-channel-fn
+        (when icon [:span.icon {:data-icon icon :aria-hidden true}])
+        label (when (= part :fine) [:sup "fine"])])]))
+
+(defn- fixture-run [{:keys [fixture id name row column span continued? continues?]}]
+  [:<>
+   [:div.debug-fixture {:data-parity (if (even? fixture) "even" "odd")
+                        :data-continued continued? :data-continues continues?
+                        :aria-hidden true
+                        :style {"gridRow" (str (inc (* 2 row)) " / span 2")
+                                "gridColumn" (str (inc column) " / span " span)}}]
+   [:span.debug-fixture-name {:data-continued continued?
+                              :style {"gridRow" (inc (* 2 row))
+                                      "gridColumn" (str (inc column) " / span " span)}}
+    (str (or name (label id)))]])
+
+(defn- dmx-legend [slots start]
+  (let [styles (->> (subvec slots start (+ start dmx-map/bank-size))
+                    (keep #(some-> % :attribute dmx-map/channel-style))
+                    distinct)]
+    (when (seq styles)
+      [:ul.debug-dmx-legend {:aria-label "Channel functions in this bank"}
+       (for [{:keys [kind label tint icon]} styles]
+         ^{:key label} [:li {:data-kind (name kind) :style (when tint {"--tint" tint})}
+                        (if icon [:span.icon {:data-icon icon :aria-hidden true}] [:i])
+                        label])])))
+
 (defn- dmx [debug]
   (let [universes @(rf/subscribe [:debug/universes])
-        channel-bank (:bank debug 0) start (* 64 channel-bank) packet (:packet debug)
-        data (:bytes packet)]
+        fixtures @(rf/subscribe [:debug/rig-fixtures])
+        channel-bank (:bank debug 0) start (* dmx-map/bank-size channel-bank) packet (:packet debug)
+        data (:bytes packet)
+        slots (when (some? (:universe debug)) (dmx-map/universe-slots fixtures (:universe debug)))]
     [:section.debug-dmx
      [:div.debug-feed-tools
       [:label "Output universe" [:select {:aria-label "Output universe" :value (str (:universe debug))
@@ -217,13 +275,15 @@
                                 (for [u universes] ^{:key u} [:option {:value (str u)} (str "Universe " u)])]]
       (when data [:span.debug-count (str "Frame " (:frame-number packet))])]
      (if data
-       [:<> [:label.debug-bank "Channel bank" [:select {:aria-label "Channel bank" :value channel-bank :on-change #(emit! [:debug/bank (js/Number (value %))])}
-                                               (for [i (range 8)] ^{:key i} [:option {:value i} (str (inc (* 64 i)) "–" (* 64 (inc i)))])]]
+       [:<> [:div.debug-dmx-head
+             [:label.debug-bank "Channel bank" [:select {:aria-label "Channel bank" :value channel-bank :on-change #(emit! [:debug/bank (js/Number (value %))])}
+                                                (for [i (range 8)] ^{:key i} [:option {:value i} (dmx-map/bank-label slots i)])]]
+             [dmx-legend slots start]]
         [:div.debug-channels
-         (for [i (range start (+ start 64)) :let [v (aget data i)]]
-           ^{:key i} [:div.debug-channel {:aria-label (str "Channel " (inc i) ", value " v)
-                                          :style {"--level" (str (* 100 (/ v 255)) "%")}}
-                      [:small (inc i)] [:strong v]])]]
+         (for [run (dmx-map/bank-runs slots start)]
+           ^{:key (str "f" (:row run) "-" (:column run))} [fixture-run run])
+         (for [i (range start (+ start dmx-map/bank-size))]
+           ^{:key i} [channel-cell i (aget data i) (nth slots i)])]]
        [:p.debug-empty (cond (empty? universes) "No patched output universes."
                              (nil? (:universe debug)) "Select a universe to inspect its 512 output channels."
                              packet "This universe has no committed packet." :else "Waiting for a committed DMX packet.")])]))
