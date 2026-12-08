@@ -359,8 +359,9 @@
                   (seq (:move decision)) (assoc :move (vec (:move decision)))
                   (seq (:events decision)) (assoc :events (vec (:events decision))))
         cached (get-in model [:control :history command-id])
-        refused (when-not cached (refusals model decision opts))]
-    (cond
+        refused (when-not cached (refusals model decision opts))
+        result
+        (cond
       ;; A repeated delivery: its basis has moved on because of the decision
       ;; itself, so answer from the owner's history before any host check.
       cached
@@ -417,7 +418,28 @@
                 reply (show/submit! runtime :command
                                     (cond-> command (or (:record opts) (:expected-revision opts)) (assoc :expected-revision revision)))
                 ack (wait reply)]
-            (cond-> ack (seq receipts) (assoc :authored receipts))))))))
+            (cond-> ack (seq receipts) (assoc :authored receipts))))))]
+    ;; Studio lists each decision once, as its latest outcome; a repeat changes nothing.
+    (when-not cached
+      (show/record-agent-decision!
+       runtime
+       (cond-> {:command-id command-id :decision-id (:id decision) :session session
+                :parts (into {} (for [[k part] [[:author :author] [:configure :configure] [:cancel :cancel]
+                                                [:move :move] [:post :events]]
+                                      :let [n (count (when (sequential? (get decision part)) (get decision part)))]
+                                      :when (pos? n)]
+                                  [k n]))
+                :status (:status result)
+                :at-beat (get-in @(:state runtime) [:model :transport :beat])}
+         (string? (:note decision)) (assoc :note (subs (:note decision) 0 (min 280 (count (:note decision)))))
+         (:code result) (assoc :code (:code result))
+         (:message result) (assoc :message (:message result))
+         (seq (:event-ids result)) (assoc :event-ids (mapv str (:event-ids result)))
+         (seq (:authored result)) (assoc :authored (mapv #(select-keys % [:kind :id :version]) (:authored result)))
+         (seq (:configured result)) (assoc :configured (count (:configured result)))
+         (:path (first (:errors result))) (assoc :path (:path (first (:errors result))))
+         (get-in result [:details :path]) (assoc :path (get-in result [:details :path])))))
+    result))
 
 (def chat-scopes
   "What a chat session's decide tool holds: what its other tools already

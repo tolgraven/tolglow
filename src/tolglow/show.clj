@@ -409,6 +409,7 @@
                                         (:frame-revision audition) (assoc :frame-revision (:frame-revision audition)))))
             :knob-presets (knob-presets/projection model) ; knob looks (#547)
             :agent-goals (agent-goals/projection model) ; operator goals for the agent (#857)
+            :agent-decisions (some-> (:agent-decisions runtime) deref) ; agent decisions and outcomes (#853)
             :agent-rate-limits (retargets/projection model)
             :agent-event-limits (event-limits/projection model) ; per-bar events, pending, cancels (#831)
             :agent-launches-per-beat (launch-budget/setting-value model)
@@ -1059,6 +1060,8 @@
       :variable-plan (volatile! nil) :scene-eligible (atom {}) :scene-plans (volatile! {})
       :personality-views (atom nil)
       :agent-observations (agent-observation/create-store)
+      ;; The latest agent decisions and what became of them, for Studio (#853).
+      :agent-decisions (atom [])
       :launch-unit-cost launch-unit-cost
       :scene-draft (atom nil) :audition-options (:audition options)
       :audition-worker (delay (java.util.concurrent.Executors/newSingleThreadExecutor
@@ -6662,6 +6665,8 @@
   [runtime state]
   (-> (project-snapshot runtime state)
       (update :personalities personalities/without-icons)
+      ;; Studio's list names every session's decisions; an agent has its receipts.
+      (dissoc :agent-decisions)
       (as-> s (reduce (fn [s [k mark]] (cond-> s (map? (get s k)) (update k dissoc mark))) s
                       [[:auto :configured-by] [:autopilot :configured-by] [:event-subscribers :agent-owners]]))))
 
@@ -6995,6 +7000,20 @@
                                    (if (= "set_lighting_scene" tool) arguments (data/normalize-json arguments))
                                    (assoc (select-keys options [:session :basis])
                                           :store (:agent-observations runtime)))))
+
+(def ^:private agent-decision-limit 24)
+
+(defn record-agent-decision!
+  "Keep one agent decision's outcome for Studio's decision list (#853): the
+  latest agent-decision-limit, oldest first, in the runtime (not the show,
+  not saved). entry is {:command-id :decision-id :session :note :parts
+  :status :code :message :event-ids :authored :configured :at-beat}; a
+  later entry with the same command ID replaces the earlier one."
+  [runtime entry]
+  (when-let [store (:agent-decisions runtime)]
+    (swap! store (fn [entries]
+                   (let [kept (into [] (remove #(= (:command-id entry) (:command-id %))) entries)]
+                     (vec (take-last agent-decision-limit (conj kept entry))))))))
 
 (defn decision-inspection
   "The read-only views a decision's :inspect parts ask for (#853), from the

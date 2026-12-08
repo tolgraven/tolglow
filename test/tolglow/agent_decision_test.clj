@@ -405,4 +405,13 @@
           (is (= :accepted (:status mine)) (pr-str mine))
           (is (= ["lift-1"] (mapv name (:cancelled mine))) "mine reaches this conversation's own events")
           (is (= ["lift-2"] (mapv name (:event-ids next-turn))) (pr-str next-turn))))
+      (testing "Studio's list keeps each decision's latest outcome; an agent's inspection leaves it out"
+        (let [entries (into {} (map (juxt :decision-id identity)) @(:agent-decisions rt))]
+          (is (= {:status :accepted :parts {:author 2 :post 1}}
+                 (select-keys (get entries "violet") [:status :parts])))
+          (is (= [:effect :cue] (mapv :kind (:authored (get entries "violet")))))
+          (is (= [:rejected :out-of-scope [:events 0]] ((juxt :status :code :path) (get entries "now-2"))))
+          (is (= "repl" (:session (get entries "now-2"))))
+          (is (contains? (show/snapshot rt) :agent-decisions))
+          (is (not (contains? (show/dispatch-tool! rt "inspect_show" {} {:run-id "r"}) :agent-decisions)))))
       (finally (show/stop! rt)))))

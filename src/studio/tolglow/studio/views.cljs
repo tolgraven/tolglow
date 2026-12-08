@@ -38,6 +38,7 @@
             [tolglow.studio.knobs :as knobs]
             [tolglow.studio.knob-presets :as knob-presets]
             [tolglow.studio.agent-goals :as agent-goals]
+            [tolglow.studio.agent-decisions :as agent-decisions]
             [tolglow.studio.reactive-editor :as reactive-editor]
             [tolglow.studio.effect-group-mixer :as effect-group-mixer]
             [tolglow.studio.fixture-library :as fixture-library]
@@ -971,7 +972,8 @@
                [db-slice/view knob-presets-paths knob-presets/panel]] ; knob looks (#547)
               [row/group {:id "perform/autonomy" :title "Autonomy" :meta "what drives the show besides you"}
                [section-pattern-panel] [db-slice/view auto-paths auto-panel] [db-slice/view auto-plan-paths auto-plan/panel]
-               [autopilot/panel] [db-slice/view agent-goals/paths agent-goals/view]]
+               [autopilot/panel] [db-slice/view agent-goals/paths agent-goals/view]
+               [db-slice/view agent-decisions/paths agent-decisions/view]]
               [row/group {:id "perform/output" :title "Output"}
                [lighting-scenes/panel] [lighting-policy/panel] [autopilot/hdr-panel]]]
        :room [:div.performance-room [room-panel as]]
