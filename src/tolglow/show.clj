@@ -2542,6 +2542,8 @@
                                                (:defaults payload) (true? (:legacy-velocity? payload)))
           updated (-> model (assoc-in [:settings :expressive] settings) (update :revision inc))]
       {:model updated :ack {:status :accepted :revision (:revision updated)}})
+    :composition-record (let [result (composition/capture-recording model (select-keys payload [:instance-ids]))]
+                          {:model (:model result) :ack (merge {:status :accepted} (dissoc result :model))})
     :composition-draft (let [result (composition/save-draft model (select-keys payload [:slots]))]
                          {:model (:model result) :ack (merge {:status :accepted} (dissoc result :model))})
     :composition-step (let [result (composition/edit-step model (:id payload) (select-keys payload [:op :step-id :after-id :new-id :muted? :duration :param :value]) time-ms)]
@@ -7515,6 +7517,7 @@
                                                                                  (push-staging/stage-operations (:op command)))
                                                              step-edit? (= :composition/step (:op command))
                                                              draft-save? (= :composition/save-draft (:op command))
+                                                             record? (= :composition/record (:op command))
                                                              velocity-target? (= :expressive/velocity-target (:op command))
                                                              learned? (= :controllers/learned (:op command))
                                                              reply (cond
@@ -7525,6 +7528,10 @@
                                                                      ;; Hold the velocity button and touch an encoder (#470).
                                                                      (submit! runtime :expressive-velocity-target
                                                                               (select-keys payload [:device-id :cue-id :param :defaults :legacy-velocity? :expected-epoch]))
+
+                                                                     record?
+                                                                     ;; Push 3 Record (#1447) saves what it recorded through the owner.
+                                                                     (submit! runtime :composition-record (select-keys payload [:instance-ids :expected-epoch]))
 
                                                                      draft-save?
                                                                      ;; The macro draft overlay (#546) saves through the owner.
