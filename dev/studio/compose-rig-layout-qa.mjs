@@ -23,8 +23,12 @@ async function screenshot(page, path) {
   await page.screenshot({ path });
 }
 
+// A name of this run's own: the identifier comes from the name, so a host
+// that already holds an earlier run's compositions gives this one its row.
+const run = Date.now().toString(36);
+
 async function editSteps(page, slots, label, capture) {
-  await page.locator('#composition-name').fill('Evening drift · ' + label);
+  await page.locator('#composition-name').fill('Evening drift · ' + label + ' ' + run);
   for (const [index, cue] of ['ember', 'sweep', 'breathe', 'orbital'].entries()) {
     await page.locator('#slot-cue').selectOption(cue);
     await page.locator('#add-slot').click();
@@ -58,7 +62,7 @@ async function saveAndReopenAsMacro(page, slots, label, capture) {
   await page.locator('#new-composition').click();
   await slots.first().waitFor({ state: 'detached' });
   // The identifier comes from the name; the saved composition is a row.
-  const saved = page.locator('#row-compose-composition-evening-drift-' + label);
+  const saved = page.locator('#row-compose-composition-evening-drift-' + label + '-' + run);
   if (await saved.getAttribute('data-open') === null) await saved.locator('.row__head').click();
   await saved.getByRole('button', { name: 'Edit' }).click();
   await slots.nth(3).waitFor();
