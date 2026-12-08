@@ -28,7 +28,8 @@
   "A musical duration on a step knob plus its unit. `allow-zero?` adds a 0 step."
   [title duration change! & [{:keys [allow-zero?]}]]
   (let [[unit raw] (first duration)
-        unit-name (name (or unit :beats))]
+        unit (or unit :beats)
+        unit-name (name unit)]
     [:div.conduct-duration
      [:label title [knob/<step-knob> {:value (knob/number-value raw) :unit unit-name
                                       :steps (cond->> (remove zero? (knob/musical-steps unit-name)) allow-zero? (cons 0))

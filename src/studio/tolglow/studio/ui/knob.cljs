@@ -178,9 +178,9 @@
                draft (r/atom nil)
                remainder (atom 0)
                on-wheel (fn [^js event]
-                          (let [{:keys [steps value emit!]} @latest
+                          (let [{:keys [steps value emit! blocked?]} @latest
                                 pixels (geometry/wheel-pixels (.-deltaX event) (.-deltaY event) (.-deltaMode event))]
-                            (when (and pixels @node (.contains @node (.. @node -ownerDocument -activeElement)))
+                            (when (and pixels @node (not (blocked?)) (.contains @node (.. @node -ownerDocument -activeElement)))
                               (.preventDefault event)
                               (let [[n carried] (geometry/wheel-steps @remainder pixels)]
                                 (reset! remainder carried)
@@ -196,8 +196,10 @@
           steps (or (seq steps) (get musical-steps unit) (get musical-steps "beats"))
           steps (vec steps)
           fine (or fine (get fine-steps unit) 1)
-          emit! (fn [n] (when-not disabled? (on-change n (amount-text n unit))))
-          _ (reset! latest {:steps steps :value value :emit! emit!})
+          ;; A disabled <fieldset> disables the readout but not the slider div.
+          blocked? (fn [] (boolean (or disabled? (some-> @node (.closest "fieldset:disabled")))))
+          emit! (fn [n] (when-not (blocked?) (on-change n (amount-text n unit))))
+          _ (reset! latest {:steps steps :value value :emit! emit! :blocked? blocked?})
           text (str (value-label value) (when unit (str " " unit)))
           ;; A typed draft shows only while the value is still the one it set,
           ;; so a turn or an outside change while focused replaces it.
@@ -218,12 +220,12 @@
          :aria-valuemin (first steps) :aria-valuemax (or max (peek steps))
          :aria-valuenow value :aria-valuetext text
          :on-key-down (fn [^js event]
-                        (when-let [next (key-value steps value (.-key event) (.-shiftKey event) {:fine fine :max max})]
+                        (when-let [next (and (not (blocked?)) (key-value steps value (.-key event) (.-shiftKey event) {:fine fine :max max}))]
                           (.preventDefault event)
                           (when (not= next value) (emit! next))))
          ;; Inside a <label>, a click would focus the readout instead.
          :on-click (fn [^js event] (.preventDefault event))
-         :on-pointer-down (fn [event] (when (and (not disabled?) (capture! event)) (turn! event)))
+         :on-pointer-down (fn [event] (when (and (not (blocked?)) (capture! event)) (turn! event)))
          :on-pointer-move (fn [event] (when (captured? event) (turn! event)))
          :on-pointer-up release!
          :on-lost-pointer-capture release!}

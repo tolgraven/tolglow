@@ -65,3 +65,5 @@
 .step-knob input.step-knob__entry:focus:invalid { border-color: var(--status-error); }
 .step-knob--disabled { opacity: .5; }
 .step-knob--disabled .step-knob__control { cursor: default; }
+fieldset:disabled .step-knob { opacity: .5; }
+fieldset:disabled .step-knob__control { cursor: default; }
