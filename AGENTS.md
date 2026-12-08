@@ -8,6 +8,12 @@ Follow the [style guide](docs/style-guide.md) for all UI, CSS and Clojure/Clojur
 work; it is mandatory. Never `px` for sizing: `rem`/`em`, or viewport units where
 those are the point (the guide lists the few exceptions and the px→rem divisors).
 
+UI work uses the design skills (chosen here at Joen's request, #1449): invoke `frontend-design` before
+building or reshaping UI, `design-system` when adding or changing a shared
+component or token, and `design-critique` on full-page desktop and phone
+screenshots, scrolled to the bottom, before opening the PR. Fix what the
+critique finds or say in the PR why not. See style guide section 16.
+
 Read the [architecture index](docs/README.md), the [v1 contract](docs/implementation-contract-v1.md)
 and the relevant issue before architectural work.
 The later [expressive performance requirements](docs/product/expressive-performance.md)

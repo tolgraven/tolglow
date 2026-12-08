@@ -562,6 +562,12 @@ From polytope's toolchain scripts, consistent with [bin/AGENTS.md](../bin/AGENTS
   outer margins, inner padding on every edge, spacing between controls,
   alignment and balance. Passing geometry tests is not enough (tolgrAVen; the
   widths are Studio's existing rule).
+- Run the design skills (chosen here at Joen's request): `frontend-design` before building,
+  `design-system` for shared components and tokens, and `design-critique`
+  on full-page screenshots of every view the change touches, desktop and
+  phone, scrolled to the bottom (Playwright `fullPage: true`; the page
+  scrolls the document). Below the first screen is where spacing breaks
+  unseen (#1449).
 - Screenshots go in the PR, embedded, never in a new folder in the repo
   (Joen). The REST API can't upload attachments, so commit the PNGs under
   `pr-assets/<PR>/` on the PR branch, delete them in the next commit, push
