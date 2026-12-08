@@ -141,3 +141,12 @@
     (is (= [:subscribers/load] (:dispatch result)))
     (is (= (:db result) (:db (transition (:db result) [:subscribers/error stale "late"]))))
     (is (nil? (:dispatch (transition {} [:subscribers/runtime-change]))))))
+
+(deftest the-status-line-says-connection-events-held-and-events-missed
+  (is (= ["Connecting" "0 events"] (debug/status-parts {})))
+  (is (= ["Connected" "1 event"] (debug/status-parts {:status :connected :rows [{:id 1}]})))
+  (is (= ["Reconnecting" "2 events" "3 missed upstream"]
+         (debug/status-parts {:status :reconnecting :rows [{:id 1} {:id 2}] :skipped 3})))
+  (is (= ["Connected" "1 event, paused"]
+         (debug/status-parts {:status :connected :rows [{:id 1} {:id 2}] :frozen [{:id 1}]}))
+      "a paused list counts what it shows"))

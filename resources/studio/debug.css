@@ -1,9 +1,13 @@
 .debug-view { --debug-mint: #a8d9c2; --debug-line: var(--line,#374138); max-width: 98.5715rem }
 .debug-heading,.debug-feed-tools,.debug-action-head,.debug-order,.debug-form-actions { display:flex; align-items:center; gap:.8572rem; flex-wrap:wrap }
-.debug-heading { justify-content:space-between; margin-bottom:var(--space-m) }
+.debug-heading { align-items:baseline; gap:var(--space-xs) var(--space-l); margin-bottom:var(--space-m) }
 .debug-heading h1,.debug-feed-tools h2,.debug-feed-tools h3 { margin:0 }
 .debug-status,.debug-count { color:var(--muted); font:.8572rem ui-monospace,monospace }
-.debug-status[data-state]::before { content:""; display:inline-block; margin-right:.5715rem; width:.5rem; height:.5rem; border-radius:var(--radius-round); background:var(--status-warning) }
+/* The feed in one line beside the title: connection, events held, events missed. */
+.debug-status { align-items:baseline; display:flex; flex-wrap:wrap; gap:0 var(--space-xs); margin:0 }
+.debug-status>span+span::before { content:"·"; margin-inline-end:var(--space-xs) }
+.debug-status .debug-gap { font-size:inherit }
+.debug-status[data-state]::before { content:""; display:inline-block; align-self:center; width:.5rem; height:.5rem; border-radius:var(--radius-round); background:var(--status-warning) }
 .debug-status[data-state=connected]::before { background:var(--status-success) }
 .debug-tabs { display:inline-flex; flex-wrap:wrap; padding:.2143rem; gap:.2858rem; border:var(--line-width-hair) solid var(--debug-line); border-radius:var(--radius); margin-bottom:.7143rem }
 .debug-tabs button,.debug-chip { background:transparent; color:var(--muted); border:0; min-height:3.1429rem; padding:.4286rem var(--space-m); border-radius:var(--radius); font:inherit; cursor:pointer }
@@ -20,19 +24,21 @@
 .debug-filter-count { display:inline-grid; place-items:center; min-width:1.4em; border-radius:var(--radius); background:#465a48; color:#e0eddb; font:600 .7858rem ui-monospace,monospace }
 .debug-filter-panel { margin-bottom:.5715rem; padding:.5715rem; border:var(--line-width-hair) solid var(--debug-line); border-radius:var(--radius) }
 .debug-clear { margin-top:.4286rem }
-.debug-time-mobile-heading { display:none }
 .debug-view label { display:grid; gap:.2858rem; align-content:start; min-width:0; color:var(--muted); font-size:var(--font-s) }
 .debug-view :is(select,input,textarea) { width:100%; min-width:0; background:#1b221e; color:var(--text); border:var(--line-width-hair) solid var(--debug-line); padding:.4286rem .7143rem; border-radius:var(--radius) }
 .debug-view :is(input,textarea):disabled { opacity:.65 }
 .debug-view :is(button,input,textarea,select,summary):focus-visible { outline:var(--line-width) solid var(--debug-mint); outline-offset:.1429rem }
 .debug-event-list { max-height:min(62vh,48.5715rem); overflow:auto; border:var(--line-width-hair) solid var(--debug-line); border-radius:var(--radius); background:#161c18; scrollbar-gutter:stable }
-.debug-table-head,.debug-row { display:grid; grid-template-columns:7.8572rem minmax(10.3572rem,1.5fr) minmax(7.1429rem,1fr); width:100%; align-items:center; gap:.7143rem; padding:.2858rem .7143rem; text-align:left }
+/* An event is one line: when, what, from whom, to whom. Its detail opens above the list. */
+.debug-table-head,.debug-row { display:grid; grid-template-columns:7.8572rem minmax(8rem,1.2fr) minmax(7rem,1fr) minmax(7rem,1fr); width:100%; align-items:center; gap:.7143rem; padding:0 .7143rem; text-align:left }
+.debug-table-head { padding-block:.2858rem }
 .debug-table-head { position:sticky; top:0; z-index:1; background:#263029; color:var(--muted); font-size:var(--font-xs) }
-.debug-row { appearance:none; border:0; border-top:var(--line-width-hair) solid #313a33; background:transparent; color:var(--text); font:inherit; min-height:3.1429rem; cursor:pointer }
+.debug-row { appearance:none; border:0; border-top:var(--line-width-hair) solid #313a33; background:transparent; color:var(--text); font:inherit; min-height:var(--control-h-dense); cursor:pointer }
 .debug-row:hover,.debug-row[aria-pressed=true] { background:#26372e }
 .debug-row time,.debug-event-name strong,.debug-channel strong,.debug-inspector pre,.debug-catalog code { font-family:ui-monospace,SFMono-Regular,Consolas,monospace; font-variant-numeric:tabular-nums }
-.debug-row time,.debug-recipients,.debug-event-name small { color:var(--muted); font-size:var(--font-s); overflow-wrap:anywhere }
-.debug-event-name { display:grid; gap:0; min-width:0; overflow-wrap:anywhere }
+.debug-row time,.debug-recipients,.debug-event-name small { color:var(--muted); font-size:var(--font-s); min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.debug-event-name { display:contents }
+.debug-event-name strong { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 .debug-event-name strong { font-size:.9286rem; font-weight:560; color:var(--event-color,var(--debug-mint)) }
 .debug-row[data-category=audio] { --event-color:#e5bf84 }
 .debug-row[data-category=effect] { --event-color:#c9aedb }
@@ -182,17 +188,10 @@
   .debug-filters,.debug-fields { grid-template-columns:repeat(2,minmax(0,1fr)) }
   .debug-tabs { display:flex }
   .debug-tabs button { flex:1; padding:.2858rem; font-size:var(--font-s) }
-  .debug-table-head,.debug-row { grid-template-columns:minmax(5.5715rem,26%) minmax(0,1fr); gap:0 .5715rem; padding:.2858rem .5715rem }
-  .debug-row { grid-template-areas:"time event" "recipients emitter"; align-content:center }
-  .debug-row time { grid-area:time }
-  .debug-event-name { display:contents }
-  .debug-event-name strong { grid-area:event }
-  .debug-event-name small { grid-area:emitter }
-  .debug-time-mobile-heading { display:inline }
-  .debug-time-heading { display:none }
-  .debug-table-head>span:last-child { display:none }
-  .debug-row .debug-recipients { grid-area:recipients; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-size:var(--font-xs) }
-  .debug-row time { font-size:var(--font-xs) }
+  /* A phone's line keeps when, what and to whom; the emitter is in the event's detail. */
+  .debug-table-head,.debug-row { grid-template-columns:minmax(5.5715rem,24%) minmax(0,1fr) minmax(0,30%); gap:0 .5715rem; padding-inline:.5715rem }
+  .debug-event-name small,.debug-emitter-heading { display:none }
+  .debug-row .debug-recipients,.debug-row time { font-size:var(--font-xs) }
   .debug-channel { display:flex; flex-direction:column; padding:.2858rem .0715rem .4286rem }
   .debug-channels { --dmx-band:1.1429rem; column-gap:.2858rem }
   .debug-channel[data-kind] { margin-inline:.0715rem }

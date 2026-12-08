@@ -170,21 +170,24 @@
 (defn- subscribers-label [v]
   (cond (nil? v) "Unobserved" (empty? v) "None" :else (str/join ", " (map label v))))
 
-(defn- event-toolbar [{:keys [filters-open? filters skipped frozen cursor frozen-cursor]} shown total]
+(defn- event-toolbar
+  "Filters and Pause for the feed. How many events the feed holds is in the
+  view's status line; this says how many of them the list shows only when
+  that is fewer (a filter, or older events not asked for yet)."
+  [{:keys [filters-open? filters frozen cursor frozen-cursor]} shown total held]
   (let [active (keep (fn [[field title]]
                        (when-let [choice (not-empty (get filters field))]
                          (str title " · " choice)))
                      filter-fields)]
     [:div.debug-event-tools
-     [:span.debug-count (str shown " of " total " events")]
+     [:span.debug-count (when (< shown held) (str shown " of " total (if (seq active) " matching" " shown")))]
      [:button#debug-filters-toggle.button {:type "button" :aria-expanded (boolean filters-open?)
                       :aria-controls "debug-filter-controls"
                       :title (when (seq active) (str/join ", " active))
                       :on-click #(emit! [:debug/toggle-filters])}
       "Filters" (when (seq active) [:span.debug-filter-count (count active)])]
      [:button.button {:type "button" :aria-pressed (some? frozen) :on-click #(emit! [:debug/freeze])}
-      (if frozen (str "Resume · " (- (or cursor 0) (or frozen-cursor 0)) " new") "Pause feed")]
-     (when (pos? (or skipped 0)) [:span.debug-gap (str skipped " missed upstream")])]))
+      (if frozen (str "Resume · " (- (or cursor 0) (or frozen-cursor 0)) " new") "Pause feed")]]))
 
 (defn- event-list [debug]
   (let [rows (displayed-rows debug)
@@ -192,7 +195,7 @@
         shown (take (:limit debug 50) visible)
         selected (some #(when (= (:id %) (:selected debug)) %) rows)]
     [:<>
-     [event-toolbar debug (count shown) (count visible)]
+     [event-toolbar debug (count shown) (count visible) (count rows)]
      [:div#debug-filter-controls {:hidden (not (:filters-open? debug))}
       (when (:filters-open? debug)
         [:div.debug-filter-panel
@@ -213,8 +216,7 @@
      (if (seq visible)
        [:div.debug-event-list
         [:div.debug-table-head
-         [:span [:span.debug-time-heading "Local time"] [:span.debug-time-mobile-heading "Time / recipients"]]
-         [:span "Event / emitter"] [:span "Subscribers"]]
+         [:span "Local time"] [:span "Event"] [:span.debug-emitter-heading "Emitter"] [:span "Subscribers"]]
         (for [{:keys [id timestamp type category emitter subscribers]} shown]
           ^{:key id} [:button.debug-row {:id (row-id id) :type "button" :data-category (label category) :aria-pressed (= (:id selected) id)
                                          :on-click #(emit! [:debug/select-row (when (not= id (:id selected)) id)])}
@@ -306,13 +308,29 @@
                              (nil? (:universe debug)) "Select a universe to inspect its 512 output channels."
                              packet "This universe has no committed packet." :else "Waiting for a committed DMX packet.")])]))
 
+(defn status-parts
+  "The feed in one line beside the title, as its parts: its connection, how
+  many events it holds, and (only when there are any) how many the host
+  dropped before they reached this browser."
+  [debug]
+  (let [held (count (displayed-rows debug)) missed (or (:skipped debug) 0)]
+    (cond-> [(case (:status debug) :connected "Connected" :reconnecting "Reconnecting" "Connecting")
+             (str held (if (= 1 held) " event" " events") (when (:frozen debug) ", paused"))]
+      (pos? missed) (conj (str missed " missed upstream")))))
+
+(defn- status-line [debug]
+  (let [[state held missed] (status-parts debug)]
+    [:p.debug-status {:data-state (name (or (:status debug) :connecting))}
+     [:span.debug-status__state state]
+     [:span held]
+     (when missed [:span.debug-gap missed])]))
+
 (defn panel []
   (r/with-let [handle (str (random-uuid))
                _ (emit! [:debug/open handle])]
     (let [debug @(rf/subscribe [:debug/state])]
       [:section#view-debug.view.debug-view
-       [:header.debug-heading [:h1 "Debug"] [:span.debug-status {:data-state (name (or (:status debug) :connecting))}
-                                           (case (:status debug) :connected "Connected" :reconnecting "Reconnecting" "Connecting")]]
+       [:header.debug-heading [:h1 "Debug"] [status-line debug]]
        [:div.debug-tabs {:aria-label "Debug views"}
         (for [[k title] [[:events "Event feed"] [:subscribers "Subscribers"] [:dmx "DMX output"]
                          [:observation "Agent observation"]]]

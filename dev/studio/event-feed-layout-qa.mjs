@@ -92,7 +92,11 @@ async function verifySize(name,width,height) {
     const result=metrics[name]=await measure(page);
     await page.screenshot({path:join(output,name+'.png')});
     assert.equal(result.overflow,0);
-    assert.ok(result.rowHeight>=44);
+    // An event is one line: dense with a mouse, a finger tall on touch.
+    if(name==='desktop') assert.ok(result.rowHeight<=30,'desktop event row is one dense line ('+result.rowHeight+')');
+    else assert.ok(result.rowHeight>=44 && result.rowHeight<=48,name+' event row is one finger-tall line ('+result.rowHeight+')');
+    // The status line beside the title carries the feed's state and size.
+    assert.match((await page.locator('#view-debug .debug-status').innerText()).replace(/\s+/g,' '),/^Connected \d+ events, paused/);
     assert.ok(result.visible>=9,name+' visible event rows');
     await verifyFilters(page,name);
     assert.deepEqual(errors,[]);
