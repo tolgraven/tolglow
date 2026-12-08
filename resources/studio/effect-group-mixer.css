@@ -15,17 +15,7 @@
 .effect-group-mixer-summary::-webkit-details-marker { display: none; }
 .effect-group-mixer-summary:focus-visible { outline: var(--line-width) solid var(--accent); outline-offset: -.2143rem; }
 .effect-group-mixer-summary:hover { color: var(--accent); }
-.effect-group-mixer-summary::before {
-  content: "";
-  width: .4286rem;
-  height: .4286rem;
-  flex: 0 0 .4286rem;
-  border-block-start: var(--line-width-hair) solid var(--accent);
-  border-inline-end: var(--line-width-hair) solid var(--accent);
-  transform: rotate(45deg);
-}
 
-.effect-group-mixer details[open] > .effect-group-mixer-summary::before { transform: rotate(135deg); }
 
 .effect-group-mixer-heading {
   display: flex;

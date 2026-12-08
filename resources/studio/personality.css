@@ -1,8 +1,6 @@
 .personality-panel { margin-top: 1.1429rem; padding: .7143rem clamp(var(--space-m), 2vw, 1.5715rem); }
 .personality-panel summary { display: flex; align-items: center; gap: .8572rem; min-height: 4rem; cursor: pointer; list-style: none; }
 .personality-panel summary::-webkit-details-marker { display: none; }
-.personality-panel summary::after { content: ""; flex: none; width: .5715rem; height: .5715rem; margin: 0 .4286rem .2858rem auto; border: solid var(--muted); border-width: 0 .1072rem .1072rem 0; transform: rotate(45deg); }
-.personality-panel details[open] > summary::after { margin-bottom: -.2858rem; transform: rotate(225deg); }
 .personality-icon { display: block; flex: none; border-radius: 21%; user-select: none; }
 .personality-current { display: flex; align-items: center; gap: var(--space-m); min-width: 0; }
 .personality-current > div { display: grid; gap: .2143rem; min-width: 0; }
