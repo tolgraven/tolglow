@@ -750,14 +750,15 @@
                    (when (< 1 (or pages 1)) (str " · page " page "/" pages)))]]
      [:ol.push-spread-rows
       (for [y (range 7 -1 -1) :let [{:keys [name value pad bar?] swatch :color} (get by-row y)]]
-        ^{:key y}
-        (cond
+        (with-meta
+         (cond
           (= 2 y) [:li.push-spread-length [:span (if (= "beats" unit) "Length · beats" "Length")]
                    [spread-pads duration-pad false] [:strong duration]]
           (= 1 y) [:li.empty [:span "Steps"]]
           name [:li [:span name] [spread-pads pad bar?]
                 [:strong (when swatch [:i.push-spread-swatch {:style {"--cell-color" (widgets/color-css swatch)}}]) value]]
-          :else [:li.empty [:span "—"]]))]]))
+          :else [:li.empty [:span "—"]])
+         {:key y}))]]))
 
 (defn- step-editor-overlay
   "The Push step editor (#554): which sequence and page the pads show, and
