@@ -13,15 +13,6 @@
 
 (def ^:private ui-path [:ui :knob-candidates])
 
-(defn running-cues
-  "Cue IDs with a running launch, in launch order, as wire text."
-  [show]
-  (->> (:instances show)
-       (filter #(and (:cue-id %) (= "running" (events/wire-id (:phase % "running")))))
-       (sort-by :order)
-       (map (comp events/wire-id :cue-id))
-       distinct vec))
-
 (defn generate-fields
   "Fields for :knob-candidate/generate. Studio only picks a character (or
   none, so the track feel picks one): cues, seed and destination types stay
@@ -155,43 +146,65 @@
 (defn- schema-type [link] (some-> (get-in link [:schema :type]) events/wire-id))
 
 (defn- level-count
-  "How many distinct steps a stepped link has, or nil when it moves smoothly."
-  [{:keys [quantize range schema] :as link}]
+  "How many distinct steps a stepped link has, or nil when it moves smoothly.
+  The projection's :steps is the server's own count; the rest covers a link
+  without one."
+  [{:keys [quantize range schema steps] :as link}]
   (let [[a b] range
         type (schema-type link)
-        q (some-> quantize (#(if (keyword? %) (name %) %)))]
+        values (mapv events/wire-id (or (:values schema) (:options schema)))]
     (cond
+      (and (number? steps) (> steps 1)) steps
       (= "boolean" type) 2
-      (= "enum" type) (let [values (mapv events/wire-id (:values schema))
-                            [i j] (map #(.indexOf values (events/wire-id %)) [a b])]
+      (= "enum" type) (let [[i j] (map #(.indexOf values (events/wire-id %)) [a b])]
                         (when (and (>= i 0) (>= j 0)) (inc (js/Math.abs (- j i)))))
-      (and (= "integer" q) (every? number? [a b])) (min 16 (inc (js/Math.round (js/Math.abs (- b a)))))
+      (and (or (= "integer" type) (= "integer" (some-> quantize events/wire-id))) (every? number? [a b]))
+      (inc (js/Math.round (js/Math.abs (- b a))))
       (and (map? quantize) (number? (:step quantize)) (pos? (:step quantize)) (every? number? [a b]))
-      (min 16 (inc (js/Math.round (/ (js/Math.abs (- b a)) (:step quantize)))))
-      (map? quantize) 6
+      (inc (js/Math.round (/ (js/Math.abs (- b a)) (:step quantize))))
       :else nil)))
 
-(defn- curve-key [link] (keyword (events/wire-id (or (:curve link) :linear))))
+(defn- curve-spec
+  "The link's curve as easing/sample takes it: a keyword, or a map whose
+  :type is one."
+  [{:keys [curve]}]
+  (cond (map? curve) (update curve :type #(keyword (events/wire-id %)))
+        curve (keyword (events/wire-id curve))
+        :else :linear))
 
 (defn link-position
   "0–1 along the link's range at knob value x: its input window, curve,
-  direction and steps, as knobs resolve it (the glyph's y before bounds)."
+  steps and direction, as knobs/shaped and knobs/link-step resolve it."
   [link x]
   (let [[i0 i1] (map js/Number (or (:input link) [0 1]))
-        t (if (> i1 i0) (clamp01 (/ (- x i0) (- i1 i0))) (if (>= x i1) 1 0))
-        c (clamp01 (try (easing/sample (curve-key link) t) (catch :default _ t)))
+        t (cond (<= x i0) 0 (>= x i1) 1 :else (/ (- x i0) (- i1 i0)))
+        c (clamp01 (try (easing/sample (curve-spec link) t) (catch :default _ t)))
         n (level-count link)
-        c (if (and n (> n 1)) (/ (min (dec n) (js/Math.floor (* c n))) (dec n)) c)]
+        c (if (and n (> n 1)) (/ (max 0 (min (dec n) (js/Math.floor (+ (* c n) 1e-9)))) (dec n)) c)]
     (if (= "down" (events/wire-id (or (:direction link) "up"))) (- 1 c) c)))
+
+(defn- musical-time?
+  "Periods read better on a log scale: 1/4 to 4 beats is a wide range."
+  [schema]
+  (or (= "beat-ratio" (some-> (:semantic/type schema) events/wire-id))
+      (contains? #{"beats" "bars"} (some-> (:unit schema) events/wire-id))))
+
+(defn- normalise
+  "x in the destination's bounds, 0–1, or nil when the bounds are unknown."
+  [schema x]
+  (let [[lo hi] (:bounds schema)]
+    (when (and (every? number? [x lo hi]) (> hi lo))
+      (clamp01 (if (and (musical-time? schema) (pos? lo) (pos? x))
+                 (/ (js/Math.log (/ x lo)) (js/Math.log (/ hi lo)))
+                 (/ (- x lo) (- hi lo)))))))
 
 (defn- bounds-span
   "Where the link's range sits in its destination's bounds, as [from to] in
   0–1, or [0 1] when the bounds are unknown or not numbers."
   [{:keys [range schema]}]
-  (let [[a b] range [lo hi] (:bounds schema)]
-    (if (and (every? number? [a b lo hi]) (> hi lo))
-      [(clamp01 (/ (- a lo) (- hi lo))) (clamp01 (/ (- b lo) (- hi lo)))]
-      [0 1])))
+  (let [[a b] range
+        span [(normalise schema a) (normalise schema b)]]
+    (if (every? some? span) span [0 1])))
 
 (defn glyph-points
   "[x y] pairs in 0–1 (y up) tracing the link from knob 0 to knob 1."
@@ -207,46 +220,71 @@
 
 (defn- glyph-xy [[x y]] [(* x glyph-w) (- glyph-h 2 (* y (- glyph-h 4)))])
 
+(defn- colour-link? [link]
+  (if-let [type (schema-type link)] (= "color" type) (every? colour? (:range link))))
+
+(defn- mix [a b t] (mapv #(+ %1 (* t (- %2 %1))) a b))
+
 (defn- shape-glyph [link sweep]
-  (let [ends (:range link)]
-    (if (every? colour? ends)
-      (let [[a b] (if (= "down" (events/wire-id (or (:direction link) "up"))) (reverse ends) ends)]
-        [:span.suggestion-glyph.suggestion-glyph--colour
-         {:aria-hidden true :style {:background (str "linear-gradient(90deg," (css-colour a) "," (css-colour b) ")")}}
-         [:span.suggestion-glyph__tick {:style {:left (str (* 100 sweep) "%")}}]])
-      (let [points (glyph-points link 65)
-            y-at (let [[from to] (bounds-span link)] (+ from (* (- to from) (link-position link sweep))))
-            [mx my] (glyph-xy [sweep y-at])]
-        [:svg.suggestion-glyph {:aria-hidden true :viewBox (str "0 0 " glyph-w " " glyph-h) :preserveAspectRatio "none"}
-         [:line.suggestion-glyph__floor {:x1 0 :y1 (- glyph-h 2) :x2 glyph-w :y2 (- glyph-h 2)}]
-         [:polyline {:points (str/join " " (map #(str/join "," (map (fn [v] (.toFixed v 2)) (glyph-xy %))) points))}]
-         [:line.suggestion-glyph__sweep {:x1 mx :y1 0 :x2 mx :y2 glyph-h}]
-         [:circle {:cx mx :cy my :r 1.6}]]))))
+  (if (and (colour-link? link) (every? colour? (:range link)))
+    ;; Stops sampled through window, curve, steps and direction, so the colour
+    ;; under the tick is the one the link writes there.
+    (let [[a b] (:range link)
+          stops (for [k (range 9) :let [x (/ k 8)]]
+                  (str (css-colour (mix a b (link-position link x))) " " (* 100 x) "%"))]
+      [:span.suggestion-glyph.suggestion-glyph--colour
+       {:aria-hidden true :style {:background (str "linear-gradient(90deg," (str/join "," stops) ")")
+                                  "--sweep" (str (* 100 sweep) "%")}}
+       [:span.suggestion-glyph__tick]])
+    (let [points (glyph-points link 65)
+          [from to] (bounds-span link)
+          ;; The dot sits on the value the server resolved, when it is a number.
+          resolved (get-in link [:resolved :value])
+          y-at (or (when (number? resolved) (normalise (:schema link) resolved))
+                   (+ from (* (- to from) (link-position link sweep))))
+          [mx my] (glyph-xy [sweep y-at])]
+      [:svg.suggestion-glyph {:aria-hidden true :viewBox (str "0 0 " glyph-w " " glyph-h) :preserveAspectRatio "none"}
+       [:line.suggestion-glyph__floor {:x1 0 :y1 (- glyph-h 2) :x2 glyph-w :y2 (- glyph-h 2)}]
+       [:polyline {:points (str/join " " (map #(str/join "," (map (fn [v] (.toFixed v 2)) (glyph-xy %))) points))}]
+       [:line.suggestion-glyph__sweep {:x1 mx :y1 0 :x2 mx :y2 glyph-h}]
+       [:circle {:cx mx :cy my :r 1.6}]])))
 
 ;; Views
 
 (defn- input-value [event] (.. event -target -value))
 
-(defn- link-row [candidate link explain sweep connected?]
+(defn- focus-suggest!
+  "Focus + Multi-param after the focused card goes away, so keyboard focus is
+  not dropped on the page body."
+  []
+  (js/requestAnimationFrame #(some-> (js/document.querySelector ".suggest-actions > .button") (.focus))))
+
+(defn- link-row [candidate link explain sweep connected? open?]
   (let [id (events/wire-id (:id link))
+        detail-id (str "suggestion-link-" (:id candidate) "-" id)
         why (some #(when (= id (events/wire-id (:link-id %))) %) explain)
         details (remove nil? [(range-text link)
-                              (some-> (:curve link) events/wire-id)
+                              (some-> (:curve link) (#(if (map? %) (:type %) %)) events/wire-id)
                               (knobs/envelope-text link)
                               (when (not= [0 1] (mapv js/Number (:input link)))
-                                (str "knob " (str/join "–" (map number-text (:input link)))))])]
-    [:li.suggestion-link {:data-link-id id :data-status (events/wire-id (:status link)) :tab-index 0}
-     [:span.suggestion-link__label (:label link)]
-     [shape-glyph link sweep]
-     (let [{:keys [text value]} (:resolved link)]
-       [:output.suggestion-link__value {:aria-label (str (:label link) " at the sweep position") :title text}
-        (if (and (= "color" (schema-type link)) (colour? value))
-          ;; The glyph already shows the colour range; three channel numbers
-          ;; only crowd the row.
-          [:<> [:span.suggestion-link__swatch {:style {:background (css-colour value)}}] [:span.sr-only text]]
-          (or text "—"))])
-     [:div.suggestion-link__detail
-      [:span.suggestion-link__shape (str/join "  " details)]
+                                (str "knob " (str/join "–" (map number-text (:input link)))))])
+        {:keys [text value]} (:resolved link)]
+    ;; A disclosure: hover previews the detail (Joen asked for expand on
+    ;; hover), the button opens it for keyboard, touch and screen readers.
+    [:li.suggestion-link {:data-link-id id :data-status (events/wire-id (:status link)) :data-open open?}
+     [:button.suggestion-link__summary {:type "button" :aria-expanded open? :aria-controls detail-id
+                                        :title (:label link)
+                                        :on-click #(rf/dispatch [::edit [:open id] (not open?)])}
+      [:span.suggestion-link__label (:label link)]
+      [shape-glyph link sweep]
+      [:output.suggestion-link__value {:aria-label (str "at the sweep position " text)}
+       (if (and (colour-link? link) (colour? value))
+         ;; The glyph already shows the colour range; three channel numbers
+         ;; only crowd the row.
+         [:span.suggestion-link__swatch {:style {:background (css-colour value)}}]
+         (or text "—"))]]
+     [:div.suggestion-link__detail {:id detail-id}
+      (for [[i d] (map-indexed vector details)] ^{:key i} [:span d])
       (when why
         [:span.suggestion-link__why (:why why)
          (when-let [partner (:correlation why)] [:span.suggestion-link__pair (str " with " partner)])])
@@ -265,7 +303,7 @@
        (for [{:keys [label message reason]} (take 24 excluded)]
          ^{:key (str label (events/wire-id reason))}
          [:li [:span label] [:span.small.muted (str " " message)]])]])
-   [:button.text-button {:data-icon "x" :type "button" :on-click #(rf/dispatch [::discard])} "Dismiss"]])
+   [:button.text-button {:data-icon "x" :type "button" :on-click #(do (rf/dispatch [::discard]) (focus-suggest!))} "Dismiss"]])
 
 (defn- draft-card [db {:keys [candidate audition]} connected?]
   (let [ui (get-in db ui-path)
@@ -283,13 +321,13 @@
             (when (:repeated? candidate) ", no new mapping found"))]
       [:div.button-group
        [:button.button.primary {:data-icon "check" :type "button" :disabled (not connected?)
-                                :on-click #(rf/dispatch [::keep candidate value])} "Keep"]
+                                :on-click #(do (rf/dispatch [::keep candidate value]) (focus-suggest!))} "Keep"]
        [:button.button {:data-icon "shuffle" :type "button" :disabled (not connected?)
                         :title "Another suggestion" :aria-label "Reroll"
                         :on-click #(rf/dispatch [::reroll])}]
        [:button.button {:data-icon "x" :type "button" :disabled (not connected?)
                         :title "Discard the suggestion" :aria-label "Discard"
-                        :on-click #(rf/dispatch [::discard])}]]]
+                        :on-click #(do (rf/dispatch [::discard]) (focus-suggest!))}]]]
      [:input.knob-slider.suggestion__sweep
       {:type "range" :min 0 :max 1 :step 0.01 :value value :disabled (not connected?)
        :aria-label "Sweep the suggestion in the Room"
@@ -298,33 +336,40 @@
        :on-change #(rf/dispatch [::audition (js/parseFloat (input-value %))])}]
      [:ul.suggestion__links
       (for [link (:links candidate)]
-        ^{:key (events/wire-id (:id link))} [link-row candidate link (:explain candidate) value connected?])]
+        ^{:key (events/wire-id (:id link))}
+        [link-row candidate link (:explain candidate) value connected? (true? (get-in ui [:open (events/wire-id (:id link))]))])]
      [knobs/add-link-form db (candidate-link-target candidate) connected? "Add a destination"]]))
 
 (def ^:private character-icons {"energy" "zap" "colour" "palette" "motion" "move"})
 
 (defn actions
-  "+ Multi-param buttons for the Multi-params panel header: one click generates a draft
-  from the running cues, with the track feel's character or a chosen one."
+  "+ Multi-param buttons for the Multi-params panel header: one click
+  generates a draft from the running cues, with the track feel's character or
+  a chosen one. With nothing running they stay focusable (aria-disabled) and
+  say why when pressed, which a title alone can't do on touch."
   [db]
   (let [projection (get-in db [:show :knob-candidates])
         connected? (get-in db [:connection :connected?])
-        running? (seq (running-cues (:show db)))
-        disabled (or (not connected?) (not running?))
-        why (when-not running? "Start a cue first: suggestions come from running cues")]
+        ;; The server counts every running launch, cue or not.
+        running? (some #(= "running" (events/wire-id (:phase % "running"))) (get-in db [:show :instances]))
+        why (when-not running? "Start a cue first: suggestions come from running cues.")
+        press (fn [character] #(if why
+                                  (rf/dispatch [::edit [:error] why])
+                                  (rf/dispatch [::generate character])))]
     [:div.button-group.suggest-actions {:role "group" :aria-label "Suggest a multi-param"}
      ;; Primary until a suggestion is open; then Keep is the one primary action.
      [:button {:class ["button" (when-not (:status projection) "primary")]
-               :data-icon "plus" :type "button" :disabled disabled
+               :data-icon "plus" :type "button" :disabled (not connected?) :aria-disabled (boolean why)
                :title (or why "Suggest a multi-param from the running cues")
-               :on-click #(rf/dispatch [::generate nil])} "Multi-param"]
+               :on-click (press nil)} "Multi-param"]
      (for [{:keys [id name]} (:characters projection)
            :let [id (events/wire-id id)]]
        ^{:key id}
-       [:button.button {:data-icon (character-icons id "sparkles") :type "button" :disabled disabled
+       [:button.button {:data-icon (character-icons id "sparkles") :type "button"
+                        :disabled (not connected?) :aria-disabled (boolean why)
                         :title (or why (str "Suggest a " (str/lower-case name) " multi-param"))
                         :aria-label (str "Suggest " name)
-                        :on-click #(rf/dispatch [::generate id])}])]))
+                        :on-click (press id)}])]))
 
 (defn draft
   "The suggested multi-param, at the top of the Multi-params list, or why none could

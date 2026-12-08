@@ -41,12 +41,15 @@
         (accepted! @(show/submit! host :modulation-bind {:instance-id id :param param :binding binding})
                    (str "bind " cue " " param)))
       (browser! origin directory "browser")
+      ;; Studio sends no seed; a fixed one makes the reroll sequence repeatable.
+      (repl! {:op :knob-candidate/generate :seed 11})
+      (browser! origin directory "rerolls")
       ;; Studio no longer picks cues: a REPL selection of only the cues without
       ;; parameters shows the explanation.
       (repl! {:op :knob-candidate/generate :cue-ids ["gather-path" "colour-drift"]})
       (browser! origin directory "insufficient")
       ;; REPL -> Studio: the open page follows a REPL generation and audition.
-      ;; The kept Lift knob drives the colour destinations, which a fresh
+      ;; The kept Lift knob may drive colour destinations, which a fresh
       ;; candidate leaves out since #737; share them so a Colour candidate exists.
       (repl! {:op :knob-candidate/generate :seed 30 :character :colour :include-knob-driven? true})
       (repl! {:op :knob-candidate/audition :value 0.2})

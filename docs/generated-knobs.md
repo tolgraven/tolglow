@@ -344,9 +344,9 @@ The generator also runs without a show owner:
 
 Studio calls a linked knob a **multi-param**, since anything can drive it, not
 only a knob. **Perform → Live → Multi-params** has **+ Multi-param** in its
-header: one click sends `:knob-candidate/generate` with nothing else, so the
-show picks the seed and the character from the running cues and the track
-feel. The three icon buttons beside it (Energy, Colour, Motion) pin
+header: one click sends `:knob-candidate/generate` with nothing else: the show
+derives a seed from the command ID and draws the character from the track
+feel, over every running cue. The three icon buttons beside it (Energy, Colour, Motion) pin
 `:character`. Studio sends no cue selection, seed or types: those are REPL and
 agent options (above), and Studio shows whatever candidate they make.
 
@@ -355,14 +355,18 @@ editable name, its character (the seed and score are in its tooltip),
 **Keep**, **Reroll** and **Discard**, a sweep slider, and one line per link.
 A line shows the label, a shape glyph and the value at the sweep position (a
 swatch for a colour). The glyph draws the destination from knob 0 to knob 1
-inside its schema bounds, through the link's knob window, curve, direction
-and steps, with the sweep position marked, so a link that uses a sliver of
-its range looks flat; a colour draws its gradient. Hovering or focusing a line
-opens its range in sweep order, curve, envelope, knob window, why it was
-chosen (with its correlated partner) and **Drop**. Moving the slider auditions
+inside its schema bounds (log-scaled for beat periods), through the link's
+knob window, curve, direction and the projection's step count, with the dot
+on the value the server resolved at the sweep position, so a link that uses a
+sliver of its range looks flat; a colour draws its gradient through the same
+curve. Hovering or focusing a line
+previews its range in sweep order, curve, envelope, knob window, why it was
+chosen (with its correlated partner) and **Drop**; the line is a button that
+opens it for keyboard, touch and screen readers. Moving the slider auditions
 the candidate in the Room; the Room banner then reads **Suggested
 multi-param** with **Stop audition** instead of the scene Apply buttons. A
-kept knob with a recipe gets a **Regenerate** button on its own card. A
+kept knob with a recipe gets an icon button on its own card that regenerates
+it from the recipe. A
 selection with too few parameters shows the explanation, the excluded
 parameters behind a disclosure, and **Dismiss**.
 

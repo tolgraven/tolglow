@@ -1,7 +1,6 @@
 /* Suggest a multi-param (#667): src/studio/tolglow/studio/knob_candidates.cljs.
    The header's + Multi-param group, the draft card at the top of the
-   Multi-params list and its one-line destination rows, which open on hover or
-   focus. */
+   Multi-params list and its one-line destination rows. */
 
 .knobs-panel .panel-top>.suggest-actions {
   flex-wrap: nowrap;
@@ -30,7 +29,7 @@
   align-items: center;
   display: grid;
   gap: .6rem;
-  grid-template-columns: minmax(0,1fr) auto auto;
+  grid-template-columns: minmax(0,1fr) minmax(0,auto) auto;
 }
 
 .suggestion__name {
@@ -57,6 +56,9 @@
 .suggestion__meta {
   color: var(--muted);
   font-size: var(--font-xxs);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
@@ -85,27 +87,40 @@
 }
 
 .suggestion-link {
-  align-items: center;
   border-top: var(--line-width-hair) solid var(--line);
-  display: grid;
   font-size: var(--font-xs);
-  gap: .15rem .6rem;
+}
+
+.suggestion-link:hover,
+.suggestion-link[data-open=true] {
+  background: var(--bg-4);
+}
+
+/* The summary is a full-row button: label, glyph, value. */
+
+.suggestion-link__summary {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  color: inherit;
+  cursor: pointer;
+  display: grid;
+  font: inherit;
+  gap: .6rem;
   grid-template-columns: minmax(0,1fr) 4.5rem minmax(3.5rem,max-content);
   padding: .3rem .25rem;
-}
-.suggestion-link:hover,
-
-.suggestion-link:focus-within {
-  background: var(--bg-2,rgb(255 255 255 / .03));
+  text-align: left;
+  width: 100%;
 }
 
-.suggestion-link:focus-visible {
+.suggestion-link__summary:focus-visible {
   outline: var(--line-width) solid var(--accent);
   outline-offset: -.1rem;
 }
 
 .suggestion-link__label {
-  color: var(--fg-1,var(--text));
+  color: var(--text);
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -113,15 +128,16 @@
 }
 
 .suggestion-link__value {
-  max-width: 8rem;
-  overflow: hidden;
-  text-overflow: ellipsis;
   color: var(--muted);
   font-size: var(--font-xxs);
   font-variant-numeric: tabular-nums;
   justify-self: end;
+  max-width: 8rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
+
 .suggestion-link__swatch {
   border: var(--line-width-hair) solid var(--line);
   border-radius: var(--radius-xxs);
@@ -132,11 +148,13 @@
 }
 
 .suggestion-link[data-status=dangling] .suggestion-link__label,
-
 .suggestion-link[data-status=inactive] .suggestion-link__label {
   color: var(--muted);
 }
-/* Opens on hover and keyboard focus; a tap focuses the row on touch. */
+
+/* Hover previews the detail (Joen asked for expand on hover); the summary
+   button opens it for keyboard, touch and screen readers. Rows grow while
+   open on purpose: the detail is the expansion. */
 
 .suggestion-link__detail {
   align-items: center;
@@ -145,17 +163,13 @@
   flex-wrap: wrap;
   font-size: var(--font-xxs);
   font-variant-numeric: tabular-nums;
-  gap: .6rem;
-  grid-column: 1/-1;
+  gap: .25rem .75rem;
+  padding: 0 .25rem .35rem;
 }
+
 .suggestion-link:hover>.suggestion-link__detail,
-
-.suggestion-link:focus-within>.suggestion-link__detail {
+.suggestion-link[data-open=true]>.suggestion-link__detail {
   display: flex;
-}
-
-.suggestion-link__shape {
-  white-space: pre;
 }
 
 .suggestion-link__why {
@@ -170,6 +184,7 @@
 .suggestion-link__detail>.text-button {
   margin-left: auto;
 }
+
 /* Shape glyph: the destination from knob 0 to 1 inside its bounds. */
 
 .suggestion-glyph {
@@ -214,6 +229,7 @@ svg.suggestion-glyph circle {
 .suggestion-glyph__tick {
   background: var(--text);
   bottom: -.2rem;
+  left: var(--sweep,50%);
   margin-left: -.0625rem;
   position: absolute;
   top: -.2rem;
@@ -260,11 +276,12 @@ svg.suggestion-glyph circle {
   .suggestion__head>.button-group>.button {
     min-height: var(--control-h);
   }
-  .suggestion .suggestion__sweep {
+  .suggestion .suggestion__sweep,
+  .suggestion__name,
+  .suggestion-link__summary,
+  .suggestion-empty summary,
+  .suggestion-empty>.text-button {
     min-height: var(--control-h);
-  }
-  .suggestion-link {
-    padding-block: .6rem;
   }
   .suggestion-link__detail>.text-button {
     min-height: var(--control-h);

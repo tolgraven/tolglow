@@ -1241,7 +1241,7 @@ A refusal reads the same from both sides: linking a missing parameter returns
 previous links. A destination that disappears later stays in the projection as
 `:status :dangling` with a `:reason`.
 
-In Studio, **Perform → Live → Knobs** shows the same knob: the slider, and per
+In Studio, **Perform → Live → Multi-params** shows the same knob: the slider, and per
 link the label, resolved text and status. Moving the slider sends `:knob/set`;
 **Add destination**, the range fields, **Direction**, **Curve** and **Remove**
 send `:knob/link`, `:knob/unlink` and `:knob/remove`. After the REPL turns the
@@ -1428,7 +1428,7 @@ Studio, Push and the REPL read `:knob-presets` in the show snapshot and send
 ;; => (:selected :empty :empty :empty :empty :empty :empty :empty)
 ```
 
-In Studio, **Perform → Live → Knobs → Knob looks** lists the same eight slots.
+In Studio, **Perform → Live → Knob looks** (below Multi-params) lists the same eight slots.
 **Save**, **Recall**, **Overwrite** and **Clear** send those commands with the
 shown slot as `:expected`. A REPL save or recall changes the strip on the next
 snapshot, and a Studio recall moves the knobs the REPL reads. Saving into a
@@ -1539,7 +1539,7 @@ A linked knob drives an LFO's band and morph time through an `:audio-lfo`
 destination ([Linked knobs](audio-shaped-lfo.md#linked-knobs)). The REPL sends
 `:knob/create`, `:knob/link` and `:knob/set`; the Studio card's **Link knob**
 sends the same `:knob/link` or `:knob/create`, and its sliders send `:knob/set`
-as the Knobs panel does. Both read the knob in `[:knobs :knobs]` and the LFO's
+as the Multi-params panel does. Both read the knob in `[:knobs :knobs]` and the LFO's
 `:knobs` list, so a REPL turn moves the card's slider and band, and a Studio
 link appears in `(audio-lfo/lfo-view model :bass)`.
 
@@ -1630,7 +1630,7 @@ In Studio, where linked knobs are called multi-params, **Perform → Live →
 Multi-params** has **+ Multi-param** and three character buttons in its
 header, and a draft card with a sweep slider, one line per link (shape glyph,
 value; hover for range, curve, explanation and **Drop**), **Keep**,
-**Reroll** and **Discard**. A kept knob's card has **Regenerate** for its
+**Reroll** and **Discard**. A kept knob's card has an icon button that regenerates it from its
 recipe. The Room banner reads **Suggested multi-param** while one is
 auditioned. A REPL generation or audition moves the open panel and slider. A
 refusal reads the same from both sides: auditioning with no candidate returns

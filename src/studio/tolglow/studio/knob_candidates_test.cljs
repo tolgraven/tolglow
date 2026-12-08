@@ -26,9 +26,6 @@
                          :resolved {:text "1 beats"}}]
                 :explain [{:link-id "strobe-level" :why "Intensity 0.4 → 1.0" :correlation "brighter but shorter pulses"}]}}})
 
-(deftest running-cues-are-listed-once-in-launch-order
-  (is (= ["wash-tide" "strobe"] (candidates/running-cues show))))
-
 (deftest generate-fields-send-only-a-chosen-character
   (is (= {} (candidates/generate-fields nil)))
   (is (= {} (candidates/generate-fields "")))
@@ -43,9 +40,20 @@
     (testing "a falling link starts high"
       (is (= 1 (candidates/link-position duty 0)))
       (is (= 0 (candidates/link-position duty 1))))
-    (testing "beat ratios step"
-      (is (= #{0 0.2 0.4 0.6 0.8 1} (set (map #(js/Number (.toFixed (candidates/link-position period %) 3))
-                                              (map #(/ % 100) (range 101))))))))
+    (testing "beat ratios step through the server's own step count"
+      (is (= #{0 0.25 0.5 0.75 1} (set (map #(js/Number (.toFixed (candidates/link-position (assoc period :steps 5) %) 3))
+                                            (map #(/ % 100) (range 101))))))
+      (is (= 0.5 (candidates/link-position period 0.5)) "without :steps a ratio link draws smooth")))
+  (testing "an integer schema steps even without :quantize"
+    (let [link {:range [0 2] :direction :up :curve :linear :schema {:type :integer :bounds [0 4]}}]
+      (is (= [0 0 0.5 1] (mapv #(candidates/link-position link %) [0 0.3 0.5 1])))))
+  (testing "a map curve is sampled, not drawn linear"
+    (is (= 0.25 (candidates/link-position {:range [0 1] :curve {:type "power" :exponent 2}} 0.5))))
+  (testing "periods sit on a log scale in their bounds"
+    (let [link {:range [0.25 4] :direction :up :curve :linear :input [0 1]
+                :schema {:type :number :bounds [0.125 8] :unit :beats}}]
+      (is (= [0.5 0.5 0.5] (mapv #(js/Number (.toFixed % 3)) (map second (candidates/glyph-points (assoc link :range [1 1]) 3)))))
+      (is (< 0.16 (second (first (candidates/glyph-points link 2))) 0.17))))
   (testing "points sit inside the destination's bounds"
     (let [link {:range [0.25 0.75] :direction :up :curve :linear :input [0 1] :schema {:type :number :bounds [0 1]}}]
       (is (= [[0 0.25] [0.5 0.5] [1 0.75]] (candidates/glyph-points link 3)))))
