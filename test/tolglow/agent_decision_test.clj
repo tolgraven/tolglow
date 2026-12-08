@@ -73,6 +73,13 @@
           (is (= ["d"] (:event-ids again)) (pr-str again))
           (is (= [:rejected :command-id-conflict] ((juxt :status :code) reused)) "the same ID with other parts is refused")
           (is (= #{"b" "c" "d"} (set (upcoming rt))))))
+      (testing "an over-quota decision is refused by name and applies nothing"
+        (let [before (show/schedule rt)
+              many (decide-at! rt 1100 {:id "q1" :cancel [{:event-ids ["c"]}]
+                                        :events (mapv #(set-mood (str "q" %) 20 %) (range 9))}
+                               {:session "chat" :scopes control})]
+          (is (= [:rejected :rate-limited] ((juxt :status :code) many)) (pr-str many))
+          (is (= (:upcoming before) (:upcoming (show/schedule rt))) "the cancel part did not apply")))
       (testing "an agent cannot cancel another session's events in a decision"
         (let [other (decide-at! rt 1200 {:id "o1" :cancel [{:event-ids ["c"]}] :events [(set-mood "o" 9 1)]}
                                 {:session "other" :scopes control})]
