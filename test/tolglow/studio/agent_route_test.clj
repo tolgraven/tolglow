@@ -187,6 +187,22 @@
         (is (= "accepted" (get-in (tool! {:tool "set_lighting_budget" :arguments {:limit 0.5}}) [:body :status])))
         (let [{:keys [status body]} (tool! {:tool "set_lighting_budget" :arguments {:limit 0.9}})]
           (is (= [422 "agent-budget-loosening"] [status (get-in body [:details :code])]))))
+      (testing "connection setup goes through the same route (#1488)"
+        (let [{:keys [status body]} (tool! {:tool "inspect_connections"})
+              config (get-in body [:sync :config])]
+          (is (= 200 status))
+          (is (map? config))
+          (let [{:keys [status body]} (tool! {:tool "configure_connections" :command-id "link-port"
+                                              :arguments {:target "sync" :op "configure"
+                                                          :config (assoc-in config [:link :port] 17321)}})]
+            (is (= [200 "accepted" "http-agent/agent/link-port"] [status (:status body) (:command-id body)])))
+          (is (= 17321 (get-in (tool! {:tool "inspect_connections"}) [:body :sync :config :link :port]))
+              "the JSON an agent read back is the JSON it may send"))
+        (let [{:keys [status body]} (tool! {:tool "configure_connections"
+                                            :arguments {:target "output" :op "configure" :config {:pause-look {:level 1}}}})]
+          (is (= [422 "rejected" "invalid-connection-request"] [status (:status body) (:code body)])))
+        (let [{:keys [status body]} (tool! {:tool "configure_connections" :arguments {:target "fog" :op "configure"}})]
+          (is (= [422 "invalid-tool-call"] [status (:code body)]) "the declared schema names the targets")))
       (testing "the operator credential is refused on the agent route"
         (let [signed (request! :get "/api/state" as-operator)
               cookie (first (str/split (:cookie signed) #";"))]

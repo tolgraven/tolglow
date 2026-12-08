@@ -215,6 +215,25 @@
                  :properties {:id {:type "string" :description "Action id, e.g. show/pause."}
                               :args {:type "object" :description "The action's arguments, if it takes any."}}
                  :required ["id"] :additionalProperties false}}
+   {:name "inspect_connections"
+    :description (str "Read connection state: the sync session with each adapter's saved configuration (MIDI, Pro DJ Link, Ableton Link, Live bridge), "
+                      "the show clock and its source, MIDI ports, audio capture status and inputs, and how output frames are delivered. "
+                      "A list the host could not read comes back as {error}.")
+    :parameters {:type "object" :properties {} :additionalProperties false}}
+   {:name "configure_connections"
+    :description (str "Set up connections, as Studio's Connections view does. target sync: op configure {config} saves adapter pairings without opening a device "
+                      "(config as inspect_connections returns it under sync.config; send the whole config), connect opens every enabled adapter, "
+                      "disconnect closes them, source {source-id} selects the show clock (manual, midi-clock, beat-link, ableton-link, ableton-live). "
+                      "target audio: op start {config} starts capture and stop ends it; config is audio.config from inspect_connections with your changes "
+                      "(sample-rate, channels, block-frames, buffer-blocks), its input chosen by default? true or by device-id (else mixer-index) and mixer-name from audio-inputs. "
+                      "target output: op configure {config {presentation {mode, ...}}} sets how late frames are delivered. "
+                      "A preview-only show refuses to open devices. Arming output, fog, lighting capacity and paused lighting stay with the operator.")
+    :parameters {:type "object"
+                 :properties {:target {:type "string" :enum ["sync" "audio" "output"]}
+                              :op {:type "string" :enum ["configure" "connect" "disconnect" "source" "start" "stop"]}
+                              :config {:type "object"}
+                              :source-id {:type "string"}}
+                 :required ["target" "op"] :additionalProperties false}}
    {:name "inspect_schedule"
     :description "Compact read-back of the beat clock: current beat/bar, upcoming events [due-beat id op label], active ramps [id destination progress value to end-beat], recent outcomes [id status reason] and performer holds [destination until-beat or touched] you cannot write."
     :parameters {:type "object" :properties {} :additionalProperties false}}])

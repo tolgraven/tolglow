@@ -6568,6 +6568,70 @@
 (defn- agent-actor? [actor]
   (and (string? actor) (not (str/blank? actor)) (<= (count actor) 128)))
 
+(declare sync-action! audio-action!)
+
+(defn- readable
+  "A device list for an agent: the list, or why the host could not read it."
+  [read]
+  (try (read) (catch Exception error {:error (ex-message error)})))
+
+(defn- inspect-connections
+  "Connection state for the inspect_connections tool: what Studio's
+  Connections view reads from /api/sync, /api/sync/ports, /api/audio and
+  /api/audio/inputs, and the output presentation setting."
+  [runtime model]
+  {:sync (sync-action! runtime :status nil)
+   :midi-ports (readable #(sync-action! runtime :ports nil))
+   :audio (audio-action! runtime :status nil)
+   :audio-inputs (readable #(audio-action! runtime :inputs nil))
+   :output {:presentation (get-in model [:settings :output :presentation])}
+   :preview-only (get-in runtime [:preview-only :message])})
+
+(def ^:private connection-tool-operations
+  "The target and op pairs configure_connections accepts."
+  #{["sync" "configure"] ["sync" "connect"] ["sync" "disconnect"] ["sync" "source"]
+    ["audio" "start"] ["audio" "stop"] ["output" "configure"]})
+
+(defn- configure-connections!
+  "The configure_connections tool: the sync and audio operations Studio's
+  Connections view posts, under the agent's show epoch, and the output
+  presentation setting through the owner. Opening a device stays an explicit
+  call (connect, start), and a preview-only show refuses it as it does for
+  Studio. Other settings scopes are not reachable from here: lighting
+  capacity, fog and the pause look move light or hardware."
+  [runtime {:keys [target op config source-id]} envelope]
+  (let [session (select-keys envelope [:expected-epoch])
+        accepted (fn [result] (merge {:status :accepted :result result} (select-keys envelope [:command-id])))
+        refused (fn [message] (merge {:status :rejected :code :invalid-connection-request :message message}
+                                     (select-keys envelope [:command-id])))]
+    (cond
+      (not (connection-tool-operations [target op]))
+      (refused (str "No " op " operation for " target))
+
+      (and (#{["sync" "configure"] ["audio" "start"] ["output" "configure"]} [target op]) (not (map? config)))
+      (refused (str target " " op " needs a config"))
+
+      :else
+      (case [target op]
+        ["sync" "configure"] (accepted (sync-action! runtime :configure (assoc session :config config)))
+        ["sync" "connect"] (accepted (sync-action! runtime :start session))
+        ["sync" "disconnect"] (do (sync-action! runtime :stop session) (accepted (sync-action! runtime :status nil)))
+        ["sync" "source"] (if (and (string? source-id) (not (str/blank? source-id)))
+                            (accepted (sync-action! runtime :source (assoc session :source-id source-id)))
+                            (refused "sync source needs a source-id"))
+        ;; Studio has no recording picker, and neither does an agent: a :file
+        ;; replay names a path on this machine (#675).
+        ["audio" "start"] (if (some #(contains? config %) [:file "file"])
+                            (refused "Replay a recording from the REPL (tolglow.stems/replay-file!), not from an agent tool")
+                            (accepted (audio-action! runtime :start (merge (dissoc config :runtime-id :expected-epoch) session))))
+        ["audio" "stop"] (do (audio-action! runtime :stop session) (accepted (audio-action! runtime :status nil)))
+        ["output" "configure"] (if (and (= #{:presentation} (set (keys config))) (map? (:presentation config)))
+                                 (deref (submit! runtime :settings
+                                                 (merge {:scope :output :values {:presentation (data/normalize-json (:presentation config))}}
+                                                        (select-keys envelope [:expected-epoch :source])))
+                                        5000 {:status :pending :message "Command remains queued"})
+                                 (refused "output configure takes {presentation {...}} only"))))))
+
 (defn- dispatch-resolved-tool!
   "Agent and REPL tool boundary; all mutation uses the same owner queue as UI."
   [runtime {:keys [model] :as state} tool arguments metadata]
@@ -6613,6 +6677,8 @@
                                               (when (:mine? arguments) {:posted-by (select-keys (:source envelope) [:adapter :session-id])})
                                               {:op :schedule/cancel})]
           "inspect_schedule" [:inspect-schedule nil]
+          "inspect_connections" [:inspect-connections nil]
+          "configure_connections" [:configure-connections arguments]
           ;; The registry resolves the command; the envelope goes last, so an
           ;; argument cannot replace its source or command ID (#1326).
           "run_action" (let [command (actions/surface-command (:id arguments) (:args arguments) :agent)]
@@ -6632,6 +6698,8 @@
       :refusal payload
       :inspect (agent-inspection runtime state #(agent-snapshot runtime state))
       :inspect-schedule (agent-inspection runtime state #(subscribers/compact-view model))
+      :inspect-connections (agent-inspection runtime state #(inspect-connections runtime model))
+      :configure-connections (configure-connections! runtime payload envelope)
       :inspect-lighting (agent-inspection runtime state
                           (fn [] (venue-tools/inspect state payload #(measure-sources runtime state %))))
       :preview-look (let [{:keys [cue-id params offsets] :or {offsets []}} payload]
@@ -6669,7 +6737,8 @@
         ;; Resolve after the textual normalization, so a resolved string ID is
         ;; not turned into a keyword of the same name afterwards. Venue tools
         ;; translate their own arguments. A preview resolves the cue as sent.
-        arguments (if (#{"set_lighting_scene" "preview_look"} tool) arguments (data/normalize-json arguments))
+        ;; Connection configs go on as Studio posts them, text choices included.
+        arguments (if (#{"set_lighting_scene" "preview_look" "configure_connections"} tool) arguments (data/normalize-json arguments))
         problems (when (= "preview_look" tool)
                    (agent/validate-arguments (:parameters agent/look-preview-tool)
                                              (cond-> arguments (keyword? (:cue-id arguments))

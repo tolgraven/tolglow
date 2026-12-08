@@ -549,7 +549,7 @@
   model refuses a command whose :expected-revision is not the current one."
   #{"launch_cue" "stop_instance" "set_parameter" "knob_candidate" "schedule_events" "cancel_scheduled" "run_action"})
 
-(def ^:private read-only-tools #{"inspect_show" "inspect_schedule" "inspect_lighting" "preview_look"})
+(def ^:private read-only-tools #{"inspect_show" "inspect_schedule" "inspect_lighting" "inspect_connections" "preview_look"})
 
 (defn- tool-class [op]
   (cond (guarded-tools op) :guarded (read-only-tools op) :read-only :else :unguarded))

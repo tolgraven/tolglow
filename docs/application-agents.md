@@ -244,3 +244,28 @@ events, ramp progress and recent outcomes. `cancel_scheduled` withdraws events
 by ID, label, destination or `mine?`. A human gesture on a ramped control
 cancels that ramp. Command shapes, the projection and seek or tempo behavior
 are in [beat-clock scheduling](scheduler.md).
+
+### Connection setup
+
+`inspect_connections` returns what Studio's Connections view reads: the sync
+session and each adapter's saved configuration, the show clock and its source,
+MIDI ports, audio capture status and inputs, and how late frames are
+delivered. `configure_connections` runs the same operations as that view:
+
+```json
+{"target": "sync", "op": "configure", "config": {"link": {"enabled?": true, "port": 17000}}}
+{"target": "sync", "op": "connect"}
+{"target": "sync", "op": "source", "source-id": "ableton-link"}
+{"target": "audio", "op": "start", "config": {"default?": true, "sample-rate": 48000, "channels": 1, "block-frames": 480, "buffer-blocks": 8}}
+{"target": "output", "op": "configure", "config": {"presentation": {"mode": "hold-fade", "fade-ms": 100}}}
+```
+
+Saving a sync configuration opens nothing; `connect` and audio `start` are
+the explicit calls that open devices, and a preview-only show refuses them
+for an agent as it does for Studio. Send the whole sync config as
+`inspect_connections` returned it, with your changes; an audio config
+likewise starts from `audio.config`, with its input chosen by `default?` or
+by `device-id` and `mixer-name` from `audio-inputs`. Arming output, fog,
+lighting capacity, the pause look and recording replays are not reachable
+from these tools. The REPL forms are in
+[REPL and Studio parity](repl-studio-parity.md#set-up-connections-as-an-agent).
