@@ -608,6 +608,37 @@
       (is (= [] (filterv #(= :frame (first %)) @(:compiled s))) "The take's program was warmed ahead")
       (finally (stop! s)))))
 
+(deftest a-take-lifecycle-step-does-not-rebuild-the-warm-tier
+  ;; Under the autopilot the takes map changes several times a second as takes
+  ;; start, release, end and fall out of the cap (#298). Only a new launch
+  ;; (cue and targets) warms anything, and nothing rebuilds the tier.
+  (let [wide (assoc (probe 0 1) :targets (mapv head (range 4)))
+        s (show 1 {:model (assoc-in (show-model 1) [:registry :effects :probe-0] wide)})
+        context #(deref (:compiler-context (:rt s)))
+        take! (fn [id phase targets]
+                (swap! (:live-runs (:rt s)) assoc-in [:record :takes id]
+                       {:take-id id :cue-id :probe-0 :phase phase :launch {:mode :timed :targets targets}}))]
+    (try
+      (take! "take-1" :running [(head 3)])
+      (tick! s 0)
+      (work! s)
+      (let [key @(:warm-key (context))]
+        (reset! (:compiled s) [])
+        (take! "take-1" :ended [(head 3)])
+        (take! "take-2" :running [(head 3)])
+        (tick! s 25)
+        (work! s)
+        (is (= [] @(:compiled s)) "Same launch, new lifecycle: nothing compiles")
+        (take! "take-3" :running [(head 2)])
+        (tick! s 50)
+        (work! s)
+        (is (identical? key @(:warm-key (context))) "The warm tier was never rebuilt")
+        (is (programs/ready? (context) (programs/program wide {:targets [(head 2)]})) "The new launch is warm")
+        (reset! (:compiled s) [])
+        (request! s 75 :command {:op :cue/launch :cue-id :probe-0 :launch {:targets [(head 2)]}})
+        (is (= [] (filterv #(= :frame (first %)) @(:compiled s))) "Its replay compiles nothing in the frame"))
+      (finally (stop! s)))))
+
 (deftest a-launch-while-its-revision-compiles-starts-on-the-running-revision
   ;; An effect runs on 32 heads, one instance per head, and its revision is
   ;; compiling. One more launch on one of those heads starts on version 1,

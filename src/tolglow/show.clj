@@ -4684,11 +4684,22 @@
   next frame rebuilds it, dropping what no longer applies (#774)."
   256)
 
+(defn- take-launches
+  "The distinct launches recorded live-run takes replay: cue and targets, the
+  only parts of a take its program depends on."
+  [takes]
+  (into #{} (map (fn [take] {:op :cue/launch :cue-id (:cue-id take)
+                             :launch (select-keys (:launch take) [:targets])}))
+        (vals takes)))
+
 (defn- warm-programs!
   "Compile ahead, off the frame, what a launch is likely to need (#774):
   every registered effect's untargeted program, each cue's fixture or group
   selection, each recorded live-run take's targets, and each quantized launch
-  as soon as it is scheduled. The owner only compares identities and submits;
+  as soon as it is scheduled. A changed takes map only adds its new launches:
+  under the autopilot a take's lifecycle steps and the takes cap change it
+  several times a second, and a full rebuild per change kept the compile
+  worker busy (#298). The owner only compares identities and submits;
   the worker resolves selections from the immutable snapshot, reusing each
   cue's resolution while the cue, the rig and the scene groups it can name
   are unchanged. Volume selections follow moving volumes and are left to the
@@ -4705,7 +4716,7 @@
           fresh (remove #(contains? seen (scheduled-key %)) scheduled)]
       (when (> (swap! (:scheduled-added context) + (count fresh)) scheduled-warm-limit)
         (reset! (:warm-key context) ::rebuild))
-      (when (programs/warm! context [registry basis takes]
+      (when (programs/warm! context [registry basis]
                             (fn []
                               (swap! (:resolutions context) select-keys (keys (:cues registry)))
                               (concat
@@ -4718,11 +4729,18 @@
                                            (command-program model command
                                                            (programs/resolved! context id cue basis #(launch-targets model command))))))
                                      (sort-by (comp str key) (:cues registry)))
-                               (keep (fn [take] (command-program model {:op :cue/launch :cue-id (:cue-id take)
-                                                                       :launch (select-keys (:launch take) [:targets])}))
-                                     (vals takes))
+                               (let [launches (take-launches takes)]
+                                 (reset! (:take-launches context) launches)
+                                 (keep #(command-program model %) (sort-by str launches)))
                                (keep #(command-program model %) scheduled))))
         (reset! (:scheduled-added context) 0))
+      (when-not (identical? takes @(:warm-takes context))
+        (reset! (:warm-takes context) takes)
+        (programs/warm-more! context (fn []
+                                       (let [launches (take-launches takes)
+                                             fresh (remove @(:take-launches context) launches)]
+                                         (swap! (:take-launches context) into fresh)
+                                         (keep #(command-program model %) (sort-by str fresh))))))
       (reset! (:scheduled-seen context) (into #{} (map scheduled-key) scheduled))
       (when (seq fresh)
         (programs/warm-more! context (fn [] (keep #(command-program model %) fresh)))))))
