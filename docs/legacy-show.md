@@ -229,11 +229,13 @@ and `[5 0]` raw pan/tilt. Columns 0–6 are the legacy moving heads in order
 | 3, 4 | `…-b`, `…-b-flip` | The same for group B. |
 | 7 | `<kind>-lfo-<head>` | Each pointing variable on its own sine, with `min`, `max`, `bars` and `phase` per variable. |
 
-The group variables start at the legacy start values, and the mirrors at an X
-flip. Column 7 rows 1–4 held the legacy flip cues, which set the group's
-transform show variable. A cue cannot write a show variable yet, so those pads
-are skipped; set the mirror variables from Compose, **Show variable chains**,
-or a knob. Raw pan/tilt cannot be mirrored, as in the legacy code.
+The group variables start at the legacy start values, and the mirrors
+unmirrored. Column 7 rows 1–4 are the group flip cues (`pointing-flip-<kind>-<group>-x`
+and `-xy`): while one runs, its cue `:variables` set the group's mirror
+(`:mirror-x` −1, and `:mirror-y` −1 for XY), as the legacy transform variable
+effect did; when it ends the mirror is back. A mirror variable set by hand
+while a flip runs keeps the hand-set value. Raw pan/tilt cannot be mirrored,
+as in the legacy code, so its flip pads change nothing.
 
 Every pad in a head's column, the LFO included, shares the legacy effect key
 `<kind>-<head>` (`:aim-moving-1`, `:pt-raw-moving-mini-2`, …), so launching

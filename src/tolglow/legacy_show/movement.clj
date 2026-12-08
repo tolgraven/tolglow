@@ -11,7 +11,8 @@
   `beats`/`cycles` pair sets the period in beats (`bars`/`cycles` in bars).
   Aim points take legacy coordinates: Z is measured from the main truss and
   moved by `rig/stage-shift` into the rig's centred room."
-  (:require [tolglow.effects :as fx]
+  (:require [clojure.string :as str]
+            [tolglow.effects :as fx]
             [tolglow.legacy-show.colors :as colors]
             [tolglow.legacy-show.ir :as ir :refer [p]]
             [tolglow.legacy-show.rig :as rig]))
@@ -345,14 +346,20 @@
 
 (defn pointing-variables
   "Show variables the group pointing cues read, at their legacy start values.
-  `:mirror-x`/`:mirror-y` are the group's flip (-1 mirrors); the legacy flip
-  cues set them, so here they start at an X flip."
+  `:mirror-x`/`:mirror-y` are the group's flip (-1 mirrors), unmirrored until
+  a flip cue (column 7) sets them while it runs, as the legacy transform
+  variable effect did."
   []
   {:legacy-pointing
    (into {} (for [[kind {:keys [vars]}] pointing-kinds]
               [kind (into {} (for [group [:a :b]]
                                [group (merge (zipmap vars (map (comp first pointing-vars) vars))
-                                             {:mirror-x -1.0 :mirror-y 1.0})]))]))})
+                                             {:mirror-x 1.0 :mirror-y 1.0})]))]))})
+
+(def flip-effect
+  "The group flip cues' effect: it writes nothing; the cue's :variables set the
+  group's mirror while it runs (#1523)."
+  (fx/effect :pointing-flip {:name "Pointing flip" :targets []} (fx/intensity 0.0)))
 
 (defn- mirrored
   "Values with the group's mirror applied, as the legacy transform did. Only
@@ -443,6 +450,10 @@
                 legacy)))
       (for [{:keys [id row]} (rest pointing-groups)
             [offset flip] [[0 "X"] [1 "XY"]]]
-        (skip [7 (+ row offset)] (str "tolglow.cue/pointing-transform group " (name id) " flip " flip)
-              (str "Sets a show variable. Set [:legacy-pointing " kind " " id
-                   " :mirror-x/:mirror-y] instead (Compose, show variable chains, or a knob).")))))))
+        (cell [7 (+ row offset)] flip-effect
+              {:name (str (str/upper-case (name id)) " flip " flip) :color :white :tags [:movement]
+               :effect-key (keyword (str (name kind) "-" (name id) "-transform"))
+               :variables {[:legacy-pointing kind id :mirror-x] -1.0
+                           [:legacy-pointing kind id :mirror-y] (if (= "XY" flip) -1.0 1.0)}}
+              (str "tolglow.cue/pointing-transform group " (name id) " flip " flip)
+              {:cue-suffix (str "-" (name kind) "-" (name id) "-" (str/lower-case flip))}))))))

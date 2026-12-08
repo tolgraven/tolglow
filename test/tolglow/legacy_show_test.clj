@@ -23,7 +23,9 @@
              (set (keys page))))
       (is (= 6 (count (filter #(= 2 (first (:at %))) (vals page))))
           "Column 2 is :moving-3, which the gig never patched")
-      (is (every? :skip (filter #(#{2 7} (first (:at %))) (vals page))))))
+      (is (every? :skip (filter #(= 2 (first (:at %))) (vals page))))
+      (is (= 4 (count (filter #(and (= 7 (first (:at %))) (:cue-id %)) (vals page))))
+          "Column 7's flip cues set the group mirror while they run (#1523)")))
   (testing "a cell either names a published cue or says why it was skipped"
     (doseq [{:keys [cue-id skip legacy] :as cell} legacy/cells]
       (is (string? legacy) (pr-str cell))
@@ -111,11 +113,23 @@
         (show/submit! runtime {:op :cue/launch :cue-id id :source source}))
       (show/tick! runtime 0)
       (show/tick! runtime 250)
-      (let [s (show/snapshot runtime)
-            [a b flipped] (map #(:aim (row s %)) [:moving-mini-1 :moving-mini-3 :moving-mini-2])]
+      (let [aims (fn [] (map #(:aim (row (show/snapshot runtime) %)) [:moving-mini-1 :moving-mini-3 :moving-mini-2]))
+            [a b unflipped] (aims)]
         (is (= [1.5 1.0 (+ 2.0 rig/stage-shift)] a) "Group A's point, from its show variables")
         (is (= a b) "Both heads in group A aim at one point")
-        (is (= [-1.5 1.0 (+ 2.0 rig/stage-shift)] flipped) "The flip cell mirrors X"))
+        (is (= a unflipped) "No flip cue runs, so the flip cell is unmirrored")
+        (testing "the flip X cue mirrors the flip cell's X while it runs (#1523)"
+          (show/submit! runtime {:op :cue/launch :cue-id :pointing-flip-aim-a-x :source source})
+          (show/tick! runtime 500)
+          (show/tick! runtime 750)
+          (is (= [-1.5 1.0 (+ 2.0 rig/stage-shift)] (last (aims))))
+          (is (= a (first (aims))) "the unflipped cells are unchanged"))
+        (testing "and the mirror comes back once it ends"
+          (let [id (some (fn [i] (when (= :pointing-flip-aim-a-x (:cue-id i)) (:id i))) (:instances (show/snapshot runtime)))]
+            (show/submit! runtime {:op :instance/end :instance-id id :force? true :source source}))
+          (show/tick! runtime 1000)
+          (show/tick! runtime 1250)
+          (is (= a (last (aims))))))
       (finally (show/stop! runtime)))))
 
 (deftest crossover-takes-the-heads-one-step-at-a-time

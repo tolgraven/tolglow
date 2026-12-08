@@ -4,6 +4,7 @@
   share one durable action queue on the show clock. Ramps are sampled from the
   owner's frozen frame transport; no timers or callbacks run here."
   (:require [clojure.string :as str]
+            [tolglow.cue-variables :as cue-variables]
             [tolglow.spatial :as spatial]
             [tolglow.studio.actions :as registry-actions]
             [tolglow.spatial.targets :as targets]
@@ -2326,7 +2327,8 @@
         (check (not (reserved-variable? variable))
                "That show variable is owned by the runtime; choose your own variable name" {:variable variable})
         (check (and (some? value) (registry/data? value)) "A variable value must be portable data" {})
-        {:model (assoc-in model [:variables variable] value)
+        ;; A running cue's :variables no longer cover a variable set after it launched (#1523).
+        {:model (-> model (assoc-in [:variables variable] value) (cue-variables/written variable (:time-ms command)))
          :events [{:type :variable/changed :variable variable :value value}]})
       ;; An operator clears performer holds at once: all of them or one destination (#854).
       :holds/clear

@@ -255,6 +255,18 @@
 
 (def definition-categories categories/definition-categories)
 
+(defn- cue-variable-errors
+  "Errors for a cue's `:variables` (#1523, tolglow.cue-variables)."
+  [variables]
+  (when (some? variables)
+    (if-not (and (map? variables) (<= (count variables) 64))
+      [{:path [:variables] :message "Cue variables must be a map of up to 64 show variables to values"}]
+      (for [[variable value] variables
+            :when (not (and (or (keyword? variable)
+                                (and (vector? variable) (<= 1 (count variable) 8) (every? keyword? variable)))
+                            (some? value) (data? value)))]
+        {:path [:variables variable] :message "A cue variable needs a keyword or keyword path and portable data"}))))
+
 (defn- validate-outputs [outputs]
   (if-not (and (or (map? outputs) (vector? outputs)) (seq outputs))
     [(error [:outputs] "Effect needs a nonempty output map or vector")]
@@ -406,6 +418,7 @@
            (when (and (some? priority) (not (finite-number? priority))) [(error [:priority] "Priority must be finite")])
            (when (contains? definition :reload-policy)
              (state-migration/reload-policy-errors (:reload-policy definition)))
+           (when (contains? definition :variables) (cue-variable-errors (:variables definition)))
            ;; Legacy Afterglow effect keys: a launch ends running cues launched
            ;; with its :effect-key or one of its :end-keys.
            (when-not (or (nil? (:effect-key definition)) (keyword? (:effect-key definition)))

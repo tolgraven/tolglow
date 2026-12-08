@@ -109,6 +109,7 @@
     tolglow.legacy-show-dimmer-test
     tolglow.legacy-show-effects-test
     tolglow.output-opacity-test
+    tolglow.cue-variables-test
     tolglow.legacy-show-chases-test
     tolglow.legacy-show-colors-test
     tolglow.video-editing-test tolglow.video-strips-test tolglow.studio.video-strips-host-test
