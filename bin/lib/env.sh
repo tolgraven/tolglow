@@ -2,8 +2,9 @@
 # every entry point runs the pinned JVM, Node, Leiningen and XcodeGen, and provides
 # `ensure <command>...`, which installs a missing tool before use.
 # TOLGLOW_SYSTEM_TOOLS=1 keeps whatever is already on PATH.
-# Works when sourced from bash or zsh. A git worktree without its own toolchains
-# uses the main checkout's (subsystems/<tool>/current), so it needs no `make init`.
+# Works when sourced from bash or zsh. A git worktree uses the main checkout's
+# installed toolchains (subsystems/<tool>/current) for any it lacks, so it needs no
+# `make init`.
 if [[ -n "${ZSH_VERSION:-}" ]]; then
   eval '_tolglow_source="${(%):-%x}"'
 else
@@ -20,16 +21,22 @@ if [[ ! -d "$_tolglow_root/subsystems/graalvm/bin" ]]; then
   return 78 2>/dev/null || exit 78
 fi
 
-# The subsystems/ that holds installed toolchains: this checkout's, else the main
-# checkout's when this is a git worktree, else this checkout's (nothing installed).
-_tolglow_toolchains() {
-  local own="$_tolglow_root/subsystems" common main
-  if [[ ! -e "$own/graalvm/current" ]]; then
-    common="$(git -C "$_tolglow_root" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || common=
-    main="${common%/.git}"
-    if [[ -n "$common" && "$main" != "$common" && -e "$main/subsystems/graalvm/current" ]]; then
-      echo "$main/subsystems"; return 0
-    fi
+# The main checkout's subsystems/ when this is a git worktree, else nothing.
+_tolglow_main_subsystems() {
+  local common main
+  common="$(cd "$_tolglow_root" && cd "$(git rev-parse --git-common-dir 2>/dev/null)" 2>/dev/null && pwd)" || return 0
+  main="$(dirname "$common")"
+  [[ "$(basename "$common")" == .git && "$main" != "$_tolglow_root" && -d "$main/subsystems" ]] && echo "$main/subsystems"
+  return 0
+}
+
+# subsystems/<tool> with an installed `current`: this checkout's, else the main
+# checkout's, else this checkout's (nothing installed; downloads go here).
+_tolglow_tool() {
+  local own="$_tolglow_root/subsystems/$1" main
+  if [[ ! -e "$own/current" ]]; then
+    main="$(_tolglow_main_subsystems)"
+    [[ -n "$main" && -e "$main/$1/current" ]] && { echo "$main/$1"; return 0; }
   fi
   echo "$own"
 }
@@ -38,6 +45,12 @@ _tolglow_toolchains() {
 _tolglow_java_major() {
   command -v java >/dev/null || return 0
   java -version 2>&1 | sed -nE 's/.* version "([0-9]+).*/\1/p' | head -n 1
+}
+
+# java.home of the given java executable, or nothing.
+_tolglow_java_home() {
+  [[ -x "$1" ]] || command -v "$1" >/dev/null || return 0
+  "$1" -XshowSettings:properties -version 2>&1 | sed -nE 's/^ *java.home = (.*)$/\1/p' | head -n 1
 }
 
 # Java 25 is the only supported JVM. Lein wrappers such as Homebrew's pick their
@@ -50,22 +63,23 @@ _tolglow_require_java25() {
     echo "  Install the pinned JDK: $_tolglow_root/subsystems/graalvm/bin/download (or make init)." >&2
     return 78
   fi
-  if [[ -z "${JAVA_HOME:-}" ]] || [[ "$("$JAVA_HOME/bin/java" -version 2>&1 | sed -nE 's/.* version "([0-9]+).*/\1/p' | head -n 1)" != 25 ]]; then
-    home="$(java -XshowSettings:properties -version 2>&1 | sed -nE 's/^ *java.home = (.*)$/\1/p')"
-    [[ -n "$home" ]] && export JAVA_HOME="$home"
-  fi
+  home="$(_tolglow_java_home java)"
+  [[ -n "$home" && "$(_tolglow_java_home "${JAVA_HOME:-/nonexistent}/bin/java")" != "$home" ]] && export JAVA_HOME="$home"
+  # Leiningen prefers LEIN_JAVA_CMD over JAVA_HOME.
+  unset LEIN_JAVA_CMD
   return 0
 }
 
 _tolglow_activate() {
   [[ "${TOLGLOW_SYSTEM_TOOLS:-}" == 1 ]] && return 0
-  local sub jdk
-  sub="$(_tolglow_toolchains)"
-  jdk="$("$sub/graalvm/bin/get-java-home")"
+  local jdk node lein xcodegen
+  jdk="$("$(_tolglow_tool graalvm)/bin/get-java-home")"
+  node="$(_tolglow_tool node)/current/bin" lein="$(_tolglow_tool leiningen)/current/bin"
+  xcodegen="$(_tolglow_tool xcodegen)/current/xcodegen/bin"
   [[ -x "$jdk/bin/java" ]] && export JAVA_HOME="$jdk" PATH="$jdk/bin:$PATH"
-  [[ -x "$sub/node/current/bin/node" ]] && PATH="$sub/node/current/bin:$PATH"
-  [[ -x "$sub/leiningen/current/bin/lein" ]] && PATH="$sub/leiningen/current/bin:$PATH"
-  [[ -x "$sub/xcodegen/current/xcodegen/bin/xcodegen" ]] && PATH="$sub/xcodegen/current/xcodegen/bin:$PATH"
+  [[ -x "$node/node" ]] && PATH="$node:$PATH"
+  [[ -x "$lein/lein" ]] && PATH="$lein:$PATH"
+  [[ -x "$xcodegen/xcodegen" ]] && PATH="$xcodegen:$PATH"
   export PATH
 }
 
@@ -83,7 +97,7 @@ ensure() {
         xcodegen) sub=xcodegen ;;
         *) sub= ;;
       esac
-      if [[ -n "$sub" ]]; then
+      if [[ -n "$sub" && "${TOLGLOW_SYSTEM_TOOLS:-}" != 1 ]]; then
         echo "$cmd is missing; installing the pinned $sub" >&2
         "$_tolglow_root/subsystems/$sub/bin/download" >&2
         _tolglow_activate
