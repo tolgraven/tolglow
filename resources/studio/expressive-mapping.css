@@ -5,7 +5,7 @@
   overflow:hidden;
 }
 .expressive-panel .panel-top h2 {
-  font-size:1.5715rem;
+  font-size:var(--font-xl);
   letter-spacing:-.0358rem;
   margin:.5715rem 0 0;
 }
@@ -221,7 +221,7 @@
     gap:.5715rem;
   }
   .expressive-panel .panel-top h2 {
-    font-size:1.3572rem;
+    font-size:var(--font-xl);
   }
   .expressive-panel fieldset {
     padding:0 .8572rem 1.1429rem;

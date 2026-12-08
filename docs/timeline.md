@@ -221,6 +221,27 @@ Open **Perform**. The **Timeline** panel sits above the cue grid and the Room.
   its outcome. **Cancel event** and **Stop ramp** submit
   `{:op :schedule/cancel :event-ids [id]}`, the command behind
   `(show/cancel-events! runtime {:event-ids [id]})`.
+- **Drag a cue pad onto the timeline** to schedule it. Press a pad and drag:
+  a chip follows the pointer and, over the lanes, a marker snaps to the
+  nearest beat (a bar or a phrase when zoomed out, so a step stays wide
+  enough to aim at) and names the position, such as "bar 40 · beat 0 · in
+  4.9 bars". A cue with a length shows its span. Drop ahead of now and Studio
+  posts `{:op :schedule/post :events [{:op :cue/launch :cue-id id :at {:beat b}
+  :launch …}]}`, the command behind `(show/post-events! runtime [...])`: a
+  one-shot of the cue's own length, or `:persistent` (runs until stopped) for a
+  cue without one. A step inside the next 350 ms is skipped, which covers the
+  displayed playhead's lag and the command's trip; if the owner still finds
+  the position passed, Studio shows its refusal. Behind now the marker turns red, reads
+  "Past" and the drop posts nothing. Hold-to-play pads (blackouts, flashes)
+  fire on press and do not drag, nor does any pad while the grid's launch
+  mode is **Hold** or in grid edit mode. On touch, hold
+  the pad for a quarter second before moving; a quicker swipe scrolls.
+- **Drag a scheduled event** along the lanes to move it
+  (`{:op :schedule/move :event-id id :at {:beat b}}`), or off the timeline to
+  cancel it. It moves by how far you drag it, wherever you grabbed it. With
+  the event focused, **Alt+←/→** moves it by one snap step and **Delete**
+  cancels it. Only pending events posted through the scheduler
+  move; subscriber steps and ramps do not.
 - **Meters** stand beside the lanes, with the feel slot above them.
 
 Studio only maps beats to pixels. Between committed frames it moves the
@@ -255,13 +276,21 @@ headless Chrome and writes stills, a recording and `report.json`. Create
 `stop` in the control directory to end the show. Headless desktop Chrome is not
 evidence for a foreground display or for iPad Safari.
 
+`node dev/studio/timeline-drop-qa.mjs http://127.0.0.1:4191 target/drop-qa/out`
+against the same host drags a cue pad ahead of now and behind it, moves the
+scheduled event by dragging and with Alt+→, and drags it off to cancel, with
+stills of each drag in progress.
+
 ## Remaining gaps
 
 - **After a loop or backward seek**, audio is placed from the new position
   only. Recent outcomes move with the transport and stay behind now
   ([scheduler](scheduler.md#projection)).
-- **Authoring and moving** events on the timeline is not built. Post and move
-  them from the REPL, an agent or a reactive action.
+- **Authoring** on the timeline covers cue launches dragged from the pad grid
+  and moving or cancelling pending events. Ramps, parameter sets and other
+  actions are still posted from the REPL, an agent or a reactive action.
+- **Dragging on a phone.** The cue grid sits below the timeline and the page
+  does not scroll during a drag, so both must be on screen.
 - The zoom, collapsed lanes and selection are not saved with the UI preferences.
 - Push does not draw the timeline. Its pages can read the same projection.
 - **Fast bass lines.** A 160 ms pitch window that straddles a note change

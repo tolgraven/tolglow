@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Snap raw rem font sizes onto the --font-* scale (#1449).
 // Nearest token by size; anything under --font-3xs rises to it (the floor).
-// Leaves em, calc(), 13px reading text, near-zero hiding tricks and headings above --font-l
-// (those jump 2px either way; a separate pass) alone, and skips sheets that
+// Leaves em, calc(), 13px reading text, near-zero hiding tricks and display
+// numbers above 3rem alone, and skips sheets that
 // size text from their own geometry (knob.css: SVG user units / --knob-size;
 // push-display.css: the Push framebuffer). Usage: font-snap.mjs [--write] sheets…
 import fs from 'node:fs';
@@ -23,7 +23,7 @@ for (const f of files) {
     const v = parseFloat(num);
     // .9286rem (13px) sits exactly between s and m; it is mostly reading
     // text, so it stays until the scale gets a 13px step.
-    if (v < .1 || v > 1.2 || num === '.9286') return m; // tokens mirror resources/studio/tokens.css
+    if (v < .1 || v > 3 || num === '.9286') return m; // tokens mirror resources/studio/tokens.css
     const k = nearest(v);
     const key = `${num}rem → --font-${k}`; tally[key] = (tally[key] || 0) + 1;
     return `font-size:${sp}var(--font-${k})`;

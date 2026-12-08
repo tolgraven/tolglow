@@ -31,6 +31,7 @@
             [tolglow.studio.run-signals :as run-signals]
             [tolglow.studio.db-slice :as db-slice]
             [tolglow.studio.events :as events]
+            [tolglow.studio.timeline-drop :as drop]
             [tolglow.studio.keyframe-editor :as keyframes]
             [tolglow.studio.knob-candidates :as knob-candidates]
             [tolglow.studio.knobs :as knobs]
@@ -268,6 +269,7 @@
   (r/with-let [pressed (volatile! #{})
                finish! (fn [action id]
                          (vswap! pressed disj id)
+                         (if (= action :studio/gesture-up) (drop/finish! id) (drop/cancel! id))
                          (send! [action id]))]
     (let [show (get-in db [:server-projection :view]) ui (:ui db)
           page-id (when page (projection/presentation (:id page)))
@@ -290,7 +292,16 @@
                  (when (and (or cue (not recent?))
                             (or (= 0 (.-button event)) (= "touch" (.-pointerType event))))
                    (.setPointerCapture (.-currentTarget event) (.-pointerId event))
-                   (start! (.-pointerId event) (.-clientX event) (.-clientY event))))]
+                   (start! (.-pointerId event) (.-clientX event) (.-clientY event))
+                   ;; A pad that launches on release can be dragged onto the
+                   ;; timeline instead; a held pad already fired on press.
+                   (when (and cue (not (:edit? ui)) (not= "held" (events/press-mode db cue-id)))
+                     (drop/begin! (.-pointerId event)
+                                  {:kind :cue :cue-id cue-id :label cue-name
+                                   :color (if preview (widgets/color-css preview) (get (color-style cue) "--cue-color"))
+                                   ;; The presented cue, as the posted launch reads it.
+                                   :duration (:duration (events/cue db cue-id)) :duration-ms (:duration-ms (events/cue db cue-id))}
+                                  (.-clientX event) (.-clientY event) (.-pointerType event)))))]
       [:button.cue-cell
        {:class (str (when-not cue "empty ") (pad-breath/pad-classes state)
                     (when (and (:edit? ui) (not recent?)) "editing"))
@@ -302,7 +313,10 @@
                                (:releasing state) ", releasing")
                          (when queued? ", queued"))
         :aria-pressed (boolean (seq active)) :on-pointer-down down
-        :on-pointer-move #(send! [:studio/gesture-move {:pointer-id (.-pointerId %) :client-x (.-clientX %) :client-y (.-clientY %)}])
+        :on-pointer-move (fn [event]
+                          (drop/move! (.-pointerId event) (.-clientX event) (.-clientY event))
+                          (send! [:studio/gesture-move {:pointer-id (.-pointerId event) :client-x (.-clientX event)
+                                                        :client-y (.-clientY event)}]))
         :on-pointer-up #(finish! :studio/gesture-up (.-pointerId %))
         :on-pointer-cancel #(finish! :studio/gesture-cancel (.-pointerId %))
         :on-lost-pointer-capture #(finish! :studio/gesture-cancel (.-pointerId %))
@@ -469,7 +483,7 @@
    [:server-projection :view :pages] [:server-projection :view :recent-page] [:server-projection :view :cues]
    {:path [:server-projection :view :instances] :select [:id :cue-id :phase :launch-mode]}
    [:server-projection :view :pending-cue-launches] [:server-projection :view :runtime-id]
-   [:server-projection :view :epoch]
+   [:server-projection :view :epoch] [:server-projection :view :held-blackout-cue-ids]
    [:show :recent-page] [:show :cues] [:show :pending-cue-launches] [:show :schedule] [:show :transport-generation]
    [:show :status :response-sample-faults]
    [:connection :connected?] [:session]])
