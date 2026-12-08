@@ -133,8 +133,9 @@
   finishing window-end jobs. Returns the capture-side cost per block (bank plus
   hand-off), the cost of the blocks that close windows, each LFO's results and
   the delay from a window's closing block to its finished analysis and to its
-  published shape, against the window's length. threads is the shape worker's
-  analysis threads (1 = serial; nil = the worker's default)."
+  published shape (warm windows, and the first window apart), against the
+  window's length. threads is the shape worker's analysis threads (1 =
+  serial; nil = the worker's default)."
   ([bpm bars] (capture-budget bpm bars nil))
   ([bpm bars threads]
    (let [sample-rate 48000.0 block 480
@@ -150,14 +151,20 @@
                      (doseq [[id extraction] result]
                        (swap! results update id (fnil conj []) (:status extraction))
                        (when-let [at (get @submitted [id (:seq extraction)])]
-                         (swap! delays conj (/ (- (:finished-ns extraction) at) 1.0e6))
-                         (swap! published conj (/ (- now at) 1.0e6))))))
+                         (swap! delays conj [(:seq extraction) (/ (- (:finished-ns extraction) at) 1.0e6)])
+                         (swap! published conj [(:seq extraction) (/ (- now at) 1.0e6)])))))
                  nil
                  (when threads {:threads threads}))
          spread (fn [values]
                   (let [sorted (vec (sort values)) n (count sorted)
                         at (fn [q] (if (zero? n) 0.0 (nth sorted (max 0 (dec (long (Math/ceil (* q n))))))))]
                     {:p50 (at 0.5) :p95 (at 0.95) :max (if (zero? n) 0.0 (peek sorted)) :count n}))
+         ;; The first window runs cold (JIT, lazily started pool threads); the
+         ;; deadline is about the steady state, so it is reported apart.
+         split (fn [timed]
+                 (let [first-seq (reduce min Long/MAX_VALUE (map first timed))
+                       {cold true warm false} (group-by #(= first-seq (first %)) timed)]
+                   {:warm (spread (map second warm)) :cold-max (reduce max 0.0 (map second cold))}))
          origin (System/nanoTime)]
      (try
        (loop [start 0 bank (shape/new-bank sample-rate) costs [] edges []]
@@ -167,7 +174,7 @@
                 :window-ms (* 4 (/ 60000.0 bpm))
                 :block-us (lfo/timing costs) :closing-block-us (lfo/timing edges)
                 :results (into (sorted-map) @results)
-                :shape-delay-ms (spread @delays) :publish-delay-ms (spread @published)})
+                :shape-delay-ms (split @delays) :publish-delay-ms (split @published)})
            (let [due (+ origin (long (* 1.0e9 (/ (+ start block) sample-rate))))]
              (loop [] (let [wait (- due (System/nanoTime))] (when (pos? wait) (Thread/sleep (max 0 (quot wait 1000000)) (int (mod wait 1000000))) (recur))))
              (let [t0 (System/nanoTime)
@@ -201,10 +208,10 @@
     (println "audio-lfo report" (.getPath directory))
     (doseq [{:keys [bpm threads block-us closing-block-us shape-delay-ms publish-delay-ms window-ms results]} budget
             :let [cents #(/ (Math/round (* 100.0 (double %))) 100.0)]]
-      (println (format "budget %3.0f BPM, 6 cycle LFOs, %d thread(s): block us %s, closing block us %s, finished ms p50/p95/max %s, published ms p50/p95/max %s of a %.0f ms window, results %s"
+      (println (format "budget %3.0f BPM, 6 cycle LFOs, %d thread(s): block us %s, closing block us %s, finished ms warm p50/p95/max %s cold %s, published ms warm p50/p95/max %s cold %s of a %.0f ms window, results %s"
                        bpm (long threads) (pr-str ((juxt :median :p99 :max) block-us)) (pr-str ((juxt :median :max) closing-block-us))
-                       (pr-str (mapv cents ((juxt :p50 :p95 :max) shape-delay-ms)))
-                       (pr-str (mapv cents ((juxt :p50 :p95 :max) publish-delay-ms)))
+                       (pr-str (mapv cents ((juxt :p50 :p95 :max) (:warm shape-delay-ms)))) (cents (:cold-max shape-delay-ms))
+                       (pr-str (mapv cents ((juxt :p50 :p95 :max) (:warm publish-delay-ms)))) (cents (:cold-max publish-delay-ms))
                        window-ms (pr-str (update-vals results count)))))
     (doseq [{:keys [passage extract bpm windows max-table-jump latency-ms extract-us-per-block sample-us-per-frame]} (:runs report)]
       (println (format "%-14s %-9s %5.0f  %-62s jump %.1e  latency %s ms  extract %s us/block  sample %s us/frame"

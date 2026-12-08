@@ -9,7 +9,7 @@
   every earlier one (#912); each result still publishes on this thread.
   Nothing here opens a device or touches show state."
   (:require [tolglow.audio.shape :as shape])
-  (:import [java.util.concurrent ExecutionException ExecutorCompletionService ExecutorService Executors Semaphore ThreadFactory TimeUnit]))
+  (:import [java.util.concurrent ExecutionException ExecutorCompletionService ExecutorService Executors Semaphore ThreadFactory ThreadPoolExecutor TimeUnit]))
 
 (defn default-threads
   "Analysis threads for one hand-off: up to four, leaving two processors for
@@ -21,13 +21,16 @@
 
 (defn- pool [threads]
   (when (> threads 1)
-    (Executors/newFixedThreadPool
-     (int threads)
-     (reify ThreadFactory
-       (newThread [_ runnable]
-         ;; Numbered across workers, so overlapping capture runs stay apart in a dump.
-         (doto (Thread. ^Runnable runnable (str "tolglow-audio-shapes-" (swap! pool-threads inc)))
-           (.setDaemon true)))))))
+    ;; Threads start with the worker, not on the first window's hand-off.
+    (doto ^ThreadPoolExecutor
+     (Executors/newFixedThreadPool
+      (int threads)
+      (reify ThreadFactory
+        (newThread [_ runnable]
+          ;; Numbered across workers, so overlapping capture runs stay apart in a dump.
+          (doto (Thread. ^Runnable runnable (str "tolglow-audio-shapes-" (swap! pool-threads inc)))
+            (.setDaemon true)))))
+      .prestartAllCoreThreads)))
 
 (defn- finish [job]
   (assoc (shape/finish-job job) :finished-ns (System/nanoTime)))
