@@ -88,6 +88,12 @@
                                   :instance {:started-at-ms 0 :params {:o 0.5}} :state {}}))]
         (is (= [0.25 0.5] [(:value row) (:opacity row)]))))))
 
+(deftest opacity-may-read-a-block-input-alone
+  (let [definition (fx/effect :e {:targets [:a]}
+                              (fx/intensity 1.0 {:opacity (fx/clamp (fx/phase-accumulator :o 1.0 {:phase-reference :launch}))}))
+        step (compiler/compile-effect definition)]
+    (is (fn? step) "an accumulator only in :opacity still gets a block plan")))
+
 (deftest opacity-validation
   (let [aim (fx/effect :e {:targets [:a]} (fx/aim [0 0 1]))]
     (is (= [[:outputs 0 :opacity]]

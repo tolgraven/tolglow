@@ -187,7 +187,7 @@
                              [:chase-shoot-blue-htp (rounded (mapv max base (colors/rgb :blue)))] [:chase-shoot-black dark]]
           :let [frames (trace [[:test-base {}] [cue {:mode :one-shot}]] (long (* 6 beat)))]]
     (is (= #{during-shot} (seen frames :wash-1 beat 1.5 3.5)) (str cue " holds its colour"))
-    (when-not (#{:chase-shoot-black :chase-shoot-blue-htp} cue)
+    (when-not (#{:chase-shoot-blue-htp} cue)
       (is (every? #(< (Math/abs (double %)) 0.025)
                   (map - (map #(* 0.5 (+ %1 %2)) during-shot base)
                        (get-in (nth frames (quot (long (* 0.5 beat)) frame-ms)) [:colors :wash-1])))

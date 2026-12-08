@@ -57,9 +57,12 @@
 (defn looped
   "Weight function for a `:loop` chase of `n` elements at index `v`."
   [v n]
-  (fn [k]
+  ;; Neighbouring weights always sum to 1, so coverage may use the blank complement.
+  (with-meta
+   (fn [k]
     (let [w (ir/wrap (fx/subtract v (double k)) n)]
-      (ir/maximum (ir/select w 0.0) (ir/select w (double n))))))
+      (ir/maximum (ir/select w 0.0) (ir/select w (double n)))))
+   {::unit-sum true}))
 
 (defn unlooped
   "Weight function for a chase without `:beyond`: outside its elements it is
@@ -180,8 +183,9 @@
                       blanks (remove coloured (range (count elements)))]
                   (if (empty? blanks)
                     (fx/color (weighted-sum weight ts) {:targets targets})
-                    ;; Sum whichever side has fewer steps: big chases near the node limit.
-                    (let [coverage (fx/clamp (if (< (count blanks) (count coloured))
+                    ;; Sum whichever side has fewer steps (big chases near the node
+                    ;; limit); the blank complement needs weights that sum to 1.
+                    (let [coverage (fx/clamp (if (and (::unit-sum (meta weight)) (< (count blanks) (count coloured)))
                                                (fx/subtract 1.0 (apply fx/add (map weight blanks)))
                                                (apply fx/add (map weight coloured))))]
                       (fx/color (weighted-sum weight ts)

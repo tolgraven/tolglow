@@ -161,7 +161,8 @@
         defaults (registry/resolve-params schemas {})
         entries (registry/output-entries (:outputs definition))
         reactive-inputs (get-in definition [:reactive :inputs])
-        block-outputs? (some (comp blocks/needs-plan? :value) entries)
+        block-outputs? (some #(or (blocks/needs-plan? (:value %))
+                                  (and (contains? % :opacity) (blocks/needs-plan? (:opacity %)))) entries)
         _ (when (and reactive-inputs block-outputs?)
             (fail! [:outputs] "Reactive outputs read only declared signal values and constants"))
         block-plan (when (or (contains? definition :blocks)
@@ -330,8 +331,11 @@
                                                          o))
                                     ;; :premultiplied? values already carry the opacity.
                                     premultiplied-by (when (and premultiplied? authored-opacity) (double authored-opacity))
-                                    authored-opacity (if (and enveloped? envelope-mix?)
-                                                       (* (double (or authored-opacity 1.0)) (:value envelope-result))
+                                    ;; Curves may overshoot; a mix opacity stays within [0,1].
+                                    mix-level (when (and enveloped? envelope-mix?)
+                                                (max 0.0 (min 1.0 (double (:value envelope-result)))))
+                                    authored-opacity (if mix-level
+                                                       (* (double (or authored-opacity 1.0)) mix-level)
                                                        authored-opacity)]
                                (when-not (and authored-opacity (zero? authored-opacity))
                                 (let [value (cond
@@ -339,7 +343,8 @@
                                               video (get (:values sampled-value) (:id fixture))
                                               :else (evaluated :value evaluate))
                                       value (if premultiplied-by
-                                              (let [un (fn [x] (cond-> (/ x premultiplied-by) (not (:hdr? frame)) (min 1.0)))]
+                                              (let [un (fn [x] (cond-> (/ x premultiplied-by)
+                                                                 (not (and (:hdr? frame) (hdr-attribute? attribute))) (min 1.0)))]
                                                 (if (vector? value) (mapv un value) (un value)))
                                               value)
                                       value (if (and enveloped? (not envelope-mix?))
@@ -349,7 +354,10 @@
                                     (fail! [:outputs i :value] "Computed fixture output must be finite and within [0,1]"))
                                   (let [opacity (if video
                                                   ;; A surface's contact feather writes with partial opacity (#674).
-                                                  (get (:opacity sampled-value) (:id fixture))
+                                                  ;; A :fade :mix envelope scales it too (#1521).
+                                                  (let [o (* (double (get (:opacity sampled-value) (:id fixture) 1.0))
+                                                             (double (or mix-level 1.0)))]
+                                                    (when (< o 1.0) o))
                                                   (when (and authored-opacity (< authored-opacity 1)) (double authored-opacity)))]
                                     (cond-> {:target-id (:id fixture) :attribute attribute :value value :blend blend}
                                       opacity (assoc :opacity opacity)))))))) outputs)]
