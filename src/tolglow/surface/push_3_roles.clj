@@ -317,7 +317,7 @@
   defaults leave alone."
   [{:keys [capture-button period-button period-buttons velocity-button studio-mode vector-encoders
            staged-cue-launch pad-overlay action-bindings history-button cue-grid step-editor macro-editor auto-page
-           button-roles button-bindings temporary-encoder-modifier]} stored]
+           spread-mode button-roles button-bindings temporary-encoder-modifier]} stored]
   (into #{} (filter keyword?)
         (concat [capture-button period-button velocity-button history-button (:host-button pad-overlay)
                  temporary-encoder-modifier (when (map? studio-mode) (:button studio-mode))]
@@ -330,6 +330,7 @@
                 (when (map? auto-page) (concat [(:button auto-page)] (:filter-buttons auto-page)
                                                (:type-buttons auto-page) (:page-buttons auto-page)))
                 (when (map? studio-mode) (:view-buttons studio-mode))
+                (when (map? spread-mode) [(:button spread-mode)])
                 (keys period-buttons) (:buttons vector-encoders)
                 (when (map? staged-cue-launch) (vals staged-cue-launch))
                 (keys (:buttons cue-grid)) (keys action-bindings) (keys stored))))
@@ -346,8 +347,9 @@
   Duplicate held edit steps, Page Left/Right page them, all left to the grid
   and effect selection while it is closed. Sets opens the auto page
   (#1437): upper row 1-6 pick the filter, 7-8 step the type, Page
-  Left/Right page. validate maps :cue-grid, :step-editor, :studio-mode and
-  :auto-page to fns that throw ex-info on options they refuse; a part
+  Left/Right page. Fixed Length turns on spread mode (#1433), Page
+  Left/Right paging its rows. validate maps :cue-grid, :step-editor,
+  :studio-mode, :auto-page and :spread-mode to fns that throw ex-info on options they refuse; a part
   without one is not defaulted."
   ([options validate] (with-default-modes options validate nil))
   ([options validate stored]
@@ -417,8 +419,19 @@
                   (cond-> {:button sets}
                     (pick (range 102 108)) (assoc :filter-buttons (pick (range 102 108)))
                     (pick [108 109]) (assoc :type-buttons (pick [108 109]))
-                    (pick [62 63]) (assoc :page-buttons (pick [62 63]))))]
-       (if (or (contains? options :auto-page) (nil? auto) (not (contains? validate :auto-page))
-               (true? (:cue-variation-pads? options)))
+                    (pick [62 63]) (assoc :page-buttons (pick [62 63]))))
+           options (if (or (contains? options :auto-page) (nil? auto) (not (contains? validate :auto-page))
+                           (true? (:cue-variation-pads? options)))
+                     options
+                     (or (attempt options :auto-page auto) options))
+           ;; Fixed Length turns on spread mode (#1433): a launch opens its parameter
+           ;; and run-length pads; Page Left/Right page them, shared while it is closed.
+           taken (taken-buttons options stored)
+           spread (when-let [fixed (at taken 90)]
+                    (cond-> {:button fixed}
+                      (pick [62 63]) (assoc :page-buttons (pick [62 63]))))]
+       ;; A staged launch fires later through its own command, which spread mode does not follow.
+       (if (or (contains? options :spread-mode) (nil? spread) (not (contains? validate :spread-mode))
+               (some enabled? [:staged-cue-launch]))
          options
-         (or (attempt options :auto-page auto) options))))))
+         (or (attempt options :spread-mode spread) options))))))

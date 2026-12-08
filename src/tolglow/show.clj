@@ -104,6 +104,7 @@
             [tolglow.spatial.targets :as targets]
             [tolglow.authoring.output-patch :as output-patch]
             [tolglow.authoring.variation-control :as variations]
+            [tolglow.instance-duration :as instance-duration]
             [tolglow.waveforms :as waveforms]
             [tolglow.automation.policy :as policy]
             [tolglow.automation.suggestion :as suggestion]
@@ -1473,6 +1474,9 @@
                    ;; Operator reactions to agent decisions (#838).
                    (preference/operations operation)
                    (control/apply-domain-command model envelope preference/apply-operation)
+                   ;; A launch's run length, set after it started (#1433).
+                   (instance-duration/operations operation)
+                   (control/apply-domain-command model envelope instance-duration/apply-operation)
                    :else (spatial/apply-command model envelope authority)))
          ;; A gesture takes over a ramped parameter from the ramp's current frame
          ;; value. Its begin writes nothing, so without this the parameter would
@@ -5588,7 +5592,7 @@
     :gesture/begin :gesture/sample :gesture/end :gesture/cancel
     :holds/clear :holds/release-session
     :history/set-vector :history/undo :history/redo :history/select
-    :instance/end :instance/remove :instance/set-priority :instance/move-after :instances/shuffle
+    :instance/end :instance/remove :instance/set-priority :instance/move-after :instances/shuffle :instance/set-duration
     :instance/pause :instance/resume :instance/opacity-set :instance/gain-set :instance/opacity-toggle
     :instance/envelope-set
     :group/apply :effect-selection/configure :effect-selection/toggle
@@ -7784,12 +7788,16 @@
                       (push-3-roles/with-default-modes {:cue-grid push-3-surface/validate-options!
                                                         :step-editor push-3-surface/validate-step-editor!
                                                         :studio-mode push-3-surface/validate-studio-mode!
-                                                        :auto-page push-3-surface/validate-auto-page!}
+                                                        :auto-page push-3-surface/validate-auto-page!
+                                                        :spread-mode push-3-surface/validate-spread-mode!}
                                                        (get-in (:model @(:state runtime)) (conj action-bindings/settings-path :push-3))))
             ;; :step-editor false keeps the default step editor off (#1447).
             options (cond-> options
                       (false? (:step-editor options)) (dissoc :step-editor)
-                      (false? (:auto-page options)) (dissoc :auto-page))
+                      (false? (:auto-page options)) (dissoc :auto-page)
+                      (false? (:spread-mode options)) (dissoc :spread-mode))
+            _ (when (and (some? (:spread-mode options)) (not= :push-3 kind))
+                (throw (ex-info "Spread mode is available on Push 3 only" {:kind kind :code :invalid-spread-mode})))
             _ (when (and (some? (:auto-page options)) (not= :push-3 kind))
                 (throw (ex-info "The auto page is available on Push 3 only" {:kind kind :code :invalid-auto-page})))
             ;; The Push 3 Select/Reorder pad grid (#545), validated before any port opens.
@@ -7817,6 +7825,7 @@
             _ (when (= :push-3 kind) (push-3-surface/validate-macro-editor! options))
             _ (when (= :push-3 kind) (push-3-surface/validate-studio-mode! options))
             _ (when (= :push-3 kind) (push-3-surface/validate-auto-page! options))
+            _ (when (= :push-3 kind) (push-3-surface/validate-spread-mode! options))
             _ (when push-2-surface? (push-2-surface/validate-options! options))
             _ (when (and (= :push-3 kind) (some? (:capture-button options)))
                 (push-3-surface/validate-capture! options))
@@ -7825,7 +7834,7 @@
                                      (some? (:vector-encoders options)) (some? (:staged-cue-launch options))
                                      (some? (:period-buttons options)) (some? (:step-editor options))
                                      (some? (:macro-editor options)) (some? (:studio-mode options))
-                                     (some? (:auto-page options)) (some? (:action-bindings options))
+                                     (some? (:auto-page options)) (some? (:spread-mode options)) (some? (:action-bindings options))
                                      ;; Bindings the show stores for Push 3 (#1326).
                                      (seq (get-in (:model @(:state runtime)) (conj action-bindings/settings-path :push-3)))
                                      (some? (:velocity-button options))

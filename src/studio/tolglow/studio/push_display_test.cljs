@@ -621,3 +621,18 @@
     (is (= {:text "Liked the agent's cue/launch at bar 4." :tone "liked"} (:notice (display/normalize-view view))))
     (is (str/includes? html "class=\"push-notice liked\""))
     (is (nil? (:notice (display/normalize-view {:notice {:tone "liked"}}))) "No text, no strip")))
+
+(deftest param-spread-lists-rows-in-pad-order-with-the-run-length
+  (let [view {:pad-overlay {:layout :param-spread :title "Wash" :color [1 0.5 0] :page 1 :pages 2
+                            :duration "6 bars" :duration-pad 3 :unit "bars" :ignored true
+                            :rows [{:row 7 :name "Level" :value "0.50" :pad 4 :bar? true :extra 1} {:row 6 :name "count" :value "2"}]}}
+        shown (display/normalize-view view)
+        html (renderToStaticMarkup (r/as-element [display/display shown]))]
+    (is (= #{:layout :title :color :page :pages :duration :duration-pad :unit :rows} (set (keys (:pad-overlay shown)))))
+    (is (= 2 (count (re-seq #"class=\"lit\"" html))) "Level's and the length's lit pads")
+    (is (= 4 (count (re-seq #"class=\"on\"" html))) "Level's bar up to its pad")
+    (is (= [{:row 7 :name "Level" :value "0.50" :pad 4 :bar? true} {:row 6 :name "count" :value "2"}] (get-in shown [:pad-overlay :rows])))
+    (is (str/includes? html "Wash"))
+    (is (str/includes? html "6 bars"))
+    (is (str/includes? html "page 1/2"))
+    (is (< (str/index-of html "Level") (str/index-of html "count")) "Top pad row first")))
