@@ -5596,7 +5596,7 @@
     :gesture/begin :gesture/sample :gesture/end :gesture/cancel
     :holds/clear :holds/release-session
     :history/set-vector :history/undo :history/redo :history/select
-    :instance/end :instance/remove :instance/set-priority :instance/move-after :instances/shuffle :instance/set-duration
+    :instance/end :instance/remove :instance/set-priority :instance/move-after :instances/shuffle :instance/set-duration :instance/steps-set
     :instance/pause :instance/resume :instance/opacity-set :instance/gain-set :instance/opacity-toggle
     :instance/envelope-set
     :group/apply :effect-selection/configure :effect-selection/toggle

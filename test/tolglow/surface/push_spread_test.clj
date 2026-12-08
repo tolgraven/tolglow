@@ -196,3 +196,41 @@
         (is (spread/open? (local)) "and the overlay opened on it")
         (is (= (:id (instance runtime)) (get-in (local) [::spread/spread :instance-id]))))
       (finally (show/stop! runtime)))))
+
+(deftest the-step-row-gates-the-launch-on-its-steps
+  (let [{:keys [input! runtime] :as h} (#'capture/harness (model))
+        overlay #(:pad-overlay (last (get @(:views h) "p3")))]
+    (try
+      (let [device (#'capture/connect-3! h "p3" {:layout (update layout :buttons assoc :scene-1 {:channel 0 :controller 43}
+                                                                 :scene-2 {:channel 0 :controller 42})
+                                                  :vector-encoders nil :encoder-bindings {}
+                                                  :period-buttons {:scene-1 1 :scene-2 1/2}
+                                                  :spread-mode {:button :spread}})
+            refresh! #(#'capture/refresh-3! h device)
+            steps #(get-in (instance runtime) [:system :steps])]
+        (refresh!)
+        (apply input! "p3" (concat (press 90) (tap [0 1]))) (refresh!)
+        (is (nil? (steps)) "Every step plays until one is pressed")
+        (is (= {:pattern (vec (repeat 8 true)) :gated? false :length "1/8"} (:steps (overlay))))
+        (testing "1-0-1-1 at an eighth: pressing step 2 mutes it"
+          (apply input! "p3" (tap [1 1])) (refresh!)
+          (is (= {:pattern [true false true true true true true true] :step {:beats 1/2}} (steps)))
+          (is (= "1/8" (get-in (overlay) [:steps :length]))))
+        (testing "a period button changes the step length, the gate's too"
+          (apply input! "p3" (press 43)) (refresh!)
+          (is (= {:beats 1} (:step (steps))))
+          (is (= "1/4" (get-in (overlay) [:steps :length]))))
+        (testing "every step lit again clears the gate"
+          (apply input! "p3" (tap [1 1])) (refresh!)
+          (is (nil? (steps)))))
+      (finally (show/stop! runtime)))))
+
+(deftest a-short-gate-repeats-across-the-row
+  (let [gate {:pattern [true false true true] :step {:beats 1/2}}]
+    (is (= [true false true true true false true true] (spread/step-pattern gate)) "The gate repeats a short pattern")
+    (is (= {:pattern [true false true true false false true true] :step {:beats 1/2}} (spread/toggle-step gate 4 {:beats 1}))
+        "Editing it writes all eight steps, which sound as before but the one pressed")
+    (is (= [true false true true true false true false] (:pattern (spread/toggle-step gate 7 {:beats 1}))))
+    (is (= 12 (count (:pattern (spread/toggle-step {:pattern (vec (repeat 12 false)) :step {:beats 1}} 0 nil))))
+        "A longer gate keeps its length")
+    (is (nil? (spread/toggle-step {:pattern [true true false true true true true true] :step {:beats 1}} 2 nil)) "All open clears it")))

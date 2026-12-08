@@ -1235,7 +1235,8 @@
       spread-mode
       (spread/with-spread-mode (assoc spread-mode :layout (:layout options) :leds (merge default-leds (:pad-leds options))
                                       :pad-message pad-message :button-message button-message
-                                      :shared-buttons (set (:page-buttons spread-mode))
+                                      :shared-buttons (into (set (:page-buttons spread-mode)) (keys period-buttons))
+                                      :period-buttons period-buttons
                                       :shift? #(boolean (staging-shift? options (:controls % %)))
                                       :launch-receipt (:launch-receipt options)
                                       :inner-live? #(let [controls (:controls % %)]
@@ -1247,7 +1248,8 @@
                                                     step-editor (conj [::steps/steps :sent])
                                                     macro-editor (conj [::macro-draft/draft :sent])
                                                     studio-mode (conj [::studio/studio :sent])
-                                                    auto-page (conj [::auto-page/auto :sent] [::auto-page/auto :drawn]))))
+                                                    auto-page (conj [::auto-page/auto :sent] [::auto-page/auto :drawn])
+                                                    period-buttons (conj ::period-sent))))
       history-button
       (history/with-navigation (partial history-event options history-button)
                                (partial button-message default-leds (get-in options [:layout :buttons history-button]))

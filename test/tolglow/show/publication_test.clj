@@ -277,7 +277,7 @@
   #{:blackout/set :master/set :transport/set :param/set :param/ramp :variable/set
     :gesture/begin :gesture/sample :gesture/end :gesture/cancel :history/undo :history/redo :history/select
     :holds/clear :holds/release-session
-    :instance/end :instance/remove :instance/set-priority :instance/move-after :instances/shuffle :instance/set-duration
+    :instance/end :instance/remove :instance/set-priority :instance/move-after :instances/shuffle :instance/set-duration :instance/steps-set
     :instance/pause :instance/resume :instance/opacity-set :instance/gain-set :instance/opacity-toggle
     :instance/envelope-set :group/apply :effect-selection/configure :effect-selection/toggle
     :effect-groups/configure :effect-groups/overlay-set :effect-groups/level-set :effect-groups/assign-instance
