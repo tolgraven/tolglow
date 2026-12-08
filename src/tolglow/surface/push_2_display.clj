@@ -172,8 +172,10 @@
       image
       (finally (.dispose graphics)))))
 
+;; RGB data, not Color objects: a top-level java.awt.Color lands in the
+;; Native Image heap, which the embedded host build refuses.
 (def ^:private notice-colors
-  {:liked (Color. 159 212 154) :disliked (Color. 239 138 128) :neutral (Color. 201 214 209)})
+  {:liked [159 212 154] :disliked [239 138 128] :neutral [201 214 209]})
 
 (defn draw-notice!
   "A controller's confirmation strip (#838) along the bottom edge, over
@@ -184,7 +186,8 @@
         strip 30]
     (try
       (.setRenderingHint graphics RenderingHints/KEY_TEXT_ANTIALIASING RenderingHints/VALUE_TEXT_ANTIALIAS_ON)
-      (.setColor graphics ^Color (notice-colors (some-> tone keyword) (:neutral notice-colors)))
+      (.setColor graphics (let [[r g b] (notice-colors (some-> tone keyword) (:neutral notice-colors))]
+                             (Color. (int r) (int g) (int b))))
       (.fillRect graphics 0 (- height strip) width strip)
       (.setColor graphics (Color. 15 23 24))
       (.setFont graphics (Font. "SansSerif" Font/BOLD 16))
