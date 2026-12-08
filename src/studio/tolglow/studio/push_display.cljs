@@ -114,6 +114,10 @@
                                 (assoc (select-keys overlay [:layout :title :page :pages])
                                        :columns (mapv #(select-keys % [:cue-id :name :swatch :running? :count])
                                                       (take 8 (:columns overlay))))
+                                ;; Spread mode (#1433): the launched cue's parameter rows and run length.
+                                (#{:param-spread "param-spread"} (:layout overlay))
+                                (assoc (select-keys overlay [:layout :title :color :page :pages :duration :duration-pad :unit])
+                                       :rows (mapv #(select-keys % [:row :name :value :color :pad :bar?]) (take 6 (:rows overlay))))
                                 ;; The auto page (#1437): filter, type, page and the visible cues by pad.
                                 (#{:auto-page "auto-page"} (:layout overlay))
                                 (assoc (select-keys overlay [:layout :title :type :page :pages :count :empty :type-buttons?])
@@ -723,6 +727,38 @@
      [:div.push-auto-pager {:role "img" :aria-label (str "Page " page " of " pages)}
       (for [p (range 1 (inc pages))] ^{:key p} [:i {:class (when (= p page) "current")}])])])
 
+(defn- spread-pads
+  "Eight ticks, one per pad across the row: the lit pad, and for numbers
+  the bar up to it, as the pads show it."
+  [pad bar?]
+  [:span.push-spread-pads {:aria-hidden "true"}
+   (for [x (range 8)]
+     ^{:key x} [:i {:class (cond (= x pad) "lit" (and bar? pad (< x pad)) "on")}])])
+
+(defn- param-spread-overlay
+  "Spread mode (#1433): the cue just launched and what each pad row sets,
+  laid out as the pads are (top row first, down the left column, then the
+  right): its parameters, the run length on row 3 and the step row kept
+  for later. Each row's ticks mirror its lit pads."
+  [{:keys [title color page pages rows duration duration-pad unit]}]
+  (let [by-row (into {} (map (juxt :row identity)) rows)]
+    [:section.push-targets.push-param-spread
+     {:aria-label (str "Spread: " title) :style (when color {"--push-accent" (widgets/color-css color)})}
+     [:div.push-targets-heading
+      [:strong (str "Spread · " title)]
+      [:small (str "Press across a row to set it · lit length again clears"
+                   (when (< 1 (or pages 1)) (str " · page " page "/" pages)))]]
+     [:ol.push-spread-rows
+      (for [y (range 7 -1 -1) :let [{:keys [name value pad bar?] swatch :color} (get by-row y)]]
+        ^{:key y}
+        (cond
+          (= 2 y) [:li.push-spread-length [:span (if (= "beats" unit) "Length · beats" "Length")]
+                   [spread-pads duration-pad false] [:strong duration]]
+          (= 1 y) [:li.empty [:span "Steps"]]
+          name [:li [:span name] [spread-pads pad bar?]
+                [:strong (when swatch [:i.push-spread-swatch {:style {"--cell-color" (widgets/color-css swatch)}}]) value]]
+          :else [:li.empty [:span "—"]]))]]))
+
 (defn- step-editor-overlay
   "The Push step editor (#554): which sequence and page the pads show, and
   the step a plain tap picked."
@@ -787,6 +823,7 @@
        (#{:studio "studio"} (get-in view [:pad-overlay :layout])) [studio-overlay (:pad-overlay view)]
        (#{:step-editor "step-editor"} (get-in view [:pad-overlay :layout])) [step-editor-overlay (:pad-overlay view)]
        (#{:auto-page "auto-page"} (get-in view [:pad-overlay :layout])) [auto-page-overlay (:pad-overlay view)]
+       (#{:param-spread "param-spread"} (get-in view [:pad-overlay :layout])) [param-spread-overlay (:pad-overlay view)]
        (and (:pad-overlay view) (not (#{:cue-grid "cue-grid"} (get-in view [:pad-overlay :layout]))))
        [variation-overlay (:pad-overlay view)]
        (get-in view [:target-picker :open?]) [target-choices (:target-picker view)]

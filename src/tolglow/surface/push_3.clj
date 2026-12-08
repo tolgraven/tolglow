@@ -63,6 +63,7 @@
             [tolglow.surface.push-3-roles :as roles]
             [tolglow.surface.push-3-live-pads :as live-pads]
             [tolglow.surface.push-auto-page :as auto-page]
+            [tolglow.surface.push-spread :as spread]
             [tolglow.surface.push-macro-draft :as macro-draft]
             [tolglow.surface.push-studio :as studio]
             [tolglow.surface.push-steps :as steps]
@@ -102,7 +103,7 @@
    ::roles/sent ::roles/asked ::roles/palette-written ::roles/taps ::roles/recording ::roles/record-result ::roles/blinking ::button-leds
    ::live-pads/sent ::live-pads/written ::auto-page/auto
    ::preference-confirm/pressed ::preference-confirm/confirm ::preference-confirm/below ::preference-confirm/view-below ::preference-confirm/drawn
-   ::preference-confirm/flashed ::preference-confirm/sent-value])
+   ::preference-confirm/flashed ::preference-confirm/sent-value ::spread/spread])
 
 (defn mode
   "The Push mode of tolglow.studio.actions/modes this session is in."
@@ -1039,6 +1040,36 @@
                         {:push-3/error :invalid-auto-page :auto-page auto-page})))
       auto-page)))
 
+(defn- spread-buttons [{:keys [button page-buttons]}]
+  (remove nil? (into [button] page-buttons)))
+
+(defn validate-spread-mode!
+  "Check :spread-mode (#1433) before any port opens: a captured, unbound
+  :button no other part owns and optional :page-buttons [previous next],
+  which may be the paging buttons another mode uses (the overlay takes them
+  only while open), and captured pads."
+  [{:keys [spread-mode layout cue-grid step-editor studio-mode macro-editor auto-page capture-button vector-encoders
+           period-buttons pad-overlay] :as options}]
+  (when (some? spread-mode)
+    (let [{:keys [button page-buttons]} (when (map? spread-mode) spread-mode)
+          ids (spread-buttons (when (map? spread-mode) spread-mode))
+          shared (set (concat (keep (fn [[id action]] (when (#{:cue-grid/page-up :cue-grid/page-down} action) id)) (:buttons cue-grid))
+                              (:page-buttons step-editor) (:page-buttons auto-page)))
+          taken (set (remove nil? (concat [capture-button (history-button! options) (:host-button pad-overlay)]
+                                          (vals (staging-options! options)) (:buttons vector-encoders) (keys period-buttons)
+                                          (vals macro-editor) (keys (:buttons cue-grid)) (step-editor-buttons step-editor)
+                                          (studio-buttons studio-mode) (auto-page-buttons auto-page))))]
+      (when-not (and (map? spread-mode) (every? spread/option-keys (keys spread-mode))
+                     (keyword? button) (or (nil? page-buttons) (and (vector? page-buttons) (= 2 (count page-buttons))))
+                     (every? keyword? ids) (apply distinct? ids)
+                     (every? (partial free-button? options) ids)
+                     (not (contains? taken button)) (not-any? #(and (contains? taken %) (not (contains? shared %))) page-buttons)
+                     (seq (:pads layout)))
+        (throw (ex-info (str "A Push 3 spread mode needs a captured, unbound :button no other part owns, optional "
+                             ":page-buttons [previous next], and captured pads")
+                        {:push-3/error :invalid-spread-mode :spread-mode spread-mode})))
+      spread-mode)))
+
 (defn period-button!
   "Use a free captured :right in an aftertouch layout with a receipted display.
   A session can name another free captured button or disable Period with false."
@@ -1082,6 +1113,7 @@
         macro-editor (validate-macro-editor! options)
         studio-mode (validate-studio-mode! options)
         auto-page (validate-auto-page! options)
+        spread-mode (validate-spread-mode! options)
         period-button (period-button! options)
         host (cond-> (:pad-overlay options)
                period-button (period/overlay period-button (true? (:cue-variation-pads? options))))
@@ -1089,7 +1121,7 @@
                                  (:cancel-button staging-config) (:undo-button staging-config) period-button)
                        (concat (keys buttons) (:buttons vector-encoders) (keys period-buttons)
                                (step-editor-buttons step-editor) (vals macro-editor) (studio-buttons studio-mode)
-                               (auto-page-buttons auto-page)))
+                               (auto-page-buttons auto-page) (when spread-mode [(:button spread-mode)])))
         velocity-button (let [b (:velocity-button options)]
                           (when (some? b)
                             ;; Velocity follows the expressive policy only through cue gestures.
@@ -1116,7 +1148,7 @@
         afterglow-options (cond-> (-> (dissoc options :vector-encoders :staged-cue-launch :history-button :timeline-zoom-encoder
                                              :period-button :period-buttons :step-editor :macro-editor :studio-mode :action-bindings
                                              :velocity-button :button-roles :factory-buttons? :save-status action-bindings/learning-key
-                                             :auto-page)
+                                             :auto-page :spread-mode)
                                       (assoc :effect-selection-reserved-buttons
                                              (cond-> (into reserved (keys action-bindings))
                                                velocity-button (conj velocity-button)
@@ -1198,6 +1230,22 @@
                                        :inner-live? #(let [controls (:controls % %)]
                                                        (and (contains? #{:push/live :push/auto-page} (mode %))
                                                             (nil? (:pad-overlay controls)) (not (:target-picker controls))))))
+      ;; Outside every other pad user: a launch's receipt opens it, and any other overlay closes it (#1433).
+      spread-mode
+      (spread/with-spread-mode (assoc spread-mode :layout (:layout options) :leds (merge default-leds (:pad-leds options))
+                                      :pad-message pad-message :button-message button-message
+                                      :shared-buttons (set (:page-buttons spread-mode))
+                                      :shift? #(let [controls (:controls % %)]
+                                                 (boolean (some (fn [id] (= :shift (get-in options [:button-bindings id])))
+                                                                (:buttons controls))))
+                                      :inner-live? #(let [controls (:controls % %)]
+                                                      (and (contains? #{:push/live :push/auto-page} (mode %))
+                                                           (nil? (:pad-overlay controls)) (not (:target-picker controls))))
+                                      :pad-caches (cond-> [::overlay-sent]
+                                                    (:cue-grid options) (conj ::sent)
+                                                    step-editor (conj [::steps/steps :sent])
+                                                    macro-editor (conj [::macro-draft/draft :sent])
+                                                    studio-mode (conj [::studio/studio :sent]))))
       history-button
       (history/with-navigation (partial history-event options history-button)
                                (partial button-message default-leds (get-in options [:layout :buttons history-button]))
@@ -1226,8 +1274,9 @@
       (live-pads/with-live-pads {:layout (:layout options)
                                  :live? #(let [controls (:controls % %)]
                                            (and (#{:push/live :push/auto-page} (mode %)) (nil? (:pad-overlay controls))
-                                                (not (:target-picker controls))))
-                                 :painted? #(or (not (#{:push/live :push/auto-page} (mode %))) (some? (:pad-overlay (:controls % %))))
+                                                (not (:target-picker controls)) (not (spread/open? %))))
+                                 :painted? #(or (not (#{:push/live :push/auto-page} (mode %))) (some? (:pad-overlay (:controls % %)))
+                                                (spread/open? %))
                                  :view auto-page/view})
       ;; Inside the bindings, so a stored or session binding replaces a role.
       (or (seq roles-by-button) (seq idle))
