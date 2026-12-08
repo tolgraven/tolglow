@@ -53,8 +53,8 @@ This is a visual fluid approximation, not a pressure-projected CFD solver.
 
 The half-float density texture is sampled in a depth-limited ray march. Opaque
 surfaces terminate the ray. Exponential extinction attenuates the background;
-single scattering uses a normalized isotropic bulk phase (1 / 4π), cone profile,
-distance falloff and four-tap light visibility. Coherent detail modulates
+single scattering uses the isotropic bulk phase (1 / 4π) times a side-on gain
+(below), cone profile, distance falloff and four-tap light visibility. Coherent detail modulates
 existing density rather than manufacturing fog. Heat-local curl and lower
 explicit diffusivity retain fresh jet folds. A bounded three-sample canopy
 estimate shades dense plume interiors under ambient illumination; its bright
@@ -70,6 +70,17 @@ constant-density quadrature, limited shadow resolution and single scattering are
 approximations; multiple scattering and resolved incoming-light optical depth
 remain future work. The low-resolution result is upsampled with opaque-depth
 weights to avoid dragging background fog across foreground edges. Where no neighbor represents a thin surface at its opaque depth, the compositor integrates the medium in front of that pixel using the same density, incident light and shadows.
+
+The side-on gain (`scatterPhaseGLSL` in `fog.js`, shared by the march and
+the analytic beams) multiplies the bulk phase by 1 + `SCATTER_SIDE` · sin² of
+the angle between the light's travel and the view ray: 1 along a beam, 7
+across it. A sight line along a beam crosses 1 / sin(angle) more lit fog than
+one across it, so with the isotropic phase alone a beam aimed past the camera
+outshone a side-on one by more than a display can show, and the side-on beam
+vanished (#1531). The gain evens the two out from about ten degrees off the
+axis and leaves an end-on beam as it was. It is a display choice: no real
+haze scatters like this, and averaged over the sphere it scatters five times
+the isotropic light. Ambient light and extinction do not use it.
 
 Amount zero copies the source HDR surface exactly. A zero-density field has
 zero in-scattering even with lights or ambient illumination. With no light or
@@ -251,4 +262,4 @@ without changing emitted or mixed volume.
 
 ### Orbit qualification
 
-Run `FOG_ORBIT_OUTPUT=target/fog-orbit node --test test/js/preview/fog-orbit.test.mjs` with Chromium available. The test renders the release WebGL fog shader at nine angles with a fixed source, density, exposure and eye distance. It measures both sides of the composite pass, then restricts diagnostic in-scattering to a stationary 25 cm chord. This separates a source viewed down the length of its cone from an equal mass of fog seen from the side. A thin foreground surface also exercises depth reconstruction. At a 15 × 9 fog raster, a narrow beam between sample centers can lose contrast. The output includes this separate subpixel sweep and its full-raster reference.
+Run `FOG_ORBIT_OUTPUT=target/fog-orbit node --test test/js/preview/fog-orbit.test.mjs` with Chromium available. The test renders the release WebGL fog shader at nine angles with a fixed source, density, exposure and eye distance. It measures both sides of the composite pass, then restricts diagnostic in-scattering to a stationary 25 cm chord. This separates a source viewed down the length of its cone from an equal mass of fog seen from the side: across the orbit that chord may change only by the side-on gain. A thin foreground surface also exercises depth reconstruction. At a 15 × 9 fog raster, a narrow beam between sample centers can lose contrast. The output includes this separate subpixel sweep and its full-raster reference.

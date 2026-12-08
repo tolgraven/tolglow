@@ -44,8 +44,8 @@
       (is (= :rendered-dmx (:basis (air rt))))
       (let [{:keys [density flowing]} (advance! rt 50 (* 6 60000))]
         (testing "six minutes is two clearance half-lives: unattended haze would fall to a quarter"
-          (is (< 0.075 (apply min density)))
-          (is (> 0.135 (apply max density))))
+          (is (< 0.13 (apply min density)) "the hold's band starts at 0.14")
+          (is (> 0.215 (apply max density)) "and ends at 0.20"))
         (testing "the fog machine's DMX channel did that, in short automatic bursts"
           (is (pos? flowing))
           (is (< flowing (* 0.12 (count density))))
@@ -63,15 +63,15 @@
         (let [{:keys [density flowing]} (advance! rt 100 6100)]
           (is (= 120 flowing) "the machine ran for all six seconds")
           (is (= :manual (get-in (control rt) [:pumps demo/fog-machine-id :mode])))
-          (is (= 7.0 (get-in (air rt) [:sources 0 :flow-m3-s])))
-          (testing "about 42 m3 went in; what has mixed already shows in the room"
-            (is (< 40.0 (get-in (air rt) [:sources 0 :emitted-m3]) 44.0))
-            (is (> (peek density) (+ demo/standing-haze 0.01)))))
+          (is (= 35.0 (get-in (air rt) [:sources 0 :flow-m3-s])))
+          (testing "about 210 m3 went in; what has mixed already shows in the room"
+            (is (< 200.0 (get-in (air rt) [:sources 0 :emitted-m3]) 220.0))
+            (is (> (peek density) (+ demo/standing-haze 0.05)))))
         (is (= :accepted (:status (let [r (show/submit! rt {:op :instance/remove :instance-id (:instance-id @reply)})]
                                     (show/tick! rt 6150) @r))))
         (let [{:keys [density flowing]} (advance! rt 6200 96200)]
           (testing "the cloud mixes in over the next seconds: the room peaks well above its standing haze"
-            (is (> (apply max density) (+ demo/standing-haze 0.04))))
+            (is (> (apply max density) (+ demo/standing-haze 0.2))))
           (testing "the excess clears with the venue half-life, and the automatic hold stays off above its band"
             (is (< (peek density) (apply max density)))
             (is (zero? flowing)))))

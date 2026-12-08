@@ -41,7 +41,7 @@ probe.uniforms = {
   regionRadius: { value: 0 },
   regionCenter: { value: new THREE.Vector3() },
 };
-const phaseTerm = '*bulkPhase*visibility',
+const phaseTerm = '*scatterPhase(dot(travel,viewRay))*visibility',
   intervalEarlyExit = 'if(hi<=lo)continue;';
 if (!FOG_FRAGMENT.includes(phaseTerm) || !FOG_FRAGMENT.includes(intervalEarlyExit))
   throw new Error('Unknown fog shader');
@@ -51,7 +51,7 @@ probe.fragmentShader = FOG_FRAGMENT.replace(
 )
   .replace(
     phaseTerm,
-    '*mix(bulkPhase, .8556/(12.5663706*pow(1.1444-.76*dot(travel,normalize(eye-position)),1.5)),retainPhase)*visibility',
+    '*mix(scatterPhase(dot(travel,viewRay)), .8556/(12.5663706*pow(1.1444-.76*dot(travel,normalize(eye-position)),1.5)),retainPhase)*visibility',
   )
   .replace(
     intervalEarlyExit,

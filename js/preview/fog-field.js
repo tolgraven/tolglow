@@ -19,10 +19,10 @@ export const FOG_QUALITY = Object.freeze({
 // unit of the host's `mixed-density` (afterglow.render.atmosphere), so a rig
 // with profiled foggers and this preview-only field render alike.
 /** The even haze a preview-only room stands in and settles back to. */
-export const STANDING_HAZE = 0.1;
+export const STANDING_HAZE = 0.17;
 /** Fog volume a source emits per second at unit burst strength (m³/s). */
-export const FLOW_PER_STRENGTH = 1.8;
-/** One press of "more fog": about 43 m³, +0.07 density in a 12 x 5 x 10 m room before any of it clears. */
+export const FLOW_PER_STRENGTH = 9;
+/** One press of "more fog": 216 m³, +0.36 density in a 12 x 5 x 10 m room before any of it clears. */
 export const FOG_PUMP = Object.freeze({duration: 6, strength: 4});
 // Emitted fog first mixes into the room, then the excess over the standing
 // haze clears. The half-life is the host's default `fog-half-life-s`.

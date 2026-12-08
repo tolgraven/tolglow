@@ -63,8 +63,12 @@ owns controls; committed JVM emitted output is authoritative.
   analytic beams, and the test holds that frame to a march of the whole room.
   Never replace a full light's marched beam on a ray through the plume box,
   and never with anything that test does not cover.
-- Work light is an explicit preview-only setting. Display transforms are not lux
-  calibration. Procedural venue decoration is not a controlled fixture.
+- Work light is an explicit preview-only setting and opens low (`WORK_LIGHT`):
+  it lights the haze too, and a grey haze hides the beams. Display transforms
+  are not lux calibration.
+- Beams must read from every side. The side-on gain (`scatterPhaseGLSL`,
+  `SCATTER_SIDE`) is one function used by the march and the analytic beams:
+  change it in one place and never give either path a phase of its own. Procedural venue decoration is not a controlled fixture.
 - Rebuild static geometry only for structural rig changes. Bound light/shadow,
   pixel, fog and texture budgets. Pause hidden/offscreen and dispose everything.
 - `npm run preview:build` bundles to resources/studio/preview.js and

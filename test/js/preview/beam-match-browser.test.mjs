@@ -81,7 +81,8 @@ async function probe() {
         // Visibly different: off by a quarter of the brightest lit air in the view.
         if (Math.abs(march.light[i] - analytic.light[i]) > .25 * peak) apart++;
         // Lit by the march, all but dark here: a piece of the beam is missing.
-        if (march.light[i] > .001 && analytic.light[i] < .5 * march.light[i]) holes++;
+        // The floor for "lit" is .001 of light times the side-on gain of up to 7.
+        if (march.light[i] > .007 && analytic.light[i] < .5 * march.light[i]) holes++;
         if (surface[i] > .002) continue;
         air++; marched += march.light[i]; drawn += analytic.light[i];
       }

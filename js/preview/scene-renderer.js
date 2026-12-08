@@ -37,6 +37,9 @@ const STICKY_HEADROOM = .4, STICKY_FRAMES = 240, STICKY_MS = 10000;
 const FAKED_CAPACITY = 128;
 // Seconds for a light changing between full and faked to cross-fade.
 const LOD_FADE = .3;
+// The work light a preview opens with: enough to make out the rig and the
+// room, low enough not to grey the haze the beams are seen in (#1531).
+export const WORK_LIGHT = .03;
 
 function updateRigPose(root, spec) {
   const position = spec.position || [0, 0, 0];
@@ -65,7 +68,7 @@ export class SceneRenderer {
     this.filmSettings = {bloom: .28, exposure: .85, grain: .0015};
     this.quality = this.autoQuality(); this.options = TIERS[this.quality]; this.qualityChoice = 'auto';
     this.pendingAutoTier = null;
-    this.fogOverride = null; this.workLight = .12; this.visible = Boolean(platform.worker); this.lost = false;
+    this.fogOverride = null; this.workLight = WORK_LIGHT; this.visible = Boolean(platform.worker); this.lost = false;
     this.lastFrame = 0; this.renderScale = 1; this.scaleChangedAt = 0; this.clock = 0; this.fogAnimationUntil = 0; this.draws = 0; this.lastCPU = 0;
     this.abort = new AbortController(); this.reducedMotion = platform.worker
       ? {matches: Boolean(platform.reducedMotion)} : matchMedia('(prefers-reduced-motion: reduce)');

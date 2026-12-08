@@ -36,7 +36,7 @@
   (some (fn [[choice _ grid]] (when (= choice (get-in db [:ui :launch-grid])) grid)) launch-grids))
 
 (def default-preview-settings
-  {:worklight 0.12 :quality "auto" :light-budget "auto" :camera "audience" :lighting-mode "interpolate"})
+  {:worklight 0.03 :quality "auto" :light-budget "auto" :camera "audience" :lighting-mode "interpolate"})
 
 (def light-budgets
   "Room full-light budget choices: Auto keeps the quality tier's default."

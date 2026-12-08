@@ -119,8 +119,10 @@ test('standing haze holds its level without simulation or invented structures', 
 test('a burst emits its rated volume, mixes into the closed room and ends as even haze above the standing level', () => {
   const field = new FogField({ grid: [16, 10, 16], room: [12, 5, 10] });
   const volume = 600, standing = STANDING_HAZE * volume;
-  field.burst({ duration: 4, strength: 3 });
-  const emitted = 4 * 3 * FLOW_PER_STRENGTH;
+  // 21.6 m³, a tenth of a Fog press: a cloud small enough to watch spread.
+  const strength = 5.4 / FLOW_PER_STRENGTH;
+  field.burst({ duration: 4, strength });
+  const emitted = 4 * strength * FLOW_PER_STRENGTH;
   for (let n = 0; n < 80; n++) field.advance(.05);
   const pumped = field.stats();
   assert.equal(pumped.activeSources, 0);
@@ -132,7 +134,7 @@ test('a burst emits its rated volume, mixes into the closed room and ends as eve
   for (let n = 0; n < 1200; n++) field.advance(.05);
   const mixing = field.stats(), expected = emitted * 2 ** (-62 / 180);
   near(mixing.massEstimate - standing, expected, emitted * .03);
-  assert.ok(mixing.maximumDensity < .3, 'the cloud has spread');
+  assert.ok(mixing.maximumDensity < STANDING_HAZE + .2, 'the cloud has spread');
   // It ends as one even level, still above the standing haze, with no more steps.
   let seconds = 64;
   while (!field.settled && seconds < 600) { field.advance(.05); seconds += .05; }
@@ -194,7 +196,7 @@ test('the default burst is one fog pump and the plume stands out from the lowest
 
 test('fresh hot plume is local, rises, diffuses and cools after emission ends', () => {
   const field = new FogField({ grid: [24, 16, 24], room: [8, 4, 8], initialHaze: 0 });
-  field.burst({ position: [-2, .2, -1], direction: [1, .15, 0], duration: 1, strength: 1.5 });
+  field.burst({ position: [-2, .2, -1], direction: [1, .15, 0], duration: 1, strength: 2.7 / FLOW_PER_STRENGTH });
   for (let n = 0; n < 20; n++) field.advance(.05);
   const fresh = field.stats(), early = moments(field);
   assert.ok(fresh.maximumDensity > fresh.meanDensity * 10, 'A burst is concentrated, not uniform room haze');

@@ -16,24 +16,32 @@
         (range 8)))
 
 ;; A floor fog machine upstage left, blowing across the stage (#1531). One
-;; DMX channel after the eight heads. 420 m3/min is a mid-size club machine:
-;; six seconds at full adds 0.07 to the 600 m3 room. The duty limit is what
-;; venue fog control may do by itself: half a second at full, then six
-;; seconds off, enough to hold the standing haze against its clearance.
+;; DMX channel after the eight heads. 2100 m3/min is a large touring machine,
+;; five times a mid-size club one, so that a press of Fog is plain to see: six
+;; seconds at full adds 0.35 to the 600 m3 room. The duty limit is what venue
+;; fog control may do by itself: half a second at full (0.03), then six
+;; seconds off, far more than the standing haze's clearance takes.
 (def fog-machine-id :fog-1)
 
 (defn fog-machine []
   {:id fog-machine-id :name "Fog machine" :position [-4.9 0.35 -3.4]
    :universe 1 :address 97 :channels {:fog 1}
-   :fogger {:flow-m3-min 420 :mixing-seconds 8 :direction [1 0.2 0.45]
+   :fogger {:flow-m3-min 2100 :mixing-seconds 8 :direction [1 0.2 0.45]
             :duty {:max-on-s 0.5 :min-off-s 6.0 :max-level 1.0}}})
 
 ;; Fog volume per m3 of room air the demo room stands at, and the attenuation
 ;; that is over the venue model's one-metre reference sightline at its default
-;; extinction of 1.25 per metre: 1 - exp(-1.25 * 0.1).
-(def standing-haze 0.1)
+;; extinction of 1.25 per metre: 1 - exp(-1.25 * 0.17). A thick haze: beams are
+;; solid from every side and the far wall is nearly gone. Thicker than this the
+;; fog between the audience and the stage dims the beams faster than it lights
+;; them.
+(def standing-haze 0.17)
 
-(def standing-fog-level 0.12)
+(def standing-fog-level 0.19)
+
+;; Half the band the hold keeps the level in. One burst raises the level by
+;; about 0.03, so a narrower band would pump on every dip.
+(def standing-fog-band 0.03)
 
 (defn constant [value] {:op :const :value value})
 
@@ -109,7 +117,8 @@
                  :trusses [{:id :back-truss :position [0 4.15 -1.5] :length 9}]}
            :macros {} :sequences {})))
 
-;; Twelve beats is six seconds at 120 BPM: one press fills the room visibly.
+;; Twelve beats is six seconds at 120 BPM: one press fills the room, and it
+;; takes minutes to clear back to the standing haze.
 ;; The level is not offered to Vary: a random fog level is no look.
 (def fog-definition
   {:id :fog :version 1 :name "Fog" :swatch "#aab6bf" :tags [:atmosphere]
@@ -141,7 +150,7 @@
   "Venue fog control set to hold the standing haze through the fog machine's
   DMX channel, armed or not."
   [model armed?]
-  (fog-control/configure model {:enabled? (boolean armed?) :target standing-fog-level :hysteresis 0.02
+  (fog-control/configure model {:enabled? (boolean armed?) :target standing-fog-level :hysteresis standing-fog-band
                                 :fog-fixture-ids [fog-machine-id]}))
 
 (defn built-in
