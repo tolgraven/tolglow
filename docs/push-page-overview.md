@@ -66,6 +66,10 @@ pads launches the cue with that state in one command. Page Left and Right
 (or `:variation/previous-page`/`:variation/next-page`) move eight cues at a
 time, so twelve cues take two pages. Pink pads no longer fit the cue.
 
+In Studio, a running cue's **Detail → Cue variations** shows the same ring
+as **Recent edits**: each slot is marked with the colour it restores, a press
+restores it, and the pin keeps it in the saved states.
+
 `(show/cue-recent-states runtime)` lists running cues first, then other cues
 that have states. Each slot carries a `:digest`. Submit
 `{:op :cue-variation/recall-recent :instance-id id :slot n :digest d}` to
