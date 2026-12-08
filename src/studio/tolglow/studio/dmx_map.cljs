@@ -6,6 +6,7 @@
   (:require [clojure.string :as str]))
 
 (def columns 8)
+
 (def bank-size 64)
 
 ;; Additive emitters: drawn as a fader fill in a faded version of their light.
