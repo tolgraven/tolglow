@@ -4,7 +4,19 @@ Both project manifests now pin Clojure **1.12.8**. Java 25 is the one
 supported JVM, the same major version the macOS app bundles; CI uses it with
 Leiningen **2.13.1**. `make init` installs the pinned GraalVM Community JDK 25,
 Node and Leiningen into `subsystems/`; `bin/test` uses them (and installs a
-missing one) through `bin/lib/env.sh`. New Tolglow code uses the companion Afterglow
+missing one) through `bin/lib/env.sh`.
+
+A git worktree needs no `make init` of its own: `bin/lib/env.sh` uses the main
+checkout's `subsystems/<tool>/current` when the worktree has none. It can be
+sourced from bash or zsh (`source bin/lib/env.sh`, or `eval "$(bin/get-path)"`).
+`bin/test`, `bin/studio` and anything else that calls `ensure lein` or
+`ensure java` run only on Java 25: if the `java` on PATH is another version,
+they install the pinned JDK, and with `TOLGLOW_SYSTEM_TOOLS=1` they refuse
+instead. They also point `JAVA_HOME` at that Java 25, because some `lein`
+wrappers (Homebrew's) otherwise pick their own newest JDK. A bare `lein` typed
+in a shell that has not loaded these tools is not covered (#1506).
+
+New Tolglow code uses the companion Afterglow
 control/runtime/render modules in both lanes. The pinned Afterglow is the
 `checkouts/afterglow` submodule; `AFTERGLOW_ROOT` overrides the paired
 source/dependency path, and `../afterglow` is the fallback for app-owned
