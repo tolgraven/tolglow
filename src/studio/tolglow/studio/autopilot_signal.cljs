@@ -152,7 +152,7 @@
      [duration-field (str label " period") (or (:period spec) {:beats 4})
       (fn [v] (change! #(cond-> (assoc % :period v)
                         (:phase-reference %) (set-waveform-reference (waveform-reference %)))))
-      {:default 4}]
+      {:default (get {:beats 4 :bars 1 :phrases 1 :ms 2000} (ffirst (or (:period spec) {:beats 4})))}]
      (for [[i bound v] [[0 "minimum" lo] [1 "maximum" hi]] :when (number? v)]
        ^{:key bound} [numeric-slider (str label " " bound) v min max step percent?
                      (fn [v] (change! #(assoc-in % [:range i] v)))])

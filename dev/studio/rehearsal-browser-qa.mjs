@@ -94,6 +94,27 @@ async function rehearsalPhase(page) {
   await latency.click();
   assert.equal(await latency.inputValue(), '6', 'a tap after typing keeps the typed value');
   await latency.press('Enter');
+  // Focus that no select-tap made (keyboard, window switch) means the next
+  // tap selects rather than resets, also when the press lands inside the
+  // selection focusing made.
+  await latency.focus();
+  await latency.click();
+  await eventually(async () => {const s = await selection(); return s && s[0] === 0 && s[1] === s[2];}, 'tap after keyboard focus selects');
+  assert.equal(await latency.inputValue(), '6', 'a tap after keyboard focus does not reset');
+  // Press and hold jumps to another step, selected; the release click is spent.
+  const box = await latency.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await new Promise(done => setTimeout(done, 800));
+  await page.mouse.up();
+  const steps = ['0', '1/4', '1/2', '1', '2', '3', '4', '6', '8', '12', '16', '24', '32', '48', '64'];
+  const held = await eventually(async () => {const v = await latency.inputValue(); return v !== '6' && v;}, 'hold randomizes');
+  assert.ok(steps.includes(held), `hold picks a step, got ${held}`);
+  await eventually(async () => {const s = await selection(); return s && s[0] === 0 && s[1] === s[2];}, 'random value selected');
+  // A force click (WebKit only; synthesized here) resets to the default.
+  await latency.dispatchEvent('webkitmouseforcedown');
+  await eventually(async () => (await latency.inputValue()) === '0', 'force click resets');
+  await latency.press('Enter');
   await latency.fill('0');
   await latency.press('Enter');
   // Arming without the confirmation is refused by the show.
