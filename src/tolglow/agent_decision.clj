@@ -179,6 +179,31 @@
 
 (defn- tag-text [t] (if (keyword? t) (subs (str t) 1) t))
 
+(defn- idle-dest
+  "A human_idle dest, spelled as the schedule and holds views spell
+  destinations: \"var/<name>\" for a show variable, \"<instance>/opacity\"
+  or \"<instance>/<param>\", as the scheduler's destination map; nil when it
+  is none of those."
+  [dest]
+  (when (string? dest)
+    (if-let [[_ v] (re-matches #"var/(.+)" dest)]
+      {:target :variable :variable (keyword v)}
+      (when-let [[_ instance param] (re-matches #"(.+)/([^/]+)" dest)]
+        (if (= "opacity" param)
+          {:target :opacity :instance-id instance}
+          {:target :param :instance-id instance :param (keyword param)})))))
+
+(def ^:private duration-units {:bar :bars :bars :bars :beat :beats :beats :beats :phrase :phrases :phrases :phrases})
+
+(defn- idle-for
+  "A human_idle for, singular or plural units, as the scheduler's musical
+  duration; nil when it is not one positive length."
+  [for]
+  (when (and (map? for) (= 1 (count for)))
+    (let [[unit n] (first for)]
+      (when (and (duration-units (keyword unit)) (number? n) (pos? n))
+        {(duration-units (keyword unit)) n}))))
+
 (defn- group-header-refusals
   "A post group's intent is a list of one to four tags, refused at its own
   path; an event in a group that sets group or intent may not set its own,
@@ -221,7 +246,17 @@
                       [{:path [:post i :guard j :since] :code :invalid-decision :message "since goes with no_event"}]
                       (not (contains? #{"post" :post} (field p :since)))
                       [{:path [:post i :guard j :since] :code :invalid-decision :message "since is post"}])
-                    (for [k [:budget :section :human_idle :for_bars] :when (some? (field p k))]
+                    (when-let [idle (field p :human_idle)]
+                      (cond
+                        (not (and (map? idle) (idle-dest (field idle :dest))))
+                        [{:path [:post i :guard j :human_idle :dest] :code :invalid-decision
+                          :message "dest is var/<name>, <instance>/opacity or <instance>/<param>"}]
+                        (not (idle-for (field idle :for)))
+                        [{:path [:post i :guard j :human_idle :for] :code :invalid-decision
+                          :message "for is one positive length in beats, bars or phrases (at most 16 bars)"}]
+                        (some #(some? (field p %)) [:var :op :value :no_event])
+                        [{:path [:post i :guard j] :code :invalid-decision :message "A predicate holds one kind; give two predicates"}]))
+                    (for [k [:budget :section :for_bars] :when (some? (field p k))]
                       {:path [:post i :guard j k] :code :needs-scheduler-extension
                        :message (str (name k) " guards wait on owner state the scheduler does not keep yet (#645); var guards work")})
                     (for [k (keys p)
@@ -258,6 +293,7 @@
     (cond-> (dissoc e :now)
       (and (sequential? guard) (seq guard))
       (assoc :guard (mapv #(cond (not (map? %)) %
+                                 (map? (:human_idle %)) {:human-idle (idle-dest (:dest (:human_idle %))) :for (idle-for (:for (:human_idle %)))}
                                  (some? (:no_event %)) {:no-event (:no_event %)}
                                  :else (select-keys % [:var :op :value]))
                           guard))

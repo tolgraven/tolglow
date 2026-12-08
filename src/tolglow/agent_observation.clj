@@ -1152,7 +1152,8 @@
   [{:keys [model transport-generation]}]
   (let [clock (clock-section model)
         transport (:transport model)
-        held (not-empty (get-in model [:event-subscribers :holds]))]
+        ;; The projection, not the raw records, which outlive their grace (#645).
+        held (not-empty (holds/projection model))]
     {:frame (:frame-number model 0)
      :values {"grid:bar" (get-in clock ["pos" "bar"])
               "grid:phrase" (get-in clock ["pos" "phrase"])

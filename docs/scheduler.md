@@ -530,9 +530,13 @@ after that frame's commands; a failing event records `:cancelled` with reason
 `:guard`, the failing `:predicate` index and the `:observed` value (a missing
 variable fails all but `:ne`). `{:no-event :audio/section-change}` fails once
 the analyser has confirmed a section change since the event was posted (read
-from `[:variables :audio :sections]`). Guards are checked when due only.
-Section-label, budget and human-idle predicates, other event types, and
-continuous checking are not in the scheduler yet. Moves still go by event ID.
+from `[:variables :audio :sections]`). `{:human-idle destination :for
+{:bars 2}}` (a destination map as `:schedule/cancel` takes, at most 16 bars)
+fails while a performer holds the destination or wrote it more recently than
+that; a released performer hold keeps its record (holding nothing) for 16 bars
+after release so the answer survives the grace (`human-holds/idle-for`).
+Guards are checked when due only. Section-label and budget predicates, other
+event types, and continuous checking are not in the scheduler yet. Moves still go by event ID.
 
 An event ID is text. A keyword or a JSON string gives the same ID. If you omit
 it, the ID is `"<command-id>/<index>"`. An ID cannot be reused while its event

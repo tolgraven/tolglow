@@ -13,6 +13,7 @@
             [tolglow.demo :as demo]
             [tolglow.event-subscribers :as sub]
             [tolglow.events.callbacks :as callbacks]
+            [tolglow.human-holds :as holds]
             [tolglow.persistence :as files]
             [tolglow.transit :as wire])
   (:import [java.util.concurrent Callable CountDownLatch FutureTask ThreadPoolExecutor TimeUnit]))
@@ -1000,3 +1001,35 @@
         "a change on another clock is not this show's section change")
     (is (thrown-with-msg? clojure.lang.ExceptionInfo #"no-event type"
                           (post model [(assoc (event "x") :guard [{:no-event "audio/kick"}])])))))
+
+(deftest a-human-idle-guard-waits-for-the-performer-to-leave-a-destination
+  (let [agent {:adapter :agent :session-id "s"}
+        push {:adapter :push :session-id "p"}
+        mood {:target :variable :variable :mood}
+        post (fn [m id at] (:model (sub/apply-operation m {:op :schedule/post :source agent :command-id id :time-ms 0
+                                                           :events [{:op :variable/set :id id :variable :other :value 1 :at at
+                                                                     :guard [{:human-idle {:target "variable" :variable "mood"} :for {:bars 2}}]}]})))
+        status #(get (into {} (map (juxt :event-id (juxt :status :reason :observed))) (get-in %1 [:event-subscribers :recent])) %2)
+        written (-> (demo/model) (assoc-in [:transport :beat] 0.0) (holds/touch [mood] push nil))
+        early (sub/advance (assoc-in (post written "early" {:beat 4}) [:transport :beat] 4.0) 0 {})
+        after-grace (-> (post written "after" {:beat 6})
+                        (assoc-in [:transport :beat] 5.0) (sub/advance 0 {})
+                        (assoc-in [:transport :beat] 6.0) (sub/advance 0 {}))
+        late (sub/advance (assoc-in (post written "late" {:bar 3}) [:transport :beat] 12.0) 0 {})
+        untouched (sub/advance (assoc-in (post (assoc-in (demo/model) [:transport :beat] 0.0) "free" {:beat 4}) [:transport :beat] 4.0) 0 {})]
+    (is (= [:cancelled :guard {:idle-beats 4.0}] (status early "early")) "the grace has passed, but not two bars")
+    (is (= [:cancelled :guard {:idle-beats 6.0}] (status after-grace "after")) "the record outlives the one-bar grace")
+    (is (= :fired (first (status late "late"))))
+    (is (= :fired (first (status untouched "free"))))
+    (doseq [guard [{:human-idle mood :for {:bars 17}}
+                   {:human-idle {:target :param :instance-id "no-such-instance" :param :level} :for {:bars 1}}
+                   {:human-idle (assoc mood :instance-id "x") :for {:bars 1}}]]
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"human-idle"
+                            (sub/apply-operation written {:op :schedule/post :source agent :command-id "x" :time-ms 0
+                                                          :events [{:op :variable/set :variable :other :value 1 :at {:beat 4}
+                                                                    :guard [guard]}]}))
+          (pr-str guard)))
+    (testing "an operator clearing holds keeps the record of the write"
+      (let [m (-> (post written "cleared" {:beat 2}) (holds/clear nil) (assoc-in [:transport :beat] 2.0) (sub/advance 0 {}))]
+        (is (= [:cancelled :guard {:idle-beats 2.0}] (status m "cleared")))
+        (is (empty? (holds/projection m)) "nothing holds the destination")))))

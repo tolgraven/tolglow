@@ -96,9 +96,19 @@
   [model hold b]
   (or (touched? hold) (< b (until-beat model hold))))
 
+(def idle-window-bars
+  "How long after release a hold's record is kept, so a guard can ask whether
+  a destination has been idle that long (#645). It holds nothing once its
+  grace ends."
+  max-grace-bars)
+
+(defn- idle-window-end [model hold]
+  (grid/next-grid-beat {:bars 1} {:beat (:released-beat hold) :meter (get-in model [:transport :meter])} idle-window-bars))
+
 (defn expire
-  "Retire holds whose grace ended. Keep their original end only while an agent
-  event with an earlier due beat still needs to be checked."
+  "Retire holds whose grace ended. Keep their original end while an agent
+  event with an earlier due beat still needs to be checked, and the record
+  (holding nothing) until idle-window-bars after release for idle-for."
   [model]
   (if-let [current (not-empty (holds model))]
     (let [b (beat model)
@@ -109,7 +119,7 @@
                             (let [end (until-beat model hold)]
                               (cond
                                 (or (nil? end) (> end b)) kept
-                                (<= end @oldest-due) (dissoc kept k)
+                                (and (<= end @oldest-due) (>= b (idle-window-end model hold))) (dissoc kept k)
                                 (:expired-beat hold) kept
                                 :else (assoc-in kept [k :expired-beat] end))))
                           current current)]
@@ -118,6 +128,16 @@
         (empty? kept) (update model :event-subscribers dissoc :holds)
         :else (assoc-in model [:event-subscribers :holds] kept)))
     model))
+
+(defn idle-for
+  "Beats since a human last wrote destination, or nil while a gesture holds
+  it. ##Inf when no write is on record within idle-window-bars."
+  [model destination]
+  (let [hold (get (holds model) (destination-key destination))]
+    (cond
+      (nil? hold) ##Inf
+      (touched? hold) nil
+      :else (max 0.0 (- (beat model) (:released-beat hold))))))
 
 (defn- portable-source [source]
   (when (map? source) (not-empty (select-keys source [:adapter :session-id :device-id :operator-id]))))
@@ -185,13 +205,18 @@
             model owned)))
 
 (defn clear
-  "Remove holds at once, an operator's choice: every hold, or only the one on
-  destination."
+  "End holds at once, an operator's choice: every hold, or only the one on
+  destination. The record stays, holding nothing, so idle-for still knows
+  when the performer last wrote it."
   [model destination]
-  (if destination
-    (let [model (update-in model [:event-subscribers :holds] dissoc (destination-key destination))]
-      (cond-> model (empty? (get-in model [:event-subscribers :holds])) (update :event-subscribers dissoc :holds)))
-    (update model :event-subscribers dissoc :holds)))
+  (let [b (beat model)
+        end (fn [hold] (-> hold (dissoc :gesture)
+                           (update :released-beat #(or % b))
+                           (assoc :expired-beat b)))]
+    (if destination
+      (let [k (destination-key destination)]
+        (cond-> model (get (holds model) k) (update-in [:event-subscribers :holds k] end)))
+      (cond-> model (seq (holds model)) (update-in [:event-subscribers :holds] update-vals end)))))
 
 (defn- find-hold [model destination blocks?]
   (let [k (destination-key destination)

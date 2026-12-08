@@ -1737,14 +1737,44 @@
   comparison but :ne. {:no-event type} fails once an event of that type
   committed after the post (scheduled :event-marks)."
   [model now {:keys [guard event-marks]}]
-  (first (keep-indexed (fn [i {:keys [var no-event] :as predicate}]
-                         (if no-event
+  (first (keep-indexed (fn [i {:keys [var no-event human-idle] :as predicate}]
+                         (cond
+                           human-idle
+                           (let [idle (holds/idle-for model human-idle)
+                                 needed (:for-beats predicate)]
+                             (when-not (and idle (>= idle needed))
+                               {:predicate i :observed (if idle {:idle-beats (if (Double/isInfinite idle) idle (double idle))} :touched)}))
+                           no-event
                            (when-let [change (first (events-since model no-event (get event-marks no-event)))]
                              {:predicate i :observed (select-keys change [:boundary-beat :confirmed-at-beat])})
+                           :else
                            (let [observed (guard-value model var now)]
                              (when-not (guard-holds? predicate observed)
                                (cond-> {:predicate i} (registry/data? observed) (assoc :observed observed))))))
                        guard)))
+
+(defn- idle-destination
+  "A human-idle guard's destination in the shape holds key on, from JSON or EDN."
+  [destination]
+  (when (map? destination)
+    (let [target (textual-keyword (:target destination))]
+      (case target
+        :variable {:target :variable :variable (textual-keyword (:variable destination))}
+        :opacity {:target :opacity :instance-id (:instance-id destination)}
+        :param {:target :param :instance-id (:instance-id destination) :param (textual-keyword (:param destination))}
+        nil))))
+
+(defn- idle-guard? [model meter {:keys [human-idle for] :as p}]
+  (let [d (idle-destination human-idle)]
+    (and (only-keys? p #{:human-idle :for})
+         (map? human-idle) (= (set (keys human-idle)) (set (keys d)))
+         (#{:param :opacity :variable} (:target d))
+         ;; A destination that names no running instance would read idle forever.
+         (or (= :variable (:target d)) (contains? (:instances model) (:instance-id d)))
+         (if (= :variable (:target d)) (keyword? (:variable d)) (some? (:instance-id d)))
+         (or (not= :param (:target d)) (keyword? (:param d)))
+         (map? for) (every? #{:beats :bars :phrases} (keys for)) (empty? (time/validate-duration for))
+         (<= (time/duration->beats for meter) (* (:beats-per-bar (time/normalize-meter meter)) holds/idle-window-bars)))))
 
 (defn- check-guards
   "Cancel the due scheduled runs whose guard fails on this frame, recording
@@ -2107,16 +2137,20 @@
       (check (or (nil? guard)
                  (and (vector? guard) (<= 1 (count guard) 4)
                       (every? (fn [{:keys [var op value no-event] :as p}]
-                                (if (and (map? p) (contains? p :no-event))
+                                (cond
+                                  (and (map? p) (contains? p :human-idle)) (idle-guard? model meter p)
+                                  (and (map? p) (contains? p :no-event))
                                   (and (only-keys? p #{:no-event})
                                        (contains? watched-events (cond-> no-event (string? no-event) keyword)))
+                                  :else
                                   (and (map? p) (only-keys? p #{:var :op :value})
                                        (or (keyword? var) (and (string? var) (<= 1 (count var) 128)))
                                        (guard-ops (cond-> op (string? op) keyword))
                                        (or (number? value) (string? value) (boolean? value))
                                        (or (#{:eq :ne "eq" "ne"} op) (registry/finite-number? value)))))
                               guard)))
-             (str "A guard is one to four predicates: {:var :op :value} (lt, lte, gt and gte compare numbers) or {:no-event type}, type one of "
+             (str "A guard is one to four predicates: {:var :op :value} (lt, lte, gt and gte compare numbers), "
+                  "{:human-idle destination :for duration} (at most " holds/idle-window-bars " bars) or {:no-event type}, type one of "
                   (str/join ", " (map #(subs (str %) 1) (keys watched-events))))
              {})
       (check (not= :callback (:op action)) "Scheduled events use built-in actions; register middleware as a subscriber" {})
@@ -2138,8 +2172,12 @@
         {:id id :label label :intent (some-> intent distinct vec) :group group
          :on-failure (when (= :cancel-rest on-failure) on-failure) :until-beat until-beat
          :guard (some->> guard (mapv (fn [{:keys [var op value no-event] :as p}]
-                                       (if (and (map? p) (contains? p :no-event))
+                                       (cond
+                                         (contains? p :human-idle) {:human-idle (idle-destination (:human-idle p))
+                                                                    :for-beats (double (time/duration->beats (:for p) meter))}
+                                         (and (map? p) (contains? p :no-event))
                                          {:no-event (cond-> no-event (string? no-event) keyword)}
+                                         :else
                                          {:var (if (string? var) (keyword var) var) :op (keyword op) :value value}))))
          :action action :due due :anchor anchor :late late}))
     (catch clojure.lang.ExceptionInfo error
