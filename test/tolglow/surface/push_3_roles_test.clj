@@ -5,6 +5,7 @@
             [tolglow.surface.push :as push]
             [tolglow.surface.push-3 :as push-3]
             [tolglow.surface.push-3-roles :as roles]
+            [tolglow.surface.push-studio :as studio]
             [tolglow.surface.push-vector-encoders-test :as capture]))
 
 (def ^:private layout
@@ -267,3 +268,53 @@
         (is (= :accepted (:status (show/push-mode-set! runtime {:mode :push/studio}))))
         (is (= :push/studio (mode))))
       (finally (show/stop! runtime)))))
+
+(deftest user-page-knobs-run-one-action-per-direction
+  (let [{:keys [input! runtime tick!] :as h} (#'capture/harness)
+        turn (fn [value n] (dotimes [_ n] (input! "p3" [0xb0 71 value])) (tick!))]
+    (try
+      (#'capture/connect-3! h "p3" {:layout layout :vector-encoders nil :encoder-bindings {}})
+      (#'capture/submit! h {:op :transport/set :transport {:playing? false}})
+      (let [reply (show/submit! runtime :settings {:scope :controllers
+                                                   :values {:action-bindings {:push-3 {:knob-1-right :show/play :knob-1-left :show/pause}}}})]
+        (tick!)
+        (is (= :accepted (:status (deref reply 1000 ::missing)))))
+      (apply input! "p3" (press 59)) (tick!)
+      (turn 1 (dec studio/knob-ticks))
+      (is (not (playing? runtime)) "Less than a step runs nothing")
+      (turn 1 1)
+      (is (playing? runtime) "Turning right runs the right action")
+      (turn 127 studio/knob-ticks)
+      (is (not (playing? runtime)) "Turning left runs the left action")
+      (testing "while learning, a turned knob is learned by direction"
+        (apply input! "p3" (press 81)) (tick!)
+        (turn 127 1)
+        (is (= {:device-kind :push-3 :control :knob-1-left}
+               (select-keys (get-in (show/snapshot runtime) [:status :controller-learn :learned]) [:device-kind :control]))))
+      (finally (show/stop! runtime)))))
+
+(deftest user-page-knob-input-edges
+  (let [knob-input #'studio/knob-input
+        play {:id :show/play :title "Play"}
+        options {:knob-names {:enc-1 :knob-1} :user-knobs (constantly {:knob-1-right play})
+                 :modes #{} :session-id "p3"}
+        turn (fn [delta] {:type :encoder :control-id :enc-1 :delta delta})
+        model {}]
+    (with-redefs-fn {#'studio/user-runnable? (constantly true)
+                     #'push/fence (fn [_ commands] commands)}
+     #(do
+      (testing "an unbound direction keeps the parameter below"
+        (is (nil? (knob-input options {} (turn -1) model {:time-ms 0}))))
+      (testing "a touch is swallowed only when taken, and so is its release"
+        (let [{state :state} (knob-input options {} {:type :encoder-touch :control-id :enc-1 :pressed? true} model {:time-ms 0})]
+          (is (= #{:knob-1} (get-in state [::studio/studio :knob-touched])))
+          (is (= [] (:commands (knob-input options state {:type :encoder-touch :control-id :enc-1 :pressed? false} model {:time-ms 1}))))
+          (is (nil? (knob-input options {} {:type :encoder-touch :control-id :enc-1 :pressed? false} model {:time-ms 1})))))
+      (testing "the rest of a learned turn moves nothing"
+        (let [learning (assoc options :learning? (constantly true))
+              {state :state commands :commands} (knob-input learning {} (turn 1) model {:time-ms 0})]
+          (is (= [:controllers/learned] (map :op commands)))
+          (let [{rest-state :state rest-commands :commands} (knob-input options state (turn 1) model {:time-ms 500})]
+            (is (= [] rest-commands))
+            (is (= 1300 (get-in rest-state [::studio/studio :learned-knob :until])))
+            (is (seq (:commands (knob-input options rest-state (turn studio/knob-ticks) model {:time-ms 2000})))))))))))

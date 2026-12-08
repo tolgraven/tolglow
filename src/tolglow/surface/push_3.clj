@@ -185,6 +185,37 @@
         (reset! user-pads-cache [stored actions])
         actions))))
 
+(def ^:private user-knobs-cache (atom [::none nil]))
+
+(defn user-knob-actions
+  "The User page's knob actions for model (#1447): {:knob-N-right action
+  :knob-N-left action}, each {:id :target :title :category}, from the
+  show's stored Push 3 bindings (Joen: a knob runs one action per
+  direction)."
+  [model]
+  (let [stored (get-in model (conj action-bindings/settings-path :push-3))
+        [cached actions] @user-knobs-cache]
+    (if (identical? cached stored)
+      actions
+      (let [actions (into {} (keep (fn [[control binding]]
+                                     (when (and (keyword? control) (re-matches #"knob-[1-8]-(right|left)" (name control)))
+                                       (when-let [target (actions/device-target binding :push/user)]
+                                         (let [id (if (vector? target) (first target) target)]
+                                           (when-let [action (actions/by-id id)]
+                                             [control {:id id :target target :title (:title action) :category (:category action)}]))))))
+                          stored)]
+        (reset! user-knobs-cache [stored actions])
+        actions))))
+
+(defn knob-names
+  "{encoder-id :knob-N} for the eight track encoders (CC 71-78) a layout
+  captured, so bindings name a knob whatever the capture called it."
+  [layout]
+  (into {} (keep (fn [[id {:keys [channel controller]}]]
+                   (when (and (= 0 (or channel 0)) (int? controller) (<= 71 controller 78))
+                     [id (keyword (str "knob-" (- controller 70)))])))
+        (:encoders layout)))
+
 (defn bindable-buttons
   "The buttons of a Push 3 session's state that a stored binding takes:
   free of every other part, and not its Learn button. Studio's mirror
@@ -1086,6 +1117,8 @@
                                       :session-id (:session-id options)
                                       :modes (set (keys (mode-buttons options)))
                                       :user-actions user-pad-actions
+                                      :user-knobs user-knob-actions
+                                      :knob-names (knob-names (:layout options))
                                       :learning? (get options action-bindings/learning-key)
                                       :pad-caches (cond-> [::overlay-sent]
                                                     (:cue-grid options) (conj ::sent)
