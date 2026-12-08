@@ -1941,6 +1941,12 @@ command; Studio's `/api/command` and `show/submit! runtime :command` stay
 unrestricted because their source is the web surface or the REPL. A refused
 scheduled step shows as `:rejected` in `(:recent (show/schedule runtime))` and
 in Perform's schedule list.
+Auto, the energy autopilot and an event subscriber an agent set up launch as
+that agent, so they hit the same limits (#1517). Perform's **Let it wander**,
+**Plan the wandering** and **Energy autopilot** rows, and Debug's subscriber
+list, tag them with the agent's session. The REPL reads the same marks:
+`(get-in (show/snapshot runtime) [:auto :configured-by])`,
+`[:autopilot :configured-by]` and `[:event-subscribers :agent-owners]`.
 [What Chat may change](group-lighting-scenes.md#what-chat-may-change)
 
 **Tracked gap.** The **Output budget** panel shows the current budget, which
@@ -2010,6 +2016,28 @@ stale basis (`agent-wire/check-basis` against the request record).
                            :events [{:op :cue/launch :id "lift" :cue-id :wash :at {:bar 4}}]}
                   {:session "chat-1" :scopes #{:control}})
 ;; => {:status :accepted :cancelled ["a"] :moved [{:event-id "b" :due-beat 32}] :event-ids ["lift"] ...}
+```
+
+A decision can also configure, ahead of its schedule parts and in the same
+all-or-nothing step: `:configure [{:kind .. :request .. :at ..}]`, where the
+kind is `:auto`, `:autopilot`, `:budget`, `:lighting-scene` or
+`:energy-scene` and the request is what that kind's agent tool takes
+(`configure_auto`, `configure_energy_autopilot`, `set_lighting_budget`,
+`set_lighting_scene`, `configure_energy_scene`). Each part goes through its
+tool's owner message, so the budget and #901 policies apply unchanged, and a
+refused part refuses the decision with its own code on the ack (for example
+`:agent-budget-loosening`) and its path under `:details` (`[:configure 0]`).
+An accepted receipt lists what each part did under `:configured`. Configure
+needs the `:configure` scope, and a decision holds at most 8 parts. Only auto
+may wait for a line (`:at`); a timed budget, autopilot or scene part is
+refused as `:timed-configure-unsupported`. Auto takes `configure_auto`'s
+`{:configuration ..}` or the bare configuration. Millisecond timing anywhere
+in a request (`{:ms ..}`, `:interval-ms`, `:duration-ms`) is refused.
+
+```clojure
+(decision/decide! runtime {:id "d3" :configure [{:kind :budget :request {:limit 0.6}}]
+                           :events [{:op :cue/launch :id "lift" :cue-id :wash :at {:bar 4}}]}
+                  {:session "chat-1" :scopes #{:control :configure}})
 ```
 
 A master or blackout write (`master/set`, `blackout/set`, a ramp on the

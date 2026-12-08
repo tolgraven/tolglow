@@ -394,7 +394,15 @@
              [(error [:saved-params] "Saved cue parameter values must be a map")])
            (when (and (some? priority) (not (finite-number? priority))) [(error [:priority] "Priority must be finite")])
            (when (contains? definition :reload-policy)
-             (state-migration/reload-policy-errors (:reload-policy definition))))
+             (state-migration/reload-policy-errors (:reload-policy definition)))
+           ;; Legacy Afterglow effect keys: a launch ends running cues launched
+           ;; with its :effect-key or one of its :end-keys.
+           (when-not (or (nil? (:effect-key definition)) (keyword? (:effect-key definition)))
+             [(error [:effect-key] "Effect key must be a keyword")])
+           (when-not (or (nil? (:end-keys definition))
+                         (and (coll? (:end-keys definition)) (not (map? (:end-keys definition)))
+                              (every? keyword? (:end-keys definition))))
+             [(error [:end-keys] "End keys must be a collection of keywords")]))
           :fixtures
           (let [channels (:channels definition)]
             (concat

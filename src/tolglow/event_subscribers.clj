@@ -2253,7 +2253,9 @@
   caller's, or a post with an event over the launch budget, fails its part.
   Returns {:model :cancelled :moved :event-ids :due-beats}."
   [model {cancels :cancel moves :move events :events :as command}]
-  (check (or (seq cancels) (seq moves) (seq events)) "A decision needs a cancel, move or post part" {})
+  ;; Configure parts were applied by the show before this command (show/configure-decision).
+  (check (or (seq cancels) (seq moves) (seq events) (seq (:configure command)))
+         "A decision needs a configure, cancel, move or post part" {})
   (check (and (or (nil? cancels) (and (vector? cancels) (<= (count cancels) decide-part-limit)))
               (or (nil? moves) (and (vector? moves) (<= (count moves) batch-limit))))
          (str "A decision cancels at most " decide-part-limit " selections and moves at most " batch-limit " events") {})

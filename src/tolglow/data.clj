@@ -15,7 +15,7 @@
 
 (def keyword-fields
   #{:op :kind :mode :loop :scope :intent :provider :reload-policy :blend :attribute
-    :param :type :rgbw-policy :cue-id :effect-id :page-id :show-id :key :axis :curve
+    :param :type :rgbw-policy :cue-id :effect-id :effect-key :page-id :show-id :key :axis :curve
     :brightness-reference :standby-mode :strategy :timebase :operation :retrigger :unit :distribution :match})
 
 (defn- keyword-path [path]
@@ -34,7 +34,7 @@
                                                 (and scene-action? (= k :event-path) (vector? v)) (keyword-path v)
                                                 (and (= k :params) (= v "all")) :all
                                                 (and (= k :targets) (= v "previous")) :previous
-                                                (and (vector? v) (#{:params :attributes :targets :effect-ids :cue-ids :fixture-ids :fog-fixture-ids :verified-axis-fixture-ids :categories} k))
+                                                (and (vector? v) (#{:params :attributes :targets :end-keys :effect-ids :cue-ids :fixture-ids :fog-fixture-ids :verified-axis-fixture-ids :categories} k))
                                                 (mapv #(if (string? %) (keyword %) (normalize-json %)) v)
                                                 :else (normalize-json v))])) value))
     (vector? value) (mapv normalize-json value)

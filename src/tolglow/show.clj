@@ -353,7 +353,10 @@
             :visualization-clock {:sample-period-ms (cue-pads/sample-period-ms (:cue-pad-previews runtime))}
             :spatial (get-in model [:variables :spatial])
             :reactive-faults (vec (concat (graph/faults (reactions runtime)) (get-in model [:variables :runtime :handler-faults])))
-            :autopilot (get-in model [:variables :lighting/autopilot] {:enabled? false})
+            ;; Who an agent-configured autopilot follows (#901, #1517), for Studio's tag.
+            :autopilot (cond-> (get-in model [:variables :lighting/autopilot] {:enabled? false})
+                         (get-in model autopilot/configured-by-path)
+                         (assoc :configured-by (get-in model autopilot/configured-by-path)))
             :audio/energy (get-in model [:variables :audio/energy])
             :lighting-scenes (lighting-scenes/snapshot model (scene-eligible-ids runtime fixtures))
             :video (let [shaders (when (shader-producer/active? (:shader-video runtime))
@@ -365,7 +368,7 @@
             :personalities (:projection (personality-views runtime model))
             :receiver-surfaces (:receivers optics)
             :surface-aim (get-in model [:variables :surface-aim] {})
-            :event-subscribers (select-keys (:event-subscribers model {:subscribers []}) [:subscribers :last-error :dropped])
+            :event-subscribers (select-keys (:event-subscribers model {:subscribers []}) [:subscribers :last-error :dropped :agent-owners])
             :parameter-waveforms (parameter-sources/waveform-options model)
             :waveform-revision (get-in model [:waveforms :revision] 0)
             :fixture-types (vec (sort-by (comp str :id) (vals (get-in model [:registry :fixtures]))))
@@ -2192,6 +2195,68 @@
         result (admit-gesture model (cond-> payload sequence (assoc :last-sequence sequence)) time-ms authority)]
     (cond-> result (seq (:events prior)) (update :events #(into (vec (:events prior)) %)))))
 
+(declare apply-message)
+
+(def ^:private decision-configure-limit
+  "The most configure parts one decision may carry: each runs a whole owner
+  message (auto a planner trial) inside one cycle."
+  8)
+
+(defn- decision-configure-message
+  "[type payload] for one configure part of an agent decision (#853), built
+  as the agent tool of that kind builds it, so the same policies apply. An
+  auto request may be configure_auto's {:configuration ..} or the bare
+  configuration."
+  [model {:keys [kind request at]} source command-id]
+  (let [request (or request {})
+        envelope {:source source :command-id command-id}]
+    (when (and at (not= :auto (keyword kind)))
+      (throw (ex-info "Only auto can wait for a musical line; other configure parts apply now"
+                      {:control/error :timed-configure-unsupported})))
+    (case (some-> kind keyword)
+      :auto [:auto (merge (if (contains? request :configuration)
+                            (merge (:configuration request) (select-keys request [:at :suggestion]))
+                            request)
+                          (when at {:at at}) envelope)]
+      :autopilot [:settings (merge (venue-tools/autopilot-request model request) envelope)]
+      :budget [:settings (merge (venue-tools/budget-request model request) envelope)]
+      :lighting-scene [:lighting-scene (merge (venue-tools/scene-request model request) envelope)]
+      :energy-scene [:event-subscriber (merge (venue-tools/energy-binding model request) envelope)]
+      (throw (ex-info "A configure part is auto, autopilot, budget, lighting-scene or energy-scene"
+                      {:control/error :invalid-configure})))))
+
+(defn- configure-decision
+  "{:model :configured} with an agent decision's configure parts applied in
+  order, each through its own owner message and held to the bound budget
+  limits like any message (admit-bound-message), or {:refused {:code :message
+  :path ..}} for the first part that fails."
+  [runtime model {:keys [configure source command-id]} time-ms authority]
+  (if (> (count configure) decision-configure-limit)
+    {:refused {:code :invalid-configure :path [:configure]
+               :message (str "A decision configures at most " decision-configure-limit " things")}}
+    (reduce
+     (fn [{m :model :as done} [i part]]
+       (let [refuse (fn [code message details]
+                      (reduced {:refused (cond-> {:code (or code :invalid-configure) :path [:configure i]
+                                                  :message (str "configure " i ": " message)}
+                                           details (assoc :details details))}))]
+         (try
+           (let [[type p] (decision-configure-message m part source (str command-id "/configure/" i))
+                 result (apply-message m {:type type :payload p :authority authority} time-ms runtime)
+                 ack (:ack result)]
+             (if (= :rejected (:status ack))
+               (refuse (:code ack) (:message ack "refused") (:details ack))
+               (-> done
+                   (assoc :model (budget-policy/admit-bound m (:model result) source))
+                   (update :configured conj (cond-> {:kind (keyword (:kind part))}
+                                              (map? ack) (assoc :ack (dissoc ack :status)))))))
+           (catch clojure.lang.ExceptionInfo e
+             (let [data (ex-data e)]
+               (refuse (or (:control/error data) (:code data)) (ex-message e) (:details data))))
+           (catch Exception e (refuse :invalid-configure (or (ex-message e) (str (class e))) nil)))))
+     {:model model :configured []}
+     (map-indexed vector configure))))
+
 (defn- dispatch-owner-command [runtime model payload time-ms authority]
   (let [authority (cond-> authority
                     (and (:operator-id authority) (edit-history-ops (:op payload)))
@@ -2257,10 +2322,29 @@
     (= :schedule/post (:op payload))
     (command model (prepare-auto-events model payload) time-ms authority)
 
-    ;; One agent decision (#853): its post part gets the same auto preparation.
+    ;; One agent decision (#853): configure parts first, each through its
+    ;; own owner message, then cancel, move and post on that model; a refusal
+    ;; anywhere leaves the model as it was. The post part gets the same auto
+    ;; preparation. A repeated decision ID answers from history.
     (= :schedule/decide (:op payload))
-    (command model (assoc (prepare-auto-events model (assoc payload :op :schedule/post)) :op :schedule/decide)
-             time-ms authority)
+    (let [decide (fn [m payload]
+                   (command m (assoc (prepare-auto-events m (assoc payload :op :schedule/post)) :op :schedule/decide)
+                            time-ms authority))]
+      (if (and (seq (:configure payload)) (not (get-in model [:control :history (:command-id payload)]))
+               ;; A stale basis is refused by the reducer before anything is configured.
+               (or (nil? (:expected-revision payload)) (= (:expected-revision payload) (:revision model))))
+        (let [{configured :model :keys [refused] :as done} (configure-decision runtime model payload time-ms authority)]
+          (if refused
+            {:model model :events []
+             :ack (merge (select-keys model [:show-id :epoch :revision])
+                         {:status :rejected :command-id (:command-id payload) :code (:code refused)
+                          :message (:message refused) :details (select-keys refused [:path :details])})}
+            ;; The basis was checked against the model before the configure parts.
+            (let [result (decide configured (dissoc payload :expected-revision))]
+              (if (= :accepted (get-in result [:ack :status]))
+                (update result :ack assoc :configured (:configured done))
+                (assoc result :model model)))))
+        (decide model payload)))
 
     (= :cue/cancel-launch (:op payload))
     (cue-timing/cancel-owned model (cue-clock-identity runtime model) time-ms payload command)
@@ -6565,9 +6649,15 @@
     result))
 
 (defn- agent-snapshot
-  "The Studio projection without the pictures a text agent cannot use."
+  "The Studio projection without the pictures a text agent cannot use, nor the
+  session ids of the agents that set up auto, the autopilot or a subscriber
+  (#1517): Studio names them for the operator, but one agent never reads
+  another's conversation id (agent_observation aliases them the same way)."
   [runtime state]
-  (update (project-snapshot runtime state) :personalities personalities/without-icons))
+  (-> (project-snapshot runtime state)
+      (update :personalities personalities/without-icons)
+      (as-> s (reduce (fn [s [k mark]] (cond-> s (map? (get s k)) (update k dissoc mark))) s
+                      [[:auto :configured-by] [:autopilot :configured-by] [:event-subscribers :agent-owners]]))))
 
 (defn- agent-actor? [actor]
   (and (string? actor) (not (str/blank? actor)) (<= (count actor) 128)))

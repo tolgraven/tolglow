@@ -145,3 +145,80 @@
             (is (= :stale-basis (:code stale)) (pr-str stale))
             (is (not (some #{"z"} (upcoming rt)))))))
       (finally (show/stop! rt)))))
+
+(defn- budget [rt] (get-in @(:state rt) [:model :settings :lighting-budget]))
+
+(deftest configure-parts-apply-with-the-rest-or-not-at-all
+  (let [rt (runtime)
+        configure #{:control :configure}
+        operator! (fn [t values]
+                    (let [reply (show/submit! rt :settings {:scope :lighting-budget :values values})]
+                      (show/tick! rt t)
+                      (deref reply 1000 ::missing)))]
+    (try
+      (is (= :accepted (:status (operator! 5 {:enabled? true :global {:limit 0.8}}))))
+      (testing "a configure part and a post commit together"
+        (let [ack (decide-at! rt 10 {:id "c1" :configure [{:kind :budget :request {:limit 0.6}}]
+                                     :events [(set-mood "after" 4 1)]}
+                              {:session "s" :scopes configure})]
+          (is (= :accepted (:status ack)) (pr-str ack))
+          (is (= [:budget] (mapv :kind (:configured ack))) "the receipt says what each part did")
+          (is (= 0.6 (get-in (budget rt) [:global :limit])))
+          (is (some #{"after"} (upcoming rt)))))
+      (testing "a repeated decision returns the first receipt and applies nothing twice"
+        (let [revision (:revision (:model @(:state rt)))
+              again (decide-at! rt 20 {:id "c1" :configure [{:kind :budget :request {:limit 0.6}}]
+                                       :events [(set-mood "after" 4 1)]}
+                                {:session "s" :scopes configure})]
+          (is (= :accepted (:status again)))
+          (is (= revision (:revision (:model @(:state rt)))))))
+      (testing "a refused configure part refuses the whole decision with its path"
+        (let [before (budget rt)
+              ack (decide-at! rt 30 {:id "c2" :configure [{:kind :budget :request {:limit 0.95}}]
+                                     :events [(set-mood "never" 5 1)]}
+                              {:session "s" :scopes configure})]
+          (is (= :rejected (:status ack)) (pr-str ack))
+          (is (= :agent-budget-loosening (:code ack)) "the part's own code is on the ack")
+          (is (= [:configure 0] (get-in ack [:details :path])) (pr-str ack))
+          (is (= before (budget rt)))
+          (is (not (some #{"never"} (upcoming rt))))))
+      (testing "a failing schedule part rolls back the configure parts before it"
+        (let [before (budget rt)
+              ack (decide-at! rt 40 {:id "c3" :configure [{:kind :budget :request {:limit 0.4}}]
+                                     :cancel [{:event-ids ["no-such-event"]}]}
+                              {:session "s" :scopes configure})]
+          (is (= :rejected (:status ack)) (pr-str ack))
+          (is (= before (budget rt)))))
+      (testing "host checks: the configure scope, timed non-auto parts, unknown kinds, milliseconds"
+        (let [codes #(set (map :code (:errors %)))]
+          (is (= #{:out-of-scope} (codes (decide-at! rt 50 {:id "c4" :configure [{:kind :budget :request {:limit 0.5}}]}
+                                                     {:session "s" :scopes control}))))
+          (is (= #{:timed-configure-unsupported}
+                 (codes (decide-at! rt 60 {:id "c5" :configure [{:kind :budget :request {:limit 0.5} :at "next-bar"}]}
+                                    {:session "s" :scopes configure}))))
+          (is (= #{:invalid-configure} (codes (decide-at! rt 70 {:id "c6" :configure [{:kind :rig :request {}}]}
+                                                          {:session "s" :scopes configure}))))
+          (is (= #{:milliseconds}
+                 (codes (decide-at! rt 80 {:id "c7" :configure [{:kind :auto :request {:enabled? true :interval {:ms 500}}}]}
+                                    {:session "s" :scopes configure}))))
+          (is (= #{:milliseconds}
+                 (codes (decide-at! rt 85 {:id "c8" :configure [{:kind :auto :request {:enabled? true :interval-ms 500
+                                                                                     :launch {:duration-ms 200}}}]}
+                                    {:session "s" :scopes configure}))))
+          (doseq [[id parts] [["c9" ["budget"]] ["c10" [{:kind :budget :request "x"}]] ["c11" {:kind :budget}]
+                              ["c12" (vec (repeat 9 {:kind :budget :request {:limit 0.5}}))]]]
+            (is (= #{:invalid-configure} (codes (decide-at! rt 90 {:id id :configure parts} {:session "s" :scopes configure})))
+                (pr-str parts)))))
+      (testing "configure_auto's {:configuration ..} shape starts auto"
+        (let [ack (decide-at! rt 100 {:id "c13" :configure [{:kind :auto :request {:configuration {:enabled? true :interval {:bars 1}}}}]}
+                              {:session "s" :scopes configure})]
+          (is (= :accepted (:status ack)) (pr-str ack))
+          (is (true? (get-in @(:state rt) [:model :auto :enabled?])))))
+      (testing "a decision with a basis may configure: the basis is checked before the parts"
+        (let [model (:model @(:state rt))
+              record (wire/request-record "req-c" (wire/request-basis model {:adapter :agent :session-id "s"} "o-c"))
+              ack (decide-at! rt 110 {:id "c14" :configure [{:kind :budget :request {:limit 0.5}}]} {:session "s" :scopes configure
+                                                                                                    :record record})]
+          (is (= :accepted (:status ack)) (pr-str ack))
+          (is (= 0.5 (get-in (budget rt) [:global :limit])))))
+      (finally (show/stop! rt)))))

@@ -91,6 +91,11 @@
 
 (defn dom-id [id] (str "row-" (str/replace (str id) #"[^A-Za-z0-9_-]+" "-")))
 
+(defn agent-note
+  "What an agent-configured row means for the operator (#901, #1517)."
+  [agent]
+  (str "Set up by " agent ". What it launches can't raise your lighting limits."))
+
 (defn row
   "One row. `opts`:
     :id       stable id, unique in Studio (\"connections/midi\"); names the
@@ -101,6 +106,8 @@
     :values   [[label value] ...], see `values`; a value may be a component
     :control  hiccup for the one inline control (a toggle, a fader)
     :agent?   true when the agent owns this row's settings (blue tag)
+    :agent    the label of the agent session that set this row up, e.g.
+              agent s-12: the tag names it and the body says what it means
     :body-class  extra class on the body, for a feature's form styles
     :open?    pinned open until the operator says otherwise
     :on-peek  called when the pointer enters the row, for a body that reads
@@ -113,7 +120,7 @@
   [_ & _]
   ;; Form-2: `peeked` is this row's own, and only a lazy row reads it.
   (let [peeked (r/atom false)]
-    (fn [{:keys [id title status swatch control agent? open? body-class on-peek lazy?] :as opts} & body]
+    (fn [{:keys [id title status swatch control agent? agent open? body-class on-peek lazy?] :as opts} & body]
       (let [body? (boolean (some some? body))
             open (and body? (open-state @(rf/subscribe [:row/session id]) @(rf/subscribe [:row/stored]) id open?))
             pin! #(when-not open (rf/dispatch [:row/pin id true]))
@@ -136,14 +143,20 @@
            [:span.row__square {:class (when status (str "row__square--" (name status)))
                                :style (when swatch {"--row-swatch" swatch}) :aria-hidden true}]
            [:span.row__title title]
-           (when agent? [:span.row__agent {:title "The agent sets this"} "agent"])
+           ;; A phone row keeps its values; the session name drops to the
+           ;; title and the body's note there (#1517).
+           (cond agent (let [[kind who] (str/split agent #" " 2)]
+                         [:span.row__agent {:title (agent-note agent)} kind
+                          (when who [:span.row__agent-who " " who])])
+                 agent? [:span.row__agent {:title "The agent sets this"} "agent"])
            [values (:values opts)]]
           (when control [:div.row__control control])]
          (when body?
            ;; Working inside a peek pins it, so a select's popup or a focused
            ;; field doesn't vanish when the pointer leaves the row.
            (into [:div.row__body {:id body-id :class body-class :role "region" :aria-label title
-                                  :on-focus pin! :on-pointer-down pin!}]
+                                  :on-focus pin! :on-pointer-down pin!}
+                                (when agent [:p.row__agent-note (agent-note agent)])]
                  (when (or (not lazy?) open @peeked) body)))]))))
 
 (defn columns
