@@ -39,12 +39,15 @@
   2,048-pixel/64-head corpus of `tolglow.bench-show`. Capture sink, two
   effect workers. No network output or devices.
 
-    bin/repl run tolglow.bench-reload-takeover [rounds] [showcase|mixed ...] [inline|background ...] [bursts] [unprepared]
+    bin/repl run tolglow.bench-reload-takeover [rounds] [showcase|mixed ...] [inline|background ...] [bursts] [unprepared] [lookahead] [steps]
     bin/repl run tolglow.bench-reload-takeover [rounds] capture [selector-bursts]
     bin/repl run tolglow.bench-reload-takeover [rounds] alternate [selector-bursts]
 
   `selector-bursts` launches each burst head through a fixture-ID selector,
   which admission resolves, instead of explicit targets.
+  `lookahead` admits each burst over the 4 cycles before its beat (#918) and
+  reports the costliest of those cycles as :pre-beat-frame; `steps` times the
+  admission steps.
     lein with-profile +dev run -m tolglow.bench-reload-takeover 20
 
   Stage timings come from wrapping `engine/advance`, `engine/reject-output`,
@@ -134,6 +137,11 @@
     (doseq [[param binding] sources]
       (request! rt clock :modulation-bind {:instance-id instance-id :param param :binding binding}))
     instance-id))
+
+(def ^:dynamic *lookahead*
+  "With the `lookahead` argument, the runtime admits grid launches over the 4
+  owner cycles before their beat, as `show/start!` does (#918)."
+  0)
 
 (def ^:dynamic *steps*
   "With the `steps` argument, the inclusive wall time of each step under grid
@@ -415,6 +423,9 @@
         beat-frame (first (keep-indexed #(when (>= (:beat %2) due) %1) frames))
         landed (dec (count frames))]
     {:case [:grid-burst (count heads)] :publication (first frames) :beat-frame (nth frames beat-frame)
+     ;; With lookahead admission moves here: the costliest frame before the beat.
+     :pre-beat-frame (when (> beat-frame 1)
+                       (apply max-key #(get-in % [:grid-admission :ms] 0.0) (subvec frames 1 beat-frame)))
      :launch-latency-frames (- landed beat-frame)
      :frame-compiles (reduce + (keep :frame-compiles frames))})))
 
@@ -460,6 +471,7 @@
                                  :workers 2 :sink (bench/capture-sink) :background-compile (= :background mode)
                                  :background-observers (= :background mode)
                                  :prepare-launches (and prepare? (= :background mode))
+                                 :grid-lookahead-frames *lookahead*
                                  :workspace-options nil :effect-log! (fn [_]) :worker-timeout-ms 60000})
         clock (volatile! 0)
         {:keys [redefs frame] :as recorder} (stage-recorder rt)
@@ -529,6 +541,7 @@
                             :launch-latency-frames (bench/distribution (map :launch-latency-frames bursts))
                             :publication-frame (summary (map :publication bursts))
                             :beat-frame (summary (map :beat-frame bursts))
+                            :pre-beat-frame (summary (keep :pre-beat-frame bursts))
                             :compiles-in-frames-per-burst (bench/distribution (map :frame-compiles bursts))})
              :rig-edit (when (seq edits)
                         {:running-programs (count (distinct (map (juxt :effect-id :effect-version :targets)
@@ -747,7 +760,8 @@
                                   :processors (.availableProcessors (Runtime/getRuntime))
                                   :heap-bytes (.maxMemory (Runtime/getRuntime))
                                   :load-average (load-average)}})
-    (binding [*steps* (boolean (some #{:steps} words))]
+    (binding [*steps* (boolean (some #{:steps} words))
+              *lookahead* (if (some #{:lookahead} words) 4 0)]
     (cond
       capture? (pprint/pprint (capture-report rounds selector?))
       alternate? (binding [pprint/*print-right-margin* 160] (pprint/pprint (alternate rounds selector?)))
