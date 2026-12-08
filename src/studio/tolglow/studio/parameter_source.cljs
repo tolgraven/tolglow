@@ -1,6 +1,7 @@
 (ns tolglow.studio.parameter-source
   "Attach a musical source to one running input. The show supplies its sampled result."
-  (:require [clojure.string :as str]
+  (:require [tolglow.studio.ui.knob :as knob]
+            [clojure.string :as str]
             [re-frame.core :as rf]
             [re-frame.db :as rf-db]
             [reagent.core :as r]
@@ -770,8 +771,10 @@
                                       (swap! form assoc :waveform id :inputs {}))}
                (for [{:keys [id name]} catalog] ^{:key (pr-str id)} [:option {:value (pr-str id)} (or name (widgets/label id))])]]
              [:label.source-field [:span "Period"]
-              [:input {:type "text" :aria-label "Source period" :value period :required true
-                       :on-change #(update-period! :period (.. % -target -value))}]]
+              [knob/<step-knob> {:value (knob/number-value period) :unit (name unit) :positive? true :min 0
+                                 :steps (remove zero? (knob/musical-steps (name unit) (knob/musical-steps "beats")))
+                                 :label "Source period knob" :entry-label "Source period"
+                                 :on-change (fn [_ text] (update-period! :period text))}]]
              [:label.source-field [:span "Unit"]
               [:select {:aria-label "Source period unit" :value (name unit) :on-change #(update-period! :unit (keyword (.. % -target -value)))}
                (for [u [:beats :bars :phrases]] ^{:key u} [:option {:value (name u)} (widgets/label u)])]]
