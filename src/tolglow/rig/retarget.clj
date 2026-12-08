@@ -577,7 +577,7 @@
   "Freeze the scheduler's source candidates before mapping IDs.
   First keeps its source winner. Candidate order must stay stable."
   [ctx where source event scoped?]
-  (let [action (try (->> (events/normalize-action (dissoc (data/normalize-json event) :id :label :intent :group :on-failure :until :guard :rank :optional :late-beats))
+  (let [action (try (->> (events/normalize-action (dissoc (data/normalize-json event) :id :label :intent :group :on-failure :until :guard :check :rank :optional :late-beats))
                          events/validate-action
                          (events/resolve-references source))
                     (catch clojure.lang.ExceptionInfo _ nil))

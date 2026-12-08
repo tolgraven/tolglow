@@ -1731,7 +1731,10 @@
   (let [{:keys [path clock?]} (watched-events type)
         history (vec (get-in model path))
         {:keys [source source-epoch]} (:transport model)
-        newer (subvec history (inc (.lastIndexOf ^java.util.List (mapv mark-of history) mark)))]
+        ;; Nothing recorded since the post: the common case, without a scan.
+        newer (if (and (seq history) (= mark (mark-of (peek history))))
+                []
+                (subvec history (inc (.lastIndexOf ^java.util.List (mapv mark-of history) mark))))]
     (filter #(and (or (nil? (:type %)) (= type (:type %)))
                   (or (not clock?) (and (= (:clock-source %) (or source :manual)) (= (:clock-epoch %) source-epoch))))
             newer)))
@@ -1741,23 +1744,29 @@
   :observed value}, or nil when all hold. {:var :op :value} compares a show
   variable: a missing one, or analyser energy gone stale, fails every
   comparison but :ne. {:no-event type} fails once an event of that type
-  committed after the post (scheduled :event-marks)."
-  [model now {:keys [guard event-marks]}]
+  committed after the post (scheduled :event-marks). since, when given,
+  answers (events-since model type mark), shared by one pass's runs. Before
+  the event is due (a continuous check), human-idle predicates and variables
+  with no current value (unset, or stale analyser energy) are left for later:
+  they can only be judged on the frame that fires."
+  ([model now scheduled] (guard-failure model now scheduled (partial events-since model) true))
+  ([model now {:keys [guard event-marks]} since due?]
   (first (keep-indexed (fn [i {:keys [var no-event human-idle] :as predicate}]
                          (cond
+                           (and human-idle (not due?)) nil
                            human-idle
                            (let [idle (holds/idle-for model human-idle)
                                  needed (:for-beats predicate)]
                              (when-not (and idle (>= idle needed))
                                {:predicate i :observed (if idle {:idle-beats (if (Double/isInfinite idle) idle (double idle))} :touched)}))
                            no-event
-                           (when-let [change (first (events-since model no-event (get event-marks no-event)))]
+                           (when-let [change (first (since no-event (get event-marks no-event)))]
                              {:predicate i :observed (select-keys change [:type :boundary-beat :confirmed-at-beat :sequence])})
                            :else
                            (let [observed (guard-value model var now)]
-                             (when-not (guard-holds? predicate observed)
+                             (when-not (or (guard-holds? predicate observed) (and (nil? observed) (not due?)))
                                (cond-> {:predicate i} (registry/data? observed) (assoc :observed observed))))))
-                       guard)))
+                       guard))))
 
 (defn- idle-destination
   "A human-idle guard's destination in the shape holds key on, from JSON or EDN."
@@ -1783,19 +1792,23 @@
          (<= (time/duration->beats for meter) (* (:beats-per-bar (time/normalize-meter meter)) holds/idle-window-bars)))))
 
 (defn- check-guards
-  "Cancel the due scheduled runs whose guard fails on this frame, recording
-  :cancelled with reason :guard, the failing predicate and the observed value.
-  A large selection's later chunks (:targets) already passed. Returns
-  [model runs]."
+  "Cancel the scheduled runs whose guard fails on this frame, recording
+  :cancelled with reason :guard, the failing predicate and the observed value:
+  due runs, and every pending run whose guard is checked :continuous. A large
+  selection's later chunks (:targets) already passed. Returns [model runs].
+  Cost: tolglow.perf.guard-checks, results on #1559."
   [model runs beat now]
   (if-not (some #(get-in % [:scheduled :guard]) runs)
     [model runs]
-    (reduce (fn [[model kept] run]
-              (if-let [failure (and (<= (:due-beat run) beat) (not (contains? run :targets))
-                                    (get-in run [:scheduled :guard]) (guard-failure model now (:scheduled run)))]
+    (let [since (memoize (partial events-since model))]
+      (reduce (fn [[model kept] run]
+              (if-let [failure (let [due? (<= (:due-beat run) beat)]
+                                 (and (or due? (= :continuous (get-in run [:scheduled :check])))
+                                      (not (contains? run :targets))
+                                      (get-in run [:scheduled :guard]) (guard-failure model now (:scheduled run) since due?)))]
                 [(remember model (run-entry model run :cancelled (assoc failure :reason :guard) now)) kept]
                 [model (conj kept run)]))
-            [model []] runs)))
+            [model []] runs))))
 
 (defn- failed-group? [model run]
   (when-let [{:keys [group source]} (:scheduled run)]
@@ -2127,11 +2140,12 @@
           on-failure (let [f (:on-failure event)] (cond (keyword? f) f (string? f) (keyword f) :else f))
           until (:until event)
           guard (:guard event)
+          check-mode (let [c (:check event)] (cond (keyword? c) c (string? c) (keyword c) :else c))
           rank (:rank event)
           optional (:optional event)
           late (:late-beats event)
           action (->> (validate-action (normalize-action (dissoc event :id :label :intent :group :on-failure :until :guard
-                                                                 :rank :optional :late-beats)))
+                                                                 :check :rank :optional :late-beats)))
                       (resolve-references model))]
       (check (identifier? id) "Event ID must be a keyword or nonblank string" {})
       (check (or (nil? label) (and (string? label) (<= (count label) 128))) "Label must be text up to 128 characters" {})
@@ -2142,6 +2156,8 @@
       ;; Arbitration reads rank and optional; a posted event only carries them.
       (check (or (nil? rank) (and (integer? rank) (<= -8 rank 8))) "Rank is a whole number from -8 to 8" {})
       (check (or (nil? optional) (boolean? optional)) "Optional is true or false" {})
+      (check (contains? #{nil :due :continuous} check-mode) "Check is due or continuous" {})
+      (check (or (not= :continuous check-mode) guard) "A continuous check needs a guard" {})
       (check (or (not= :cancel-rest on-failure) group) "On failure cancel-rest needs a group to cancel the rest of" {})
       (check (or (nil? until) (and (map? until) (seq until) (only-keys? until #{:beat :bar :phrase})
                                    (every? #(and (registry/finite-number? %) (not (neg? %))) (vals until))))
@@ -2184,6 +2200,7 @@
         {:id id :label label :intent (some-> intent distinct vec) :group group
          :on-failure (when (= :cancel-rest on-failure) on-failure) :until-beat until-beat
          :rank (when (and rank (not (zero? rank))) (long rank)) :optional (true? optional)
+         :check (when (= :continuous check-mode) check-mode)
          :guard (some->> guard (mapv (fn [{:keys [var op value no-event] :as p}]
                                        (cond
                                          (contains? p :human-idle) {:human-idle (idle-destination (:human-idle p))
@@ -2210,7 +2227,7 @@
                 counts)))
           (select-keys (get-in model [:event-subscribers :launch-lines]) beats) runs))
 
-(defn- posted-run [model serial source command-id beat {:keys [id label intent group on-failure until-beat guard rank optional action due anchor late]}]
+(defn- posted-run [model serial source command-id beat {:keys [id label intent group on-failure until-beat guard rank optional action due anchor late] check-mode :check}]
   {:id serial :steps [action] :index 0 :due-beat due :anchor anchor
    :event {:type :schedule/posted :category :control :data {:event-id id}}
    :scheduled (cond-> {:event-id id :source source :category (get categories (:op action))
@@ -2221,6 +2238,7 @@
                 on-failure (assoc :on-failure on-failure)
                 until-beat (assoc :until-beat (double until-beat))
                 guard (assoc :guard guard)
+                check-mode (assoc :check check-mode)
                 rank (assoc :rank rank)
                 optional (assoc :optional true)
                 ;; What each watched event history looked like at the post.
@@ -2790,6 +2808,7 @@
              (:on-failure scheduled) (assoc :on-failure (:on-failure scheduled))
              (:until-beat scheduled) (assoc :until-beat (:until-beat scheduled))
              (:guard scheduled) (assoc :guard (:guard scheduled))
+             (:check scheduled) (assoc :check (:check scheduled))
              (:rank scheduled) (assoc :rank (:rank scheduled))
              (:optional scheduled) (assoc :optional true)
              (:late-beats scheduled) (assoc :late-beats (:late-beats scheduled))
