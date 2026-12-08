@@ -301,7 +301,15 @@
 (deftest act-decisions-lower-to-the-parts-decide-takes
   (testing "what lowers to nothing today is refused by name, not dropped"
     (let [codes (fn [file] (set (map (juxt :path :code) (:errors (decision/lower-act (example file))))))]
-      (is (= #{[[:author 0 :audition] :unsupported-part]} (codes "action.author-effect.json")))
+      (is (empty? (codes "action.author-effect.json")) "audition lowers (#853)")
+      (is (= [{:part 0 :cue-id "agent/violet-drift"}] (:audition (:decision (decision/lower-act (example "action.author-effect.json")))))
+          "an auditioned effect is heard through the decision's cue")
+      (is (= #{[[:author 0 :audition] :invalid-decision]}
+             (set (map (juxt :path :code) (:errors (decision/lower-act {:author [{:kind "shader" :audition true :definition {}}]}))))))
+      (is (= #{[[:author 0 :audition] :invalid-decision]}
+             (set (map (juxt :path :code) (:errors (decision/lower-act {:author [{:kind "cue" :audition true :cue {:effect-id "x"}}]}))))))
+      (is (= #{[[:author 0 :transient] :unsupported-part]}
+             (set (map (juxt :path :code) (:errors (decision/lower-act {:author [{:kind "effect" :transient true :definition {}}]}))))))
       (is (not-any? #(= :intent (last (first %))) (codes "action.plan-phrase.json")) "intents lower (#645)")
       (is (empty? (codes "action.plan-phrase.json")) "every plan-phrase part lowers (#645)")
       (is (not-any? #(= [:post 0 :guard 0] (vec (take 4 (first %)))) (codes "action.plan-phrase.json")) "var guards lower (#645)")))
@@ -419,14 +427,15 @@
 (deftest act-decisions-apply-through-the-repl-and-the-decide-tool
   (let [rt (runtime)]
     (try
-      (testing "the author example, without audition and intents, publishes and launches on the real owner"
+      (testing "the author example publishes, auditions and launches on the real owner"
         (let [act (-> (example "action.author-effect.json")
                       (assoc :id "violet")
-                      (dissoc :basis)
-                      (update-in [:author 0] dissoc :audition)
-                      (update-in [:post 0] dissoc :intent))
+                      (dissoc :basis))
               ack (ticking rt 10 #(show/agent-decide! rt act {:session "repl"}))]
           (is (= :accepted (:status ack)) (pr-str ack))
+          (is (= [0] (mapv :part (:audition ack))))
+          (is (= [0.0 1.0 2.0 3.0] (mapv :beats (:samples (first (:audition ack))))) "four positions across the first bar")
+          (is (= #{"ok"} (set (map :status (:samples (first (:audition ack)))))) (pr-str (:audition ack)))
           (is (= [:effect :cue] (mapv :kind (:authored ack))))
           (is (= ["violet-in"] (mapv name (:event-ids ack))))))
       (testing "sets apply now without the immediate scope; launches do not"

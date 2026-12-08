@@ -213,7 +213,7 @@
    {:name "decide"
     :description (str "Apply one decision (tolglow-agent-act/1) all or nothing: author, then configure, cancel, move and post, on one show state. "
                       "One refused part refuses the whole decision with its path and code, and nothing applies. "
-                      "author [{kind effect, definition} | {kind cue, cue}] publishes data definitions as publish_effect and put_cue do, before the rest. "
+                      "author [{kind effect, definition} | {kind cue, cue}] publishes data definitions as publish_effect and put_cue do, before the rest; audition true on an effect or cue part returns under audition the look it adds (as preview_look, at four positions across its first bar, an effect heard through a cue that launches it), measured after the decision applied. "
                       "configure [{kind auto|autopilot|budget|lighting-scene|energy-scene, configuration, at|at_line}] takes what that kind's tool takes; only auto waits for a line. "
                       "cancel [{ids | group | intent | label | destination | mine}] reaches only this conversation's pending events. "
                       "move [{id, at|in|grid}]. post [{group, intent, events}] posts schedule_events events. "

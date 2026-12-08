@@ -7059,6 +7059,53 @@
                    (let [kept (into [] (remove #(= (:command-id entry) (:command-id %))) entries)]
                      (vec (take-last agent-decision-limit (conj kept entry))))))))
 
+(def ^:private max-audition-chars (* 256 1024))
+
+(defn decision-audition
+  "Hear the cues a decision's audition parts name (#853), after the decision
+  applied: each {:part :cue-id} (or {:part :effect-id}, heard through a
+  registered cue that launches it) is measured with hypothetical-look at four
+  positions across its first bar (beat 0 and each quarter bar), all from one
+  committed state, so a moving look shows its motion. A cue the decision
+  already launched is in the baseline. Gives {:part :cue-id :baseline
+  :samples [{:beats :status :changes}]}, or {:part :status \"unavailable\"
+  :reason}. Runs on the calling thread; never touches the live show."
+  [runtime parts]
+  (let [state @(:state runtime)
+        model (:model state)
+        text #(if (keyword? %) (subs (str %) 1) (str %))
+        cues (get-in model [:registry :cues])
+        bpb (double (:beats-per-bar (musical-time/normalize-meter (get-in model [:transport :meter])) 4))
+        hear (fn [{:keys [part cue-id effect-id]}]
+               (try
+                 (let [cue (if cue-id
+                             (some (fn [k] (when (= (text cue-id) (text k)) k)) (keys cues))
+                             (some (fn [[k c]] (when (= (text effect-id) (text (:effect-id c))) k)) (sort-by (comp text key) cues)))]
+                   (if-not cue
+                     {:part part :status "unavailable" :reason (if cue-id "no-cue" "no-cue-launches-this-effect")}
+                     (let [looks (mapv (fn [k] (let [beats (* k (/ bpb 4.0))]
+                                                 [beats (hypothetical-look-from runtime state [{:id cue}]
+                                                                                {:offsets (if (zero? k) [] [{:beats beats}])})]))
+                                       (range 4))
+                           ok (filter #(= "ok" (get (second %) "status")) looks)]
+                       (cond-> {:part part :cue-id cue
+                                :samples (mapv (fn [[beats look]]
+                                                 (cond-> {:beats beats :status (get look "status")}
+                                                   (= "ok" (get look "status")) (assoc :changes (get look "changes"))
+                                                   (get look "reason") (assoc :reason (get look "reason"))))
+                                               looks)}
+                         (seq ok) (assoc :baseline (get (second (first ok)) "baseline"))))))
+                 (catch clojure.lang.ExceptionInfo error
+                   ;; The decision has committed: a reading that fails is named, not thrown.
+                   {:part part :status "unavailable" :reason (or (some-> (ex-data error) :code name) "audition-failed")})))
+        heard (try (agent-inspection runtime state #(mapv hear parts))
+                   ;; A restore published since: the readings belong to another show.
+                   (catch clojure.lang.ExceptionInfo _
+                     (mapv (fn [{:keys [part]}] {:part part :status "unavailable" :reason "show-changed"}) parts)))]
+    (if (<= (count (pr-str heard)) max-audition-chars)
+      heard
+      (mapv (fn [{:keys [part]}] {:part part :status "unavailable" :reason "audition-too-large"}) parts))))
+
 (defn decision-inspection
   "The read-only views a decision's :inspect parts ask for (#853), from the
   same projections as inspect_show, inspect_schedule and inspect_lighting:
