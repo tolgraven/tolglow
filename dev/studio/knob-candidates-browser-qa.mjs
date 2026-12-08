@@ -39,7 +39,7 @@ async function setSlider(slider, value) {
 const candidateOf = async page => (await state(page))['knob-candidates'];
 
 async function linkLabels(panel) {
-  return panel.locator('li.suggestion-link .suggestion-link__label').allTextContents();
+  return panel.locator('li.link-row .link-row__label').allTextContents();
 }
 
 const seedOf = async card => (await card.locator('.suggestion__meta').getAttribute('title')).match(/Seed (-?\d+)/)[1];
@@ -57,16 +57,16 @@ async function browserPhase(page) {
   const first = await linkLabels(panel);
   assert.equal(String((await candidateOf(page)).candidate.seed), await seedOf(card), 'the card names the shared seed');
   // Every row is one line; hover previews its detail, the row button opens it.
-  const row = card.locator('li.suggestion-link').first();
-  const detail = row.locator('.suggestion-link__detail');
+  const row = card.locator('li.link-row').first();
+  const detail = row.locator('.link-row__detail');
   await page.mouse.move(0, 0);
   assert.equal(await detail.isVisible(), false, 'detail closed at rest');
-  assert.equal(await row.locator('.suggestion-glyph').count(), 1, 'each row draws its shape');
+  assert.equal(await row.locator('.link-glyph').count(), 1, 'each row draws its shape');
   await row.hover();
   await detail.waitFor();
   await page.mouse.move(0, 0);
   await eventually(async () => !(await detail.isVisible()), 'hover preview closes');
-  const summary = row.locator('button.suggestion-link__summary');
+  const summary = row.locator('button.link-row__summary');
   await summary.focus();
   await page.keyboard.press('Enter');
   await eventually(async () => (await summary.getAttribute('aria-expanded')) === 'true', 'opened from the keyboard');
@@ -176,7 +176,7 @@ async function replPhase(page) {
   await page.getByRole('group', {name: 'Performance sections'}).getByRole('button', {name: /^Live/}).click();
   await card.waitFor();
   // Open the longest row: its detail must wrap, not push the card wider.
-  await card.locator('button.suggestion-link__summary').first().click();
+  await card.locator('button.link-row__summary').first().click();
   const overflow = await panel.evaluate(root => root.scrollWidth - root.clientWidth);
   const wide = await panel.evaluate(root => [...root.querySelectorAll('*')]
     .filter(e => e.getBoundingClientRect().right > root.getBoundingClientRect().right + 1)

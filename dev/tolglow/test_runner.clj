@@ -65,7 +65,7 @@
     tolglow.persistence-test tolglow.show.recovery-test tolglow.expressive-test tolglow.audio.capture-test tolglow.audio.core-audio-test tolglow.audio.device-clock-test tolglow.audio.drift-test tolglow.audio.shape-test tolglow.audio.stems-test tolglow.audio-lfo-test tolglow.audio-lfo-knobs-test tolglow.qa.audio-lfo-studio-test tolglow.agents.credentials-test
     tolglow.qa.naut-hardware-test tolglow.qa.naut-display-features-test
     tolglow.fixtures.definitions-test tolglow.fixtures.library-test
-    tolglow.connections-test tolglow.studio.connections-host-test
+    tolglow.connections-test tolglow.connection-tools-test tolglow.studio.connections-host-test
     tolglow.studio.output-options-test tolglow.output-routes-test
     tolglow.studio.fixture-host-test tolglow.rig-placement-test tolglow.rig-test tolglow.pixel-layout-test tolglow.pixel-layout-host-test tolglow.rig-surfaces-test
     tolglow.reflected-surfaces-test tolglow.fixture-photometry-test
@@ -101,7 +101,7 @@
     tolglow.timeline-test tolglow.surface.push-timeline-zoom-test
     tolglow.preview.airplay-test
     tolglow.personalities-test tolglow.personalities.icon-test tolglow.personalities-host-test
-    tolglow.showcase-test tolglow.showcase-cues-test tolglow.venues.gig-2023-test
+    tolglow.showcase-test tolglow.showcase-cues-test tolglow.venues.gig-2023-test tolglow.legacy-show-test
     tolglow.video-editing-test tolglow.video-strips-test tolglow.studio.video-strips-host-test
     tolglow.video-surfaces-test tolglow.studio.video-surfaces-host-test tolglow.video-shader-test])
 

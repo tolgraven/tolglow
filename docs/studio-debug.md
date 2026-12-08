@@ -20,7 +20,14 @@ An existing registration can be disabled, edited or removed. Editing keeps a loc
 
 ## DMX output
 
-Select a patched universe to subscribe to the corresponding 512-byte output packet. The frame counter follows the last packet received. Each bank shows 64 numbered channels, their unsigned values from 0 through 255, and a level bar. Leaving the DMX view unsubscribes that universe. The display is also available on a preview-only host.
+Select a patched universe to subscribe to the corresponding 512-byte output packet. The frame counter follows the last packet received. Each bank shows 64 numbered channels and their unsigned values from 0 through 255. Leaving the DMX view unsubscribes that universe. The display is also available on a preview-only host.
+
+Channels are laid out against the committed rig (`tolglow.studio.dmx-map`, same addressing as Afterglow's patch compiler, including spans that carry past slot 512 and `:footprint` reservations). Each fixture's run of channels sits on a framed backdrop with the fixture name above it; neighbouring fixtures alternate backdrop hue, and a dashed edge means the run continues on the next or previous row. The bank picker names the fixtures that start in each bank, and a legend lists the channel functions in view.
+
+- Light emitters (R, G, B, W, amber, UV, lime, cyan, warm/cold white, ...) fill from the bottom like a fader, in a faded tint of their own colour. Dimmer fills the same way in warm grey; a hue channel's tint follows its value.
+- Strobe/shutter fills over diagonal hatching. Pan draws a tick at its position along the bottom edge, tilt a tick up the left edge, since a position is a place rather than an amount.
+- Other functions (focus, zoom, gobo, colour wheel, fog, fan, speed, control) carry an icon and short name over a level bar. Fine channels are paler and marked "fine"; footprint channels without an attribute are hatched.
+- Hover or a screen reader gives the full description, for example "Channel 7, value 218 · Beam 1 · Pan fine". On phones the function name of icon channels is dropped to fit eight columns.
 
 ## Agent observation
 

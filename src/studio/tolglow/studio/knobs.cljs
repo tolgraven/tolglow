@@ -8,6 +8,8 @@
             [tolglow.studio.db-slice :as db-slice]
             [tolglow.studio.events :as events]
             [tolglow.studio.projection :as projection]
+            [tolglow.studio.ui.knob :as knob]
+            [tolglow.studio.ui.link-row :as link-row]
             [tolglow.transit :as transit]))
 
 (def ^:private ui-path [:ui :knobs])
@@ -30,6 +32,36 @@
 (defn type-of [schema] (some-> (:type schema) events/wire-id keyword))
 
 (defn- enum-values [schema] (vec (or (:values schema) (:options schema))))
+
+(defn- beat-schema? [schema]
+  (or (= :beat-ratio (some-> (:semantic/type schema) events/wire-id keyword))
+      (contains? #{:beats "beats"} (:unit schema))))
+
+(defn- tidy [x] (js/Number (.toFixed x 6)))
+
+(defn bounded-steps
+  "Knob steps for a bounded number destination, or nil when it has no finite
+  bounds (it keeps a text box then). Beat periods take the musical beat steps
+  inside the bounds; integers every whole number (17 even steps past 32);
+  other numbers a round step (1, 2, 2.5 or 5 times a power of ten) giving
+  about 20 steps, plus both bounds: 0.05 for 0..1, 0.025 for 0..0.45."
+  [schema]
+  (let [type (type-of schema)
+        [lo hi] (:bounds schema)]
+    (when (and (#{:number :integer} type) (number? lo) (number? hi) (js/isFinite lo) (js/isFinite hi) (< lo hi))
+      (let [even (fn [n] (mapv #(tidy (+ lo (* (- hi lo) (/ % (dec n))))) (range n)))]
+        (cond
+          (beat-schema? schema)
+          (vec (sort (distinct (concat [lo] (filter #(< lo % hi) (get knob/musical-steps "beats")) [hi]))))
+          (= :integer type)
+          (if (<= (- hi lo) 32) (vec (range lo (inc hi))) (vec (distinct (map js/Math.round (even 17)))))
+          :else
+          (let [raw (/ (- hi lo) 20)
+                magnitude (js/Math.pow 10 (js/Math.floor (js/Math.log10 raw)))
+                step (some #(when (>= (* % magnitude) (* raw (- 1 1e-9))) (* % magnitude)) [1 2 2.5 5 10])
+                first-k (js/Math.ceil (- (/ lo step) 1e-9))
+                inner (take-while #(< % (- hi 1e-9)) (map #(tidy (* % step)) (iterate inc first-k)))]
+            (vec (distinct (concat [lo] (filter #(> % (+ lo 1e-9)) inner) [hi])))))))))
 
 (defn value-text
   "Readable text for a link endpoint or value of any destination type."
@@ -96,6 +128,25 @@
                                        (when (and (js/isFinite n) (pos? d)) (/ n d)))
       (re-matches #"-?(\d+\.?\d*|\.\d+)" text) (js/parseFloat text)
       :else nil)))
+
+(defn- bounded-knob
+  "A knob for a bounded number (Joen on #1493: bounded number boxes become
+  knobs); its centre still takes a typed value, Enter sets it. on-change gets
+  [number text]. A second tap on the centre resets to `default`, else the
+  schema's default."
+  [schema {:keys [label entry-label value on-change disabled? default]}]
+  (let [[lo hi] (:bounds schema)
+        beats? (beat-schema? schema)]
+    [knob/<step-knob> {:class "knob-bounded" :steps (bounded-steps schema) :min lo :max hi
+                       :fine (cond beats? 0.125 (= :integer (type-of schema)) 1 :else (tidy (/ (- hi lo) 100)))
+                       :unit (when beats? "beats") :decimal? (not beats?)
+                       :label label :entry-label entry-label :disabled? disabled?
+                       :default (if (number? default) default (let [d (:default schema)] (when (number? d) d)))
+                       ;; Form fields hold text; a negative \"-1\" is a number only to parse-number.
+                       :value (if (string? value) (parse-number value) value)
+                       :on-change on-change}]))
+
+(def ^:private window-schema {:type :number :bounds [0 1]})
 
 (defn- parse-components
   "Numbers separated by spaces or commas, n of them when n is given, or nil."
@@ -525,11 +576,48 @@
           {:db (assoc-in db envelope-editor-path (assoc editor :revision revision))}
           {:dispatch [::envelope-failed row id "The show has not confirmed the save. Reopen the envelope to check its current timings."]})))))
 
+;; A pinned row is forgotten with its link or knob: ids are reused, and a new
+;; link-2 must not open already pinned.
+(defn- forget-envelope
+  "Drops the envelope editor when its row belongs to the knob (and link)."
+  [db knob-id link-id]
+  (let [[k l] (get-in db (conj envelope-editor-path :row))]
+    (cond-> db
+      (and (= k knob-id) (or (nil? link-id) (= l link-id))) (update-in ui-path dissoc :envelope-editor))))
+
+;; Knob edits waiting on their debounce or the readout's blur, by
+;; [knob-id link-id index] → {:timer :send!}. Unlinking or removing drops
+;; them: :knob/link upserts, so a late edit would re-add the link.
+(defonce ^:private pending-sends (atom {}))
+
+(defn- drop-pending! [knob-id link-id]
+  (doseq [[[k l :as row] {:keys [timer]}] @pending-sends
+          :when (and (= k knob-id) (or (nil? link-id) (= l link-id)))]
+    (some-> timer js/clearTimeout)
+    (swap! pending-sends dissoc row)))
+
+(rf/reg-fx ::drop-pending (fn [[knob-id link-id]] (drop-pending! knob-id link-id)))
+
 (rf/reg-event-fx ::unlink
-  (fn [{:keys [db]} [_ knob-id link-id]] (send db :knob/unlink {:knob-id knob-id :link-id link-id})))
+  (fn [{:keys [db]} [_ knob-id link-id]]
+    (update (send (-> db
+              (update-in (into ui-path [:open-links (events/wire-id knob-id)]) dissoc (events/wire-id link-id))
+              (forget-envelope knob-id link-id))
+                  :knob/unlink {:knob-id knob-id :link-id link-id})
+            :fx conj [::drop-pending [knob-id link-id]])))
 
 (rf/reg-event-fx ::remove
-  (fn [{:keys [db]} [_ knob-id]] (send db :knob/remove {:knob-id knob-id})))
+  (fn [{:keys [db]} [_ knob-id]]
+    (update (send (-> db (update-in (conj ui-path :open-links) dissoc (events/wire-id knob-id)) (forget-envelope knob-id nil))
+                  :knob/remove {:knob-id knob-id})
+            :fx conj [::drop-pending [knob-id nil]])))
+
+;; The summary closes an open envelope editor with the pin, so it never sits
+;; expanded but inert.
+(rf/reg-event-db ::toggle-row
+  (fn [db [_ knob-id link-id open?]]
+    (cond-> (assoc-in db (into ui-path [:open-links (events/wire-id knob-id) (events/wire-id link-id)]) open?)
+      (not open?) (forget-envelope knob-id link-id))))
 
 ;; Views
 
@@ -542,7 +630,7 @@
                                  (when diverged? "differs from the knob until it moves")
                                  (when (seq shared-with) (str "shared with " (str/join ", " (map events/wire-id shared-with))))])))
 
-(defn- range-input [knob-id link-id link index]
+(defn- range-text-input [knob-id link-id link index]
   (let [value (get-in link [:range index])]
     [:input.knob-range-input
      {:type "text" :inputMode "decimal" :default-value (str value) :key (str value)
@@ -551,6 +639,48 @@
                   (when (not= n value)
                     (rf/dispatch [::edit-link knob-id link-id [:range index] n])))
       :on-key-down #(when (= "Enter" (.-key %)) (.blur (.-target %)))}]))
+
+(defn- entry-focused? []
+  (some-> js/document .-activeElement .-classList (.contains "step-knob__entry")))
+
+(defn- range-knob
+  "A kept link's endpoint as a knob. Turns collapse into one edit 250 ms after
+  the last; a typed value is sent on Enter or leaving the readout, like the
+  old box, never mid-typing. The pending value shows until the show reports
+  it (or 3 s pass, so a refused edit snaps back). Leaving the page flushes
+  a pending edit; unlinking drops it."
+  [knob-id link-id link index]
+  (r/with-let [pending (r/atom nil)
+               row [knob-id link-id index]
+               flush! (fn []
+                        (when-let [{:keys [timer send!]} (get @pending-sends row)]
+                          (some-> timer js/clearTimeout)
+                          (swap! pending-sends dissoc row)
+                          (send!)))]
+    (let [value (get-in link [:range index])
+          n @pending
+          _ (when (and (some? n) (= n value)) (reset! pending nil))
+          title (str (:label link) (if (zero? index) " from" " to"))]
+      [:span.knob-bounded-slot
+       {:on-blur (fn [^js event]
+                   (when (.. event -target -classList (contains "step-knob__entry")) (flush!)))}
+       [bounded-knob (:schema link)
+        {:label (str title " knob") :entry-label title :value (if (some? n) n value)
+         :on-change (fn [next _]
+                      (let [next (tidy next)
+                            send! (fn []
+                                    (rf/dispatch [::edit-link knob-id link-id [:range index] next])
+                                    (js/setTimeout #(when (= next @pending) (reset! pending nil)) 3000))]
+                        (reset! pending next)
+                        (some-> (get-in @pending-sends [row :timer]) js/clearTimeout)
+                        (swap! pending-sends assoc row
+                               {:send! send! :timer (when-not (entry-focused?) (js/setTimeout flush! 250))})))}]])
+    (finally (flush!))))
+
+(defn- range-input [knob-id link-id link index]
+  (if (bounded-steps (:schema link))
+    [range-knob knob-id link-id link index]
+    [range-text-input knob-id link-id link index]))
 
 (defn- envelope-fields [form envelope accelerate? disabled? edit!]
   [:<>
@@ -613,26 +743,34 @@
           [:button.text-button {:data-icon "check" :type "button" :on-click #(rf/dispatch [::use-current-envelope row])}
            "Use current envelope"])]])))
 
-(defn- link-row [db knob typed-link connected?]
+(defn- link-row [db knob typed-link sweep connected?]
   (let [knob-id (:id knob) link-id (:id typed-link)
         row [knob-id link-id]
         editor (envelope-editor db row)
-        open? (boolean (:open? editor))
+        envelope-open? (boolean (:open? editor))
         link (projection/presentation typed-link)
         id (events/wire-id link-id)
+        open? (true? (get-in db (into ui-path [:open-links (events/wire-id knob-id) id])))
         numeric? (every? number? (:range link))]
-    [:li.knob-link {:data-link-id id :data-status (events/wire-id (:status link))}
-     [:div.knob-link-head
-      [:span.knob-link-label (:label link)]
-      [:output.knob-link-value {:aria-label (str (:label link) " resolved value")}
-       (or (get-in link [:resolved :text]) "—")]]
-     (when-let [current (get-in link [:current :text])]
-       (when (:diverged? link) [:span.small.muted (str "now " current)]))
-     (let [status (status-text link)]
-       (when (seq status) [:p.knob-link-status.small status]))
+    ;; One line (label, shape, value); hover previews the editing controls and
+    ;; the summary pins them open, so a card shows every destination at once.
+    [link-row/row {:id (str "knob-" (events/wire-id knob-id) "-" id) :class "knob-link" :label (:label link)
+                   ;; An open envelope editor pins its row, so a draft can't hide.
+                   :link link :sweep sweep :open? (or open? envelope-open?)
+                   :on-toggle #(rf/dispatch [::toggle-row knob-id link-id (not (or open? envelope-open?))])
+                   :value-label (str (:label link) " resolved value")
+                   ;; Divergence, sharing and dangling show at rest, not only when open.
+                   :note (let [status (status-text link)
+                               now (when (:diverged? link) (some->> (get-in link [:current :text]) (str "now ")))]
+                           (when (or (seq status) now)
+                             [:span.knob-link-status.small (str/join " · " (remove str/blank? [now status]))]))}
      [:div.knob-link-controls
       (if numeric?
-        [:<> [range-input knob-id link-id link 0] [:span.small.muted "→"] [range-input knob-id link-id link 1]]
+        ;; Keyed by destination: a reused link id for another destination
+        ;; starts a fresh knob rather than inheriting a pending edit.
+        (let [k (pr-str (:destination link))]
+          [:<> ^{:key (str k 0)} [range-input knob-id link-id link 0] [:span.small.muted "→"]
+           ^{:key (str k 1)} [range-input knob-id link-id link 1]])
         [:span.small.muted (str (value-text (first (:range link))) " → " (value-text (second (:range link))))])
       (when-let [text (envelope-text typed-link)]
         [:span.knob-envelope-summary.small.muted {:title "Time the smoothed knob takes to cross the whole range, rising and falling"} text])
@@ -646,21 +784,26 @@
                   :aria-label (str (:label link) " curve")
                   :on-change #(rf/dispatch [::edit-link knob-id link-id [:curve] (keyword (input-value %))])}
          (for [[curve title] curves] ^{:key curve} [:option {:value (name curve)} title])])
-      [:button.text-button {:type "button" :aria-expanded open?
+      [:button.text-button {:type "button" :aria-expanded envelope-open?
                             :on-click #(rf/dispatch [::toggle-envelope row])} "Envelope"]
       [:button.text-button {:data-icon "trash-2" :type "button" :disabled (not connected?) :aria-label (str "Remove link " (:label link))
-                            :on-click #(rf/dispatch [::unlink knob-id link-id])} "Remove"]]
-     (when open? [saved-envelope-form row typed-link editor connected?])]))
+                            :title "Remove this destination"
+                            :on-click #(rf/dispatch [::unlink knob-id link-id])}]]
+     (when envelope-open? [saved-envelope-form row typed-link editor connected?])]))
 
 (defn- endpoint-input
   "From or To for the chosen destination's type: a value list for a choice,
-  off/on for a switch, text for numbers, colours and vectors."
-  [schema label value on-change]
-  (case (type-of schema)
+  off/on for a switch, a knob for a bounded number, text for other numbers,
+  colours and vectors. on-change takes an input event; put! takes the knob's [number text]."
+  [schema label value on-change put!]
+  (case (when-not (bounded-steps schema) (type-of schema))
     :enum [:select {:aria-label label :value value :on-change on-change}
            (for [[i v] (map-indexed vector (enum-values schema))] ^{:key i} [:option {:value (str i)} (value-text v)])]
     :boolean [:select {:aria-label label :value value :on-change on-change}
               [:option {:value "false"} "Off"] [:option {:value "true"} "On"]]
+    nil (if (bounded-steps schema)
+          [bounded-knob schema {:label (str label " knob") :entry-label label :value value :on-change put!}]
+          [:input {:type "text" :inputMode "decimal" :aria-label label :value value :on-change on-change}])
     [:input {:type "text" :inputMode (if (#{:color :vector} (type-of schema)) "text" "decimal") :aria-label label
              :value value :on-change on-change
              :placeholder (case (type-of schema) :color "r g b" :vector "x y z" nil)}]))
@@ -675,7 +818,12 @@
         schema (:schema choice)
         form (or form (when choice (default-form choice)) (default-form {}))
         steps (if choice (step-choices schema) quantize-choices)
-        edit! (fn [field] #(rf/dispatch [::edit [:forms form-key :form field] (input-value %)]))]
+        edit! (fn [field] #(rf/dispatch [::edit [:forms form-key :form field] (input-value %)]))
+        ;; A knob's [number text]: keep the typed text (\"1/3\" stays exact)
+        ;; only when it parses back to the number, else the number itself.
+        put! (fn [field] (fn [n text]
+                           (rf/dispatch [::edit [:forms form-key :form field]
+                                         (if (= n (parse-number text)) text (str (tidy n)))])))]
     [:details.knob-add-link
      [:summary summary]
      [:div.knob-add-grid
@@ -691,8 +839,8 @@
       (when (= "variable" choice-key)
         [:label "Variable" [:input {:type "text" :aria-label "Variable" :value (or variable "") :placeholder "look/energy"
                                     :on-change #(rf/dispatch [::edit [:forms form-key :variable] (input-value %)])}]])
-      [:label "From" [endpoint-input schema "From" (:from form) (edit! :from)]]
-      [:label "To" [endpoint-input schema "To" (:to form) (edit! :to)]]
+      [:label "From" [endpoint-input schema "From" (:from form) (edit! :from) (put! :from)]]
+      [:label "To" [endpoint-input schema "To" (:to form) (edit! :to) (put! :to)]]
       [:label "Direction" [:select {:aria-label "Direction" :value (:direction form) :on-change (edit! :direction)}
                            [:option {:value "up"} "Up"] [:option {:value "down"} "Down"]]]
       (when-not (#{:enum :boolean} (type-of schema))
@@ -702,8 +850,10 @@
         [:label "Steps" [:select {:aria-label "Steps" :value (:quantize form) :on-change (edit! :quantize)}
                          (for [[value title] steps] ^{:key value} [:option {:value value} title])]])
       [envelope-fields form nil (accelerate-offered? schema form) false edit!]
-      [:label "Knob start" [:input {:type "text" :inputMode "decimal" :aria-label "Knob start" :value (:input-low form) :on-change (edit! :input-low)}]]
-      [:label "Knob end" [:input {:type "text" :inputMode "decimal" :aria-label "Knob end" :value (:input-high form) :on-change (edit! :input-high)}]]]
+      [:label "Knob start" [bounded-knob window-schema {:label "Knob start knob" :entry-label "Knob start"
+                                                        :value (:input-low form) :on-change (put! :input-low)}]]
+      [:label "Knob end" [bounded-knob window-schema {:label "Knob end knob" :entry-label "Knob end" :default 1
+                                                      :value (:input-high form) :on-change (put! :input-high)}]]]
      [:button.button {:data-icon "link" :type "button" :disabled (or (not connected?) (str/blank? (str choice-key)))
                       :on-click #(do (when-not (get-in db (into ui-path [:forms form-key :form]))
                                        (rf/dispatch-sync [::edit [:forms form-key :form] form]))
@@ -724,14 +874,15 @@
                               :title "Suggest this multi-param again from its recipe"
                               :on-click #(rf/dispatch [:tolglow.studio.knob-candidates/repeat (:id knob)])}])
       [:button.text-button {:data-icon "trash-2" :type "button" :disabled (not connected?) :aria-label (str "Remove knob " (:name knob))
-                            :on-click #(rf/dispatch [::remove (:id knob)])} "Remove"]]
+                            :title "Remove this multi-param"
+                            :on-click #(rf/dispatch [::remove (:id knob)])}]]
      [:input.knob-slider {:type "range" :min 0 :max 1 :step 0.001 :value value :disabled (not connected?)
                           :aria-label (str (:name knob) " knob")
                           ;; Synchronous, so a render for an earlier owner receipt cannot put the
                           ;; previous draft back under a fast drag.
                           :on-change #(rf/dispatch-sync [::set-value (:id knob) (js/parseFloat (input-value %)) (slider-owner db)])}]
      (if (seq (:links knob))
-       [:ul.knob-links (for [link (:links knob)] ^{:key (events/wire-id (:id link))} [link-row db knob link connected?])]
+       [:ul.link-rows.knob-links (for [link (:links knob)] ^{:key (events/wire-id (:id link))} [link-row db knob link value connected?])]
        [:p.small.muted "No destinations yet. Add one below."])
      [add-link-form db (knob-link-target knob) connected? "Add destination"]]))
 
@@ -739,7 +890,7 @@
   ;; Destination choices follow the running launches, and a draft is checked
   ;; against the show's identity and revision.
   [[:show] [:server-projection :view :runtime-id] [:server-projection :view :show-id] [:server-projection :view :epoch]
-   [:ui :knobs :drafts] [:ui :knobs :forms] envelope-editor-path])
+   [:ui :knobs :drafts] [:ui :knobs :forms] [:ui :knobs :open-links] envelope-editor-path])
 
 (def ^:private panel-paths
   [[:server-projection :view :knobs :knobs] [:connection :connected?] [:ui :knobs :error] [:ui :knobs :new-name]])

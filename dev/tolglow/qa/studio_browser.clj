@@ -11,6 +11,7 @@
 (def scenarios {"agent-observation" "dev/studio/agent-observation-browser-qa.mjs"
                 "assistant-layout" "dev/studio/assistant-layout-qa.mjs"
                 "audience-zones" "dev/studio/audience-zones-qa.mjs"
+                "dmx-channel-map" "dev/studio/dmx-channel-map-qa.mjs"
                 "event-feed-layout" "dev/studio/event-feed-layout-qa.mjs"
                 "keyframe-ceilings" "dev/studio/keyframe-browser-qa.mjs"
                 "reactive-effect-authoring" "dev/studio/reactive-effect-authoring-qa.mjs"
@@ -39,8 +40,19 @@
     (spit (io/file directory "schedule-receipt.edn") (pr-str receipt))
     (spit (io/file directory "repl-launch-forecast.edn") (pr-str (show/launch-forecast host)))))
 
+(defn dmx-channel-demo
+  "The demo heads plus a 7-colour wash with a reserved footprint channel and a
+  hue/gobo/fan fixture, so one universe shows every channel kind."
+  []
+  (update-in (demo/model) [:rig :fixtures] into
+             [{:id :wash-7 :name "Wash 7ch" :position [0 3.5 1] :universe 1 :address 101 :footprint 8
+               :channels {:red 1 :green 2 :blue 3 :white 4 :amber 5 :uv 6 :dimmer 7}}
+              {:id :hue-gobo :name "Hue gobo" :position [1 3.5 1] :universe 1 :address 112
+               :channels {:hue 1 :saturation 2 :dimmer 3 :gobo 4 :fan 5}}]))
+
 (def scenario-options
-  {"room-light-budget" (fn [] {:model (wide-demo 20)})
+  {"dmx-channel-map" (fn [] {:model (dmx-channel-demo)})
+   "room-light-budget" (fn [] {:model (wide-demo 20)})
    "agent-observation" (fn [] {:prepare! post-forecast-example!
                                :model (-> (demo/model)
                                           (assoc-in [:registry :effects :forecast-dimmer]

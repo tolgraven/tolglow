@@ -791,6 +791,7 @@ Some buttons have a fixed role out of the box:
 | Save (CC 82) | Save the show again where it was last saved by hand (refused before the first such save) | green for 1 s when saved, red when refused |
 | Stop Clip (CC 29) | End every running launch; each releases as authored | orange while anything runs |
 | Session (CC 51) | Open the cue grid in Select (Duplicate, CC 88: Reorder; Page Left/Right: page) | the grid's button LEDs |
+| Clip (CC 113) | Open the step editor over the cue grid, on the most recently started composition: hold Mute (CC 60) and tap to mute steps, hold Delete (CC 118) to delete, hold Duplicate to copy, Page Left/Right to page. Session or Clip closes it; closed, those buttons keep their grid and Solo/Mute jobs. `:step-editor false` on the session turns it off | lit while open |
 | Browse (CC 111) | Open the Push Studio mode; the upper display row switches views | lit while open |
 | User (CC 59) | Open the User page: each pad runs the action stored for it (`:pad-1`, top left, to `:pad-64`), lit in its category colour. With Learn armed, a pad pressed there opens the palette to bind it. Each track knob runs one action per direction (`:knob-N-right`, `:knob-N-left`), one per short turn, and an unbound knob keeps its parameter; with Learn armed, a turned knob is learned by direction and the palette then asks for the other direction. Browse switches to the Studio page; User again closes | lit while the User page is open |
 
@@ -1483,7 +1484,14 @@ After `npm ci` and `npm run studio:build`, install WebKit with `npx --no-install
 ## Build, verification and remaining evidence
 
 Install pinned npm dependencies with `npm ci`, then run `npm run studio:build`
-for the production Shadow CLJS bundle or `npm run studio:dev` for live compilation.
+for the production Shadow CLJS bundle or `npm run studio:dev` for live compilation
+(`bin/studio --dev` starts it with the server). `studio:dev` runs
+`dev/studio/dev-watch.mjs`: shadow-cljs watch for the studio and compute-worker
+builds, which hot reloads open pages (the client connects to the page's own
+host on port 9630, so LAN devices work when that port is reachable), plus
+esbuild watches for the Three.js preview and the compute dispatcher, which
+rebuild for the next refresh. A production build (`studio:build`) overwrites
+the watch output until the next save. Server Clojure is not watched.
 The `:cljs` Clojure CLI alias supplies Reagent/re-frame/Shadow dependencies. The
 compiled bundle is served at `/studio/js/main.js`; generated files are not source.
 

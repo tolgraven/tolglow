@@ -1251,10 +1251,10 @@ A refusal reads the same from both sides: linking a missing parameter returns
 previous links. A destination that disappears later stays in the projection as
 `:status :dangling` with a `:reason`.
 
-In Studio, **Perform → Live → Multi-params** shows the same knob: the slider, and per
-link the label, resolved text and status. Moving the slider sends `:knob/set`;
-**Add destination**, the range fields, **Direction**, **Curve** and **Remove**
-send `:knob/link`, `:knob/unlink` and `:knob/remove`. After the REPL turns the
+In Studio, **Perform → Live → Multi-params** shows the same knob: the slider, and one line per
+link with the label, a shape glyph, resolved text and any status. Moving the
+slider sends `:knob/set`; **Add destination**, and in an opened line the range
+fields, **Direction**, **Curve** and remove, send `:knob/link`, `:knob/unlink` and `:knob/remove`. After the REPL turns the
 knob, the open slider and values follow from the projection. A refused link
 shows its reason in the panel. [Studio walkthrough](linked-knobs.md#using-it-from-studio)
 
@@ -2710,6 +2710,37 @@ errors, and the REPL gets the same map. **Tracked gap.** Studio has no form
 of its own that takes observation IDs (operators pick real cues), so only
 agent paths exercise it. `resolve-decision` is waiting for #853's
 `show/agent-decide!` ([issue #923](https://github.com/tolgraven/tolglow/issues/923)).
+
+## Set up connections as an agent
+
+The `inspect_connections` and `configure_connections` agent tools (#1488) call
+the same functions as Studio's Connections view and the REPL: there is no
+second path, only an agent's envelope around them.
+
+```clojure
+(show/dispatch-tool! runtime "inspect_connections" {} {:run-id "setup"})
+;; = (show/sync-action! runtime :status nil), :ports, (show/audio-action! runtime :status nil), :inputs
+(show/dispatch-tool! runtime "configure_connections"
+  {:target "sync" :op "configure" :config {:link {:enabled? true}}} {:run-id "setup"})
+;; = (show/sync-action! runtime :configure {:config (assoc-in saved [:link :enabled?] true)})
+(show/dispatch-tool! runtime "configure_connections" {:target "sync" :op "connect"} {:run-id "setup"})   ; :start
+(show/dispatch-tool! runtime "configure_connections"
+  {:target "output" :op "configure" :config {:presentation {:mode "hold-fade"}}} {:run-id "setup"})
+;; = (show/submit! runtime :settings {:scope :output :values {:presentation {:mode :hold-fade}}})
+```
+
+In Studio the same edits are **Connections → Adapters → Save configuration**
+and **Connect**, **Show clock → Clock source**, **Audio input → Start
+capture** and **Frame delivery → Apply output mode**. Over HTTP an agent
+posts `{"tool": "configure_connections", "arguments": {…}}` to
+`/api/agent/tool`. A sync config is laid over the saved one, and the Live
+mapping tables, mode and pairing and MIDI `control?` stay as saved (the
+answer lists them under `:ignored`); at the REPL `show/sync-action!` takes
+the whole config. A setting the sync manager or capture validator refuses,
+and a request outside sync, audio and output presentation, is `:rejected`
+with `:invalid-connection-request` (422 over HTTP). A preview-only show
+raises as it does at the REPL (409 over HTTP). Checked by
+`tolglow.connection-tools-test`.
 
 ## Read the measured look
 

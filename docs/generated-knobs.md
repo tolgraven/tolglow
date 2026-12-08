@@ -359,10 +359,11 @@ inside its schema bounds (log-scaled for beat periods), through the link's
 knob window, curve, direction and the projection's step count, with the dot
 on the value the server resolved at the sweep position, so a link that uses a
 sliver of its range looks flat; a colour draws its gradient through the same
-curve. Hovering or focusing a line
-previews its range in sweep order, curve, envelope, knob window, why it was
+curve. Resting the pointer on a line peeks, over the lines below, its range
+in sweep order, curve, envelope, knob window, why it was
 chosen (with its correlated partner) and **Drop**; the line is a button that
-opens it for keyboard, touch and screen readers. Moving the slider auditions
+pins it open for keyboard, touch and screen readers. Kept multi-params use
+the same lines ([linked knobs](linked-knobs.md#using-it-from-studio)). Moving the slider auditions
 the candidate in the Room; the Room banner then reads **Suggested
 multi-param** with **Stop audition** instead of the scene Apply buttons. A
 kept knob with a recipe gets an icon button on its own card that regenerates

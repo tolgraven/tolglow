@@ -878,8 +878,10 @@
   :copy-button and :delete-button, are distinct
   captured, unbound User Mode buttons; the optional :duration-encoder is a
   captured encoder with no parameter binding or vector role; captured pads
-  in an aftertouch mode; and no cue grid or cue variation pads, which also
-  own the pads."
+  in an aftertouch mode; and no cue variation pads, which also own the
+  pads. Beside a cue grid it opens over the grid: its toggle must be no
+  grid button, while the buttons it holds or pages with may be (closed, it
+  leaves them to the grid)."
   [{:keys [step-editor layout expression-mode cue-grid cue-variation-pads? capture-button vector-encoders period-buttons
            encoder-bindings]
     :as options}]
@@ -907,11 +909,11 @@
                               (not= duration-encoder (timeline-encoder! options))))
                      (seq (:pads layout))
                      (#{:poly-aftertouch :mono-aftertouch} expression-mode)
-                     (nil? cue-grid) (not (true? cue-variation-pads?)))
+                     (not (contains? (:buttons cue-grid) button)) (not (true? cue-variation-pads?)))
         (throw (ex-info (str "A Push 3 step editor needs distinct captured, unbound :button and :mute-button "
                              "(and optional :page-buttons [previous next], :copy-button and :delete-button), an unbound captured "
                              ":duration-encoder if any, captured pads in an aftertouch mode, "
-                             "and no :cue-grid or :cue-variation-pads?")
+                             "a :button no :cue-grid uses, and no :cue-variation-pads?")
                         {:push-3/error :invalid-step-editor :step-editor step-editor})))
       step-editor)))
 
@@ -1062,7 +1064,10 @@
                                              :period-button :period-buttons :step-editor :macro-editor :studio-mode :action-bindings
                                              :velocity-button :button-roles :factory-buttons? :save-status action-bindings/learning-key)
                                       (assoc :effect-selection-reserved-buttons
-                                             (cond-> (into reserved (keys action-bindings)) velocity-button (conj velocity-button))))
+                                             (cond-> (into reserved (keys action-bindings))
+                                               velocity-button (conj velocity-button)
+                                               ;; The closed step editor leaves Mute to Solo/Mute effect selection (#1447).
+                                               step-editor (disj (:mute-button step-editor)))))
                             host (assoc :pad-overlay host)
                             timeline-encoder (bind-timeline-encoder timeline-encoder))]
     (cond-> (push/isolate own-keys (push-3/profile afterglow-options))
@@ -1099,8 +1104,14 @@
                                       :viewport-position viewport-position
                                       ;; Encoder columns, as the macro draft uses them: bound parameter encoders.
                                       :param-encoders (param-encoder-columns options)
-                                      ;; The period picker's pad LEDs repaint after the overlay closes.
-                                      :pad-caches [::overlay-sent]))
+                                      ;; Over a cue grid (#1447), its Select closes the overlay and opens the
+                                      ;; grid unless the grid is already open below.
+                                      :close-buttons (into #{} (keep (fn [[id action]] (when (= :cue-grid/select action) id)))
+                                                           (get-in options [:cue-grid :buttons]))
+                                      :close-passes? #(not (cue-grid/open? (::push/grid %)))
+                                      :shared-buttons (set (keys (get-in options [:cue-grid :buttons])))
+                                      ;; The period picker's and the cue grid's pad LEDs repaint after the overlay closes.
+                                      :pad-caches (cond-> [::overlay-sent] (:cue-grid options) (conj ::sent))))
       ;; Outside the step overlay: while open the draft takes every pad, and on
       ;; closing the step overlay below repaints too.
       macro-editor

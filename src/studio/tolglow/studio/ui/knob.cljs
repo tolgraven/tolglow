@@ -205,8 +205,9 @@
   0 or less), `:positive?` (typed values must be above 0), `:default` (what a second tap
   on the readout or a force click resets to; see `default-value`), `:disabled?`, `:label` (accessible name),
   `:entry-label` (the readout's name, default \"<label> exact value\"),
-  `:id` (the readout input's id) and `:class`."
-  [{:keys [value on-change steps unit fine min max positive? default disabled? label entry-label id class]}]
+  `:decimal?` (the readout shows decimals, never fractions: for levels and
+  other plain numbers), `:id` (the readout input's id) and `:class`."
+  [{:keys [value on-change steps unit fine min max positive? default disabled? label entry-label decimal? id class]}]
   (r/with-let [node (atom nil)
                latest (atom nil)
                draft (r/atom nil)
@@ -255,14 +256,15 @@
           steps (or (seq steps) (get musical-steps unit) (get musical-steps "beats"))
           steps (vec steps)
           fine (or fine (get fine-steps unit) 1)
+          text-of (fn [n] (if decimal? (numeric/number-label n) (amount-text n unit)))
           ;; A disabled <fieldset> disables the readout but not the slider div.
           blocked? (fn [] (boolean (or disabled? (some-> @node (.closest "fieldset:disabled")))))
-          emit! (fn [n] (when-not (blocked?) (on-change n (amount-text n unit))))
-          text (str (value-label value) (when unit (str " " unit)))
+          emit! (fn [n] (when-not (blocked?) (on-change n (text-of n))))
+          text (str (if decimal? (text-of value) (value-label value)) (when unit (str " " unit)))
           ;; A typed draft shows only while the value is still the one it set,
           ;; so a turn or an outside change while focused replaces it.
           {draft-text :text draft-value :value} @draft
-          shown (if (and draft-text (= draft-value value)) draft-text (amount-text value unit))
+          shown (if (and draft-text (= draft-value value)) draft-text (text-of value))
           accepts? (fn [n] (boolean (and (number? n) (or (nil? min) (>= n min)) (or (nil? max) (<= n max)) (or (not positive?) (pos? n)))))
           entry (fn [] (some-> @node (.querySelector ".step-knob__entry")))
           ;; Move to `n` as if typed: the readout shows it, selected when
@@ -270,7 +272,7 @@
           jump! (fn [n]
                   (let [input (entry)]
                     (some-> input (.setCustomValidity ""))
-                    (reset! draft {:text (amount-text n unit) :value n})
+                    (reset! draft {:text (text-of n) :value n})
                     (reset! armed {:value n})
                     (when (not= n value) (emit! n))
                     (when input
@@ -319,13 +321,13 @@
         [dial steps value unit]]
        [:input
         {:id id :type "text" :class "step-knob__entry" :auto-complete "off" :spell-check false :disabled disabled?
-         :input-mode (when (every? integer? steps) "decimal")
+         :input-mode (when (or (every? integer? steps) (and decimal? (not (neg? (or min 0))))) "decimal")
          :value shown
          :data-chars (cljs.core/min 5 (cljs.core/max 2 (count shown)))
          :aria-label (or entry-label (str (or label "Value") " exact value"))
          :on-focus (fn [^js event]
                      (reset! armed nil)
-                     (reset! draft {:text (amount-text value unit) :value value})
+                     (reset! draft {:text (text-of value) :value value})
                      (select-all! (.-target event)))
          :on-pointer-down (fn [^js event]
                             (reset! press {:x (.-clientX event) :y (.-clientY event) :touch? (= "touch" (.-pointerType event))})
@@ -380,12 +382,16 @@
          :on-change (fn [^js event]
                       (let [typed (.. event -target -value)
                             trimmed (.replace typed (js/RegExp. "\\s+" "g") "")
-                            n (if (and (= "" trimmed) (some? min) (<= min 0)) min (parse-amount trimmed))
+                            n (cond
+                                (and (= "" trimmed) (some? min) (<= min 0)) min
+                                ;; A minus sign only where the range goes below zero.
+                                (and (some? min) (neg? min) (.startsWith trimmed "-")) (some-> (parse-amount (subs trimmed 1)) -)
+                                :else (parse-amount trimmed))
                             ok? (accepts? n)]
                         (reset! armed {:typed? true})
                         (reset! draft {:text typed :value (if ok? n value)})
                         (.setCustomValidity (.-target event) (if ok? "" "Enter a number or fraction in range"))
-                        (when ok? (on-change n (if (= "" trimmed) (amount-text n unit) trimmed)))))}]])
+                        (when ok? (on-change n (if (= "" trimmed) (text-of n) trimmed)))))}]])
     (finally
       (cancel-hold!)
       (when-let [old @node] (doseq [[t f] listeners] (.removeEventListener old t f))))))

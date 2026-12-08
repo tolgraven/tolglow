@@ -3,7 +3,8 @@
             [re-frame.db :as rf-db]
             [re-frame.interceptor :as interceptor]
             [re-frame.registrar :as registrar]
-            [tolglow.studio.knob-candidates :as candidates]))
+            [tolglow.studio.knob-candidates :as candidates]
+            [tolglow.studio.ui.link-row :as link-row]))
 
 (def show
   {:runtime-id "r" :show-id :show :epoch 3 :revision 9
@@ -34,32 +35,32 @@
 (deftest the-shape-glyph-follows-window-curve-direction-and-steps
   (let [[level duty period] (get-in show [:knob-candidates :candidate :links])]
     (testing "a link waits for its input window, then eases in"
-      (is (= 0 (candidates/link-position level 0.25)))
-      (is (= 0.25 (candidates/link-position level 0.75)))
-      (is (= 1 (candidates/link-position level 1))))
+      (is (= 0 (link-row/link-position level 0.25)))
+      (is (= 0.25 (link-row/link-position level 0.75)))
+      (is (= 1 (link-row/link-position level 1))))
     (testing "a falling link starts high"
-      (is (= 1 (candidates/link-position duty 0)))
-      (is (= 0 (candidates/link-position duty 1))))
+      (is (= 1 (link-row/link-position duty 0)))
+      (is (= 0 (link-row/link-position duty 1))))
     (testing "beat ratios step through the server's own step count"
-      (is (= #{0 0.25 0.5 0.75 1} (set (map #(js/Number (.toFixed (candidates/link-position (assoc period :steps 5) %) 3))
+      (is (= #{0 0.25 0.5 0.75 1} (set (map #(js/Number (.toFixed (link-row/link-position (assoc period :steps 5) %) 3))
                                             (map #(/ % 100) (range 101))))))
-      (is (= 0.5 (candidates/link-position period 0.5)) "without :steps a ratio link draws smooth")))
+      (is (= 0.5 (link-row/link-position period 0.5)) "without :steps a ratio link draws smooth")))
   (testing "an integer schema steps even without :quantize"
     (let [link {:range [0 2] :direction :up :curve :linear :schema {:type :integer :bounds [0 4]}}]
-      (is (= [0 0 0.5 1] (mapv #(candidates/link-position link %) [0 0.3 0.5 1])))))
+      (is (= [0 0 0.5 1] (mapv #(link-row/link-position link %) [0 0.3 0.5 1])))))
   (testing "a map curve is sampled, not drawn linear"
-    (is (= 0.25 (candidates/link-position {:range [0 1] :curve {:type "power" :exponent 2}} 0.5))))
+    (is (= 0.25 (link-row/link-position {:range [0 1] :curve {:type "power" :exponent 2}} 0.5))))
   (testing "periods sit on a log scale in their bounds"
     (let [link {:range [0.25 4] :direction :up :curve :linear :input [0 1]
                 :schema {:type :number :bounds [0.125 8] :unit :beats}}]
-      (is (= [0.5 0.5 0.5] (mapv #(js/Number (.toFixed % 3)) (map second (candidates/glyph-points (assoc link :range [1 1]) 3)))))
-      (is (< 0.16 (second (first (candidates/glyph-points link 2))) 0.17))))
+      (is (= [0.5 0.5 0.5] (mapv #(js/Number (.toFixed % 3)) (map second (link-row/glyph-points (assoc link :range [1 1]) 3)))))
+      (is (< 0.16 (second (first (link-row/glyph-points link 2))) 0.17))))
   (testing "points sit inside the destination's bounds"
     (let [link {:range [0.25 0.75] :direction :up :curve :linear :input [0 1] :schema {:type :number :bounds [0 1]}}]
-      (is (= [[0 0.25] [0.5 0.5] [1 0.75]] (candidates/glyph-points link 3)))))
+      (is (= [[0 0.25] [0.5 0.5] [1 0.75]] (link-row/glyph-points link 3)))))
   (testing "an enum steps through its values in the range"
     (let [link {:range [:dot :wave] :direction :up :curve :linear :schema {:type :enum :values [:dot :bar :wave :star]}}]
-      (is (= [0 0 0.5 1 1] (mapv #(candidates/link-position link %) [0 0.3 0.5 0.7 1]))))))
+      (is (= [0 0 0.5 1 1] (mapv #(link-row/link-position link %) [0 0.3 0.5 0.7 1]))))))
 
 (deftest typed-ranges-read-as-values
   (is (= "bar → star" (candidates/range-text {:range [:bar :star] :direction :up})))
