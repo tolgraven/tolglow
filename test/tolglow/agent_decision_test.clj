@@ -312,11 +312,26 @@
                        :configure [{:kind :auto :request {:enabled? true} :at "next-bar"}]}
             :errors []}
            (decision/lower-act {:schema "tolglow-agent-act/1" :id :d1 :note "n"
-                                :post [{:group "g" :events [{:op "variable/set" :variable "mood" :value 1 :now true}
-                                                            {:op "param/set" :label "mine" :value 1}]}]
+                                :post [{:group "g" :events [{:op "variable/set" :variable "mood" :value 1 :now true}]}
+                                       {:events [{:op "param/set" :label "mine" :value 1}]}]
                                 :cancel [{:ids ["a"]} {:group "g2"} {:mine true}]
                                 :move [{:id "b" :grid {:bars 1}}]
                                 :configure [{:kind "auto" :configuration {:enabled? true} :at_line "next-bar"}]})))))
+
+(deftest act-lowering-refuses-what-it-cannot-carry-faithfully
+  (let [codes #(set (map (juxt :path :code) (:errors (decision/lower-act %))))]
+    (is (= #{[[:post 0 :events 0 :label] :invalid-decision]}
+           (codes {:post [{:group "g" :events [{:op "param/set" :label "own" :value 1}]}]}))
+        "a grouped event's own label would escape cancel by group")
+    (is (= #{[[:cancel 0] :invalid-decision]} (codes {:cancel [{:group "g" :label "l"}]})))
+    (is (= #{[[:cancel 0 :ids] :invalid-decision]} (codes {:cancel [{:ids "lift-1"}]})))
+    (testing "string keys reach the host checks as keywords"
+      (let [{:keys [decision]} (decision/lower-act {"post" [{"events" [{"op" "cue/launch" "cue-id" "wash" "at" {"ms" 500}}]}]})]
+        (is (= #{:milliseconds}
+               (set (map :code (decision/refusals nil (assoc decision :id "x") {:scopes #{:control}})))))))
+    (testing "only sets and ends skip timing without the immediate scope"
+      (is (= [[:events 0]] (map :path (decision/refusals nil {:id "x" :events [{:op :macro/run :macro-id :strobe}]} {:scopes #{:control}}))))
+      (is (empty? (decision/refusals nil {:id "x" :events [{:op "instance/end" :select {:ids ["2:1"]}}]} {:scopes #{:control}}))))))
 
 (deftest act-decisions-apply-through-the-repl-and-the-decide-tool
   (let [rt (runtime)]
@@ -340,14 +355,18 @@
           (is (= [:rejected :out-of-scope [:events 0]] ((juxt :status :code (comp :path first :errors)) launch)))))
       (testing "the decide tool resolves textual IDs, and a redelivered call returns its first receipt"
         (let [args {:post [{:group "lift" :events [{:op "cue/launch" :cue-id "wash" :id "lift-1" :at {:bar 12}}]}]}
-              meta {:run-id "run-1" :conversation-id "chat-9" :tool-call-id "toolu_01abc" :command-id "run-1/toolu_01abc"}
+              meta {:run-id "run-1" :conversation-id "chat-9" :tool-call-id "call_0" :command-id "run-1/call_0"}
               ack (ticking rt 600 #(show/dispatch-tool! rt "decide" args meta))
               again (ticking rt 800 #(show/dispatch-tool! rt "decide" args meta))
               mine (ticking rt 1000 #(show/dispatch-tool! rt "decide" {:id "drop-mine" :cancel [{:mine true}]}
-                                                          (assoc meta :tool-call-id "toolu_02")))]
+                                                          (assoc meta :tool-call-id "call_1" :command-id "run-1/call_1")))
+              ;; Providers reuse call_0 in the next turn; the run keeps the decisions apart.
+              next-turn (ticking rt 1200 #(show/dispatch-tool! rt "decide" {:post [{:events [{:op "cue/launch" :cue-id "wash" :id "lift-2" :at {:bar 14}}]}]}
+                                                               (assoc meta :run-id "run-2" :command-id "run-2/call_0")))]
           (is (= :accepted (:status ack)) (pr-str ack))
           (is (= (:event-ids ack) (:event-ids again)))
           (is (= ["lift-1"] (mapv name (:event-ids again))))
           (is (= :accepted (:status mine)) (pr-str mine))
-          (is (= ["lift-1"] (mapv name (:cancelled mine))) "mine reaches this conversation's own events")))
+          (is (= ["lift-1"] (mapv name (:cancelled mine))) "mine reaches this conversation's own events")
+          (is (= ["lift-2"] (mapv name (:event-ids next-turn))) (pr-str next-turn))))
       (finally (show/stop! rt)))))

@@ -6889,13 +6889,20 @@
       ;; agent-decision requires this namespace, so it is resolved at call time.
       ;; A decision without an id is named by its tool call, so a redelivered
       ;; call returns its first receipt.
+      ;; The default ID comes from the run-scoped command ID, since providers
+      ;; reuse tool-call IDs across turns. A basis holds from resolution on.
       :decide ((requiring-resolve 'tolglow.agent-decision/decide-act!)
                runtime payload
-               {:session (get-in envelope [:source :session-id])
-                :scopes @(requiring-resolve 'tolglow.agent-decision/chat-scopes)
-                :decision-id (some-> (or (:tool-call-id metadata) (:command-id metadata))
-                                     str (str/replace #"[^A-Za-z0-9_.:-]" "_")
-                                     (as-> id (subs id 0 (min 64 (count id)))))})
+               (cond-> {:session (get-in envelope [:source :session-id])
+                        :scopes @(requiring-resolve 'tolglow.agent-decision/chat-scopes)
+                        :expected-epoch (:expected-epoch envelope)
+                        :timeout-ms 5000
+                        :decision-id (some-> (or (:command-id metadata) (:tool-call-id metadata)) str
+                                             (str/replace #"[^A-Za-z0-9_.:-]" "_")
+                                             (as-> id (if (> (count id) 64)
+                                                        (str (subs id 0 47) "-" (format "%016x" (hash id)))
+                                                        id)))}
+                 (get-in payload [:basis :obs]) (assoc :expected-revision (:revision model))))
       :inspect-lighting (agent-inspection runtime state
                           (fn [] (venue-tools/inspect state payload #(measure-sources runtime state %))))
       :preview-look (let [{:keys [cue-id params offsets] :or {offsets []}} payload]
@@ -6945,11 +6952,15 @@
       {:status :rejected :code :invalid-look-preview :message (:message (first problems)) :errors problems}
       (let [observation (:observation metadata)
             {:keys [value errors]} (cond
-                                     ;; A decision names its own basis (basis.obs), observed by this conversation.
+                                     ;; A decision names its own basis (basis.obs), observed by this
+                                     ;; conversation; a basis the host requires stands in when it names none.
                                      (= "decide" tool)
                                      (agent-observation/resolve-decision
-                                      model arguments {:store (:agent-observations runtime)
-                                                       :session (or (:session observation) (:conversation-id metadata) (:run-id metadata))})
+                                      model (cond-> arguments
+                                              (and (:basis observation) (not (get-in arguments [:basis :obs])))
+                                              (assoc-in [:basis :obs] (:basis observation)))
+                                      {:store (:agent-observations runtime)
+                                       :session (or (:session observation) (:conversation-id metadata) (:run-id metadata))})
                                      observation
                                      (agent-observation/resolve-tool model tool arguments
                                                                      (assoc (select-keys observation [:session :basis])
@@ -6993,14 +7004,17 @@
     (show/agent-decide! runtime {:id \"d1\" :post [{:events [{:op \"cue/launch\" :cue-id \"wash\" :grid {:bars 1}}]}]}
                         {:session \"repl\"})"
   [runtime act {:keys [session] :as opts}]
-  (let [{:keys [value errors]} (agent-observation/resolve-decision
-                                (:model @(:state runtime)) (data/normalize-json act)
+  (let [model (:model @(:state runtime))
+        {:keys [value errors]} (agent-observation/resolve-decision
+                                model (data/normalize-json act)
                                 {:store (:agent-observations runtime) :session session})]
     (if (seq errors)
       (unresolved-refusal errors)
       ((requiring-resolve 'tolglow.agent-decision/decide-act!)
-       runtime value (merge {:scopes @(requiring-resolve 'tolglow.agent-decision/chat-scopes)}
-                            (select-keys opts [:session :scopes :timeout-ms]))))))
+       runtime value (cond-> (merge {:scopes @(requiring-resolve 'tolglow.agent-decision/chat-scopes)}
+                                    (select-keys opts [:session :scopes :timeout-ms]))
+                       ;; A basis holds from resolution on, as for the decide tool.
+                       (get-in value [:basis :obs]) (assoc :expected-revision (:revision model)))))))
 
 (defn start-chat!
   "Start a chat on this show. The initial snapshot and tool calls are bound to
