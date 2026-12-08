@@ -1,6 +1,7 @@
 (ns tolglow.studio.lighting-response
   "Author a fixed or live-controlled attack/release time in the selected musical unit."
-  (:require [cljs.reader :as reader]
+  (:require [tolglow.studio.ui.knob :as knob]
+            [cljs.reader :as reader]
             [re-frame.core :as rf]
             [tolglow.studio.events :as events]
             [tolglow.studio.modulation :as modulation]
@@ -67,9 +68,15 @@
        [:option {:value "exponential"} "Exponential smoothing"]
        [:option {:value "linear"} "Reach in duration"]
        [:option {:value "blend"} "Blend per frame"]]]
-     [:label (if (= :blend mode) (str title " fraction") title) [:input {:type "text" :input-mode "decimal" :value value
-                            :aria-label (str title (when-not (= source :fixed) " fallback") (if (= :blend mode) " fraction" " duration"))
-                            :on-change #(edit :value (.. % -target -value))}]]
+     (if (= :blend mode)
+       [:label (str title " fraction") [:input {:type "text" :input-mode "decimal" :value value
+                                                :aria-label (str title (when-not (= source :fixed) " fallback") " fraction")
+                                                :on-change #(edit :value (.. % -target -value))}]]
+       [:label title [knob/<step-knob> {:value (or (knob/number-value value) 0) :unit unit :min 0
+                                        :steps (cons 0 (remove zero? (knob/musical-steps unit (knob/musical-steps "beats"))))
+                                        :label title
+                                        :entry-label (str title (when-not (= source :fixed) " fallback") " duration")
+                                        :on-change (fn [_ text] (edit :value text))}]])
      (when-not (= :blend mode) [:label "Unit" [:select {:aria-label (str title " unit") :value unit :on-change #(edit :unit (.. % -target -value))}
                      (for [u units] ^{:key u} [:option {:value u} u])]])
      [:label.policy-binding (if (= :blend mode) "Fraction source" "Time source")
