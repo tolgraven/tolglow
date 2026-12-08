@@ -263,14 +263,28 @@
 
       :else (below steps))))
 
-(defn- step-input [{:keys [button mute-button page-buttons copy-button delete-button duration-encoder param-encoders]
+(defn- step-input [{:keys [button mute-button page-buttons copy-button delete-button duration-encoder param-encoders
+                           close-buttons close-passes?]
                     :as options}
                    underlying state event model envelope]
   (let [{:keys [type control-id pressed? delta]} event
         steps (::steps state)
         [previous next] page-buttons
+        ;; Closed, the overlay keeps only its toggle; Mute, Delete, Copy and
+        ;; paging go to the layers below (which may share them, #1447), except
+        ;; the release of one held while open.
+        held? (or (and (= mute-button control-id) (:mute-held? steps))
+                  (and (= delete-button control-id) (:delete-held? steps))
+                  (and (= copy-button control-id) (:copy-held? steps)))
+        modifier? (contains? (set (remove nil? [mute-button copy-button delete-button])) control-id)
         own-button? (and (= :button type)
-                         (contains? (set (remove nil? [button mute-button copy-button delete-button previous next])) control-id))
+                         (or (= button control-id)
+                             ;; A held button's release follows its press.
+                             (and modifier? (if pressed? (:open? steps) held?))
+                             (and (:open? steps) (contains? (set (remove nil? [previous next])) control-id))))
+        ;; Open, a close button (the cue grid's Session) closes the overlay.
+        close? (and (= :button type) pressed? (:open? steps) (contains? close-buttons control-id)
+                    (not (some #{control-id} [mute-button copy-button delete-button previous next])))
         duration? (and (some? duration-encoder) (= duration-encoder control-id) (#{:encoder :encoder-touch} type))
         param-encoder? (and (#{:encoder :encoder-touch} type) (some #{control-id} param-encoders))
         [route takeover] (takeover/route (:takeover steps) (:open? steps) event)
@@ -279,6 +293,15 @@
                   ;; Only this overlay writes ::steps; keep it whatever the layers below return.
                   (cond-> result (contains? result :state) (assoc-in [:state ::steps] steps))))]
     (cond
+      close?
+      (let [closed (update state ::steps assoc :open? false :selected nil :selected-sequence nil :param-draft nil :param-sent nil)
+            commands (draft-command model (:param-draft steps))
+            result (if (and close-passes? (close-passes? state))
+                     (let [result (or (underlying closed event model envelope) {:state closed})]
+                       (cond-> result (contains? result :state) (assoc-in [:state ::steps] (::steps closed))))
+                     {:state closed :commands []})]
+        (update result :commands #(into (vec commands) %)))
+
       (and own-button? (= button control-id))
       {:state (cond-> state
                 ;; Pads already down when the overlay opens stay with the layers below.
@@ -385,7 +408,7 @@
 
 (defn- step-feedback [{:keys [layout leds button page-buttons copy-button delete-button duration-encoder sequence-id
                              pad-message button-message
-                             viewport-position pad-caches]}
+                             viewport-position pad-caches shared-buttons]}
                       underlying state model envelope]
   (let [base (if underlying (or (underlying state model envelope) {:state state}) {:state state})
         current (:state base state)
@@ -404,7 +427,10 @@
                                     (held-view found (:pads steps) (:page steps 0) (:pages steps 1))
                                     :else
                                     (page-view found (reading-order (:pads layout) viewport-position) (:page steps 0)))
-        sent (:sent steps {})
+        ;; Closed, buttons a layer below shares are its to light.
+        sent (cond->> (:sent steps {})
+               (and (not open?) (seq shared-buttons))
+               (into {} (remove (fn [[[kind id]]] (and (= :button kind) (contains? shared-buttons id))))))
         [previous next] page-buttons
         desired (into {}
                       (concat
@@ -415,7 +441,7 @@
                              (:pads layout))
                        (for [[id on?] [[button open?] [copy-button open?] [delete-button open?] [previous (and open? (pos? page))]
                                        [next (and open? (< page (dec pages)))]]
-                             :when id]
+                             :when (and id (or open? (not (contains? shared-buttons id))))]
                          [[:button id] (button-message leds (get-in layout [:buttons id]) on?)])))
         messages (mapv val (filter (fn [[k message]] (not= message (get sent k))) (sort-by (comp pr-str key) desired)))
         pad-notes (set (map :note (vals (:pads layout))))
@@ -481,7 +507,10 @@
 (defn with-step-overlay
   "Wrap a Push profile with the step overlay. options: the :step-editor keys
   (option-keys) and :layout, :leds, :pad-message, :button-message and
-  :viewport-position from the device namespace."
+  :viewport-position from the device namespace, and optionally
+  :close-buttons, buttons below whose press closes the open overlay, passed
+  on to the layers below when (:close-passes? state), and :shared-buttons,
+  its buttons a layer below also uses, which it leaves unlit when closed."
   [profile options]
   (let [{:keys [input feedback stop reset-model stale-input ack initial-state]} profile]
     (assoc profile

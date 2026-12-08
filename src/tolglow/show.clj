@@ -7416,6 +7416,7 @@
             options (cond-> options
                       (= :push-3 kind)
                       (push-3-roles/with-default-modes {:cue-grid push-3-surface/validate-options!
+                                                        :step-editor push-3-surface/validate-step-editor!
                                                         :studio-mode push-3-surface/validate-studio-mode!}
                                                        (get-in (:model @(:state runtime)) (conj action-bindings/settings-path :push-3))))
             ;; The Push 3 Select/Reorder pad grid (#545), validated before any port opens.

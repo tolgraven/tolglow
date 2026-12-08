@@ -151,6 +151,34 @@
             "A stored binding keeps its button")
         (is (:cue-grid (roles/with-default-modes {:layout named :staged-cue-launch false} ok)) "A disabled part is no pad user")))))
 
+(deftest clip-opens-the-step-editor-over-the-cue-grid
+  (let [{:keys [input! runtime tick!] :as h} (#'capture/harness)
+        mode #(get-in (show/snapshot runtime) [:status :push-modes "p3"])]
+    (try
+      (#'capture/connect-3! h "p3" {:layout layout :vector-encoders nil :encoder-bindings {}})
+      (apply input! "p3" (press 113)) (tick!)
+      (is (= :push/step-editor (mode)) "Clip opens the step editor")
+      (apply input! "p3" (press 51)) (tick!)
+      (is (= :push/cue-grid (mode)) "Session closes it and opens the grid")
+      (apply input! "p3" (press 113)) (tick!)
+      (is (= :push/step-editor (mode)))
+      (apply input! "p3" (press 51)) (tick!)
+      (is (= :push/cue-grid (mode)) "Session over an open grid leaves the grid open")
+      (apply input! "p3" (press 88)) (tick!)
+      (apply input! "p3" (press 113)) (tick!)
+      (apply input! "p3" (press 113)) (tick!)
+      (is (= :push/cue-grid (mode)) "Closed, the step editor leaves Duplicate to the grid")
+      (finally (show/stop! runtime))))
+  (testing "the default shares grid buttons and skips taken ones"
+    (let [ok {:cue-grid (constantly nil) :step-editor (constantly nil) :studio-mode (constantly nil)}
+          named (roles/factory-layout layout)]
+      (is (= {:button :clip :mute-button :mute :delete-button :delete :copy-button :duplicate :page-buttons [:page-left :page-right]}
+             (:step-editor (roles/with-default-modes {:layout named} ok))))
+      (is (nil? (:step-editor (roles/with-default-modes {:layout named} ok {:clip :show/pause})))
+          "A stored binding keeps Clip")
+      (is (nil? (:step-editor (roles/with-default-modes {:layout named :macro-editor {:button :new}} ok)))
+          "Another pad user keeps the pads"))))
+
 (deftest tap-tempo-sets-the-tempo-from-three-taps
   (is (= [[0] nil] (roles/tap [] 0)))
   (is (= [[0 500] nil] (roles/tap [0] 500)) "Two taps are not enough")

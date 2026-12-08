@@ -315,10 +315,13 @@
   "Buttons a session already gives to a part or binding, which the
   defaults leave alone."
   [{:keys [capture-button period-button period-buttons velocity-button studio-mode vector-encoders
-           staged-cue-launch pad-overlay action-bindings history-button cue-grid]} stored]
+           staged-cue-launch pad-overlay action-bindings history-button cue-grid step-editor macro-editor]} stored]
   (into #{} (filter keyword?)
         (concat [capture-button period-button velocity-button history-button (:host-button pad-overlay)
                  (when (map? studio-mode) (:button studio-mode))]
+                (when (map? step-editor) (concat (vals (dissoc step-editor :page-buttons :sequence-id :duration-encoder))
+                                                 (:page-buttons step-editor)))
+                (when (map? macro-editor) (vals macro-editor))
                 (when (map? studio-mode) (:view-buttons studio-mode))
                 (keys period-buttons) (:buttons vector-encoders)
                 (when (map? staged-cue-launch) (vals staged-cue-launch))
@@ -353,6 +356,22 @@
            options (if (or (contains? options :cue-grid) (nil? grid) others?)
                      options
                      (or (attempt options :cue-grid grid) options))
+           ;; Clip opens the step editor over the grid (#1447): Mute, Delete and Duplicate held,
+           ;; Page Left/Right paging, all left to the grid while it is closed.
+           taken (taken-buttons options stored)
+           shared (set (keys (get-in options [:cue-grid :buttons])))
+           free (fn [cc] (let [id (button-at (:layout options) cc)] (when (and id (or (contains? shared id) (not (contains? taken id)))) id)))
+           steps (when-let [clip (at taken 113)]
+                   (when-let [mute (at taken 60)]
+                     (cond-> {:button clip :mute-button mute}
+                       (free 118) (assoc :delete-button (free 118))
+                       (free 88) (assoc :copy-button (free 88))
+                       (and (free 62) (free 63)) (assoc :page-buttons [(free 62) (free 63)]))))
+           options (if (or (contains? options :step-editor) (nil? steps)
+                           (some enabled? [:macro-editor :staged-cue-launch]) (true? (:cue-variation-pads? options))
+                           (not (contains? validate :step-editor)))
+                     options
+                     (or (attempt options :step-editor steps) options))
            taken (taken-buttons options stored)
            browse (at taken 111)
            views (into [] (keep (partial at taken)) (range 102 110))
