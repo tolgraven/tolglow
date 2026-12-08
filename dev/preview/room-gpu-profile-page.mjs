@@ -29,7 +29,21 @@ const formatName = target => {
   return `${target.width}x${target.height} ${type}${target.samples ? ` MSAA${target.samples}` : ''}${target.depthTexture ? ' +depthTex' : target.depthBuffer ? ' +depth' : ''}`;
 };
 
-let engine, canvas, presenter, rig, frameNumber = 1, sceneSamplesDefault = 0, cloud = null;
+let engine, canvas, presenter, rig, frameNumber = 1, sceneSamplesDefault = 0;
+// The developed cloud per fog grid (a tier change rebuilds the field at another
+// size), so a configuration that evens the room does not leak into the next.
+const clouds = new Map();
+function restoreCloud() {
+  const field = engine.fog.field, cloud = clouds.get(field.data.length);
+  if (!cloud) return;
+  field.data.set(cloud.data); field.temperature.set(cloud.temperature);
+  if (cloud.floor != null) { field.floor = cloud.floor; field.settled = false; }
+}
+function keepCloud() {
+  const field = engine.fog.field;
+  if (!clouds.has(field.data.length))
+    clouds.set(field.data.length, {data: Float32Array.from(field.data), temperature: Float32Array.from(field.temperature), floor: field.floor});
+}
 
 function snapshot(time, moving) {
   return {'show-id': 'gpu-profile', epoch: 1, revision: 1, 'frame-number': ++frameNumber, rig,
@@ -53,8 +67,7 @@ window.setupRoom = async ({width, height, fixtures, force = false, room = null})
   engine.setCamera('audience');
   // Let the default manual fog burst develop into a dense plume, then hold it.
   for (let i = 0; i < 80; i++) { engine.clock += .05; engine.fog.update(.05, []); }
-  const field = engine.fog.field;
-  cloud = {data: Float32Array.from(field.data), temperature: Float32Array.from(field.temperature), floor: field.floor};
+  clouds.clear(); keepCloud();
   engine.draw(0);
   sceneSamplesDefault = engine.sceneTarget.samples;
   const gl = engine.renderer.getContext();
@@ -75,9 +88,12 @@ function prepare(config, frame) {
 }
 
 function applyConfig(config) {
+  // A tier change resamples the current field: make that the cloud first.
+  restoreCloud();
   // Quality and the light budget can rebuild the scene; apply them before the
   // toggles below so those act on the rebuilt lights.
   engine.setQuality(config.tier || 'desktop');
+  keepCloud();
   if (engine.setLightBudget) engine.setLightBudget(config.fullLights ?? null);
   if (engine.edges) engine.edges.enabled = config.fxaa !== false;
   const samples = config.samples ?? sceneSamplesDefault;
@@ -92,12 +108,7 @@ function applyConfig(config) {
   engine.setFog(config.fog ?? .7);
   // The developed cloud, or the room at rest: even at the level it stands at
   // with no source (nothing at all before the standing haze existed).
-  const field = engine.fog.field;
-  if (config.even) field.clear(field.standing ?? 0);
-  else {
-    field.data.set(cloud.data); field.temperature.set(cloud.temperature);
-    if (cloud.floor != null) { field.floor = cloud.floor; field.settled = false; }
-  }
+  if (config.even) engine.fog.field.clear(engine.fog.field.standing ?? 0);
   engine.fog.upload();
   engine.setFilm({bloom: config.bloom === false ? 0 : .28});
   const shadows = config.shadows ?? engine.options.shadows;
