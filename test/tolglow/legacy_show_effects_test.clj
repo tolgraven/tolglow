@@ -221,7 +221,9 @@
          (zipmap [:can-can :can-can-2] (repeat [:move-all #{:movement}]))
          (zipmap [:can-can-direction :can-can-pan-tilt] (repeat [:movement nil]))
          {:circle-chain [:moving-circles nil] :crossover [:crossover nil] :moving-cross [:moving-dimmers nil]
-          :fx-bloom-moving-mini [:moving-mini-bloom nil]}
+          :fx-bloom-moving-mini [:moving-mini-bloom nil]
+          :fx-bloom-mod [:bloom-tol nil] :fx-bloom-stripe-2 [:bloom-stripe-2 nil]
+          :fx-bloom-keyhole [:bloom-keyhole nil] :fx-bloom-reverse [:bloom-reverse-tol nil]}
          (zipmap [:fx-bloom-black :fx-bloom-halo-mods :fx-bloom-held-halo :fx-bloom-keyhole-held
                   :fx-bloom-keyhole-mods :fx-bloom-random-halo] (repeat [:bloom nil]))
          (zipmap [:fx-confetti :fx-confetti-2 :fx-confetti-3 :fx-confetti-4] (repeat [:confetti nil]))
