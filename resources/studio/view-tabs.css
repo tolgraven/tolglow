@@ -21,7 +21,9 @@
   scrollbar-width: none;
 }
 
-.view-tab-list::-webkit-scrollbar { display: none; }
+.view-tab-list::-webkit-scrollbar {
+  display: none;
+}
 
 .view-tab {
   align-items: center;
@@ -41,7 +43,10 @@
   position: relative;
 }
 
-.view-tab:hover { background: var(--bg-3); color: var(--text); }
+.view-tab:hover {
+  background: var(--bg-3);
+  color: var(--text);
+}
 
 /* Selected: the filled segment, with the accent drawn along its foot. */
 .view-tab.selected {
@@ -50,31 +55,51 @@
   color: var(--accent);
 }
 
-.view-tab:focus-visible { outline: var(--line-width) solid var(--accent); outline-offset: calc(-1 * var(--line-width)); }
+.view-tab:focus-visible {
+  outline: var(--line-width) solid var(--accent);
+  outline-offset: calc(-1 * var(--line-width));
+}
+
+/* A full-height segment doesn't sink on press (the global button nudge
+   would open a sliver under the top bar's line). */
+:is(.view-tab, .view-tab-action):active {
+  transform: none;
+}
 
 .view-tab-icon {
-  display: block;
-  width: 1.0715rem;
-  height: 1.0715rem;
-  flex: none;
-  background-color: currentColor;
   -webkit-mask: var(--nav-icon) center / contain no-repeat;
+  background-color: currentColor;
+  display: block;
+  flex: none;
+  height: 1.0715rem;
   mask: var(--nav-icon) center / contain no-repeat;
+  width: 1.0715rem;
 }
-.view-tab-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.view-tab-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* A pointer shortcut; keyboard and assistive technology use Close tab or Delete. */
 .view-tab-close {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 1.4286rem;
-  height: 1.4286rem;
   border-radius: var(--radius);
+  display: grid;
+  flex: none;
   font-size: var(--font-xs);
+  height: 1.4286rem;
   line-height: 1;
   opacity: .55;
+  place-items: center;
+  width: 1.4286rem;
 }
-.view-tab-close:hover { opacity: 1; background: var(--bg-5); }
+
+.view-tab-close:hover {
+  background: var(--bg-5);
+  opacity: 1;
+}
+
 .view-tab-action {
   background: none;
   border: 0;
@@ -87,18 +112,37 @@
   line-height: 1;
   min-width: var(--control-h);
 }
-.view-tab-action:hover:not(:disabled) { color: var(--text); background: var(--bg-3); }
-.view-tab-action:disabled {cursor: default}
-.view-tab-action.text-button { font-size: var(--font-xs); padding: 0 var(--space-m); }
+
+.view-tab-action:hover:not(:disabled) {
+  background: var(--bg-3);
+  color: var(--text);
+}
+
+.view-tab-action:disabled {
+  cursor: default;
+}
+
+.view-tab-action.text-button {
+  font-size: var(--font-xs);
+  gap: 0;
+  padding: 0 var(--space-m);
+}
 
 @media (max-width: 37.5rem) {
-  .view-tab { max-width: 11.4286rem; }
   /* Background tabs keep their icon; the active tab keeps its name and close button. */
-  .view-tab.selected { flex: none; }
-  .view-tab:not(.selected) .view-tab-label,
-  .view-tab:not(.selected) .view-tab-close { display: none; }
-  .view-tab { min-height: 3.1429rem; padding: 0 var(--space-s); }
-  .view-tab-action { min-width: 3.1429rem; }
+  .view-tab {
+    max-width: 11.4286rem;
+    min-height: var(--control-h);
+    padding: 0 var(--space-s);
+  }
+
+  .view-tab.selected {
+    flex: none;
+  }
+
+  .view-tab:not(.selected) :is(.view-tab-label, .view-tab-close) {
+    display: none;
+  }
 }
 
 /* A preview-only show's device controls (#669). */

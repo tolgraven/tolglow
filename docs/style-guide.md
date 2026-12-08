@@ -119,9 +119,6 @@ size and leaves a gap at every other.
 
 All design values are CSS custom properties in one file,
 `resources/studio/tokens.css`, linked first in `resources/studio/index.html`.
-It doesn't exist yet: the first PR that needs a token creates it and links
-it before `styles.css`. Until then `styles.css`'s `:root` holds the colours
-and `--radius`.
 Components use `var(--…)` and never restate a value a token covers. Sass is
 not used; there is no build-time token layer (tolgrAVen keeps tokens in one
 `_vars.scss` of custom properties; polytope in one `css.cljs` namespace).
@@ -146,7 +143,8 @@ the column for the kind of query you write.
 
 Corners are straight rectangles (Joen): one near-zero `--radius` (`.0715rem`,
 about a pixel at the 14px root) for every component, `--radius-round` (50%)
-only for true circles such as status dots, knobs and LEDs, or `0`. The old
+only for true circles such as status dots, knobs and LEDs, or `0`
+(`inherit` and `var(--glass-radius)` also pass). The old
 `--radius-xxs…xxl` steps alias `--radius`. `node dev/studio/radius-snap.mjs`
 snaps a sheet and `--check` lists offenders; `tolglow.studio.ui.radius-test`
 fails the build on any other radius. The Push 3 framebuffer
@@ -418,8 +416,8 @@ variant to the primitive.
   disabled button that needs its tooltip uses `aria-disabled="true"` and
   ignores clicks, rather than polytope's removal of the handler, so it stays
   focusable and announced (chosen here).
-- **Bars**: a control in a bar (the top bar, the view tab strip, the Develop
-  bars) is a square segment that fills the bar from its top line to its
+- **Bars**: a control in a bar (the top bar above the phone breakpoint, the
+  view tab strip, the Develop bars) is a square segment that fills the bar from its top line to its
   bottom line, with no top or bottom border (Joen). Neighbours share one
   hairline, and a selected tab is the filled segment with an accent line along
   its foot (chosen here). See `shell-bars.css` and `view-tabs.css`.
@@ -596,7 +594,7 @@ From polytope's toolchain scripts, consistent with [bin/AGENTS.md](../bin/AGENTS
 
 | Topic | tolgrAVen | polytope | Chosen | Why |
 | --- | --- | --- | --- | --- |
-| Spacing names | `--space`, `--space-lg`, `calc()` multiples | `:3xs…:3xl` keywords | `--space-3xs…3xl`, `calc()` for in-betweens | one vocabulary across spacing, type, radius and breakpoints |
+| Spacing names | `--space`, `--space-lg`, `calc()` multiples | `:3xs…:3xl` keywords | `--space-3xs…3xl`, `calc()` for in-betweens | one vocabulary across spacing, type and breakpoints |
 | Responsive scaling | change root size and tokens per breakpoint | fixed tokens, media + container queries | tokens change per breakpoint and pointer; container queries inside panels | Studio panels resize independently of the page |
 | Root size | rem from a scaled root | 16px root, body `.85rem` | root `87.5%`, body `1rem` | keeps Studio's existing rem values the same size |
 | Control height | 2.5rem minimum hit area | 1.6rem dense controls | `--control-h` by pointer; dense only on dev surfaces with a fine pointer | Studio is played on touch screens |

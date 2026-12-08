@@ -11,12 +11,14 @@
 (def ^:private exempt #{"push-display.css"})
 
 (def ^:private allowed
+  "Same set as dev/studio/radius-snap.mjs."
   #{"0" "inherit" "initial" "unset" "var(--radius)" "var(--radius-round)" "var(--glass-radius)" "/"})
 
 (defn- offenders [css]
-  (for [[_ prop value] (re-seq #"(border(?:-(?:top|bottom|start|end)-(?:left|right|start|end))?-radius)\s*:\s*([^;}]+)" css)
-        :let [value (str/trim (str/replace value #"!important" ""))
-              parts (re-seq #"var\([^)]*\)|/|[^\s/]+" value)]
+  (for [[_ prop value] (re-seq #"(?<![\w-])(border(?:-(?:top|bottom|start|end)-(?:left|right|start|end))?-radius)\s*:\s*([^;}]+)"
+                               (str/replace css #"/\*[\s\S]*?\*/" ""))
+        :let [value (str/trim (str/replace value #"(?i)!\s*important" ""))
+              parts (re-seq #"[\w-]*\((?:[^()]|\([^()]*\))*\)|/|[^\s/]+" value)]
         :when (some (complement allowed) parts)]
     (str prop ": " value)))
 
@@ -37,4 +39,8 @@
   (is (= ["border-radius: .5rem"] (offenders ".a{border-radius: .5rem}")))
   (is (= ["border-start-end-radius: 1rem"] (offenders ".a{border-start-end-radius:1rem;}")))
   (is (empty? (offenders ".a{border-radius:var(--radius) var(--radius) 0 0}")))
-  (is (empty? (offenders ".a{border-radius:var(--radius-round)!important}"))))
+  (is (empty? (offenders ".a{border-radius:var(--radius-round)!important}")))
+  (is (= ["border-radius: 0px"] (offenders ".a{border-radius:0px}")) "only a bare 0, as the codemod writes it")
+  (is (= ["border-radius: calc(var(--h) / 2)"] (offenders ".a{border-radius:calc(var(--h) / 2)}")))
+  (is (empty? (offenders ".a{--x-border-radius:9px}/* border-radius: 4px */"))
+      "custom properties and comments are not declarations"))

@@ -144,7 +144,7 @@
   background:var(--raised); border:var(--line-width-hair) solid var(--line);
 }
 #view-perform .control-strip input[type=checkbox]::after {
-  content:""; position:absolute; top:1.2143rem; left:.4286rem; width:.8572rem; height:.8572rem; border-radius:var(--radius-round); background:var(--muted);
+  content:""; position:absolute; top:1.2143rem; left:.4286rem; width:.8572rem; height:.8572rem; border-radius:var(--radius); background:var(--muted);
 }
 #view-perform .control-strip input[type=checkbox]:checked::after { left:var(--space-l); background:var(--instrument); }
 @media (forced-colors:active) {

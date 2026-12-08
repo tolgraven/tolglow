@@ -153,9 +153,13 @@
         tablist (second (re-find #"role=\"tablist\"[^>]*>(.*?)</div>" html))]
     (is (= 2 (count (re-seq #"<button" tablist))) "only the two tabs are buttons inside the tablist")
     (is (= 2 (count (re-seq #"role=\"tab\"" tablist))))
-    (is (re-find #"aria-hidden=\"true\"[^>]*data-icon=\"x\"[^>]*class=\"view-tab-close" tablist) "a tab's × is hidden from assistive technology")
+    (let [closes (re-seq #"<span[^>]*class=\"view-tab-close[^\"]*\"[^>]*>" tablist)]
+      (is (= 2 (count closes)))
+      (doseq [close closes]
+        (is (re-find #"aria-hidden=\"true\"" close) "a tab's × is hidden from assistive technology")
+        (is (re-find #"data-icon=\"x\"" close))
+        (is (not (re-find #"aria-label" close)) "the pointer × has no accessible name")))
     (is (re-find #"aria-keyshortcuts=\"Delete\"" tablist))
-    (is (not (re-find #"view-tab-close\"[^>]*aria-label" tablist)))
     (is (re-find #"id=\"view-tab-close\"" (subs html (+ (.indexOf html "</div>") 6))) "Close tab sits after the tablist")
     (is (= {:role "tabpanel" :aria-labelledby "view-tab-2"} (tabs/panel-attributes db)))
     (is (nil? (tabs/panel-attributes base)) "no tabs, no tab panel")))
