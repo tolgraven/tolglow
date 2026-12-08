@@ -32,9 +32,10 @@
       (let [after (run-event db [::rehearsal/acted :arm {:status "armed" :loaded? true}])]
         (is (= "armed" (get-in after [:db :rehearsal :status :status])))
         (is (false? (get-in after [:db :ui :rehearsal :form :replace?])))))
-    (testing "polling runs only while the panel is open"
+    (testing "polling runs only while the row is pinned or peeked"
       (is (nil? (:studio/http (run-event db [::rehearsal/poll]))))
-      (is (= "/api/rehearsal" (:path (:studio/http (run-event (assoc-in db [:ui :rehearsal :open?] true) [::rehearsal/poll]))))))))
+      (is (= "/api/rehearsal" (:path (:studio/http (run-event db [::rehearsal/poll true])))) "a hover peek reads once")
+      (is (= "/api/rehearsal" (:path (:studio/http (run-event (assoc-in db [:ui :rows rehearsal/row-id] true) [::rehearsal/poll]))))))))
 
 (def status
   {:status "finished" :choice {:mode "club" :seed 670} :beat 193.2 :before-rehearsal {:path "/tmp/before.transit" :show-id "gig-2023"} :bars 48 :playing? false :loaded? true

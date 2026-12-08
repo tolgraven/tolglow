@@ -198,8 +198,7 @@
           cue (or (some #(when (= @cue-choice (events/wire-id (:id %))) %) cues) (first cues))]
       [row/row {:id "perform/signal-recording" :title "Signal recording" :body-class "run-signal-panel"
                 :status (cond (or (:capture errors) stream-error) :error active? :active :else :faint)
-                :values [["" (when-let [label (capture-label capture (= session (:session-id capture)))]
-                               [:span {:role "status"} label])]]}
+                :values [["" [:span {:role "status"} (or (capture-label capture (= session (:session-id capture))) "not armed")]]]}
        (when performing? [capture-feed])
        [:div.run-signal-body
           (when (or (:capture errors) stream-error) [:p.small {:role "alert"} (or (:capture errors) stream-error)])
@@ -211,10 +210,11 @@
                 (for [{:keys [id name]} cues] ^{:key id} [:option {:value (events/wire-id id)} (or name (events/wire-id id))])]]]
              [:fieldset.run-signal-sources
               [:legend "Signals to capture"]
-              (for [[source label] sources]
-                ^{:key source} [:label [:input {:type "checkbox" :checked (contains? @source-choice source)
-                                                :on-change #(swap! source-choice (if (.. % -target -checked) conj disj) source)}]
-                                 label])]])
+              (doall
+               (for [[source label] sources]
+                 ^{:key source} [:label [:input {:type "checkbox" :checked (contains? @source-choice source)
+                                                 :on-change #(swap! source-choice (if (.. % -target -checked) conj disj) source)}]
+                                  label]))]])
           [:div.button-row
            (when-not active?
              [:button {:data-icon "zap" :type "button" :disabled (or (not action?) (nil? cue) (empty? @source-choice))

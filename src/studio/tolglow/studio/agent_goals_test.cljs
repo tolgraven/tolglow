@@ -80,7 +80,8 @@
 
 (deftest the-panel-lists-goals-in-order-and-sends-the-owner-command
   (let [markup (html (db))]
-    (is (str/includes? markup "2 of 8 · read by the agent as data"))
+    (is (str/includes? markup "<span class=\"row__value\">2 of 8</span>") "the closed row counts the goals")
+    (is (str/includes? markup "Read by the agent as data"))
     (is (= ["Section" "Set"] (map second (re-seq #"data-scope=\"[a-z]+\" aria-label=\"Goal \d, ([A-Za-z]+)\"" markup)))
         "cards follow order")
     (is (= ["section" "set"] (map second (re-seq #"data-slot=\"wide\" data-scope=\"([a-z]+)\"" markup)))

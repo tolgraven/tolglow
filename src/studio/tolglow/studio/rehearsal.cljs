@@ -61,7 +61,7 @@
 (rf/reg-event-db ::edit
   (fn [db [_ k value]] (-> db (assoc-in (conj ui-path :form k) value) (update-in ui-path dissoc :error))))
 
-(def ^:private row-id "perform/rehearsal")
+(def row-id "perform/rehearsal")
 
 ;; The status is read while the row is pinned open (the timer), and once
 ;; when the pointer comes to it, so a peek shows the current state.

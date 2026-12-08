@@ -187,6 +187,7 @@
     [row/row {:id "perform/group-lighting" :title "Group lighting" :body-class "scene-controls"
               :status (cond (#{:limited :over-target :unlit} status) :warning (pos? group-count) :active :else :faint)
               :values [["active" (when (pos? group-count) group-count)]
+                       ["" (when-not (pos? group-count) "no group held")]
                        ["" (when scene (str (or (percent-text (:actual scene)) "unavailable") " of " (percent-text (:target scene))))]
                        ["" (when scene (get status-label status "Awaiting measurement"))]]}
      [:div.scene-fields
