@@ -8,6 +8,7 @@
             [tolglow.studio.db-slice :as db-slice]
             [tolglow.studio.events :as events]
             [tolglow.studio.projection :as projection]
+            [tolglow.studio.ui.knob :as knob]
             [tolglow.studio.ui.link-row :as link-row]
             [tolglow.transit :as transit]))
 
@@ -31,6 +32,43 @@
 (defn type-of [schema] (some-> (:type schema) events/wire-id keyword))
 
 (defn- enum-values [schema] (vec (or (:values schema) (:options schema))))
+
+(defn- beat-schema? [schema]
+  (or (= :beat-ratio (some-> (:semantic/type schema) events/wire-id keyword))
+      (contains? #{:beats "beats"} (:unit schema))))
+
+(defn- tidy [x] (js/Number (.toFixed x 6)))
+
+(defn bounded-steps
+  "Knob steps for a bounded number destination, or nil when it has no finite
+  bounds (it keeps a text box then). Beat periods take the musical beat steps
+  inside the bounds; integers every whole number (17 even steps past 32);
+  other numbers 21 even steps, 5% apart."
+  [schema]
+  (let [type (type-of schema)
+        [lo hi] (:bounds schema)]
+    (when (and (#{:number :integer} type) (number? lo) (number? hi) (js/isFinite lo) (js/isFinite hi) (< lo hi))
+      (let [even (fn [n] (mapv #(tidy (+ lo (* (- hi lo) (/ % (dec n))))) (range n)))]
+        (cond
+          (beat-schema? schema)
+          (vec (sort (distinct (concat [lo] (filter #(< lo % hi) (get knob/musical-steps "beats")) [hi]))))
+          (= :integer type)
+          (if (<= (- hi lo) 32) (vec (range lo (inc hi))) (vec (distinct (map js/Math.round (even 17)))))
+          :else (even 21))))))
+
+(defn- bounded-knob
+  "A knob for a bounded number (Joen on #1493: bounded number boxes become
+  knobs); its centre still takes a typed value, Enter sets it. on-change gets
+  [number text]."
+  [schema {:keys [label entry-label value on-change disabled?]}]
+  (let [[lo hi] (:bounds schema)
+        beats? (beat-schema? schema)]
+    [knob/<step-knob> {:class "knob-bounded" :steps (bounded-steps schema) :min lo :max hi
+                       :fine (cond beats? 0.125 (= :integer (type-of schema)) 1 :else (tidy (/ (- hi lo) 100)))
+                       :unit (when beats? "beats") :decimal? (not beats?)
+                       :label label :entry-label entry-label :value value :on-change on-change :disabled? disabled?}]))
+
+(def ^:private window-schema {:type :number :bounds [0 1]})
 
 (defn value-text
   "Readable text for a link endpoint or value of any destination type."
@@ -565,7 +603,7 @@
                                  (when diverged? "differs from the knob until it moves")
                                  (when (seq shared-with) (str "shared with " (str/join ", " (map events/wire-id shared-with))))])))
 
-(defn- range-input [knob-id link-id link index]
+(defn- range-text-input [knob-id link-id link index]
   (let [value (get-in link [:range index])]
     [:input.knob-range-input
      {:type "text" :inputMode "decimal" :default-value (str value) :key (str value)
@@ -574,6 +612,33 @@
                   (when (not= n value)
                     (rf/dispatch [::edit-link knob-id link-id [:range index] n])))
       :on-key-down #(when (= "Enter" (.-key %)) (.blur (.-target %)))}]))
+
+(defn- range-knob
+  "A kept link's endpoint as a knob. Turns collapse into one edit 250 ms after
+  the last; the turned value shows until the show's value moves off the one
+  it replaced (or 3 s pass, so a refused edit snaps back)."
+  [knob-id link-id link index]
+  (r/with-let [pending (r/atom nil) timer (atom nil)]
+    (let [value (get-in link [:range index])
+          {:keys [n base]} @pending
+          shown (if (and (some? n) (= base value)) n value)
+          title (str (:label link) (if (zero? index) " from" " to"))]
+      [bounded-knob (:schema link)
+       {:label (str title " knob") :entry-label title :value shown
+        :on-change (fn [next _]
+                     (reset! pending {:n next :base value})
+                     (some-> @timer js/clearTimeout)
+                     (reset! timer (js/setTimeout
+                                    (fn []
+                                      (rf/dispatch [::edit-link knob-id link-id [:range index] next])
+                                      (reset! timer (js/setTimeout #(reset! pending nil) 3000)))
+                                    250)))}])
+    (finally (some-> @timer js/clearTimeout))))
+
+(defn- range-input [knob-id link-id link index]
+  (if (bounded-steps (:schema link))
+    [range-knob knob-id link-id link index]
+    [range-text-input knob-id link-id link index]))
 
 (defn- envelope-fields [form envelope accelerate? disabled? edit!]
   [:<>
@@ -682,13 +747,17 @@
 
 (defn- endpoint-input
   "From or To for the chosen destination's type: a value list for a choice,
-  off/on for a switch, text for numbers, colours and vectors."
-  [schema label value on-change]
-  (case (type-of schema)
+  off/on for a switch, a knob for a bounded number, text for other numbers,
+  colours and vectors. on-change takes an input event; put! takes the text."
+  [schema label value on-change put!]
+  (case (when-not (bounded-steps schema) (type-of schema))
     :enum [:select {:aria-label label :value value :on-change on-change}
            (for [[i v] (map-indexed vector (enum-values schema))] ^{:key i} [:option {:value (str i)} (value-text v)])]
     :boolean [:select {:aria-label label :value value :on-change on-change}
               [:option {:value "false"} "Off"] [:option {:value "true"} "On"]]
+    nil (if (bounded-steps schema)
+          [bounded-knob schema {:label (str label " knob") :entry-label label :value value :on-change #(put! %2)}]
+          [:input {:type "text" :inputMode "decimal" :aria-label label :value value :on-change on-change}])
     [:input {:type "text" :inputMode (if (#{:color :vector} (type-of schema)) "text" "decimal") :aria-label label
              :value value :on-change on-change
              :placeholder (case (type-of schema) :color "r g b" :vector "x y z" nil)}]))
@@ -703,7 +772,8 @@
         schema (:schema choice)
         form (or form (when choice (default-form choice)) (default-form {}))
         steps (if choice (step-choices schema) quantize-choices)
-        edit! (fn [field] #(rf/dispatch [::edit [:forms form-key :form field] (input-value %)]))]
+        edit! (fn [field] #(rf/dispatch [::edit [:forms form-key :form field] (input-value %)]))
+        put! (fn [field] #(rf/dispatch [::edit [:forms form-key :form field] %]))]
     [:details.knob-add-link
      [:summary summary]
      [:div.knob-add-grid
@@ -719,8 +789,8 @@
       (when (= "variable" choice-key)
         [:label "Variable" [:input {:type "text" :aria-label "Variable" :value (or variable "") :placeholder "look/energy"
                                     :on-change #(rf/dispatch [::edit [:forms form-key :variable] (input-value %)])}]])
-      [:label "From" [endpoint-input schema "From" (:from form) (edit! :from)]]
-      [:label "To" [endpoint-input schema "To" (:to form) (edit! :to)]]
+      [:label "From" [endpoint-input schema "From" (:from form) (edit! :from) (put! :from)]]
+      [:label "To" [endpoint-input schema "To" (:to form) (edit! :to) (put! :to)]]
       [:label "Direction" [:select {:aria-label "Direction" :value (:direction form) :on-change (edit! :direction)}
                            [:option {:value "up"} "Up"] [:option {:value "down"} "Down"]]]
       (when-not (#{:enum :boolean} (type-of schema))
@@ -730,8 +800,10 @@
         [:label "Steps" [:select {:aria-label "Steps" :value (:quantize form) :on-change (edit! :quantize)}
                          (for [[value title] steps] ^{:key value} [:option {:value value} title])]])
       [envelope-fields form nil (accelerate-offered? schema form) false edit!]
-      [:label "Knob start" [:input {:type "text" :inputMode "decimal" :aria-label "Knob start" :value (:input-low form) :on-change (edit! :input-low)}]]
-      [:label "Knob end" [:input {:type "text" :inputMode "decimal" :aria-label "Knob end" :value (:input-high form) :on-change (edit! :input-high)}]]]
+      [:label "Knob start" [bounded-knob window-schema {:label "Knob start knob" :entry-label "Knob start"
+                                                        :value (:input-low form) :on-change #((put! :input-low) %2)}]]
+      [:label "Knob end" [bounded-knob window-schema {:label "Knob end knob" :entry-label "Knob end"
+                                                      :value (:input-high form) :on-change #((put! :input-high) %2)}]]]
      [:button.button {:data-icon "link" :type "button" :disabled (or (not connected?) (str/blank? (str choice-key)))
                       :on-click #(do (when-not (get-in db (into ui-path [:forms form-key :form]))
                                        (rf/dispatch-sync [::edit [:forms form-key :form] form]))
