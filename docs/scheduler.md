@@ -507,8 +507,23 @@ lowercase tags of at most 48 characters such as `build`, `section:c` or
 `palette:violet` (#645). Both stay on the pending event, its ramp and its
 outcome in `:recent`, and the projection shows them. `:schedule/cancel` takes
 `:group` and one `:intent` tag as criteria, with the usual ownership rule: an
-agent matches only what its session posted. Groups have no failure policy,
-expiry or guards yet; moves still go by event ID.
+agent matches only what its session posted.
+
+Two group policies settle a plan the music no longer supports:
+
+- `:until {:bar 40}` (an absolute position) cancels the event if it is still
+  pending when the transport reaches that position, recorded as `:cancelled`
+  with reason `:expired`. An event due at or after its own `:until` is refused
+  when posted.
+- `:on-failure :cancel-rest` (needs a `:group`) cancels the group's other
+  pending events, from the same source only, once one member records
+  `:rejected`, `:missed` or `:cancelled`; they record reason `:group-failed`.
+  A member that fails in the same owner cycle stops later members on that
+  beat too. A ramp superseded by a newer plan, an expired member, and members
+  cancelled this way do not set it off. `:continue` (the default) leaves the
+  rest alone.
+
+Guards are not here yet; moves still go by event ID.
 
 An event ID is text. A keyword or a JSON string gives the same ID. If you omit
 it, the ID is `"<command-id>/<index>"`. An ID cannot be reused while its event

@@ -330,7 +330,14 @@
         (is (= #{[[:post 0 :events 0 :intent] :invalid-decision] [[:post 0 :events 0 :group] :invalid-decision]}
                (codes {:post [{:group "g" :intent ["build"] :events [(assoc e :intent ["accent"] :group "h")]}]})))
         (is (= ["build"] (get-in (decision/lower-act {:post [{:intent [:build] :events [e]}]}) [:decision :events 0 :intent])))
-        (is (empty? (codes {:post [{:intent [] :events [(assoc e :intent ["accent"])]}]})))))
+        (is (empty? (codes {:post [{:intent [] :events [(assoc e :intent ["accent"])]}]})))
+        (testing "until and on_failure lower onto each event; a cancel-rest group defaults its ID"
+          (let [{:keys [decision errors]} (decision/lower-act {"post" [{"on_failure" "cancel-rest" "until" {"bar" 12} "events" [e e]}]} "d-7")]
+            (is (empty? errors))
+            (is (= [["d-7/0" :cancel-rest {:bar 12}]] (distinct (map (juxt :group :on-failure :until) (:events decision)))))))
+        (is (= #{[[:post 0 :group] :invalid-decision]} (codes {:post [{:on_failure "cancel-rest" :events [e]}]})))
+        (is (= #{[[:post 0 :on_failure] :invalid-decision]} (codes {:post [{:group "g" :on_failure "retry" :events [e]}]})))
+        (is (= #{[[:post 0 :until] :invalid-decision]} (codes {:post [{:group "g" :until 40 :events [e]}]})))))
     (testing "string keys reach the host checks as keywords"
       (let [{:keys [decision]} (decision/lower-act {"post" [{"events" [{"op" "cue/launch" "cue-id" "wash" "at" {"ms" 500}}]}]})]
         (is (= #{:milliseconds}

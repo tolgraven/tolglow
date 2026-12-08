@@ -891,3 +891,61 @@
             step (first (:actions registration))]
         (is (= [:data :audio/energy] (:event-path step) (get-in step [:gate :path]))))
       (finally (show/stop! runtime)))))
+
+(deftest group-policies-expire-pending-members-and-cancel-the-rest
+  ;; #645: :until expires what is still pending there; :on-failure :cancel-rest
+  ;; cancels a group's pending members once one fails, within its own source.
+  (let [agent {:adapter :agent :session-id "s"}
+        other {:adapter :agent :session-id "o"}
+        op (fn [m source command] (:model (sub/apply-operation m (assoc command :source source :time-ms 0))))
+        post (fn [m source id events] (op m source {:op :schedule/post :command-id id :events events}))
+        set-at (fn [id bar & {:as extra}] (merge {:op :variable/set :id id :variable :mood :value 1 :at {:bar bar}} extra))
+        model (assoc-in (demo/model) [:transport :beat] 0.0)
+        pending #(set (map :event-id (sub/upcoming % :variable/set)))
+        outcomes #(into {} (map (juxt :event-id (juxt :status :reason))) (get-in % [:event-subscribers :recent]))]
+    (testing "cancel-rest cancels the rest of its own group, not another source's or a continue group's"
+      (let [m (-> model
+                  (post agent "a" [(set-at "a1" 4 :group "g" :on-failure :cancel-rest)
+                                   (set-at "a2" 5 :group "g" :on-failure "cancel-rest")
+                                   (set-at "c1" 4 :group "h") (set-at "c2" 5 :group "h")])
+                  (post other "b" [(set-at "b1" 6 :group "g" :on-failure :cancel-rest)]))
+            m (op m agent {:op :schedule/cancel :event-ids ["a1" "c1"]})]
+        (is (= #{"c2" "b1"} (pending m)))
+        (is (= [:cancelled :group-failed] (get (outcomes m) "a2")))
+        (is (= [:cancelled :operator-cancel] (get (outcomes m) "a1")))
+        (is (not (contains? m ::sub/failed-groups)) "the marker never outlives the step")))
+    (testing "members posted in another turn of the session belong to the group"
+      (let [m (-> model
+                  (post (assoc agent :run-id "r1") "t1" [(set-at "t1" 4 :group "g" :on-failure :cancel-rest)])
+                  (post (assoc agent :run-id "r2") "t2" [(set-at "t2" 5 :group "g" :on-failure :cancel-rest)]))
+            m (op m agent {:op :schedule/cancel :event-ids ["t1"]})]
+        (is (empty? (pending m)))))
+    (testing "a decision that cancels a group and reposts it keeps the new members"
+      (let [m (post model agent "old" [(set-at "o1" 4 :group "g" :on-failure :cancel-rest)
+                                       (set-at "o2" 5 :group "g" :on-failure :cancel-rest)])
+            m (op m agent {:op :schedule/decide :command-id "d" :cancel [{:group "g"}]
+                           :events [(set-at "n1" 6 :group "g" :on-failure :cancel-rest)]})]
+        (is (= #{"n1"} (pending m)))))
+    (testing "a move may not push an event past its until"
+      (let [m (post model agent "m" [(set-at "m1" 4 :until {:bar 5})])]
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"group expires"
+                              (op m agent {:op :schedule/move :event-id "m1" :at {:bar 6}})))))
+    (testing "an event due just before its until fires when one tick crosses both"
+      (let [m (post model agent "f" [(set-at "f1" 4 :until {:bar 5} :at {:beat 19.5})])
+            m (sub/advance (assoc-in m [:transport :beat] 20.5) 0 {})]
+        (is (not= :expired (second (get (outcomes m) "f1"))) (pr-str (get (outcomes m) "f1")))))
+    (testing "cancel-rest needs a group"
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"needs a group"
+                            (post model agent "x" [(set-at "x1" 4 :on-failure :cancel-rest)]))))
+    (testing "an event due at or after its until is refused"
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"at or after its group expires"
+                            (post model agent "y" [(set-at "y1" 5 :until {:bar 5})]))))
+    (testing "a relative event pushed past its until by a seek expires there"
+      (let [m (post model agent "r" [{:op :variable/set :id "r1" :variable :mood :value 1 :in {:bars 4} :until {:bar 5}}])
+            m (sub/rebase-clock m 12.0 12.0)
+            m (sub/advance (assoc-in m [:transport :beat] 19.0) 0 {})
+            _ (is (= #{"r1"} (pending m)))
+            m (sub/advance (assoc-in m [:transport :beat] 20.0) 0 {})]
+        (is (empty? (pending m)))
+        (is (= [:cancelled :expired] (get (outcomes m) "r1")))
+        (is (= 20.0 (:until-beat (first (sub/upcoming (post model agent "r" [{:op :variable/set :id "r1" :variable :mood :value 1 :in {:bars 4} :until {:bar 5}}]) :variable/set)))))))))
