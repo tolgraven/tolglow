@@ -229,15 +229,18 @@ Open **Perform**. The **Timeline** panel sits above the cue grid and the Room.
   posts `{:op :schedule/post :events [{:op :cue/launch :cue-id id :at {:beat b}
   :launch …}]}`, the command behind `(show/post-events! runtime [...])`: a
   one-shot of the cue's own length, or `:persistent` (runs until stopped) for a
-  cue without one. A step inside the next 150 ms is skipped so the owner never
-  sees a position that has passed. Behind now the marker turns red, reads
+  cue without one. A step inside the next 350 ms is skipped, which covers the
+  displayed playhead's lag and the command's trip; if the owner still finds
+  the position passed, Studio shows its refusal. Behind now the marker turns red, reads
   "Past" and the drop posts nothing. Hold-to-play pads (blackouts, flashes)
-  fire on press and do not drag, nor do pads in grid edit mode. On touch, hold
+  fire on press and do not drag, nor does any pad while the grid's launch
+  mode is **Hold** or in grid edit mode. On touch, hold
   the pad for a quarter second before moving; a quicker swipe scrolls.
 - **Drag a scheduled event** along the lanes to move it
   (`{:op :schedule/move :event-id id :at {:beat b}}`), or off the timeline to
-  cancel it. With the event focused, **Alt+←/→** moves it by one snap step and
-  **Delete** cancels it. Only pending events posted through the scheduler
+  cancel it. It moves by how far you drag it, wherever you grabbed it. With
+  the event focused, **Alt+←/→** moves it by one snap step and **Delete**
+  cancels it. Only pending events posted through the scheduler
   move; subscriber steps and ramps do not.
 - **Meters** stand beside the lanes, with the feel slot above them.
 

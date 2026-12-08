@@ -267,15 +267,20 @@
   "Pointer and keyboard handlers that let a scheduled event be dragged to a new
   beat, dragged off the timeline to cancel it, nudged with Alt+arrows or
   cancelled with Delete. A press that became a drag swallows its click."
-  [store item dragged?]
+  [store item dragged? nudged]
   (let [{:keys [event-id title category beat]} item
         nudge! (fn [steps]
                  (when-let [{:keys [scale]} (geometry store)]
                    (let [unit (drop/snap-unit (:ppb scale) (part store :meter))
-                         to (+ beat (* steps unit))
+                         ;; Presses faster than the owner's confirmation step
+                         ;; on from the last requested beat, not the drawn one.
+                         {:keys [from to]} @nudged
+                         base (if (= from beat) to beat)
+                         to (+ base (* steps unit))
                          [now bpm] (playhead-now store)]
                      (if (drop/still-future? {:state :future :beat to} now bpm)
-                       (rf/dispatch [::drop/move event-id to])
+                       (do (vreset! nudged {:from beat :to to})
+                           (rf/dispatch [::drop/move event-id to]))
                        (rf/dispatch [:studio/failure "An event can only move ahead of now."])))))]
     {:on-pointer-down (fn [event]
                         (when (= 0 (.-button event))
@@ -293,13 +298,15 @@
                       ("ArrowLeft" "ArrowRight")
                       (when (.-altKey event)
                         (.preventDefault event)
-                        (nudge! (if (= "ArrowLeft" (.-key event)) -1 1)))
+                        ;; A held key would flood the owner with moves.
+                        (when-not (.-repeat event)
+                          (nudge! (if (= "ArrowLeft" (.-key event)) -1 1))))
                       ("Delete" "Backspace")
                       (do (.preventDefault event) (rf/dispatch [::drop/cancel event-id]))
                       nil))}))
 
 (defn- event-button [store item selected? select!]
-  (r/with-let [dragged? (volatile! false)]
+  (r/with-let [dragged? (volatile! false) nudged (volatile! nil)]
     (let [{:keys [event-id category state title caption]} item
           movable (movable? item)]
       [:button.timeline-event
@@ -312,7 +319,7 @@
                :title (str title " · " (model/state-label state)
                            (when movable " · drag to move, drag off the timeline or press Delete to cancel"))
                :on-click (fn [_] (if @dragged? (vreset! dragged? false) (select! item)))}
-              (when movable (drag-handlers store item dragged?)))
+              (when movable (drag-handlers store item dragged? nudged)))
        [:span.timeline-chip [icon category]]
        (when (pos? caption) [:span.timeline-caption title])])))
 
@@ -669,6 +676,13 @@
   [store lanes]
   {:rect #(client-rect lanes)
    :playhead #(playhead-now store)
+   ;; The client x where a beat is drawn now, for a dragged event's grab offset.
+   :x-of (fn [beat]
+           (when-let [{:keys [scale]} (geometry store)]
+             (when-let [view (.querySelector lanes ".timeline-viewport")]
+               (let [[now] (playhead-now store)]
+                 (when (number? now)
+                   (+ (.-left (.getBoundingClientRect view)) (:centre scale) (* (:ppb scale) (- beat now))))))))
    :resolve (fn [client-x]
               (when-let [{:keys [scale]} (geometry store)]
                 (when-let [view (.querySelector lanes ".timeline-viewport")]

@@ -31,9 +31,11 @@
   14)
 
 (def ^:private lead-ms
-  "A drop must land at least this far ahead of now. It covers the command's
-  trip to the owner, which refuses a position that has already passed."
-  150)
+  "A drop must land at least this far ahead of now. It covers the displayed
+  playhead's lag behind the owner (up to a frame period plus network time)
+  and the command's trip back, since the owner refuses a position that has
+  already passed."
+  350)
 
 (def ^:private cancel-margin-px
   "How far outside the lanes a dragged event goes before release cancels it."
@@ -115,9 +117,13 @@
   (let [{:keys [duration]} (cue-launch cue bpm)]
     (actions/duration-beats duration meter)))
 
+(def ^:private label-limit
+  "The scheduler refuses an event label longer than this."
+  128)
+
 (defn schedule-cue-event [{:keys [cue-id label launch beat]}]
   (cond-> {:op :cue/launch :cue-id cue-id :launch launch :at {:beat beat}}
-    label (assoc :label label)))
+    (seq label) (assoc :label (subs label 0 (min label-limit (count label))))))
 
 (rf/reg-event-fx ::schedule-cue
   (fn [{:keys [db]} [_ {:keys [cue-id] :as drop}]]
@@ -157,18 +163,53 @@
 (defn hold-elapsed? [{:keys [pointer-type started-ms]} now]
   (or (not= "touch" pointer-type) (>= (- now started-ms) touch-hold-ms)))
 
-(defonce ^:private touch-guard
-  ;; The pads allow vertical panning, so a touch drag towards the timeline
-  ;; would scroll. One document listener, not passive, keeps a held finger's
-  ;; first move from starting a scroll. Registered once for the page.
-  (delay
-    (.addEventListener js/document "touchmove"
-                       (fn [event]
-                         (let [state @drag]
-                           (when (and state (.-cancelable event) (= "touch" (:pointer-type state))
-                                      (not (:scroll? state)) (hold-elapsed? state (.now js/performance)))
-                             (.preventDefault event))))
-                       #js {:passive false})))
+(defn- guard-touch
+  "A held finger's first move must not start a scroll: the pads allow vertical
+  panning, so a touch drag towards the timeline would scroll the page."
+  [^js event]
+  (let [state @drag]
+    (when (and state (.-cancelable event) (= "touch" (:pointer-type state))
+               (not (:scroll? state)) (hold-elapsed? state (.now js/performance)))
+      (.preventDefault event))))
+
+(defn touch-guard-ref
+  "A ref callback for the element touch drags start on (the cue grid). It
+  owns one non-passive touchmove listener there, removed with the element,
+  so scrolling elsewhere on the page never waits on it."
+  []
+  (let [node (volatile! nil)]
+    (fn [el]
+      (when-let [^js old @node]
+        (.removeEventListener old "touchmove" guard-touch)
+        (vreset! node nil))
+      (when el
+        (.addEventListener el "touchmove" guard-touch #js {:passive false})
+        (vreset! node el)))))
+
+(declare finish! cancel!)
+
+(defonce ^:private release-listeners
+  ;; Window listeners for the pointer of the drag in progress. The element
+  ;; that started a drag can unmount before release (its event fired, another
+  ;; client moved it, an overview folded it), and its own handlers then never
+  ;; run; these end the drag regardless. They listen in the bubble phase, after
+  ;; the element's own handlers, and are removed when the drag ends.
+  (atom nil))
+
+(defn- clear! []
+  (reset! drag nil)
+  (when-let [[up cancel] (and (exists? js/window) @release-listeners)]
+    (.removeEventListener js/window "pointerup" up)
+    (.removeEventListener js/window "pointercancel" cancel)
+    (reset! release-listeners nil)))
+
+(defn- watch-release! []
+  (when (and (exists? js/window) (not @release-listeners))
+    (let [up (fn [^js event] (finish! (.-pointerId event)))
+          cancel (fn [^js event] (cancel! (.-pointerId event)))]
+      (.addEventListener js/window "pointerup" up)
+      (.addEventListener js/window "pointercancel" cancel)
+      (reset! release-listeners [up cancel]))))
 
 (defn begin!
   "A press that may become a drag. `item` is {:kind :cue :cue-id :label :color
@@ -177,14 +218,21 @@
   event's: a touch must be held briefly before it drags."
   ([pointer-id item client-x client-y] (begin! pointer-id item client-x client-y "mouse"))
   ([pointer-id item client-x client-y pointer-type]
-   (when (= "touch" pointer-type) @touch-guard)
-   (reset! drag (assoc item :pointer-id pointer-id :pointer-type pointer-type :started-ms (.now js/performance)
-                       :start-x client-x :start-y client-y :x client-x :y client-y :active? false))))
+   ;; A second finger on another pad leaves a drag in progress alone.
+   (when-not (and (:active? @drag) (not= pointer-id (:pointer-id @drag)))
+     (let [x-of (:x-of @zone)
+           anchor (when (and x-of (number? (:beat item))) (x-of (:beat item)))]
+       (reset! drag (cond-> (assoc item :pointer-id pointer-id :pointer-type pointer-type
+                                   :started-ms (.now js/performance)
+                                   :start-x client-x :start-y client-y :x client-x :y client-y :active? false)
+                      ;; An event moves by how far it is dragged, wherever it was grabbed.
+                      (number? anchor) (assoc :grab-dx (- client-x anchor))))
+       (watch-release!)))))
 
 (defn- resolve-at [{:keys [kind] :as state} x y]
   (let [bounds (rect)
         inside? (and bounds (within? bounds x y))
-        hit (when inside? ((:resolve @zone) x))]
+        hit (when inside? ((:resolve @zone) (- x (:grab-dx state 0))))]
     (cond
       (and (= :event kind) bounds (outside? bounds x y)) {:state :cancel :label "Release to cancel"}
       hit hit
@@ -212,7 +260,7 @@
   (let [state @drag]
     (when (and state (= pointer-id (:pointer-id state)))
       (if (long-pressed? state)
-        (do (reset! drag nil) false)
+        (do (clear!) false)
         (let [next (step state client-x client-y (.now js/performance))
               next (assoc next :target (when (:active? next) (resolve-at next client-x client-y)))]
           (reset! drag next)
@@ -226,10 +274,13 @@
   [pointer-id]
   (let [{:keys [kind active? target] :as state} @drag]
     (when (and state (= pointer-id (:pointer-id state)))
-      (reset! drag nil)
+      (clear!)
       (when active?
         (let [[beat bpm] (playhead)]
           (cond
+            ;; The timeline closed during the drag: nothing to drop on.
+            (not (number? beat)) nil
+
             (and (= :event kind) (= :cancel (:state target)))
             (rf/dispatch [::cancel (:event-id state)])
 
@@ -246,7 +297,7 @@
         true))))
 
 (defn cancel! [pointer-id]
-  (when (= pointer-id (:pointer-id @drag)) (reset! drag nil)))
+  (when (= pointer-id (:pointer-id @drag)) (clear!)))
 
 ;; Views --------------------------------------------------------------------------------
 

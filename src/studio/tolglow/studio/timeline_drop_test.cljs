@@ -22,9 +22,9 @@
 
 (deftest a-drop-just-ahead-of-now-skips-steps-inside-the-lead
   (testing "Rounding back to now would land in the past by the time the owner sees it"
-    (let [{:keys [beat state]} (drop/target scale 20.9 meter 120 (+ 320 (* 20 0.2)))]
+    (let [{:keys [beat state]} (drop/target scale 20.5 meter 120 (+ 320 (* 20 0.6)))]
       (is (= :future state))
-      (is (= 22 beat) "Beat 21 is inside the lead from 20.9; the next beat is the earliest"))))
+      (is (= 22 beat) "Beat 21 is inside the 0.7-beat lead from 20.5; the next beat is the earliest"))))
 
 (deftest a-drop-behind-now-is-refused
   (let [{:keys [state label]} (drop/target scale 20.0 meter 120 (- 320 30))]
@@ -34,7 +34,7 @@
 (deftest a-target-can-pass-before-release
   (let [target (drop/target scale 20.0 meter 120 (+ 320 40))]
     (is (drop/still-future? target 20.0 120))
-    (is (not (drop/still-future? target 21.95 120)) "The playhead caught up while the pointer was held")
+    (is (not (drop/still-future? target 21.5 120)) "The playhead caught up while the pointer was held")
     (is (not (drop/still-future? {:state :past :beat 30} 20.0 120)))))
 
 (deftest a-press-becomes-a-drag-past-the-threshold
@@ -69,6 +69,11 @@
                       :launch {:mode "one-shot" :duration {:beats 4}}}]}
            fields))))
 
+(deftest a-long-cue-name-is-cut-to-the-scheduler-label-limit
+  (let [event (drop/schedule-cue-event {:cue-id "x" :label (apply str (repeat 200 "a")) :launch {} :beat 4})]
+    (is (= 128 (count (:label event)))))
+  (is (not (contains? (drop/schedule-cue-event {:cue-id "x" :label "" :launch {} :beat 4}) :label))))
+
 (deftest moving-and-cancelling-use-the-scheduler-commands
   (is (= {:op "schedule/move" :fields {:event-id "drop" :at {:beat 32}}}
          (select-keys (first-command (transition base [::drop/move "drop" 32])) [:op :fields])))
@@ -82,5 +87,22 @@
   (is (false? (drop/move! 7 104 100)))
   (is (true? (drop/move! 7 100 140)))
   (is (drop/active?))
+  (drop/begin! 9 {:kind :cue :cue-id "moon" :label "Moon"} 300 300)
+  (is (= 7 (:pointer-id @drop/drag)) "A second finger on another pad leaves the drag alone")
   (drop/cancel! 7)
   (is (nil? @drop/drag)))
+
+(deftest a-dragged-event-moves-by-how-far-it-travels
+  (reset! drop/drag nil)
+  ;; Beat b is drawn at client x 100 + 320 + 20 (b - 20); the lanes start at x 100.
+  (let [zone {:rect (constantly {:left 100 :top 0 :right 740 :bottom 200})
+              :playhead (constantly [20.0 120])
+              :x-of (fn [b] (+ 420 (* 20 (- b 20))))
+              :resolve (fn [x] (drop/target scale 20.0 meter 120 (- x 100)))}]
+    (drop/register-zone! zone)
+    ;; The event at beat 26 is drawn at x 540; grab its caption 60 px to the right.
+    (drop/begin! 3 {:kind :event :event-id "e" :beat 26} 600 100)
+    (drop/move! 3 640 100)
+    (is (= 28 (get-in @drop/drag [:target :beat])) "40 px of travel is two beats, not the grab offset as well")
+    (drop/cancel! 3)
+    (drop/unregister-zone! zone)))

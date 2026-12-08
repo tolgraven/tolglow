@@ -299,7 +299,8 @@
                      (drop/begin! (.-pointerId event)
                                   {:kind :cue :cue-id cue-id :label cue-name
                                    :color (if preview (widgets/color-css preview) (get (color-style cue) "--cue-color"))
-                                   :duration (:duration cue) :duration-ms (:duration-ms cue)}
+                                   ;; The presented cue, as the posted launch reads it.
+                                   :duration (:duration (events/cue db cue-id)) :duration-ms (:duration-ms (events/cue db cue-id))}
                                   (.-clientX event) (.-clientY event) (.-pointerType event)))))]
       [:button.cue-cell
        {:class (str (when-not cue "empty ") (pad-breath/pad-classes state)
