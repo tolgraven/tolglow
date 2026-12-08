@@ -355,7 +355,14 @@
                          [:decision :events 0 :guard])))
           (is (= #{[[:post 0 :guard 0] :invalid-decision]}
                  (codes {:post [{:guard [{:no_event "audio/section-change" :var "audio/energy" :op "gt" :value 0.5}] :events [e]}]})))
-          (is (= #{[[:post 0 :guard 0 :since] :invalid-decision]} (codes {:post [{:guard [{:var "x" :op "gt" :value 1 :since "post"}] :events [e]}]}))))))
+          (is (= #{[[:post 0 :guard 0 :since] :invalid-decision]} (codes {:post [{:guard [{:var "x" :op "gt" :value 1 :since "post"}] :events [e]}]})))
+          (is (= [{:human-idle {:target :param :instance-id "2:17" :param :level} :for {:bars 2}}
+                  {:human-idle {:target :variable :variable :mood} :for {:beats 4}}]
+                 (get-in (decision/lower-act {"post" [{"guard" [{"human_idle" {"dest" "2:17/level" "for" {"bars" 2}}}
+                                                                {"human_idle" {"dest" "var/mood" "for" {"beat" 4}}}]
+                                                       "events" [e]}]})
+                         [:decision :events 0 :guard])))
+          (is (= #{[[:post 0 :guard 0 :human_idle :dest] :invalid-decision]} (codes {:post [{:guard [{:human_idle {:dest "nowhere" :for {:bars 1}}}] :events [e]}]}))))))
     (testing "string keys reach the host checks as keywords"
       (let [{:keys [decision]} (decision/lower-act {"post" [{"events" [{"op" "cue/launch" "cue-id" "wash" "at" {"ms" 500}}]}]})]
         (is (= #{:milliseconds}
