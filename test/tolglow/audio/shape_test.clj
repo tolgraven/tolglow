@@ -99,21 +99,29 @@
 
 (deftest the-fft-difference-gives-the-direct-search-result
   ;; From max-lag 256 (the :full band searches 1,600 lags) YIN reads its
-  ;; difference function from one FFT cross-correlation (#912).
+  ;; difference function from one FFT cross-correlation past the first lags
+  ;; (#912). A DC offset or a constant window must not change the answer.
   (let [random (java.util.Random. 912)
         direct (fn [f] (with-redefs [shape/fft-min-lag Long/MAX_VALUE] (f)))]
-    (doseq [frequency [31.0 55.0 110.0 440.0 1900.0] noise [0.0 0.3 2.0] max-lag [256 300 1600]]
+    (doseq [frequency [31.0 55.0 110.0 440.0 1900.0] noise [0.0 0.3 2.0] max-lag [256 300 1600] dc [0.0 0.5]]
       (let [n (+ 37 (* 2 max-lag)) samples (double-array n)]
         (dotimes [i n]
-          (aset samples i (+ (* 0.6 (Math/sin (/ (* 2.0 Math/PI frequency i) sample-rate)))
+          (aset samples i (+ dc (* 0.6 (Math/sin (/ (* 2.0 Math/PI frequency i) sample-rate)))
                              (* 0.3 (Math/sin (/ (* 4.0 Math/PI frequency i) sample-rate)))
                              (* noise (.nextGaussian random)))))
         (let [expected (direct #(shape/yin samples 24 max-lag)) actual (shape/yin samples 24 max-lag)]
-          (testing (pr-str frequency noise max-lag)
+          (testing (pr-str frequency noise max-lag dc)
             (is (= (some? expected) (some? actual)))
             (when expected
               (is (close? 1.0e-7 [(:lag expected) (:aperiodicity expected)] [(:lag actual) (:aperiodicity actual)])))))))
-    (testing "whole :full jobs match, confidence to rounding"
+    (testing "a constant window, and a faint tone on a DC offset, give the direct answer"
+      (doseq [samples [(double-array 3200 0.5) (double-array 3200 0.3)
+                       (let [a (double-array 3200)]
+                         (dotimes [i 3200] (aset a i (+ 0.5 (* 1.0e-7 (Math/sin (/ (* 2.0 Math/PI 440.0 i) sample-rate))))))
+                         a)]]
+        (let [expected (direct #(shape/yin samples 24 1600)) actual (shape/yin samples 24 1600)]
+          (is (close? 1.0e-7 [(:lag expected) (:aperiodicity expected)] [(:lag actual) (:aperiodicity actual)])))))
+    (testing "whole :full jobs match to rounding"
       (let [specs {:full {:band :full :extract :cycle :digest 1}}
             samples (fixtures/passage :delay-synth {:bpm 120.0 :bars 3})
             jobs (loop [start 0 bank (shape/new-bank sample-rate) jobs []]
@@ -125,8 +133,12 @@
         (is (seq jobs))
         (doseq [job jobs]
           (let [expected (direct #(shape/finish-job job)) actual (shape/finish-job job)]
-            (is (= (dissoc expected :confidence) (dissoc actual :confidence)))
-            (is (close? 1.0e-9 [(or (:confidence expected) 0.0)] [(or (:confidence actual) 0.0)]))))))))
+            (is (= (:status expected) (:status actual)))
+            (is (= (count (:shape expected)) (count (:shape actual))))
+            (is (close? 1.0e-9 (:shape expected) (:shape actual)))
+            (is (close? 1.0e-9 (get-in expected [:input :values]) (get-in actual [:input :values])))
+            (is (close? 1.0e-9 (mapv #(or (% expected) 0.0) [:frequency-hz :confidence])
+                        (mapv #(or (% actual) 0.0) [:frequency-hz :confidence])))))))))
 
 (deftest an-envelope-follows-the-beats-of-its-window
   (let [bpm 120.0

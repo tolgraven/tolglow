@@ -186,6 +186,27 @@
   Below it the direct sum is cheaper (#912)."
   256)
 
+(def ^:private direct-lags
+  "Lags YIN sums directly before it switches to the FFT table: a pitch above
+  1.5 kHz qualifies within them and skips the transform, and a lower one pays
+  for at most these on top of it. Small, because the worst case is what the
+  shape deadline sees."
+  32)
+
+(def ^:private twiddles
+  "cos and sin of 2πk/size for k below size/2, by transform size."
+  (java.util.concurrent.ConcurrentHashMap.))
+
+(defn- twiddle-table [^long size]
+  (or (.get ^java.util.concurrent.ConcurrentHashMap twiddles size)
+      (let [half (quot size 2) table (double-array (* 2 half))]
+        (dotimes [k half]
+          (let [angle (/ (* 2.0 Math/PI k) size)]
+            (aset table (* 2 k) (Math/cos angle))
+            (aset table (inc (* 2 k)) (Math/sin angle))))
+        (.putIfAbsent ^java.util.concurrent.ConcurrentHashMap twiddles size table)
+        table)))
+
 (defn- fft!
   "In-place iterative radix-2 FFT of a complex signal of power-of-two length.
   inverse? flips the sign of the exponent and leaves the result unscaled."
@@ -201,23 +222,24 @@
               (aset re i (aget re j)) (aset im i (aget im j))
               (aset re j r) (aset im j m)))
           (recur (inc i) j))))
-    (loop [size 2]
-      (when (<= size n)
-        (let [half (bit-shift-right size 1)
-              angle (/ (* (if inverse? 2.0 -2.0) Math/PI) size)
-              w-re (Math/cos angle) w-im (Math/sin angle)]
-          (loop [start 0]
-            (when (< start n)
-              (loop [k 0 u-re 1.0 u-im 0.0]
-                (when (< k half)
+    (let [^doubles table (twiddle-table n)
+          sign (if inverse? 1.0 -1.0)]
+      (loop [size 2]
+        (when (<= size n)
+          (let [half (bit-shift-right size 1)
+                stride (quot n size)]
+            (loop [start 0]
+              (when (< start n)
+                (dotimes [k half]
                   (let [a (+ start k) b (+ a half)
+                        t (* 2 k stride)
+                        u-re (aget table t) u-im (* sign (aget table (inc t)))
                         t-re (- (* u-re (aget re b)) (* u-im (aget im b)))
                         t-im (+ (* u-re (aget im b)) (* u-im (aget re b)))]
                     (aset re b (- (aget re a) t-re)) (aset im b (- (aget im a) t-im))
-                    (aset re a (+ (aget re a) t-re)) (aset im a (+ (aget im a) t-im))
-                    (recur (inc k) (- (* u-re w-re) (* u-im w-im)) (+ (* u-re w-im) (* u-im w-re))))))
-              (recur (+ start size))))
-          (recur (bit-shift-left size 1)))))
+                    (aset re a (+ (aget re a) t-re)) (aset im a (+ (aget im a) t-im))))
+                (recur (+ start size))))
+            (recur (bit-shift-left size 1))))))
     nil))
 
 (defn- differences
@@ -235,9 +257,12 @@
         p-re (double-array size) p-im (double-array size)
         ;; prefix[k]: energy of the first k samples of the last 2L.
         prefix (double-array (inc (* 2 L)))
-        out (double-array (inc L))]
+        out (double-array (inc L))
+        ;; d(τ) ignores a constant, and removing it keeps a DC offset from
+        ;; swamping the cancellation below.
+        mean (/ (double (loop [k 0 sum 0.0] (if (= k (* 2 L)) sum (recur (inc k) (+ sum (aget values (+ base k))))))) (* 2.0 L))]
     (dotimes [k (* 2 L)]
-      (let [x (aget values (+ base k))]
+      (let [x (- (aget values (+ base k)) mean)]
         (aset z-im k x)
         (aset prefix (inc k) (+ (aget prefix k) (* x x)))
         (when (>= k L) (aset z-re (- k L) x))))
@@ -256,8 +281,10 @@
           scale (/ 1.0 size)]
       (dotimes [lag (inc L)]
         (let [shifted (- (aget prefix (- (* 2 L) lag)) (aget prefix (- L lag)))
-              cross (* scale (aget p-re (- L lag)))]
-          (aset out lag (max 0.0 (- (+ energy shifted) (* 2.0 cross))))))
+              cross (* scale (aget p-re (- L lag)))
+              d (- (+ energy shifted) (* 2.0 cross))]
+          ;; Below rounding of the sums it is an exact match, as the direct sum would find.
+          (aset out lag (if (< d (* 1.0e-12 (+ energy shifted))) 0.0 d))))
       out)))
 
 (def yin-threshold
@@ -275,14 +302,15 @@
   (let [min-lag (long (max 2 min-lag)) max-lag (long max-lag)]
     (when (and (< min-lag max-lag) (>= (alength values) (* 2 max-lag)))
       (let [cmnd (double-array (inc max-lag))
-            ^doubles table (when (>= max-lag (long fft-min-lag)) (differences values max-lag))
+            fft? (>= max-lag (long fft-min-lag))
             dip? (fn [lag]
                    (let [center (aget cmnd lag)]
                      (and (<= center (aget cmnd (dec lag))) (<= center (aget cmnd (inc lag))))))
             qualifying-lag
-            (loop [right-lag 1 total 0.0]
+            (loop [right-lag 1 total 0.0 table nil]
               (when (<= right-lag max-lag)
-                (let [d (if table (aget table right-lag) (difference values max-lag right-lag))
+                (let [table (if (and fft? (nil? table) (> right-lag (long direct-lags))) (differences values max-lag) table)
+                      d (if table (aget ^doubles table right-lag) (difference values max-lag right-lag))
                       total (+ total d)
                       center-lag (dec right-lag)]
                   (aset cmnd right-lag (if (zero? total) 1.0 (/ (* d right-lag) total)))
@@ -291,7 +319,7 @@
                            (< (aget cmnd center-lag) yin-threshold)
                            (dip? center-lag))
                     center-lag
-                    (recur (inc right-lag) total)))))
+                    (recur (inc right-lag) total table)))))
             lag (or qualifying-lag
                     (when-let [dips (seq (filter dip? (range min-lag max-lag)))]
                       (apply min-key #(aget cmnd %) dips)))]
