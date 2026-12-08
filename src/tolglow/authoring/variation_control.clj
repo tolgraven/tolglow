@@ -270,7 +270,9 @@
                                                    states))))]
     (mapv (fn [cue-id]
             (let [instance (get instance-of cue-id)
-                  schemas (get-in instance [:definition :params])
+                  ;; A stopped cue is checked against its published effect, as its launch will be.
+                  schemas (or (get-in instance [:definition :params])
+                              (get-in model [:registry :effects (get-in cues [cue-id :effect-id]) :params]))
                   recent (get-in states [cue-id :recent] [])]
               (cond-> {:cue-id cue-id
                        :name (or (get-in cues [cue-id :name]) (if (keyword? cue-id) (name cue-id) (str cue-id)))

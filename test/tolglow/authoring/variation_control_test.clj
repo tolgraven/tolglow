@@ -1235,6 +1235,15 @@
               (let [{launched :instance-id :as ack} (at! runtime 9100 launch)]
                 (is (= :accepted (:status ack)) (pr-str ack))
                 (is (= saved (select-keys (get-in (model runtime) [:instances launched :params]) (keys saved))))))
+            (testing "a second page press waits until the first page is presented"
+              (is (= opened (:state (input opened next-page m {:presented nil})))))
+            (testing "a stopped cue's state that no longer fits its effect is pink and inert"
+              (let [m (assoc-in m [:extensions variations/state-key :copy-0 :recent] [{:level 0.5}])
+                    p (project opened m nil)
+                    cell (some #(when (= [1 0] (:position %)) %) (:cells (:view p)))]
+                (is (true? (:stale? cell)))
+                (is (= [100 20 55] (get (:colors p) [1 0])))
+                (is (empty? (:commands (input opened {:type :note-on} m {:position [1 0] :presented (:view p)}))))))
             (testing "Cycle closes the overlay"
               (is (nil? (:state (input opened cycle m {})))))))
         (testing "the Push 2 display names each column's cue in its colour"

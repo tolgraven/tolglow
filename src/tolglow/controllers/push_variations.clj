@@ -7,7 +7,8 @@
             [tolglow.authoring.variation-control :as variations]
             [tolglow.controllers.push-color :as color]
             [tolglow.controllers.push-xyz :as xyz]
-            [tolglow.knob-presets :as knob-presets]))
+            [tolglow.knob-presets :as knob-presets]
+            [tolglow.operator-owned :as operator-owned]))
 
 (def ^:private ratio-grid
   (for [[y values] [[7 [1/8 1/6 1/4 1/3 3/8 1/2 2/3 3/4]]
@@ -221,8 +222,9 @@
 
 (defn- recent-key [model]
   [(get-in model [:extensions variations/state-key])
-   (into [] (map (juxt :id :cue-id :phase :started-at-ms)) (vals (:instances model)))
-   (get-in model [:registry :cues])])
+   (into [] (map (juxt :id :cue-id :phase :started-at-ms (comp :params :definition))) (vals (:instances model)))
+   (get-in model [:registry :cues])
+   (get-in model [:registry :effects])])
 
 (defn- recent-projection
   "Eight cues per page from variations/recent-states. Column x is one cue, pad
@@ -241,6 +243,10 @@
                                  {:keys [slot params digest stale?] :as cell} slots]
                              (cond-> {:position [x slot] :cue-id cue-id :slot slot :digest digest :params params
                                       :running? running?
+                                      ;; A momentary blackout only launches held, from its own pad.
+                                      :launchable? (and (not running?)
+                                                        (not (operator-owned/momentary-blackout-cue?
+                                                              model (get-in model [:registry :cues cue-id]))))
                                       :rgb (recent-cell-rgb cell slot running? (state-rgb color-key swatch params))}
                                instance-id (assoc :instance-id instance-id)
                                stale? (assoc :stale? true))))]
@@ -261,20 +267,23 @@
   [selection {:keys [action position]} {:keys [presented record?]}]
   (cond
     (= :variation/cycle action) {:state (when record? selection)}
+    ;; Until the last page change is presented, a second press waits.
     (#{:variation/previous-page :variation/next-page} action)
-    {:state (update selection :page #(max 0 (min (dec (:pages presented 1))
-                                                 (+ (or % 0) (if (= :variation/previous-page action) -1 1)))))}
+    {:state (if presented
+              (update selection :page #(max 0 (min (dec (:pages presented 1))
+                                                   (+ (or % 0) (if (= :variation/previous-page action) -1 1)))))
+              selection)}
     action {:state selection}
     (nil? position) nil
     :else
-    (let [{:keys [cue-id instance-id slot digest params stale? running?]}
+    (let [{:keys [cue-id instance-id slot digest params stale? running? launchable?]}
           (some #(when (= position (:position %)) %) (:cells presented))]
       {:state selection
        :commands (cond
                    (or (nil? digest) stale?) []
                    (and running? record?) [{:op :cue-variation/pin-recent :instance-id instance-id :slot slot :digest digest}]
                    running? [{:op :cue-variation/recall-recent :instance-id instance-id :slot slot :digest digest}]
-                   record? []
+                   (or record? (not launchable?)) []
                    :else [{:op :cue/launch :cue-id cue-id :launch {:params params}}])})))
 
 (defn- admitted-choice [presented op fields]
