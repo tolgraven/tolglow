@@ -1,11 +1,15 @@
 (ns tolglow.agent-decision
   "Accept one agent decision (#853) as a single owner command.
 
-  A decision is {:id :cancel :move :events} in domain form: :cancel is a
-  vector of selections ({:event-ids [..]} or {:label ..}), :move a vector of
-  {:event-id .. :at|:in|:grid ..}, :events schedule_events events. The owner
-  applies them in that order against one model and refuses the whole
-  decision when any part fails (event-subscribers/decide). This namespace
+  A decision is {:id :configure :cancel :move :events} in domain form:
+  :configure is a vector of {:kind :request :at}, where kind is :auto,
+  :autopilot, :budget, :lighting-scene or :energy-scene and request is what
+  that kind's agent tool takes (only :auto may wait for a line with :at);
+  :cancel is a vector of selections ({:event-ids [..]} or {:label ..}),
+  :move a vector of {:event-id .. :at|:in|:grid ..}, :events schedule_events
+  events. The owner applies them in that order against one model and refuses
+  the whole decision when any part fails (show/configure-decision, then
+  event-subscribers/decide). This namespace
   checks what only the host knows first: the session's scopes, musical
   timing, and whether the decision's basis still holds.
 
@@ -26,6 +30,8 @@
 
 (def ^:private timing-keys [:at :in :grid :delay])
 
+(def configure-kinds #{:auto :autopilot :budget :lighting-scene :energy-scene})
+
 (def ^:private timing-fields
   "Where an event or part gives a duration or position."
   #{:at :in :grid :delay :over :duration})
@@ -42,6 +48,31 @@
         :when (and (map? v) (contains? v :ms))]
     (into [part i] (if (vector? k) k [k]))))
 
+(defn- ms-leaves
+  "Paths under value to millisecond timing: a {:ms ..} duration or a key
+  named ..-ms (auto's :interval-ms, a launch's :duration-ms)."
+  [path value]
+  (cond
+    (map? value) (concat (when (contains? value :ms) [path])
+                         (mapcat (fn [[k v]]
+                                   (if (and (keyword? k) (str/ends-with? (name k) "-ms"))
+                                     [(conj path k)]
+                                     (ms-leaves (conj path k) v)))
+                                 (dissoc value :ms)))
+    (sequential? value) (mapcat (fn [[i v]] (ms-leaves (conj path i) v)) (map-indexed vector value))
+    :else nil))
+
+(defn- configure-ms-paths [decision]
+  (for [[i part] (map-indexed vector (when (sequential? (:configure decision)) (:configure decision)))
+        :when (map? part)
+        path (concat (ms-leaves [:configure i :at] (:at part))
+                     (when (map? (:request part)) (ms-leaves [:configure i :request] (:request part))))]
+    path))
+
+(def ^:private configure-limit
+  "The most configure parts one decision carries (show's own cap)."
+  8)
+
 (defn refusals
   "Host checks for decision from session with scope set, against the model,
   before the owner sees it: each is {:path :code :message}. record, when
@@ -49,7 +80,7 @@
   checked with agent-wire/check-basis."
   [model decision {:keys [scopes record]}]
   (let [scopes (set scopes)
-        {:keys [id events]} decision]
+        {:keys [id events configure]} decision]
     (vec
      (concat
       (when-not (and (string? id) (re-matches #"[A-Za-z0-9_.:-]{1,64}" id))
@@ -61,7 +92,27 @@
         (for [[i e] (map-indexed vector events) :when (not-any? #(contains? e %) timing-keys)]
           {:path [:events i] :code :out-of-scope
            :message "An event without :at, :in, :grid or :delay needs the immediate scope"}))
-      (for [path (ms-paths decision)]
+      (when (and (some? configure) (not (sequential? configure)))
+        [{:path [:configure] :code :invalid-configure :message "Configure parts are a vector"}])
+      (when (and (sequential? configure) (> (count configure) configure-limit))
+        [{:path [:configure] :code :invalid-configure
+          :message (str "A decision configures at most " configure-limit " things")}])
+      (when (and (seq configure) (not (contains? scopes :configure)))
+        [{:path [:configure] :code :out-of-scope :message "This session does not hold the configure scope"}])
+      (for [[i part] (map-indexed vector (when (sequential? configure) configure))
+            :let [kind (when (map? part) (some-> (:kind part) keyword))]
+            refusal [(cond
+                       (not (map? part))
+                       {:code :invalid-configure :message "A configure part is a map {:kind :request :at}"}
+                       (not (configure-kinds kind))
+                       {:code :invalid-configure :message "A configure part is auto, autopilot, budget, lighting-scene or energy-scene"}
+                       (and (:at part) (not= :auto kind))
+                       {:code :timed-configure-unsupported :message "Only auto can wait for a musical line; other configure parts apply now"}
+                       (not (or (nil? (:request part)) (map? (:request part))))
+                       {:code :invalid-configure :message "A configure part's request is a map"})]
+            :when refusal]
+        (assoc refusal :path [:configure i]))
+      (for [path (concat (configure-ms-paths decision) (ms-paths decision))]
         {:path path :code :milliseconds :message "Decisions use musical time (beats, bars, phrases), not milliseconds"})
       (when record
         (for [e (wire/check-basis record model)] (update e :code #(or % :stale-basis))))))))
@@ -80,6 +131,11 @@
         command-id (str session "/" (:id decision))
         command (cond-> {:op :schedule/decide :command-id command-id :decision-id (:id decision)
                          :source {:adapter :agent :session-id session}}
+                  (seq (:configure decision))
+                  (assoc :configure (if (sequential? (:configure decision))
+                                      (mapv #(cond-> % (and (map? %) (some? (:kind %))) (update :kind keyword))
+                                            (:configure decision))
+                                      (:configure decision)))
                   (seq (:cancel decision)) (assoc :cancel (vec (:cancel decision)))
                   (seq (:move decision)) (assoc :move (vec (:move decision)))
                   (seq (:events decision)) (assoc :events (vec (:events decision))))
@@ -89,8 +145,8 @@
       ;; A repeated delivery: its basis has moved on because of the decision
       ;; itself, so answer from the owner's history before any host check.
       cached
-      (if (= (select-keys command [:op :source :cancel :move :events])
-             (select-keys (:command cached) [:op :source :cancel :move :events]))
+      (if (= (select-keys command [:op :source :configure :cancel :move :events])
+             (select-keys (:command cached) [:op :source :configure :cancel :move :events]))
         (:ack cached)
         {:status :rejected :code :command-id-conflict :command-id command-id
          :message "Decision ID reused with different parts"})
