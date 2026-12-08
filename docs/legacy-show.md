@@ -139,8 +139,8 @@ Differences from the legacy cues:
   where `tolglow.param/color` reads `:base-color`, so the light was always a
   neutral grey of `:lightness`, and the shared `:strobe-color` show variable
   only tinted the strobe pads. The import keeps the grey. Pad `[7 0]`, a blank
-  cue whose colour variable edited `:strobe-color`, is skipped: a cue cannot
-  write a show variable or tint other pads yet.
+  cue whose colour knob edited `:strobe-color`, is skipped: cue `:variables`
+  set fixed values rather than a knob, and nothing here reads `:strobe-color`.
 - `main-dimmer` put an override `cue/dimmer` (priority 11000) on `[7 1]`, then
   `param-column` replaced it on the same pad, so it never reached the grid.
   `param-column` also passed `:args [:priority 11000]` in a form `cue/auto`
