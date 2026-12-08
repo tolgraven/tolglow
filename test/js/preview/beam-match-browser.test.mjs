@@ -51,9 +51,11 @@ async function probe() {
     // hold the same surface light on both paths and would hide a difference.
     const compare = scene => {
       const surface = shot(scene, null).light, march = shot(scene, 'raymarch'), analytic = shot(scene, 'haze');
-      let apart = 0, air = 0, marched = 0, drawn = 0, holes = 0;
+      let apart = 0, air = 0, marched = 0, drawn = 0, holes = 0, peak = 0;
+      for (let i = 0; i < surface.length; i++) if (surface[i] <= .002) peak = Math.max(peak, march.light[i]);
       for (let i = 0; i < surface.length; i++) {
-        if (Math.abs(march.light[i] - analytic.light[i]) > .05) apart++;
+        // Visibly different: off by a quarter of the brightest lit air in the view.
+        if (Math.abs(march.light[i] - analytic.light[i]) > .25 * peak) apart++;
         // Lit by the march, all but dark here: a piece of the beam is missing.
         if (march.light[i] > .001 && analytic.light[i] < .5 * march.light[i]) holes++;
         if (surface[i] > .002) continue;
@@ -136,7 +138,7 @@ test('analytic beams match the raymarch from outside and inside the cone, shadow
       assert.ok(view.march > 1 && view.air > .05, `${name}: the beam is visible in the air`);
       // The old cones lost half their light seen along the beam.
       assert.ok(Math.abs(view.ratio - 1) < .08, `${name}: analytic / raymarch ${view.ratio}`);
-      assert.ok(view.apart < .002, `${name}: ${view.apart} of the pixels differ visibly`);
+      assert.ok(view.apart < .0005, `${name}: ${view.apart} of the pixels differ visibly`);
       assert.ok(view.holes <= 10, `${name}: ${view.holes} pixels of the beam are missing`);
       assert.deepEqual(view.marched, [1, 0], 'the march lights the beam on its path only');
     }

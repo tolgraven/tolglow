@@ -148,7 +148,7 @@ export class ShowAtmosphere {
     this.sample = null;
     this.rebase = true;
     this.paintAt = null;
-    this.faint = false;
+    this.faint = this.leftover = this.undecided = false;
   }
   /** Unmixed fog dense enough to see. Without one the room is even haze. */
   get plume() {
@@ -170,7 +170,8 @@ export class ShowAtmosphere {
     if (epoch === this.epoch && (time < prior ||
         (!this.rebase && time === prior && sameSample(sample, this.sample)))) return false;
     const fresh = this.rebase || epoch !== this.epoch || time - prior > 1000;
-    if (fresh) this.faint = false;
+    if (epoch !== this.epoch) this.faint = false;
+    let emitted = false;
     const next = new Map(),
       priorVolume = this.localVolume,
       priorDensity = this.sample?.['mixed-density'];
@@ -185,15 +186,25 @@ export class ShowAtmosphere {
       )
         continue;
       this.localVolume += s['local-m3'];
-      next.set(id, reconcile(s, fresh ? null : this.sources.get(id), time));
+      const before = this.sources.get(id);
+      if (before ? s['emitted-m3'] !== before.emitted : s['local-m3'] > 0) emitted = true;
+      next.set(id, reconcile(s, fresh ? null : before, time));
     }
     this.sources = next;
     this.epoch = epoch;
     this.sample = sample;
     this.rebase = false;
     this.elapsed = 0;
+    // What is left of a faint plume only thins: until a machine emits again
+    // it stays part of the even room, also across a resume, and costs no paint.
+    // New output stays undecided until a paint has measured it.
+    if (emitted) this.undecided = true;
+    this.leftover = this.faint && !this.undecided;
+    if (fresh) this.painted = null;
     this.dirty ||=
-      fresh || this.localVolume > 0 || priorVolume > 0 || priorDensity !== sample['mixed-density'];
+      fresh ||
+      priorDensity !== sample['mixed-density'] ||
+      (!this.leftover && (this.localVolume > 0 || priorVolume > 0));
     return true;
   }
   paint(field, dt) {
@@ -209,11 +220,14 @@ export class ShowAtmosphere {
     const mixed = this.sample['mixed-density'],
       same = this.faint && this.field === field && this.painted === mixed;
     field.data.fill(mixed);
-    let peak = 0;
-    for (const { parcels } of this.sources.values())
-      for (const p of parcels) peak += deposit(field, p, time);
-    this.faint = peak <= (this.faint ? 2 : 1) * FAINT_DENSITY;
-    if (this.faint && peak) field.data.fill(mixed);
+    if (!this.leftover) {
+      let peak = 0;
+      for (const { parcels } of this.sources.values())
+        for (const p of parcels) peak += deposit(field, p, time);
+      this.faint = peak <= (this.faint ? 2 : 1) * FAINT_DENSITY;
+      if (this.faint && peak) field.data.fill(mixed);
+      this.undecided = false;
+    }
     this.dirty = false;
     this.paintAt = time;
     this.field = field;

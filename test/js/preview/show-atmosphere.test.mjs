@@ -133,8 +133,21 @@ test('what is left of a plume joins the even room once it is too thin to see', (
     peak = volume.stats().maximumDensity - 0.1;
   }
   assert.ok(peak > 0 && peak <= 2 * FAINT_DENSITY, `${peak} above the room`);
-  // New output is a plume again.
-  model.accept('venue', sample(91000, [fogger('a', [-4, 0.3, -2], 3.5, 7, 0)], 66, 600));
+  // While the leftover only thins the grid is not painted at all: no parcel
+  // is deposited, also after the view was hidden and its history rebuilt.
+  const cells = volume.data;
+  volume.data = new Proxy(cells, { set() { throw new Error('painted a faint room'); } });
+  model.accept('venue', at(90.75, 66));
+  assert.equal(model.paint(volume, 0), false);
+  volume.data = cells;
+  model.suspend();
+  model.accept('venue', at(140, 66));
+  model.paint(volume, 0);
+  assert.equal(model.plume, false);
+  near(volume.stats().maximumDensity, 0.11);
+  // New output is a plume again, also when a second sample arrives before the paint.
+  model.accept('venue', sample(140500, [fogger('a', [-4, 0.3, -2], 3.5, 7, 0)], 66, 600));
+  model.accept('venue', sample(140600, [fogger('a', [-4, 0.3, -2], 3.45, 7, 0)], 66, 600));
   model.paint(volume, 0);
   assert.equal(model.plume, true);
   assert.ok(volume.stats().maximumDensity > 1);

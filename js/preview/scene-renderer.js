@@ -83,11 +83,6 @@ export class SceneRenderer {
       this.activity = new PreviewActivity(canvas, active => this.changeActivity(active));
     }
     const signal = this.abort.signal;
-    canvas.addEventListener('webglcontextlost', event => { event.preventDefault(); this.lost = true; this.ready = false; this.setStatus('Graphics context lost · waiting for recovery'); }, {signal});
-    canvas.addEventListener('webglcontextrestored', () => {
-      try {this.restorePending = true; if (this.visible) {this.restoreContext(); this.scheduleFrame(0);}}
-      catch (error) { this.fail(error); }
-    }, {signal});
     if (!platform.worker) {
       this.navigation = new CameraNavigator({camera: this.camera, controls: this.controls, canvas,
         room: () => this.room, snapshot: () => this.snapshot, visibleLights: () => this.litIds,
@@ -115,6 +110,14 @@ export class SceneRenderer {
   initialize() {
     this.hdrRequested = !this.platform.worker && hdrDisplayAvailable();
     this.renderer = new THREE.WebGLRenderer({canvas: this.canvas, alpha: this.hdrRequested, antialias: false, powerPreference: 'high-performance', preserveDrawingBuffer: false});
+    // Registered after the renderer's own listeners, so on a restore three has
+    // already reset its state and dropped its programs when ours runs.
+    const signal = this.abort.signal, canvas = this.canvas;
+    canvas.addEventListener('webglcontextlost', event => { event.preventDefault(); this.lost = true; this.ready = false; this.setStatus('Graphics context lost · waiting for recovery'); }, {signal});
+    canvas.addEventListener('webglcontextrestored', () => {
+      try {this.restorePending = true; if (this.visible) {this.restoreContext(); this.scheduleFrame(0);}}
+      catch (error) { this.fail(error); }
+    }, {signal});
     const context = this.renderer.getContext(), debug = context.getExtension('WEBGL_debug_renderer_info');
     this.maxDimension = Math.min(context.getParameter(context.MAX_RENDERBUFFER_SIZE), context.getParameter(context.MAX_TEXTURE_SIZE));
     this.samples = supportedSamples(context);

@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import {prominence, rankLights, assignSlots, crossfadeSlots, holdEmission, screenCoverage, viewFromMatrix, LOD_DEFAULTS} from '../../../js/preview/light-lod.js';
 import {TIERS, lightBudget, MAX_FULL_LIGHTS} from '../../../js/preview/render-quality.js';
 import {FOG_QUALITY, fogRasterScale} from '../../../js/preview/fog-field.js';
-import {roomExit, roomReach} from '../../../js/preview/beams.js';
+import {FakedBeams, roomExit, roomReach} from '../../../js/preview/beams.js';
 
 // Audience camera looking at the stage from the front of a 12 × 5 × 10 m room.
 function audienceView(position = [0, 1.7, 6.5], target = [0, 1.6, -2]) {
@@ -272,4 +272,17 @@ test('a light dark for longer than the hold releases its slot', () => {
   assert.ok(released > 60 && (released - 60) / 60 <= LOD_DEFAULTS.hold + 2 / 60, `released at frame ${released}`);
   // A spare light takes the freed slot and is lit by then.
   assert.equal(history.at(-1).slots.filter(Boolean).length, 8);
+});
+
+test('a beam shadow takes a slot within the limit and carries its light\'s slot weight', () => {
+  const beams = new FakedBeams(8);
+  try {
+    const beam = {position: [0, 3, 0], direction: [0, -1, 0], color: [1, 1, 1], radius: .1, tangent: .2, reach: 3, apexDistance: .5};
+    beams.shadowLimit = 2;
+    beams.update([{...beam, shadow: {}, shadowWeight: .4}, beam, {...beam, shadow: {}}, {...beam, shadow: {}, shadowWeight: 1}, {...beam, shadow: {}, shadowWeight: 3}]);
+    const pairs = Array.from({length: 5}, (_, i) => [beams.attributes.shadow.getX(i), beams.attributes.shadow.getY(i)]);
+    // Slot (or -1) and how much of the shadow applies: a fading light's shadow fades with it.
+    assert.deepEqual(pairs.map(([slot, weight]) => [slot, Math.round(weight * 100) / 100]), [[0, .4], [-1, 0], [1, 1], [-1, 0], [-1, 0]]);
+    assert.deepEqual(beams.stats(), {count: 5, capacity: 8, shadows: 2});
+  } finally { beams.dispose(); }
 });

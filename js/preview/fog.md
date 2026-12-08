@@ -118,8 +118,11 @@ dithered samples cover the optical cone where the march needs dozens of steps
 through mostly empty air. The halo takes three fixed nodes for each of its two
 parts, crowded toward the core's edge where it is brightest (no dither: so few
 dithered samples would leave grain in a faint glow). Against a brute-force
-integral of the same model the core is exact and the halo stays within 1% of
-the beam's peak for beams of 5° and wider (within 6% for a 2° pencil). The first
+integral of the same model the core is exact on average over the dither (one
+pixel can be off by up to 10% where the eye is inside the cone or a wall cuts
+the ray), and the halo stays within 1% of the beam's peak for half-angles of 5°
+and wider (4% at 2°). Where only the halo is in view, its error relative to its
+own faint level reaches 10%. The first
 `budget.shadows` beams whose light has a shadow map take one comparison tap per
 sample; the shadow's strength follows the light's slot weight, so it fades in
 with a handover. In a plume the density grid is read at every sample and three
