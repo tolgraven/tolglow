@@ -48,6 +48,7 @@
             [tolglow.surface.push-3 :as push-3-surface]
             [tolglow.surface.push-3-roles :as push-3-roles]
             [tolglow.surface.action-bindings :as action-bindings]
+            [tolglow.surface.push-3-animations :as push-3-animations]
             [tolglow.surface.push-staging :as push-staging]
             [tolglow.surface.x-touch :as x-touch]
             [tolglow.effects.variable-blocks :as variable-blocks]
@@ -2824,10 +2825,11 @@
               _ (when (= scope :section-patterns) (section-patterns/override-settings settings))
               _ (when (= scope :studio) (registry/validate-public-query-ids! (:public-queries settings)))
               _ (when (= scope :lighting-capacity) (capacity/settings settings))
-              settings (cond-> settings (= scope :controllers) action-bindings/normalize-settings)
+              settings (cond-> settings (= scope :controllers) (-> action-bindings/normalize-settings push-3-animations/normalize-settings))
               _ (when (= scope :controllers)
                   (surface/validate-settings! settings)
-                  (action-bindings/validate-settings! settings))
+                  (action-bindings/validate-settings! settings)
+                  (push-3-animations/validate-settings! settings))
               ;; The grace that keeps agents off a touched control is the operator's (#854).
               _ (when (= scope human-holds/settings-scope)
                   (when (human-holds/agent-source? (:source payload))
@@ -7792,6 +7794,7 @@
                                      (some? (:macro-editor options)) (some? (:studio-mode options))
                                      (some? (:auto-page options)) (some? (:spread-mode options)) (some? (:action-bindings options))
                                      (some? (:button-animations options))
+                                     (seq (get-in (:model @(:state runtime)) (conj push-3-animations/settings-path :push-3)))
                                      ;; Bindings the show stores for Push 3 (#1326).
                                      (seq (get-in (:model @(:state runtime)) (conj action-bindings/settings-path :push-3)))
                                      (some? (:velocity-button options))

@@ -29,8 +29,8 @@
   (is (= [255 136 0 255] (animations/rgbw {:color [255.0 136.0 0.0 1.0]})))
   (is (= [64 34 0 64] (animations/rgbw {:color [255.0 136.0 0.0 0.5] :opacity 0.5})) "Alpha and opacity dim it")
   (is (= {100 [1.0 (/ 136 255.0) 0.0]}
-         (animations/steady-palette {:layout layout :button-animations {:note "glow 1s"}
-                                     :animation-css "@keyframes glow { from { color: #000 } to { color: #f80 } }"}))
+         (animations/steady-palette (animations/compile-animations {:layout layout :button-animations {:note "glow 1s"}
+                                                                    :animation-css "@keyframes glow { from { color: #000 } to { color: #f80 } }"})))
       "The mirror shows the brightest keyframe"))
 
 (deftest an-animated-button-shows-exact-colours-in-step
@@ -83,3 +83,40 @@
           [[_ r]] (map slot-rgbw (writes (:midi later)))]
       (is (<= 126 r 129) "Two seconds at 60 BPM is beat 2 of 4, though the model's frame is still at beat 0"))
     (is (= [[0xb0 28 0]] (:midi ((:stop profile) (:state frame) model {:time-ms 3000} false))) "Stop turns it off")))
+
+(deftest a-show-stores-animations-every-push-3-reads-live
+  (testing "JSON text becomes keywords, and bad entries are refused"
+    (is (= {:button-animations {:push-3 {:lock "tolglow-blink 1bar steps(2) infinite"}}}
+           (animations/validate-settings! (animations/normalize-settings {:button-animations {"push-3" {"lock" "tolglow-blink 1bar steps(2) infinite"}}}))))
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"no @keyframes \"nope\""
+                          (animations/validate-settings! {:button-animations {:push-3 {:lock "nope 1s"}}})))
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"is not :push-3"
+                          (animations/validate-settings! {:button-animations {:push-2 {:lock "tolglow-blink 1s"}}})))
+    (is (some? (animations/validate-settings! {:button-animations {:push-3 {:lock "glow 1s"}} :animation-css glow}))
+        "Keyframes may come from the stored CSS"))
+  (let [profile (animations/wrap {:feedback (fn [state _ _] {:state state :midi [[0xb0 83 9]]})
+                                  :stop (fn [state _ _ _] {:state state})}
+                                 {:layout layout :button-animations {:note "glow 1s"} :animation-css glow})
+        stored (fn [m] (assoc-in {:time-ms 0 :transport {}} [:settings :controllers] m))
+        f1 ((:feedback profile) {} (stored {:button-animations {:push-3 {:lock "tolglow-blink 1s steps(2) infinite" :nope "tolglow-blink 1s"}}}) {:time-ms 0})]
+    (is (some #{[0xb0 83 100]} (:midi f1)) "Lock, from the show, gets the first slot (the button the layout lacks is skipped)")
+    (is (some #{[0xb0 28 101]} (:midi f1)) "Note, the session's own, the next")
+    (is (not-any? #{[0xb0 83 9]} (:midi f1)) "Lower layers wait on Lock")
+    (let [f2 ((:feedback profile) (:state f1) (stored {}) {:time-ms 50})]
+      (is (some #{[0xb0 83 9]} (:midi f2)) "Removed from the show: Lock gets its own light back")
+      (is (some #{[0xb0 28 100]} (:midi f2)) "and Note moves to the first slot"))))
+
+(deftest stored-through-the-settings-scope
+  (let [{:keys [runtime tick!] :as h} (#'capture/harness)]
+    (try
+      (let [store! (fn [values]
+                     (let [reply (show/submit! runtime :settings {:scope :controllers :values values})]
+                       (tick!)
+                       (deref reply 1000 ::missing)))]
+        (is (= :rejected (:status (store! {:button-animations {"push-3" {"note" "nope 1s"}}}))) "Unknown keyframes are refused")
+        (is (= :accepted (:status (store! {:button-animations {"push-3" {"note" "glow 1s linear infinite"}} :animation-css glow}))))
+        (let [device (#'capture/connect-3! h "p3" {:layout layout :vector-encoders nil :encoder-bindings {}})]
+          (#'capture/refresh-3! h device)
+          (is (some #{[0xb0 28 100]} (#'capture/take-sent! h "p3"))
+              "A Push 3 with no animations of its own runs the show's")))
+      (finally (show/stop! runtime)))))

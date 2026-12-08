@@ -867,7 +867,11 @@ plan in #1447.
 `tolglow-breathe`. Durations and delays may be in beats or bars (`2beats`,
 `1bar`) and then follow the transport. Each animated button gets a palette
 slot (100-120) whose exact colour is rewritten at most every 40 ms. The
-Studio mirror shows the brightest keyframe colour, steady. The parser and
+Studio mirror shows the brightest keyframe colour, steady. A show can store
+animations for every Push 3 in the `:controllers` settings scope,
+`{:button-animations {:push-3 {:lock "..."}} :animation-css "@keyframes ..."}`;
+connected sessions pick them up live, and a session's own
+`:button-animations` win per button. The parser and
 sampler (`tolglow.surface.css-animation`) match Chromium's computed colours;
 `dev/studio/css-animation-fixture.mjs` regenerates the comparison.
 

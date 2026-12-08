@@ -153,9 +153,10 @@
   colour each captured button shows now, as its LED was last sent, for
   Studio's mirror (#1439). Dark buttons are left out; a blinking role
   button reads as its lit colour, so the mirror doesn't change on every
-  blink; the backlight slot reads as its written colour."
-  [{:keys [layout pad-leds] :as options}]
-  (let [palette (merge (:palette default-leds) (:palette pad-leds) (animations/steady-palette options))
+  blink; the backlight slot reads as its written colour, an animated
+  button as its animation's brightest keyframe colour."
+  [{:keys [layout pad-leds]}]
+  (let [palette (merge (:palette default-leds) (:palette pad-leds))
         by-cc (into {} (keep (fn [[id address]]
                                (let [{:keys [channel controller]} (if (int? address) {:controller address} address)]
                                  (when (and (= 0 (or channel 0)) (int? controller)) [controller id]))))
@@ -169,7 +170,8 @@
                        (when-let [value (if (contains? (::roles/blinking state) id) lit (when (pos? last) last))]
                          (if (= value roles/backlight-slot)
                            [id backlight]
-                           (when-let [rgb (get palette value)] (when (some pos? rgb) [id (hex rgb)])))))))
+                           (when-let [rgb (or (get (::animations/steady state) value) (get palette value))]
+                             (when (some pos? rgb) [id (hex rgb)])))))))
              (get state button-leds-key))))))
 
 (def ^:private user-pads-cache

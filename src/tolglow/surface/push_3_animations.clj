@@ -74,9 +74,9 @@
     [0 0 0 0]))
 
 (defn steady-palette
-  "{slot [r g b]} (0-1) of each animated button's brightest keyframe
+  "{slot [r g b]} (0-1) of each compiled animation's brightest keyframe
   colour, for Studio's mirror (push-3/button-colors)."
-  [options]
+  [compiled]
   (into {}
         (map (fn [[_ {:keys [slot frames]}]]
                (let [colors (keep (fn [f] (some-> (or (get-in f [:props :background-color]) (get-in f [:props :color]))
@@ -84,7 +84,75 @@
                                   frames)
                      [r g b] (if (seq colors) (apply max-key #(reduce + (take 3 %)) colors) [0 0 0])]
                  [slot (mapv #(/ % 255.0) [r g b])])))
-        (compile-animations options)))
+        compiled))
+
+(def settings-path
+  "Where a show stores button animations: {:push-3 {button \"css animation\"}}
+  beside :animation-css (@keyframes text), in the :controllers settings
+  scope. Every Push 3 session reads them live; its own :button-animations
+  win per button."
+  [:settings :controllers :button-animations])
+
+(defn normalize-settings
+  "The :controllers settings with stored animations keyed by keywords, as
+  JSON writes them as text."
+  [controllers]
+  (cond-> controllers
+    (map? (:button-animations controllers))
+    (update :button-animations
+            (fn [kinds] (into {} (for [[k v] kinds]
+                                   [(keyword (name k)) (if (map? v) (into {} (for [[b css] v] [(keyword (name b)) css])) v)]))))))
+
+(defn validate-settings!
+  "Throws ex-info (:code :invalid-button-animations) unless the stored
+  animations are {:push-3 {button css}} whose keyframes exist (built in or
+  in :animation-css), at most one per slot."
+  [{:keys [button-animations animation-css] :as controllers}]
+  (when (or (contains? controllers :button-animations) (contains? controllers :animation-css))
+    (let [problems
+          (cond
+            (and (some? animation-css) (not (string? animation-css))) [":animation-css must be text"]
+            (and (some? button-animations) (not (map? button-animations))) ["Stored button animations must be a map of device kinds"]
+            :else
+            (for [[kind by-button] button-animations
+                  problem (cond
+                            (not= :push-3 kind) [(str kind " is not :push-3")]
+                            (not (map? by-button)) [(str kind " animations must be a map")]
+                            (> (count by-button) (count slots)) [(str "At most " (count slots) " animated buttons")]
+                            :else (let [keyframes (merge library (css/parse-keyframes (or animation-css "")))]
+                                    (keep (fn [[button shorthand]]
+                                            (cond
+                                              (not (keyword? button)) (str button " is not a Push 3 button ID")
+                                              (not (string? shorthand)) (str button ": the animation must be CSS text")
+                                              (not (seq (get keyframes (:name (css/parse-animation shorthand)))))
+                                              (str button ": no @keyframes " (pr-str (:name (css/parse-animation shorthand))))))
+                                          by-button)))]
+              problem))]
+      (when (seq problems)
+        (throw (ex-info (str "Button animations: " (first problems))
+                        {:code :invalid-button-animations :problems (vec problems)})))))
+  controllers)
+
+(defn- live-animations
+  "The session's own animations and the show's stored ones for buttons its
+  layout has and it doesn't animate itself, compiled together; the session's
+  alone when the stored ones can't be used (logged once per change)."
+  [options cache model]
+  (let [stored (get-in model (conj settings-path :push-3))
+        stored-css (get-in model [:settings :controllers :animation-css])
+        k [stored stored-css]]
+    (if (= k (:key @cache))
+      (:compiled @cache)
+      (let [session (:button-animations options)
+            usable (into {} (filter (fn [[b _]] (and (get-in options [:layout :buttons b]) (not (contains? session b))))) stored)
+            compiled (try (compile-animations (assoc options
+                                                     :button-animations (merge usable session)
+                                                     :animation-css (str stored-css "\n" (:animation-css options))))
+                          (catch Exception error
+                            (timbre/warn "Stored Push button animations not used:" (.getMessage error))
+                            (compile-animations options)))]
+        (reset! cache {:key k :compiled compiled})
+        compiled))))
 
 (def ^:private apply-palette
   "Reapply the palette (Push 2/3 MIDI interface, command 0x05)."
@@ -118,50 +186,66 @@
         {:keys [channel controller]} (if (int? a) {:controller a} a)]
     [(bit-or 0xb0 (or channel 0)) controller]))
 
-(defn wrap
-  "Wrap a Push 3 profile so the animated buttons run their animations
-  (compiled by compile-animations from options)."
-  [profile {:keys [layout] :as options}]
-  (let [animated (compile-animations options)
-        addresses (into {} (map (fn [[button _]] [(address layout button) button])) animated)
-        {:keys [feedback stop]} profile]
-    (if (empty? animated)
-      profile
-      (cond-> profile
-        feedback
-        (assoc :feedback
-               (fn [state model envelope]
-                 (let [base (feedback state model envelope)
-                       current (:state base state)
-                       time (long (or (:time-ms envelope) 0))
-                       start (or (::start current) time)
-                       ctx (context model time start)
-                       written (::written current {})
-                       due? (or (nil? (::written-at current)) (>= (- time (::written-at current)) min-write-ms))
-                       desired (when due?
-                                 (into {} (keep (fn [[button {:keys [slot] :as a}]]
-                                                  (some->> (sample-rgbw button a ctx) (vector slot))))
-                                       animated))
-                       changed (into (sorted-map) (remove (fn [[slot v]] (= v (get written slot)))) desired)
-                       writes (vec (concat (map (fn [[slot v]] (first (roles/palette-write slot v))) changed)
-                                           (when (seq changed) [apply-palette])))
-                       assigned (::assigned current #{})
-                       assign (vec (for [[addr button] (sort-by (comp str val) addresses) :when (not (assigned button))]
-                                     (conj addr (get-in animated [button :slot]))))
-                       held (remove #(and (vector? %) (= 3 (count %)) (contains? addresses [(first %) (second %)])) (:midi base))]
-                   (assoc base
-                          ;; Slots are written before a button is first pointed at them.
-                          :midi (-> [] (into held) (into writes) (into assign))
-                          :state (cond-> (assoc current ::start start ::assigned (into assigned (keys animated)))
-                                   (seq changed) (assoc ::written (merge written changed) ::written-at time))))))
-        stop
-        (assoc :stop (fn [state model envelope disconnected?]
-                       (let [result (or (stop state model envelope disconnected?) {:state state})]
-                         (cond-> (update result :state #(dissoc (or % state) ::start ::written ::written-at ::assigned))
-                           (not disconnected?)
-                           (update :midi (fnil into []) (map #(conj % 0) (sort (keys addresses))))))))))))
-
 (def state-keys
   "This wrap's state keys, for push-3's own-keys."
-  [::start ::written ::written-at ::assigned])
+  [::start ::written ::written-at ::assigned ::below ::steady])
+
+(defn wrap
+  "Wrap a Push 3 profile so its animated buttons (the session's
+  :button-animations, refused at connect when invalid, and the show's
+  stored ones, read live) run their animations. A button that stops being
+  animated gets back what lower layers last sent it."
+  [profile {:keys [layout] :as options}]
+  (compile-animations options)
+  (let [cache (atom nil)
+        {:keys [feedback stop]} profile]
+    (cond-> profile
+      feedback
+      (assoc :feedback
+             (fn [state model envelope]
+               (let [base (feedback state model envelope)
+                     current (:state base state)
+                     animated (live-animations options cache model)
+                     addresses (into {} (map (fn [[button _]] [(address layout button) button])) animated)
+                     below (reduce (fn [m message] (if (and (vector? message) (= 3 (count message)))
+                                                     (assoc m [(first message) (second message)] message) m))
+                                   (::below current {}) (:midi base))
+                     assigned (::assigned current {})]
+                 (if (and (empty? animated) (empty? assigned))
+                   base
+                   (let [time (long (or (:time-ms envelope) 0))
+                         start (or (::start current) time)
+                         ctx (context model time start)
+                         written (::written current {})
+                         due? (or (nil? (::written-at current)) (>= (- time (::written-at current)) min-write-ms))
+                         desired (when due?
+                                   (into {} (keep (fn [[button {:keys [slot] :as a}]]
+                                                    (some->> (sample-rgbw button a ctx) (vector slot))))
+                                         animated))
+                         changed (into (sorted-map) (remove (fn [[slot v]] (= v (get written slot)))) desired)
+                         writes (vec (concat (map (fn [[slot v]] (first (roles/palette-write slot v))) changed)
+                                             (when (seq changed) [apply-palette])))
+                         assign (vec (for [[addr button] (sort-by (comp str val) addresses)
+                                           :let [slot (get-in animated [button :slot])]
+                                           :when (not= slot (get assigned button))]
+                                       (conj addr slot)))
+                         released (vec (for [[button _] (sort-by (comp str key) assigned)
+                                             :when (not (contains? animated button))
+                                             :let [addr (address layout button)]]
+                                         (or (get below addr) (conj addr 0))))
+                         held (remove #(and (vector? %) (= 3 (count %)) (contains? addresses [(first %) (second %)])) (:midi base))]
+                     (assoc base
+                            ;; Slots are written before a button is pointed at them.
+                            :midi (-> [] (into held) (into writes) (into assign) (into released))
+                            :state (cond-> (assoc current ::start start ::below below
+                                                  ::assigned (into {} (map (fn [[b {:keys [slot]}]] [b slot])) animated)
+                                                  ::steady (steady-palette animated))
+                                     (seq changed) (assoc ::written (merge written changed) ::written-at time))))))))
+      stop
+      (assoc :stop (fn [state model envelope disconnected?]
+                     (let [result (or (stop state model envelope disconnected?) {:state state})]
+                       (cond-> (update result :state #(apply dissoc (or % state) state-keys))
+                         (not disconnected?)
+                         (update :midi (fnil into []) (map #(conj (address layout %) 0) (sort-by str (keys (::assigned state))))))))))))
+
 
