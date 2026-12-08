@@ -777,6 +777,7 @@
         {:keys [enabled? target]} (events/auto-activity db)
         percent (js/Math.round (* 100 target))]
     [row/row {:id "perform/wander" :title "Let it wander" :body-class "auto-panel"
+              :agent (events/agent-label (get-in db [:show :auto :configured-by]))
               :status (if (get-in db [:show :auto :enabled?]) :active :faint)
               :values [["" [:span#auto-status (if (get-in db [:show :auto :enabled?]) "Auto mode · on" "Auto mode · off")]]
                        ["" (when (get-in db [:show :auto :enabled?]) (not-empty (events/auto-summary db)))]]}

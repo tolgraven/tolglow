@@ -553,6 +553,7 @@
         (is (= 0.3 (effective h)))
         (is (= :accepted (:status (tool! h "configure_energy_autopilot" bright-autopilot))))
         (is (= agent-source (get-in (model h) [:extensions :tolglow.autopilot/configured-by])))
+        (is (= agent-source (get-in (show/snapshot (:rt h)) [:autopilot :configured-by])) "Studio sees who configured it")
         (is (= 0.3 (autopilot-peak h)))
         (is (empty? (autopilot-launches h)))
         (is (= :agent-budget-loosening (get-in (model h) [:extensions :tolglow.autopilot/run :last-action :code]))
@@ -565,7 +566,8 @@
           (is (= :accepted (:status (tool! h "configure_energy_autopilot" bright-autopilot))))
           (is (= agent-source (get-in (model h) [:extensions :tolglow.autopilot/configured-by])))
           (is (= :accepted (:status (submit-as! h :settings studio {:scope :autopilot :values {:enabled? false}}))))
-          (is (nil? (get-in (model h) [:extensions :tolglow.autopilot/configured-by]))))
+          (is (nil? (get-in (model h) [:extensions :tolglow.autopilot/configured-by])))
+          (is (not (contains? (:autopilot (show/snapshot (:rt h))) :configured-by)) "no tag once cleared"))
         (testing "an agent stopping it leaves no mark for the operator's next start"
           (is (= :accepted (:status (tool! h "configure_energy_autopilot" (assoc bright-autopilot :enabled? true)))))
           (is (= :accepted (:status (tool! h "configure_energy_autopilot" {:enabled? false}))))

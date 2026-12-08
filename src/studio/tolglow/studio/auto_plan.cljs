@@ -261,6 +261,7 @@
         dirty? (some? (get-in db (conj ui-path :draft)))
         cue-options (sort (map (comp wire :id) (get-in db [:show :cues])))]
     [row/row {:id "perform/wander-plan" :title "Plan the wandering" :body-class "auto-panel auto-plan-panel"
+              :agent (events/agent-label (get-in db [:show :auto :configured-by]))
               :status (cond dirty? :warning (seq (:sections (saved-config db))) :active :else :faint)
               :values [["" [:span#auto-plan-status
                             (str (count (:sections (saved-config db))) " sections · " (count (get-in (saved-config db) [:randomize :palette])) " colours"

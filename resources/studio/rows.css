@@ -164,7 +164,24 @@
   color: var(--status-info);
   flex: none;
   font-size: var(--font-xxs);
+  max-width: 10rem;
+  overflow: hidden;
   padding: 0 var(--space-xxs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The first line of an agent-configured row's body (#1517). */
+@media (max-width: 37.5rem) {
+  .row__agent-who { display: none; }
+}
+
+.row__agent-note {
+  border-left: var(--line-width-hair) solid var(--status-info-line);
+  color: var(--status-info);
+  font-size: var(--font-xs);
+  margin: 0 0 var(--space-xs);
+  padding-left: var(--space-xs);
 }
 
 .row__values {

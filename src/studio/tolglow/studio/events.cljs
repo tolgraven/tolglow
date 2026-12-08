@@ -286,6 +286,12 @@
               nil "show"
               (if (some? session-id) (str kind " " session-id) kind))}))
 
+(defn agent-label
+  "The tag text for an agent session that set something up (#901, #1517), as
+  source-poster names it; nil when nothing marked it."
+  [source]
+  (when (map? source) (:label (source-poster nil source))))
+
 (defn owns-cue-launch? [db {:keys [source]}]
   (and (#{"web" :web} (:adapter source)) (= (:session db) (:session-id source))))
 

@@ -412,8 +412,9 @@
         controls (edited :autopilot settings draft)
         busy? @(rf/subscribe [::busy])
         ui @(rf/subscribe [::policy/form])
-        running? @(rf/subscribe [::effective-enabled])]
-    [row/row {:id "perform/autopilot" :title "Energy autopilot" :body-class "scene-controls conduct"
+        running? @(rf/subscribe [::effective-enabled])
+        agent (events/agent-label (:configured-by @(rf/subscribe [::report])))]
+    [row/row {:id "perform/autopilot" :title "Energy autopilot" :body-class "scene-controls conduct" :agent agent
               :status (if running? :active :faint)
               :values [["" [reading :brightness "brightness"]] ["" [reading :activity "activity"]]]
               :control [enable :autopilot "Enable autopilot" (:enabled? settings) busy?]}
