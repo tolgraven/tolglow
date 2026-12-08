@@ -49,7 +49,7 @@
             (is (some #{[0xb0 28 100]} first-frame))))
         (swap! time + 20) (refresh!)
         (is (empty? (writes (sent))) "No write sooner than min-write-ms")
-        (reset! time (+ (::animations/start (:local @(:state device))) 500)) (refresh!)
+        (reset! time (+ (get-in (:local @(:state device)) [::animations/starts :note]) 500)) (refresh!)
         (let [[[slot r g b w]] (map slot-rgbw (writes (sent)))]
           (is (= 100 slot))
           (is (<= 126 r 129) "Half way to orange")
@@ -120,3 +120,27 @@
           (is (some #{[0xb0 28 100]} (#'capture/take-sent! h "p3"))
               "A Push 3 with no animations of its own runs the show's")))
       (finally (show/stop! runtime)))))
+
+(deftest released-and-reassigned-buttons-show-the-right-thing
+  (let [sent-once (atom [[0xb0 83 9]])
+        profile (animations/wrap {:feedback (fn [state _ _] (let [m @sent-once] (reset! sent-once []) {:state state :midi m}))
+                                  :stop (fn [state _ _ _] {:state state})}
+                                 {:layout layout :button-animations {:note "glow 1s"} :animation-css glow})
+        stored (fn [m t] (assoc-in {:time-ms t :transport {}} [:settings :controllers] m))
+        lock {:button-animations {:push-3 {:lock "tolglow-pulse 2s infinite"}}}
+        f0 ((:feedback profile) {} (stored {} 0) {:time-ms 0})
+        f1 ((:feedback profile) (:state f0) (stored lock 10) {:time-ms 10})]
+    (testing "a slot pointed at within 40 ms of the last write is written in that frame"
+      (is (some #{[0xb0 83 100]} (:midi f1)))
+      (is (some #(= [0xf0 0x00 0x21 0x1d 0x01 0x01 0x03 100] (take 8 %)) (:midi f1)))
+      (is (some #(= [0xf0 0x00 0x21 0x1d 0x01 0x01 0x03 101] (take 8 %)) (:midi f1)) "and the moved one"))
+    (is (= 10 (get-in (:state f1) [::animations/starts :lock])) "A button added later starts its clock then")
+    (let [f2 ((:feedback profile) (:state f1) (stored {} 20) {:time-ms 20})]
+      (is (some #{[0xb0 83 9]} (:midi f2)) "Released, Lock gets the light its layer sent once, before it was animated"))))
+
+(deftest a-sessions-keyframes-leave-the-shows-alone
+  (let [compiled (animations/compile-animations {:layout layout :button-animations {:note "glow 1s" :lock "glow 1s"}
+                                                 :animation-css glow :stored-buttons #{:lock}
+                                                 :stored-css "@keyframes glow { from { color: #00f } to { color: #00f } }"})]
+    (is (= [0.0 0.0 255.0 1.0] (get-in compiled [:lock :frames 0 :props :color])) "The show's own glow")
+    (is (= [0.0 0.0 0.0 1.0] (get-in compiled [:note :frames 0 :props :color])) "The session's")))

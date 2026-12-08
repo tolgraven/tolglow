@@ -5,7 +5,7 @@
   (\"blink 1bar steps(2) infinite\"), its keyframes coming from
   :animation-css (@keyframes text) or the built-in library below. Musical
   durations follow the show's transport beat and meter; clock ones start
-  when the session connects. Each animated button owns a palette slot
+  when the button starts animating. Each animated button owns a palette slot
   (slots, in sorted button order) and is sent that slot once; its sampled
   colour is then written into the slot (SysEx 0x03, one 0x05 apply for the
   frame's writes) whenever it changes, at most every min-write-ms, so the
@@ -36,8 +36,10 @@
 
 (defn compile-animations
   "{button {:slot :animation :frames}} for :button-animations and
-  :animation-css, or throws ex-info naming what is wrong."
-  [{:keys [button-animations animation-css layout pad-leds cue-grid]}]
+  :animation-css, or throws ex-info naming what is wrong. Buttons in
+  stored-buttons take their keyframes from stored-css instead (the show's
+  animations, so a session's own @keyframes can't change them)."
+  [{:keys [button-animations animation-css layout pad-leds cue-grid stored-buttons stored-css]}]
   (when (> (count button-animations) (count slots))
     (throw (ex-info (str "At most " (count slots) " animated buttons") {:count (count button-animations)})))
   ;; Another part would point LEDs at a slot whose colour keeps changing.
@@ -47,10 +49,12 @@
       (throw (ex-info (str "A session palette names palette slots " (str/join ", " (sort (distinct named)))
                            ", which animated buttons rewrite")
                       {:slots (sort (distinct named))}))))
-  (let [keyframes (merge library (css/parse-keyframes (or animation-css "")))]
+  (let [own (merge library (css/parse-keyframes (or animation-css "")))
+        stored (merge library (css/parse-keyframes (or stored-css "")))]
     (into {}
           (map (fn [slot [button shorthand]]
-                 (let [animation (css/parse-animation shorthand)
+                 (let [keyframes (if (contains? stored-buttons button) stored own)
+                       animation (css/parse-animation shorthand)
                        frames (get keyframes (:name animation))]
                    (when-not (get-in layout [:buttons button])
                      (throw (ex-info (str "No button " button " in the layout") {:button button})))
@@ -93,6 +97,8 @@
   win per button."
   [:settings :controllers :button-animations])
 
+(defn- keywordish [x] (if (and (string? x) (seq x)) (keyword x) x))
+
 (defn normalize-settings
   "The :controllers settings with stored animations keyed by keywords, as
   JSON writes them as text."
@@ -101,7 +107,7 @@
     (map? (:button-animations controllers))
     (update :button-animations
             (fn [kinds] (into {} (for [[k v] kinds]
-                                   [(keyword (name k)) (if (map? v) (into {} (for [[b css] v] [(keyword (name b)) css])) v)]))))))
+                                   [(keywordish k) (if (map? v) (into {} (for [[b css] v] [(keywordish b) css])) v)]))))))
 
 (defn validate-settings!
   "Throws ex-info (:code :invalid-button-animations) unless the stored
@@ -144,10 +150,10 @@
     (if (= k (:key @cache))
       (:compiled @cache)
       (let [session (:button-animations options)
-            usable (into {} (filter (fn [[b _]] (and (get-in options [:layout :buttons b]) (not (contains? session b))))) stored)
-            compiled (try (compile-animations (assoc options
-                                                     :button-animations (merge usable session)
-                                                     :animation-css (str stored-css "\n" (:animation-css options))))
+            compiled (try (let [usable (into {} (filter (fn [[b _]] (and (get-in options [:layout :buttons b]) (not (contains? session b)))))
+                                             (when (map? stored) stored))]
+                            (compile-animations (assoc options :button-animations (merge usable session)
+                                                       :stored-buttons (set (keys usable)) :stored-css stored-css)))
                           (catch Exception error
                             (timbre/warn "Stored Push button animations not used:" (.getMessage error))
                             (compile-animations options)))]
@@ -159,7 +165,7 @@
   [0xf0 0x00 0x21 0x1d 0x01 0x01 0x05 0xf7])
 
 (defn- context
-  "The sampling moment: time since connect, and the transport beat projected
+  "The sampling moment: time since the button started animating, and the transport beat projected
   from the model's last frame to time-ms at the tempo while it plays (as
   afterglow.control.model's start clock does), so a beat animation moves
   between engine frames."
@@ -188,7 +194,7 @@
 
 (def state-keys
   "This wrap's state keys, for push-3's own-keys."
-  [::start ::written ::written-at ::assigned ::below ::steady])
+  [::starts ::written ::written-at ::assigned ::below ::steady])
 
 (defn wrap
   "Wrap a Push 3 profile so its animated buttons (the session's
@@ -212,23 +218,25 @@
                                    (::below current {}) (:midi base))
                      assigned (::assigned current {})]
                  (if (and (empty? animated) (empty? assigned))
-                   base
+                   ;; Still note what lower layers send, for a button animated later and released.
+                   (assoc base :state (assoc current ::below below))
                    (let [time (long (or (:time-ms envelope) 0))
-                         start (or (::start current) time)
-                         ctx (context model time start)
+                         ;; A clock animation runs from when its button started animating.
+                         starts (into {} (map (fn [[b _]] [b (get (::starts current) b time)])) animated)
                          written (::written current {})
-                         due? (or (nil? (::written-at current)) (>= (- time (::written-at current)) min-write-ms))
-                         desired (when due?
-                                   (into {} (keep (fn [[button {:keys [slot] :as a}]]
-                                                    (some->> (sample-rgbw button a ctx) (vector slot))))
-                                         animated))
-                         changed (into (sorted-map) (remove (fn [[slot v]] (= v (get written slot)))) desired)
-                         writes (vec (concat (map (fn [[slot v]] (first (roles/palette-write slot v))) changed)
-                                             (when (seq changed) [apply-palette])))
                          assign (vec (for [[addr button] (sort-by (comp str val) addresses)
                                            :let [slot (get-in animated [button :slot])]
                                            :when (not= slot (get assigned button))]
                                        (conj addr slot)))
+                         ;; A newly pointed button's slot is written in the same frame.
+                         due? (or (seq assign) (nil? (::written-at current)) (>= (- time (::written-at current)) min-write-ms))
+                         desired (when due?
+                                   (into {} (keep (fn [[button {:keys [slot] :as a}]]
+                                                    (some->> (sample-rgbw button a (context model time (starts button))) (vector slot))))
+                                         animated))
+                         changed (into (sorted-map) (remove (fn [[slot v]] (= v (get written slot)))) desired)
+                         writes (vec (concat (map (fn [[slot v]] (first (roles/palette-write slot v))) changed)
+                                             (when (seq changed) [apply-palette])))
                          released (vec (for [[button _] (sort-by (comp str key) assigned)
                                              :when (not (contains? animated button))
                                              :let [addr (address layout button)]]
@@ -237,7 +245,7 @@
                      (assoc base
                             ;; Slots are written before a button is pointed at them.
                             :midi (-> [] (into held) (into writes) (into assign) (into released))
-                            :state (cond-> (assoc current ::start start ::below below
+                            :state (cond-> (assoc current ::starts starts ::below below
                                                   ::assigned (into {} (map (fn [[b {:keys [slot]}]] [b slot])) animated)
                                                   ::steady (steady-palette animated))
                                      (seq changed) (assoc ::written (merge written changed) ::written-at time))))))))

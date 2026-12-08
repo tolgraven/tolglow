@@ -945,7 +945,8 @@
          _ (when-let [opts (get-in model [:settings :lighting-capacity])] (capacity/settings opts))
          _ (when-let [opts (get-in model [:settings :controllers])]
              (surface/validate-settings! opts)
-             (action-bindings/validate-settings! opts))
+             (action-bindings/validate-settings! opts)
+             (push-3-animations/validate-settings! opts))
          _ (surface/validate-state! model)
          _ (rig/validate-rig (:rig model))
          _ (venue-fog/validate-saved! model)
