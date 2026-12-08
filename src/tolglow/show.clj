@@ -7791,6 +7791,7 @@
                                      (some? (:period-buttons options)) (some? (:step-editor options))
                                      (some? (:macro-editor options)) (some? (:studio-mode options))
                                      (some? (:auto-page options)) (some? (:spread-mode options)) (some? (:action-bindings options))
+                                     (some? (:button-animations options))
                                      ;; Bindings the show stores for Push 3 (#1326).
                                      (seq (get-in (:model @(:state runtime)) (conj action-bindings/settings-path :push-3)))
                                      (some? (:velocity-button options))
