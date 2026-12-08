@@ -19,7 +19,7 @@
 .assistant-setup .chat-compose textarea { min-height: 7.1429rem; }
 
 #view-assistant .provider-intro { padding: 1.1429rem 1.2858rem 0; }
-#view-assistant .provider-intro h2 { font-size: 1.4286rem; line-height: 1.2; margin: 0 0 .3572rem; }
+#view-assistant .provider-intro h2 { font-size: var(--font-xl); line-height: 1.2; margin: 0 0 .3572rem; }
 #view-assistant .provider-fields {
   display: grid; gap: .8572rem;
   padding: 1.1429rem 1.2858rem;

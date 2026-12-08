@@ -109,6 +109,8 @@ export const entries = [
                    studio('timeline-zoom-gestures.mjs')]}),
   onHost('timeline-visibility', 'timeline-visibility-qa.mjs', {ns: 'tolglow.qa.timeline', args: ['{port}', '{work}'], ready: 'timeline-qa ready'},
          {scriptArgs: ['{origin}', '{out}', '{work}']}),
+  onHost('timeline-drop', 'timeline-drop-qa.mjs', {ns: 'tolglow.qa.timeline', args: ['{port}', '{work}'], ready: 'timeline-qa ready'},
+         {scriptArgs: ['{origin}', '{out}']}),
   onHost('translation-review', 'translation-review-qa.mjs',
          {ns: 'tolglow.qa.translation-review-studio', args: ['{port}', '{work}'], ready: 'translation-review-qa ready'},
          {scriptArgs: ['{origin}', '{work}']}),
@@ -156,6 +158,7 @@ export const entries = [
   // Style-guide migration tools (docs/style-guide.md): run by hand.
   {name: 'px-to-rem', status: 'helper', script: studio('px-to-rem.mjs')},
   {name: 'font-snap', status: 'helper', script: studio('font-snap.mjs')},
+  {name: 'radius-snap', status: 'helper', script: studio('radius-snap.mjs')},
   {name: 'icons-css', status: 'helper', script: studio('icons-css.mjs')},
   {name: 'layout-snapshot', status: 'helper', script: studio('layout-snapshot.mjs')},
 ];

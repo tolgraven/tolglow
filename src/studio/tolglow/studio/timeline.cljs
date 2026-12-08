@@ -12,6 +12,7 @@
             [reagent.ratom :as ratom]
             [tolglow.studio.parameter-widgets :as widgets]
             [tolglow.studio.state-socket :as socket]
+            [tolglow.studio.timeline-drop :as drop]
             [tolglow.studio.timeline-model :as model]
             [tolglow.studio.timeline-pinch :as pinch]
             [tolglow.studio.view-tabs :as view-tabs]
@@ -232,6 +233,11 @@
                                     :style (when transform {:transform transform})}]
               children)))))
 
+(defn- playhead-now
+  "[beat bpm] at this instant: the displayed playhead and the committed tempo."
+  [store]
+  [(model/position @(:playhead store) (.now js/performance)) (:bpm @(get-in store [:parts :clock]))])
+
 (defn- geometry [store]
   (let [window (part store :window)
         scale (model/scale @(:width store) window)
@@ -250,16 +256,86 @@
 (defn- item-style [{:keys [left right line]}]
   {:left (px left) :top (px (* line model/line-height)) :width (px (- right left))})
 
-(defn- event-button [item selected? select!]
-  (let [{:keys [event-id category state title caption]} item]
-    [:button.timeline-event
-     {:type "button" :style (item-style item) :class (when selected? "selected")
-      :data-event-id event-id :data-category (wire category) :data-state (wire state)
-      :aria-label (model/item-label item) :aria-pressed selected?
-      :title (str title " · " (model/state-label state))
-      :on-click #(select! item)}
-     [:span.timeline-chip [icon category]]
-     (when (pos? caption) [:span.timeline-caption title])]))
+(defn movable?
+  "A scheduled event Studio may drag along the timeline or off it: one that
+  has not fired and that :schedule/move and :schedule/cancel accept. Ramps
+  keep their span; only point events move."
+  [{:keys [kind state cancellable?]}]
+  (and cancellable? (not= :ramp kind) (= "pending" (wire state))))
+
+(defn- drag-handlers
+  "Pointer and keyboard handlers that let a scheduled event be dragged to a new
+  beat, dragged off the timeline to cancel it, nudged with Alt+arrows or
+  cancelled with Delete. A press that became a drag swallows its click."
+  [store item dragged? nudged]
+  (let [{:keys [event-id title category beat]} item
+        nudge! (fn [steps]
+                 (when-let [{:keys [scale]} (geometry store)]
+                   (let [unit (drop/snap-unit (:ppb scale) (part store :meter))
+                         ;; Presses faster than the owner's confirmation step
+                         ;; on from the last requested beat, not the drawn one.
+                         {:keys [from to]} @nudged
+                         base (if (= from beat) to beat)
+                         to (+ base (* steps unit))
+                         [now bpm] (playhead-now store)]
+                     (if (drop/still-future? {:state :future :beat to} now bpm)
+                       (do (vreset! nudged {:from beat :to to})
+                           (rf/dispatch [::drop/move event-id to]))
+                       (rf/dispatch [:studio/failure "An event can only move ahead of now."])))))]
+    {:on-pointer-down (fn [event]
+                        (when (= 0 (.-button event))
+                          (vreset! dragged? false)
+                          (.setPointerCapture (.-currentTarget event) (.-pointerId event))
+                          (drop/begin! (.-pointerId event) {:kind :event :event-id event-id :label title
+                                                            :category (wire category) :beat beat}
+                                       (.-clientX event) (.-clientY event) (.-pointerType event))))
+     :on-pointer-move #(drop/move! (.-pointerId %) (.-clientX %) (.-clientY %))
+     :on-pointer-up #(when (drop/finish! (.-pointerId %)) (vreset! dragged? true))
+     :on-pointer-cancel #(drop/cancel! (.-pointerId %))
+     :on-lost-pointer-capture #(drop/cancel! (.-pointerId %))
+     :on-key-down (fn [event]
+                    (case (.-key event)
+                      ("ArrowLeft" "ArrowRight")
+                      (when (.-altKey event)
+                        (.preventDefault event)
+                        ;; A held key would flood the owner with moves.
+                        (when-not (.-repeat event)
+                          (nudge! (if (= "ArrowLeft" (.-key event)) -1 1))))
+                      ("Delete" "Backspace")
+                      (do (.preventDefault event) (rf/dispatch [::drop/cancel event-id]))
+                      nil))}))
+
+(defn- event-button [store item selected? select!]
+  (r/with-let [dragged? (volatile! false) nudged (volatile! nil)]
+    (let [{:keys [event-id category state title caption]} item
+          movable (movable? item)]
+      [:button.timeline-event
+       (merge {:type "button" :style (item-style item)
+               :class [(when selected? "selected") (when (and movable @(r/track drop/dragging? event-id)) "dragged")]
+               :data-event-id event-id :data-category (wire category) :data-state (wire state)
+               :data-movable (when movable true)
+               :aria-label (model/item-label item) :aria-pressed selected?
+               :aria-keyshortcuts (when movable "Alt+ArrowLeft Alt+ArrowRight Delete")
+               :title (str title " · " (model/state-label state)
+                           (when movable " · drag to move, drag off the timeline or press Delete to cancel"))
+               :on-click (fn [_] (if @dragged? (vreset! dragged? false) (select! item)))}
+              (when movable (drag-handlers store item dragged? nudged)))
+       [:span.timeline-chip [icon category]]
+       (when (pos? caption) [:span.timeline-caption title])])))
+
+(defn- drop-marker
+  "Where the dragged cue or event would land, in the sliding layer so it moves
+  with the beats under it. A cue with a length shows its span."
+  [store scale origin]
+  (let [{:keys [active? target kind label] :as dragged} @drop/drag]
+    (when (and active? (number? (:beat target)))
+      (let [left (model/x scale origin (:beat target))
+            beats (when (= :cue kind)
+                    (drop/cue-beats dragged (part store :meter) (:bpm (part store :clock))))
+            width (when (and (= :future (:state target)) (number? beats) (pos? beats)) (* beats (:ppb scale)))]
+        [:div.timeline-drop-marker {:data-state (name (:state target)) :aria-hidden true
+                                    :style {:left (px left) :width (when width (px width))}}
+         [:span.timeline-drop-marker__label label]]))))
 
 (defn- ramp-button [item selected? select!]
   (let [{:keys [event-id state title span]} item]
@@ -317,8 +393,9 @@
                (with-meta (case (:kind item)
                             :overflow [overflow-picker item choose!]
                             :ramp [ramp-button item selected? choose!]
-                            [event-button item selected? choose!])
+                            [event-button store item selected? choose!])
                  {:key (:key item)})))
+       [layer store {:scale scale :origin origin :class "timeline-drop-layer"} [drop-marker store scale origin]]
        (when (empty? items) [:p.timeline-empty [:span "Nothing scheduled in this window"]])])))
 
 (defn audio-lane [store]
@@ -589,15 +666,52 @@
       (r/dispose! feed)
       (reset! (:status store) :loading))))
 
+(defn- client-rect [el]
+  (let [r (.getBoundingClientRect el)]
+    {:left (.-left r) :top (.-top r) :right (.-right r) :bottom (.-bottom r)}))
+
+(defn drop-zone
+  "The lanes as a drop target for timeline-drop: their client rect, and the
+  snapped beat under a client x at this instant."
+  [store lanes]
+  {:rect #(client-rect lanes)
+   :playhead #(playhead-now store)
+   ;; The client x where a beat is drawn now, for a dragged event's grab offset.
+   :x-of (fn [beat]
+           (when-let [{:keys [scale]} (geometry store)]
+             (when-let [view (.querySelector lanes ".timeline-viewport")]
+               (let [[now] (playhead-now store)]
+                 (when (number? now)
+                   (+ (.-left (.getBoundingClientRect view)) (:centre scale) (* (:ppb scale) (- beat now))))))))
+   :resolve (fn [client-x]
+              (when-let [{:keys [scale]} (geometry store)]
+                (when-let [view (.querySelector lanes ".timeline-viewport")]
+                  (let [[beat bpm] (playhead-now store)]
+                    (drop/target scale beat (part store :meter) bpm
+                                 (- client-x (.-left (.getBoundingClientRect view))))))))})
+
+(defn- lanes-ref
+  "Ref for the lanes: pinch zoom, and registration as the drop zone."
+  [store zoom-ref]
+  (let [registered (volatile! nil)]
+    (fn [el]
+      (zoom-ref el)
+      (when-let [old @registered] (drop/unregister-zone! old) (vreset! registered nil))
+      (when el
+        (let [zone (drop-zone store el)]
+          (drop/register-zone! zone)
+          (vreset! registered zone))))))
+
 (defn- body [store in-view?]
   (r/with-let [viewport (observe-width store)
                zoom-available? (zoom-availability store)
                zoom-ref (pinch/listener-ref zoom-available? #(zoom! store %))
+               lanes (lanes-ref store zoom-ref)
                select! (fn [item] (rf/dispatch-sync [::select (when item (model/selection-id item))]))]
     (let [{:keys [collapsed selected] :as settings} @(rf/subscribe [::settings])]
       [:<>
        [:div.timeline-body
-        [:div.timeline-lanes {:ref zoom-ref :role "group" :aria-label (str "Timeline, " (model/window-label (selected-window store settings)) " either side of now")}
+        [:div.timeline-lanes {:ref lanes :class (when @(r/track drop/active?) "dragging") :role "group" :aria-label (str "Timeline, " (model/window-label (selected-window store settings)) " either side of now")}
          [:div.timeline-viewport {:ref viewport} [guides store]]
          [lane store collapsed :events "Events" [events-lane store selected select!]]
          [lane store collapsed :audio "Audio" [audio-lane store]]
@@ -608,7 +722,7 @@
        [selection store selected]
        (when in-view? [live-feed store])])
     (finally
-      (zoom-ref nil)
+      (lanes nil)
       (r/dispose! zoom-available?))))
 
 (defn panel
@@ -623,4 +737,5 @@
         (fn [in-view?]
           [:<>
            [toolbar store settings]
-           (when (and open? visible?) [body store in-view?])])]])))
+           (when (and open? visible?) [body store in-view?])
+           (when (and open? visible?) [drop/overlay])])]])))

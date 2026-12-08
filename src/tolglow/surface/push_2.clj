@@ -335,7 +335,7 @@
                          (cons (:button studio-mode) (when (vector? (:view-buttons studio-mode)) (:view-buttons studio-mode))))
             _ (when (some? studio-mode)
                 (let [{:keys [button view-buttons report refusal]} (when (map? studio-mode) studio-mode)]
-                  (when-not (and (map? studio-mode) (every? studio/option-keys (keys studio-mode))
+                  (when-not (and (map? studio-mode) (every? (disj studio/option-keys :user-button) (keys studio-mode))
                                  (cc? button) (or (nil? view-buttons) (and (vector? view-buttons) (<= (count view-buttons) 8)))
                                  (every? cc? studio-ccs) (apply distinct? studio-ccs)
                                  (not-any? used studio-ccs) (not-any? #(contains? (:period-buttons options) %) studio-ccs)
