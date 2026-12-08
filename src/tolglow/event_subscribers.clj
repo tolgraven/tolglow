@@ -1748,12 +1748,18 @@
   answers (events-since model type mark), shared by one pass's runs. Before
   the event is due (a continuous check), human-idle predicates and variables
   with no current value (unset, or stale analyser energy) are left for later:
-  they can only be judged on the frame that fires."
-  ([model now scheduled] (guard-failure model now scheduled (partial events-since model) true))
-  ([model now {:keys [guard event-marks]} since due?]
-  (first (keep-indexed (fn [i {:keys [var no-event human-idle] :as predicate}]
+  they can only be judged on the frame that fires. {:budget {:max-lit n}}
+  fails when forecast (no arguments) bounds the lit heads after the launch
+  above n, or gives no bound; it is judged only when due."
+  ([model now scheduled] (guard-failure model now scheduled (partial events-since model) true (constantly nil)))
+  ([model now {:keys [guard event-marks]} since due? forecast]
+  (first (keep-indexed (fn [i {:keys [var no-event human-idle budget] :as predicate}]
                          (cond
-                           (and human-idle (not due?)) nil
+                           (and (or human-idle budget) (not due?)) nil
+                           budget
+                           (let [lit (forecast)]
+                             (when-not (and (number? lit) (number? (:max-lit budget)) (<= lit (:max-lit budget)))
+                               {:predicate i :observed (if (number? lit) {:lit lit} :unavailable)}))
                            human-idle
                            (let [idle (holds/idle-for model human-idle)
                                  needed (:for-beats predicate)]
@@ -1791,21 +1797,59 @@
          (map? for) (every? #{:beats :bars :phrases} (keys for)) (empty? (time/validate-duration for))
          (<= (time/duration->beats for meter) (* (:beats-per-bar (time/normalize-meter meter)) holds/idle-window-bars)))))
 
+(defn- forecast-launches
+  "The launches a budget guard forecasts for run: its own, or with a group,
+  every cue or effect launch of that group (same owner) due on the same beat,
+  as policy/lit-bound takes them. Other events (ramps, sets) and other
+  groups' launches on the same frame are not in the forecast."
+  [model runs run]
+  (let [{:keys [group source]} (:scheduled run)
+        members (if group
+                  (filter #(and (= (:due-beat %) (:due-beat run))
+                                (= group (get-in % [:scheduled :group]))
+                                (= (group-owner source) (group-owner (get-in % [:scheduled :source]))))
+                          runs)
+                  [run])]
+    (vec (for [r members
+               :let [action (get (:steps r) (:index r))]
+               :when (#{:cue/launch :effect/launch} (:op action))
+               :let [ids (candidates model action) pick (get-in action [:select :pick] :random)]]
+           {:kind (if (= :cue/launch (:op action)) :cue :effect)
+            :ids (if (= :first pick) (vec (take 1 ids)) (vec ids))
+            :one-of? (= :random pick) :launch (launch-options action)}))))
+
+(defn- forecast-fn
+  "A budget guard's forecast for one due run: the host's :forecast-lit (show:
+  policy/lit-bound on the last committed frame) over forecast-launches, shared by
+  the group's members in one pass through cache. nil when there is no host
+  forecast or it fails."
+  [model runs run now host cache]
+  (let [{:keys [group source]} (:scheduled run)
+        k (when group [group (group-owner source) (:due-beat run)])
+        lit (delay (when-let [forecast (:forecast-lit host)]
+                     (try (forecast model (forecast-launches model runs run) now) (catch Exception _ nil))))]
+    (fn []
+      (cond
+        (nil? k) @lit
+        (contains? @cache k) (get @cache k)
+        :else (let [n @lit] (vswap! cache assoc k n) n)))))
+
 (defn- check-guards
   "Cancel the scheduled runs whose guard fails on this frame, recording
   :cancelled with reason :guard, the failing predicate and the observed value:
   due runs, and every pending run whose guard is checked :continuous. A large
   selection's later chunks (:targets) already passed. Returns [model runs].
   Cost: tolglow.perf.guard-checks, results on #1559."
-  [model runs beat now]
+  [model runs beat now host]
   (if-not (some #(get-in % [:scheduled :guard]) runs)
     [model runs]
-    (let [since (memoize (partial events-since model))]
+    (let [since (memoize (partial events-since model)) cache (volatile! {})]
       (reduce (fn [[model kept] run]
               (if-let [failure (let [due? (<= (:due-beat run) beat)]
                                  (and (or due? (= :continuous (get-in run [:scheduled :check])))
                                       (not (contains? run :targets))
-                                      (get-in run [:scheduled :guard]) (guard-failure model now (:scheduled run) since due?)))]
+                                      (get-in run [:scheduled :guard])
+                                      (guard-failure model now (:scheduled run) since due? (forecast-fn model runs run now host cache))))]
                 [(remember model (run-entry model run :cancelled (assoc failure :reason :guard) now)) kept]
                 [model (conj kept run)]))
             [model []] runs))))
@@ -1988,7 +2032,7 @@
           runs (ordered-runs model beat)
           ;; Guards read the frame after its commands, before anything due fires
           ;; or takes a launch slot (#645).
-          [model runs] (check-guards model runs beat now)
+          [model runs] (check-guards model runs beat now host)
           limit (when (some-> (first runs) :due-beat (<= beat)) (launch-budget/configured-limit model))
           [model runs] (ready-launches model runs beat now limit)]
       (loop [model model pending (seq runs) keep-runs [] budget 128
@@ -2167,6 +2211,10 @@
                       (every? (fn [{:keys [var op value no-event] :as p}]
                                 (cond
                                   (and (map? p) (contains? p :human-idle)) (idle-guard? model meter p)
+                                  (and (map? p) (contains? p :budget))
+                                  (let [{:keys [max-lit] :as b} (:budget p)]
+                                    (and (only-keys? p #{:budget}) (map? b) (only-keys? b #{:max-lit})
+                                         (nat-int? max-lit) (<= max-lit 4096)))
                                   (and (map? p) (contains? p :no-event))
                                   (and (only-keys? p #{:no-event})
                                        (contains? watched-events (cond-> no-event (string? no-event) keyword)))
@@ -2178,7 +2226,7 @@
                                        (or (#{:eq :ne "eq" "ne"} op) (registry/finite-number? value)))))
                               guard)))
              (str "A guard is one to four predicates: {:var :op :value} (lt, lte, gt and gte compare numbers), "
-                  "{:human-idle destination :for duration} (at most " holds/idle-window-bars " bars) or {:no-event type}, type one of "
+                  "{:human-idle destination :for duration} (at most " holds/idle-window-bars " bars), {:budget {:max-lit n}} or {:no-event type}, type one of "
                   (str/join ", " (map #(subs (str %) 1) (keys watched-events))))
              {})
       (check (not= :callback (:op action)) "Scheduled events use built-in actions; register middleware as a subscriber" {})
@@ -2205,6 +2253,7 @@
                                        (cond
                                          (contains? p :human-idle) {:human-idle (idle-destination (:human-idle p))
                                                                     :for-beats (double (time/duration->beats (:for p) meter))}
+                                         (contains? p :budget) {:budget {:max-lit (get-in p [:budget :max-lit])}}
                                          (and (map? p) (contains? p :no-event))
                                          {:no-event (cond-> no-event (string? no-event) keyword)}
                                          :else

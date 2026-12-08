@@ -2164,12 +2164,25 @@
       (throw (ex-info (str (or (.getMessage error) (.getName (class error))))
                       {:control/error :invalid-auto-config})))))
 
+(declare patch! capacity-plan!)
+
 (defn- scheduler-host
   "Host operations the beat scheduler applies through the show owner."
   [runtime]
   {:auto/configure #(scheduled-auto-configure runtime %1 %2)
    :parameter-motion-override? knobs/parameter-motion-override?
-   :capture-auto-turns? (:capture-auto-turns? runtime)})
+   :capture-auto-turns? (:capture-auto-turns? runtime)
+   ;; A scheduled budget guard (#645): heads lit in the last committed frame
+   ;; plus every head the launches write light to (policy/lit-bound).
+   :forecast-lit (fn [model launches _]
+                   ;; No committed frame, or one rendered for another rig: no bound.
+                   (let [fixtures (get-in model [:rig :fixtures])
+                         {committed :model output :output} @(:state runtime)
+                         universes (:universes output)]
+                     (when (and (seq universes) (= fixtures (get-in committed [:rig :fixtures])))
+                       (let [meter (capacity-plan! runtime (patch! runtime fixtures))]
+                         (policy/lit-bound model launches (policy/emitting-heads meter universes)
+                                           (set (keys (:writers-by-head meter))))))))})
 
 (def ^:private edit-history-ops
   #{:gesture/begin :gesture/sample :gesture/end :gesture/cancel :history/undo :history/redo :history/select})

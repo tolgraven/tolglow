@@ -226,22 +226,55 @@
                          (into #{} (mapcat #(:targets % (vec all))) movement) all)]
     (set/intersection all (set (:targets effect (vec all))) output-targets)))
 
+(def ^:private light-controls (into registry/emitter-attributes [:color :dimmer :shutter :strobe]))
+
+(defn emitting-heads
+  "IDs of the heads emitting light in a resolved frame's universes, by the
+  capacity meter's local brightness."
+  [meter universes]
+  (let [^doubles levels (capacity/local-brightnesses meter universes)]
+    (into #{} (keep (fn [[id [index _]]] (when (pos? (aget levels (int index))) id))) (:writers-by-head meter))))
+
 (defn- light-forecast [model cues time-ms]
   (let [ctx (::budget model)
         raw (prediction/frame model (::patch model) cues time-ms (:standby-block ctx))
         frame (if ctx (budget/apply-frame ctx raw) raw)
-        meter (or (:meter ctx) (force (::meter model)))
-        ^doubles levels (capacity/local-brightnesses meter (:universes frame))]
-    (cond-> {:emitting (into #{} (keep (fn [[id [index _]]]
-                                         (when (pos? (aget levels (int index))) id))) (:writers-by-head meter))}
+        meter (or (:meter ctx) (force (::meter model)))]
+    (cond-> {:emitting (emitting-heads meter (:universes frame))}
       ctx (assoc :unmet-watts (budget/unmet-watts ctx raw)))))
+
+(defn lit-bound
+  "An estimate of the heads lit after launches: emitting (heads lit in the
+  last committed frame) plus every head a launched definition writes a light
+  control to, whatever its level. Each launch is {:kind :cue|:effect :ids
+  :launch :one-of?}; a one-of launch (random pick) adds its widest candidate.
+  heads (the capacity meter's head IDs, nil for every fixture) keeps fixtures
+  that cannot emit out of the count. Running looks that light other heads on
+  later frames, and ramps or sets, are not in it. A scheduled budget guard
+  reads it (#645): re-rendering the frame with the launch, as auto's
+  :max-lit does, costs 5-40 ms per check (tolglow.perf.budget-guard, #1559)."
+  [model launches emitting heads]
+  (let [all (set (map :id (get-in model [:rig :fixtures] [])))
+        heads (or heads all)
+        lights (fn [kind id launch]
+                 (let [registry (:registry model)
+                       effect (if (= :effect kind)
+                                (get-in registry [:effects id])
+                                (registry/cue-effect registry (get-in registry [:cues id])))
+                       scope (set/intersection all heads (set (or (:targets launch) (:targets effect) all)))]
+                   (into #{} (mapcat #(if (:targets %) (filter scope (:targets %)) scope))
+                         (filter #(light-controls (:attribute %)) (registry/output-entries (:outputs effect))))))]
+    (count (reduce (fn [lit {:keys [kind ids launch one-of?]}]
+                     (let [sets (map #(lights kind % launch) ids)]
+                       (if one-of?
+                         (reduce (fn [best s] (let [u (into lit s)] (if (> (count u) (count best)) u best))) lit sets)
+                         (reduce into lit sets))))
+                   (set emitting) launches))))
 
 (defn- movement-needs [model cues config]
   (when-not (= :darkness (:intent config))
     (into #{} (mapcat #(when (movement? (definition model %))
                         (target-ids (:fixtures model) (definition model %)))) cues)))
-
-(def ^:private light-controls (into registry/emitter-attributes [:color :dimmer :shutter :strobe]))
 
 (defn- light-control? [model missing cue]
   (let [effect (definition model cue)

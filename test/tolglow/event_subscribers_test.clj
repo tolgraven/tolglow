@@ -1076,3 +1076,37 @@
                                                             :guard [{:var :not-yet :op :gt :value 0}]}]}))]
         (is (= ["later"] (mapv :event-id (sub/upcoming (sub/advance (assoc-in m [:transport :beat] 2.0) 0 {}) :variable/set))))
         (is (= [:cancelled :guard] (status (sub/advance (assoc-in m [:transport :beat] 16.0) 0 {}) "later")))))))
+
+(deftest a-budget-guard-forecasts-the-launch-when-due
+  (let [agent {:adapter :agent :session-id "s"}
+        model (assoc-in (demo/model) [:transport :beat] 0.0)
+        post (fn [m guard] (:model (sub/apply-operation m {:op :schedule/post :source agent :command-id "b" :time-ms 0
+                                                           :events [{:op :cue/launch :id "go" :select {:ids [:ember]} :at {:bar 1} :guard guard}]})))
+        seen (atom nil)
+        host {:forecast-lit (fn [_ launches _] (reset! seen launches) 5)}
+        status #(get (into {} (map (juxt :event-id (juxt :status :reason))) (get-in %1 [:event-subscribers :recent])) %2)
+        due #(sub/advance (assoc-in % [:transport :beat] 4.0) 0 {} %2)]
+    (is (= [:cancelled :guard] (status (due (post model [{:budget {:max-lit 4}}]) host) "go")))
+    (is (= [{:kind :cue :ids [:ember] :one-of? true :launch {:mode :persistent}}] @seen) "the forecast sees the cues the launch selects")
+    (is (= {:lit 5} (:observed (first (filter #(= "go" (:event-id %)) (get-in (due (post model [{:budget {:max-lit 4}}]) host)
+                                                                                [:event-subscribers :recent]))))))
+    (is (= :fired (first (status (due (post model [{:budget {:max-lit 5}}]) host) "go"))))
+    (is (= [:cancelled :guard] (status (due (post model [{:budget {:max-lit 5}}]) nil) "go")) "no forecast fails closed")
+    (testing "it waits for the due frame even when checked continuously"
+      (let [m (:model (sub/apply-operation model {:op :schedule/post :source agent :command-id "c" :time-ms 0
+                                                  :events [{:op :cue/launch :id "later" :select {:ids [:ember]} :at {:bar 1} :check :continuous
+                                                            :guard [{:budget {:max-lit 0}}]}]}))]
+        (is (= ["later"] (mapv :event-id (sub/upcoming (sub/advance (assoc-in m [:transport :beat] 2.0) 0 {} host) :cue/launch))))))
+    (testing "a group's members share one forecast of all its launches on that beat"
+      (let [calls (atom [])
+            host {:forecast-lit (fn [_ launches _] (swap! calls conj (vec (mapcat :ids launches))) 3)}
+            m (:model (sub/apply-operation model {:op :schedule/post :source agent :command-id "g" :time-ms 0
+                                                  :events (vec (for [[id e] [["set" {:op :variable/set :variable :mood :value 1}]
+                                                                        ["a" {:op :cue/launch :select {:ids [:ember]}}]
+                                                                        ["b" {:op :cue/launch :select {:ids [:ice]}}]]]
+                                                            (assoc e :id id :at {:bar 1} :group "g" :guard [{:budget {:max-lit 3}}])))}))
+            after (due m host)]
+        (is (= [[:ember :ice]] @calls))
+        (is (= #{:fired} (set (map #(first (status after %)) ["set" "a" "b"]))))))
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"A guard is one to four predicates"
+                          (post model [{:budget {:max-lit -1}}])))))

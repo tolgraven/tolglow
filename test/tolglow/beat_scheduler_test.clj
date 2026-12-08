@@ -1652,3 +1652,21 @@
           (at! rt 250 {:op :param/ramp :event-id "r" :instance-id id :param :level :to 1.0 :over {:beats 4} :source agent})
           (is (= [7 0.5 0.0 0.5] ((juxt :origin :start :base :due-start) (first (get-in @(:state rt) [:model :event-subscribers :ramps])))))))
       (finally (show/stop! rt)))))
+
+(deftest a-budget-guard-uses-the-owners-lit-forecast
+  (let [fixtures [{:id :left :universe 1 :address 1 :channels {:dimmer 1}}
+                  {:id :right :universe 1 :address 2 :channels {:dimmer 2}}]
+        {:keys [rt]} (harness (assoc (live-model) :rig {:fixtures fixtures}))
+        post (fn [t id max-lit]
+               (at! rt t {:op :schedule/post :source agent
+                          :events [{:id id :op :cue/launch :select {:ids [:wash]} :at {:beat 2}
+                                    :launch {:mode :persistent :params {:level 1.0}} :guard [{:budget {:max-lit max-lit}}]}]}))]
+    (try
+      (is (= :accepted (:status (post 0 "over" 1))))
+      (is (= :accepted (:status (post 0 "fits" 2))))
+      (doseq [t (range 25 1500 25)] (show/tick! rt t))
+      (let [by-id (into {} (map (juxt :event-id identity)) (recent rt))]
+        (is (= [:cancelled :guard {:lit 2}] ((juxt :status :reason :observed) (by-id "over")))
+            "the wash lights both fixtures, one over the limit")
+        (is (= :fired (:status (by-id "fits")))))
+      (finally (show/stop! rt)))))
