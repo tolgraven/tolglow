@@ -105,37 +105,46 @@
     :open?    pinned open until the operator says otherwise
     :on-peek  called when the pointer enters the row, for a body that reads
               something only while it is looked at
+    :lazy?    mount the body only while the row is pinned or the pointer is
+              on it, for a body that is costly to keep rendered. The view
+              filter then matches such a row by its line alone
   `body` is what the peek and the pinned row show. A row without a body has
   no chevron and nothing to pin."
-  [{:keys [id title status swatch control agent? open? body-class on-peek] :as opts} & body]
-  (let [body? (boolean (some some? body))
-        open (and body? (open-state @(rf/subscribe [:row/session id]) @(rf/subscribe [:row/stored]) id open?))
-        pin! #(when-not open (rf/dispatch [:row/pin id true]))
-        element (dom-id id)
-        body-id (str element "-body")]
-    [:div.row {:id element :data-row id :data-open (when open "") :class (when body? "row--has-body")
-               ;; Closing a row under the pointer must not peek it straight
-               ;; back: it stays shut until the pointer has left.
-               :on-mouse-enter (when on-peek (fn [_] (on-peek)))
-               :on-mouse-leave #(.removeAttribute (.-currentTarget %) "data-shut")}
-     [:div.row__line
-      [:button.row__head {:type "button" :aria-expanded (when body? open) :aria-controls (when body? body-id)
-                          :disabled (not body?)
-                          :on-click (fn [e]
-                                      (when open (some-> (.-currentTarget e) (.closest ".row") (.setAttribute "data-shut" "")))
-                                      (rf/dispatch [:row/pin id (not open)]))}
-       [:span.row__square {:class (when status (str "row__square--" (name status)))
-                           :style (when swatch {"--row-swatch" swatch}) :aria-hidden true}]
-       [:span.row__title title]
-       (when agent? [:span.row__agent {:title "The agent sets this"} "agent"])
-       [values (:values opts)]]
-      (when control [:div.row__control control])]
-     (when body?
-       ;; Working inside a peek pins it, so a select's popup or a focused
-       ;; field doesn't vanish when the pointer leaves the row.
-       (into [:div.row__body {:id body-id :class body-class :role "region" :aria-label title
-                              :on-focus pin! :on-pointer-down pin!}]
-             body))]))
+  [_ & _]
+  ;; Form-2: `peeked` is this row's own, and only a lazy row reads it.
+  (let [peeked (r/atom false)]
+    (fn [{:keys [id title status swatch control agent? open? body-class on-peek lazy?] :as opts} & body]
+      (let [body? (boolean (some some? body))
+            open (and body? (open-state @(rf/subscribe [:row/session id]) @(rf/subscribe [:row/stored]) id open?))
+            pin! #(when-not open (rf/dispatch [:row/pin id true]))
+            element (dom-id id)
+            body-id (str element "-body")]
+        [:div.row {:id element :data-row id :data-open (when open "") :class (when body? "row--has-body")
+                   :on-mouse-enter (when (or on-peek lazy?)
+                                     (fn [_] (when lazy? (reset! peeked true)) (when on-peek (on-peek))))
+                   ;; Closing a row under the pointer must not peek it straight
+                   ;; back: it stays shut until the pointer has left.
+                   :on-mouse-leave (fn [e]
+                                     (when lazy? (reset! peeked false))
+                                     (.removeAttribute (.-currentTarget e) "data-shut"))}
+         [:div.row__line
+          [:button.row__head {:type "button" :aria-expanded (when body? open) :aria-controls (when body? body-id)
+                              :disabled (not body?)
+                              :on-click (fn [e]
+                                          (when open (some-> (.-currentTarget e) (.closest ".row") (.setAttribute "data-shut" "")))
+                                          (rf/dispatch [:row/pin id (not open)]))}
+           [:span.row__square {:class (when status (str "row__square--" (name status)))
+                               :style (when swatch {"--row-swatch" swatch}) :aria-hidden true}]
+           [:span.row__title title]
+           (when agent? [:span.row__agent {:title "The agent sets this"} "agent"])
+           [values (:values opts)]]
+          (when control [:div.row__control control])]
+         (when body?
+           ;; Working inside a peek pins it, so a select's popup or a focused
+           ;; field doesn't vanish when the pointer leaves the row.
+           (into [:div.row__body {:id body-id :class body-class :role "region" :aria-label title
+                                  :on-focus pin! :on-pointer-down pin!}]
+                 (when (or (not lazy?) open @peeked) body)))]))))
 
 (defn columns
   "Row groups in explicit columns: each argument is one column's groups. The

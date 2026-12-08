@@ -168,7 +168,7 @@
   [section label on? disabled?]
   [:label.checkbox-label
    [checkbox/input {:checked (boolean on?) :disabled disabled? :aria-label label
-                    :on-change #(rf/dispatch-sync [::enable section (.. % -target -checked)])}] "Enabled"])
+                    :on-change #(rf/dispatch-sync [::enable section (.. % -target -checked)])}] "Enable"])
 
 (defn- scope-field [scope change!]
   (let [groups @(rf/subscribe [::policy/group-ids])

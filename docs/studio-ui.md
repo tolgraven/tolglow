@@ -1577,7 +1577,7 @@ worker failure; resize/rotation; preview context loss and zero-density fog.
 
 ## Group lighting
 
-In **Perform → Live → Group lighting**, select a patch group or **All lights**,
+In **Perform → Output → Group lighting**, select a patch group or **All lights**,
 adjust **Light target**, and tap **Apply target**. For a subset, choose **Custom
 fixture group**, name it, and select the fixtures by name or ID. The fixture
 picker lists emitters from the live rig, and existing scene groups reappear

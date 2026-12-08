@@ -1,6 +1,7 @@
 (ns tolglow.studio.run-signals
   "Arming and inspecting the next run's selected signals from Perform."
-  (:require [tolglow.studio.ui.row :as row]
+  (:require [clojure.string :as str]
+            [tolglow.studio.ui.row :as row]
             [re-frame.core :as rf]
             [reagent.core :as r]
             [tolglow.studio.events :as events]
@@ -198,9 +199,13 @@
           cue (or (some #(when (= @cue-choice (events/wire-id (:id %))) %) cues) (first cues))]
       [row/row {:id "perform/signal-recording" :title "Signal recording" :body-class "run-signal-panel"
                 :status (cond (or (:capture errors) stream-error) :error active? :active :else :faint)
-                :values [["" [:span {:role "status"} (or (capture-label capture (= session (:session-id capture))) "not armed")]]]}
+                ;; The row line is one clipped line: it names the phase,
+                ;; the body carries the whole sentence.
+                :values [["" (if phase (str/replace (name phase) "-" " ") "not armed")]]}
        (when performing? [capture-feed])
        [:div.run-signal-body
+          (when-let [label (capture-label capture (= session (:session-id capture)))]
+            [:p.small {:role "status"} label])
           (when (or (:capture errors) stream-error) [:p.small {:role "alert"} (or (:capture errors) stream-error)])
           (when-not active?
             [:<>

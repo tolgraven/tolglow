@@ -232,6 +232,33 @@ try {
   await livePhone.evaluate(() => localStorage.removeItem('tolglow.rows-open'));
   await livePhone.close();
 
+  // Perform on a tablet: one column, and the Tools group spans it.
+  const tablet = await browser.newPage({viewport: {width: 820, height: 1180}, hasTouch: true});
+  tablet.on('pageerror', error => errors.push(String(error)));
+  await tablet.goto(origin + '/perform');
+  await tablet.locator(wander).waitFor();
+  const tabletBoxes = await tablet.evaluate(() => {
+    const width = selector => Math.round(document.querySelector(selector).getBoundingClientRect().width);
+    return {columns: getComputedStyle(document.querySelector('#view-perform .performance-layout')).gridTemplateColumns.split(' ').length,
+            layout: width('#view-perform .performance-layout'),
+            tools: width('#view-perform .performance-tools .row-group'),
+            live: width('#view-perform .performance-live .row-group'),
+            scroll: document.documentElement.scrollWidth};
+  });
+  assert.equal(tabletBoxes.columns, 1, 'Perform is one column on a tablet');
+  assert.ok(tabletBoxes.tools >= tabletBoxes.layout - 2, `Tools spans the column (${tabletBoxes.tools} of ${tabletBoxes.layout}px)`);
+  assert.ok(tabletBoxes.live >= tabletBoxes.layout - 2, `Mix spans the column (${tabletBoxes.live} of ${tabletBoxes.layout}px)`);
+  assert.equal(tabletBoxes.scroll, 820, 'no sideways scroll on Perform on a tablet');
+  // A lazy row mounts its body only once it is pinned.
+  const motion = '#row-perform-motion';
+  assert.equal(await tablet.locator(`${motion} .modulation-body`).count(), 0, 'Parameter motion renders no form while closed');
+  await tablet.locator(`${motion} .row__head`).tap();
+  await tablet.locator(`${motion}[data-open] .modulation-body`).waitFor();
+  await tablet.setViewportSize({width: 820, height: await tablet.evaluate(() => document.documentElement.scrollHeight)});
+  await tablet.screenshot({path: join(directory, 'perform-tablet.png')});
+  await tablet.evaluate(() => localStorage.removeItem('tolglow.rows-open'));
+  await tablet.close();
+
   assert.deepEqual(errors, [], 'no page errors');
   console.log('rows-qa ok');
 } finally {

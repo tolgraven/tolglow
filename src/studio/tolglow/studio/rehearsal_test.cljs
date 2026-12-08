@@ -35,7 +35,11 @@
     (testing "polling runs only while the row is pinned or peeked"
       (is (nil? (:studio/http (run-event db [::rehearsal/poll]))))
       (is (= "/api/rehearsal" (:path (:studio/http (run-event db [::rehearsal/poll true])))) "a hover peek reads once")
-      (is (= "/api/rehearsal" (:path (:studio/http (run-event (assoc-in db [:ui :rows rehearsal/row-id] true) [::rehearsal/poll]))))))))
+      (let [pinned (assoc-in db [:ui :rows rehearsal/row-id] true)]
+        (is (= "/api/rehearsal" (:path (:studio/http (run-event pinned [::rehearsal/poll])))))
+        (is (nil? (:studio/http (run-event pinned [::rehearsal/poll true]))) "the timer already covers a pinned row")
+        (is (= "/api/rehearsal" (:path (:studio/http (run-event (assoc-in db [:ui :rows-stored] {"*" true}) [::rehearsal/poll]))))
+            "a pin stored in this browser counts")))))
 
 (def status
   {:status "finished" :choice {:mode "club" :seed 670} :beat 193.2 :before-rehearsal {:path "/tmp/before.transit" :show-id "gig-2023"} :bars 48 :playing? false :loaded? true

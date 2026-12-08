@@ -504,7 +504,14 @@ variant to the primitive.
   - A body that reads something only while it is looked at takes
     `:on-peek` (pointer enters the row) and asks `row/pinned?` in its
     events (Rehearse polls its status that way). Other bodies stay
-    mounted while closed, so a peek has something to show.
+    mounted while closed, so a peek has something to show and the filter
+    can match their text.
+  - A body that is costly to keep rendered takes `:lazy? true`: it mounts
+    only while the row is pinned or the pointer is on it, and the filter
+    matches that row by its line alone (Parameter motion).
+  - A row's line is one clipped line. A sentence the operator must be able
+    to read in full (a failure, a status with a name in it) goes in the
+    body; the line names the state in a word or two.
   - Converted so far: Connections and Perform below the board (Mix,
     Autonomy, Output, Tools). A converted panel keeps its feature sheet;
     its old card class goes on `:body-class`, and the view's sheet
