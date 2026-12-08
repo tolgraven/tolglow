@@ -761,10 +761,12 @@
                              (str "DMX · " (.toFixed flow 1) " m³/min"))
                            "preview")]]
     [:input#fog-density {:type "range" :aria-label "Preview fog density" :min 0 :max 1 :step 0.01
-                         :value (or (get-in db [:ui :fog]) (if (get-in db [:show :output :atmosphere]) 1 0.3))
+                         :value (or (get-in db [:ui :fog]) 1)
                          :on-change #(when-let [value (number-value %)] (send! [:studio/preview-fog value]))}]
     (when-not (get-in db [:show :output :atmosphere])
-      [button "fog-burst" "Plume" [:studio/preview-burst] "text-button"])
+      [:button#fog-burst.text-button {:type "button" :data-icon "cloud-fog"
+                                      :title "Pump more fog into the room. It spreads, mixes into even haze and slowly clears back to the standing level."
+                                      :on-click #(send! [:studio/preview-burst])} "Fog"])
     [:button#reset-camera.icon-button {:aria-label "Reset preview camera" :title "Reset preview camera"
                                        :on-click #(send! [:studio/preview-reset])} "⟳"]]])
 

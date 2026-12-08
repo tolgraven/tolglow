@@ -421,7 +421,7 @@ export class WorkerRoomPreview {
     this.reportedLightBudget = budget;
     this.canvas.dispatchEvent(new CustomEvent('tolglow-preview-lights', {detail: {budget, quality: telemetry.quality}}));
   }
-  get fogAmount() {return this.fogOverride ?? (this.snapshot?.output?.atmosphere ? 1 : .3);}
+  get fogAmount() {return this.fogOverride ?? 1;}
   setFog(value) {
     this.fogOverride = value == null ? null : clamp(Number(value) || 0, 0, 1);
     if (this.fallback) return this.fallback.setFog(this.fogOverride);

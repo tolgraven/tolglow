@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { performance } from 'node:perf_hooks';
-import { FogField, FOG_QUALITY, intersectRoom, intersectCone, integrateHomogeneous } from '../../../js/preview/fog-field.js';
+import { FogField, FOG_PUMP, FOG_QUALITY, FLOW_PER_STRENGTH, STANDING_HAZE, intersectRoom, intersectCone, integrateHomogeneous } from '../../../js/preview/fog-field.js';
 import {VolumetricFog} from '../../../js/preview/fog.js';
 
 const near = (a, b, tolerance = 1e-6) => assert.ok(Math.abs(a - b) < tolerance, `${a} != ${b}`);
@@ -99,11 +99,97 @@ test('empty atmosphere stays empty without a source', () => {
   assert.deepEqual(integrateHomogeneous(0, 12, 100), { transmittance: 1, inscatter: 0 });
 });
 
-test('uniform haze has exact ventilation decay without invented structures', () => {
-  const field = new FogField({ grid: [12, 8, 12], initialHaze: .2 });
-  for (let n = 0; n < 20; n++) field.advance(.05);
-  const expected = .2 * Math.exp(-1 / 100);
-  for (const v of field.data) near(v, expected);
+test('standing haze holds its level without simulation or invented structures', () => {
+  const field = new FogField({ grid: [12, 8, 12] });
+  assert.equal(field.standing, STANDING_HAZE);
+  // The first step finds the field even; nothing changes after it.
+  assert.equal(field.advance(.05), 1);
+  assert.ok(field.settled);
+  let changed = 0;
+  for (let n = 0; n < 12000; n++) changed += field.advance(.05);
+  assert.equal(changed, 0, 'ten minutes of an even room report no change to upload');
+  assert.equal(field.steps, 1);
+  near(field.time, 600.05, 1e-6);
+  assert.ok(field.data.every(v => v === Math.fround(STANDING_HAZE)));
+  const {meanDensity, maximumDensity, standingDensity, settled} = field.stats();
+  assert.deepEqual([meanDensity, maximumDensity, standingDensity, settled],
+    [Math.fround(STANDING_HAZE), Math.fround(STANDING_HAZE), STANDING_HAZE, true]);
+});
+
+test('a burst emits its rated volume, mixes into the closed room and ends as even haze above the standing level', () => {
+  const field = new FogField({ grid: [16, 10, 16], room: [12, 5, 10] });
+  const volume = 600, standing = STANDING_HAZE * volume;
+  field.burst({ duration: 4, strength: 3 });
+  const emitted = 4 * 3 * FLOW_PER_STRENGTH;
+  for (let n = 0; n < 80; n++) field.advance(.05);
+  const pumped = field.stats();
+  assert.equal(pumped.activeSources, 0);
+  // Only clearance has acted on the excess: at most 4 s of a 180 s half-life.
+  assert.ok(pumped.massEstimate - standing < emitted && pumped.massEstimate - standing > emitted * .98,
+    `${pumped.massEstimate - standing} of ${emitted} m³`);
+  assert.ok(pumped.maximumDensity > 10 * pumped.meanDensity, 'fresh fog is a dense local cloud');
+  // One minute on, the walls have kept every cubic metre in the room.
+  for (let n = 0; n < 1200; n++) field.advance(.05);
+  const mixing = field.stats(), expected = emitted * 2 ** (-62 / 180);
+  near(mixing.massEstimate - standing, expected, emitted * .03);
+  assert.ok(mixing.maximumDensity < .3, 'the cloud has spread');
+  // It ends as one even level, still above the standing haze, with no more steps.
+  let seconds = 64;
+  while (!field.settled && seconds < 600) { field.advance(.05); seconds += .05; }
+  assert.ok(field.settled && seconds < 400, `settled after ${seconds} s`);
+  const even = field.stats();
+  assert.equal(even.maximumDensity, even.meanDensity);
+  assert.ok(even.meanDensity > STANDING_HAZE + .005);
+  near(even.massEstimate - standing, emitted * 2 ** (-seconds / 180), emitted * .03);
+  const steps = field.steps;
+  // The even excess keeps clearing, refreshed about once a second, down to the standing haze and no further.
+  let refreshes = 0;
+  for (let n = 0; n < 200; n++) refreshes += field.advance(.05);
+  assert.equal(field.steps, steps);
+  assert.ok(refreshes >= 9 && refreshes <= 10, `${refreshes} refreshes in 10 s`);
+  assert.ok(field.stats().meanDensity < even.meanDensity);
+  for (let n = 0; n < 20 * 3600; n++) field.advance(.05);
+  assert.ok(field.data.every(v => v === Math.fround(STANDING_HAZE)), 'an hour later the room stands in its haze');
+  assert.equal(field.advance(.05), 0);
+  // More fog wakes it.
+  field.burst();
+  assert.equal(field.advance(.05), 1);
+  assert.ok(!field.settled);
+});
+
+test('calm fog shows no plume: emission joins the even haze at once and still clears', () => {
+  const field = new FogField({ grid: [12, 8, 12], room: [12, 5, 10] });
+  field.calm = true;
+  field.burst({ duration: 4, strength: 3 });
+  assert.equal(field.advance(.05), 1);
+  const even = field.stats(), emitted = 4 * 3 * FLOW_PER_STRENGTH;
+  assert.deepEqual([even.settled, even.activeSources, even.steps, even.time], [true, 0, 0, 0]);
+  assert.equal(even.maximumDensity, even.meanDensity);
+  near(even.massEstimate, STANDING_HAZE * 600 + emitted, 1e-3);
+  for (let n = 0; n < 20 * 180; n++) field.advance(.05);
+  near(field.stats().massEstimate, STANDING_HAZE * 600 + emitted / 2, .05);
+});
+
+test('the default burst is one fog pump and the plume stands out from the lowest density of the room', () => {
+  const fog = new VolumetricFog({}, {quality: 'mobile'});
+  try {
+    assert.equal(fog.amount, 1);
+    assert.equal(fog.mixedDensity, STANDING_HAZE);
+    fog.field.clear(STANDING_HAZE);
+    assert.equal(fog.burst(), true);
+    assert.deepEqual(fog.field.sources.map(s => [s.remaining, s.strength]), [[FOG_PUMP.duration, FOG_PUMP.strength]]);
+    for (let n = 0; n < 200; n++) fog.update(.05);
+    const {meanDensity, maximumDensity} = fog.field.stats();
+    // The even background has risen with the room, so only the cloud counts as detail.
+    assert.ok(fog.mixedDensity > STANDING_HAZE && fog.mixedDensity < meanDensity && meanDensity < maximumDensity);
+    assert.equal(fog.mixedDensity, fog.field.floor);
+    // Reduced motion: the same update evens the room out.
+    fog.update(.05, [], true);
+    assert.ok(fog.field.settled);
+    assert.equal(Math.fround(fog.mixedDensity), fog.field.stats().maximumDensity);
+    const lower = fog.uniforms.detailMin.value, upper = fog.uniforms.detailMax.value;
+    assert.ok(lower.x > upper.x, 'an even room has no detail bounds');
+  } finally {fog.dispose();}
 });
 
 test('fresh hot plume is local, rises, diffuses and cools after emission ends', () => {

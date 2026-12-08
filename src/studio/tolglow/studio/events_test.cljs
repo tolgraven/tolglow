@@ -1,6 +1,7 @@
 (ns tolglow.studio.events-test
   (:require [cljs.test :refer-macros [deftest is testing use-fixtures]]
             [cljs.reader :as reader]
+            [tolglow.studio.actions :as actions]
             [tolglow.studio.audio-returns :as returns]
             [clojure.string :as str]
             [re-frame.db :as rf-db]
@@ -2234,6 +2235,18 @@
   (let [result (transition (assoc-in base [:ui :preview-settings :camera] "overview") [:studio/preview-reset])]
     (is (= "audience" (get-in result [:db :ui :preview-settings :camera])))
     (is (= [:reset nil] (:studio/preview result)))))
+
+(deftest more-fog-pumps-the-preview-room-unless-dmx-foggers-own-the-atmosphere
+  (testing "a rig without profiled foggers pumps the preview's own room"
+    (is (= {:studio/preview [:burst nil]} (dissoc (transition base [:studio/preview-burst]) :db))))
+  (testing "a rig with them is told where its fog comes from, and the preview is left alone"
+    (let [result (transition (assoc-in base [:show :output :atmosphere] {:mixed-density 0.1 :sources []})
+                             [:studio/preview-burst])]
+      (is (nil? (:studio/preview result)))
+      (is (= :studio/toast (first (:dispatch result))))
+      (is (re-find #"DMX foggers" (second (:dispatch result))))))
+  (testing "the command palette reaches the same event"
+    (is (= [:studio/preview-burst] (:run (actions/by-id :room/fog))))))
 
 (deftest inspect-reveals-the-requested-live-card-without-changing-launch-mode
   (let [db (-> base

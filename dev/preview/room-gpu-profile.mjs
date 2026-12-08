@@ -44,6 +44,9 @@ export const CONFIGS = {
   'full-repeat': {},
   moving: {moving: true},
   'no-fog': {fog: 0, delta: 'fog (raymarch + composite)'},
+  // The Studio default amount, with the developed cloud and with the room at rest.
+  'fog-full': {fog: 1},
+  'fog-even': {fog: 1, even: true},
   'no-bloom': {bloom: false, delta: 'bloom'},
   'no-shadows': {shadows: 0, delta: 'shadow maps + shadow sampling'},
   'no-spots': {spots: 0, delta: 'forward spotlights in opaque shading'},
@@ -103,7 +106,7 @@ await mkdir(out, {recursive: true});
 let context;
 const results = {label, source: source ? path.resolve(source) : root,
   method: 'wall-clock cost of back-to-back presented frames ending in one GPU fence (median of batches); pass cost = full minus the run with that pass toggled off',
-  conditions: (flag('force-raster') ? 'every tier forced to the requested raster and 128 meshes; ' : 'production tier rasters and mesh caps; ') + 'headless Chrome (--headless=new), ANGLE Metal, OffscreenCanvas + bitmaprenderer on the page thread, device scale 1, synthetic rig, audience camera, fog .7 after an 80-step manual burst',
+  conditions: (flag('force-raster') ? 'every tier forced to the requested raster and 128 meshes; ' : 'production tier rasters and mesh caps; ') + 'headless Chrome (--headless=new), ANGLE Metal, OffscreenCanvas + bitmaprenderer on the page thread, device scale 1, synthetic rig, audience camera, fog .7 after an 80-step manual burst (fog-full and fog-even: amount 1; fog-even: the even room at rest)',
   startedAt: new Date().toISOString(), runs: []};
 try {
   context = await chromium.launchPersistentContext(userDataDir, {executablePath, headless: true,
