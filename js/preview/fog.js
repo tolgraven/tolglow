@@ -196,10 +196,12 @@ void integrateFog(out vec4 volumeOutput){
   // Sky irradiance also reaches material near the floor. A height-only mix
   // incorrectly made a warm white plume look like black smoke at its source.
   vec3 ambient=mix(ambientGround,ambientSky,.65+.15*clamp(position.y/room.y,0.,1.));
-  if(density*extinctionPerM>.12){
+  if((density-mixedDensity*amount)*extinctionPerM>.12){
    // Three coarse canopy samples approximate environment occlusion inside a
    // dense plume. Multiple scattering retains a bright floor, unlike opaque
    // smoke. This is a local lighting estimate, not a second fluid simulation.
+   // Only fog above the even room counts: an even haze, however dense, has no
+   // canopy and must not pay these taps on every step of every ray.
    vec3 coordinate=vec3(position.x/room.x+.5,position.y/room.y,position.z/room.z+.5);
    float canopy=0.;
    canopy+=texture(densityTexture,clamp(coordinate+vec3(.15,.3,.05)/room,vec3(0.),vec3(1.))).r*.3;

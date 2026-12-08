@@ -136,11 +136,13 @@ test('a held fog field renders one captured medium for every later frame while i
     }
   };
   const fog = () => w.engine().fog;
-  // An even field is drawn without stepping; a pumping source keeps it evolving.
-  fog().field.burst({duration: 8});
+  // An even field is drawn without stepping; a cloud keeps it evolving. The
+  // measurement holds only once the source has stopped, so do the same here.
+  fog().field.burst({duration: 1});
   await frames(20);
   const before = fog().field.stats();
   assert.ok(before.steps >= 30, 'the real field stepped');
+  assert.deepEqual([before.activeSources, before.settled], [0, false]);
   const held = w.host.holdRoomFog();
   assert.deepEqual([held.broken, held.meanDensity, held.time], [false, before.meanDensity, before.time]);
   const uploads = fog().uploads, steps = fog().field.steps;
@@ -160,6 +162,28 @@ test('a held fog field renders one captured medium for every later frame while i
   fog().field = new Field({grid: [8, 6, 8]});
   await frames(1);
   assert.equal(w.probes().at(-1).fogHold.broken, 'fog field replaced while held');
+});
+
+test('a held even room keeps its captured level and fog time, without stepping or uploading', async t => {
+  const w = await worker(); t.after(() => w.dispose());
+  let time = 0, frameId = 0;
+  const frames = async n => {
+    for (let i = 0; i < n; i++) {time += 100; await w.refresh(time); await w.advance(time + 4); w.acknowledge(++frameId);}
+  };
+  const fog = () => w.engine().fog;
+  // An even room still above its standing haze: unheld it refreshes once a second as the excess clears.
+  fog().field.burst({duration: 1}); fog().field.evenOut();
+  await frames(5);
+  const before = fog().field.stats();
+  assert.ok(before.settled && before.meanDensity > Math.fround(STANDING_HAZE));
+  const held = w.host.holdRoomFog(), floor = fog().field.floor;
+  assert.deepEqual([held.broken, held.meanDensity, held.time], [false, before.meanDensity, before.time]);
+  const uploads = fog().uploads, steps = fog().field.steps;
+  await frames(100);
+  const probes = w.probes().slice(-100);
+  assert.ok(probes.every(p => p.meanDensity === before.meanDensity && p.fieldTime === before.time && p.fogHold && !p.fogHold.broken));
+  assert.deepEqual([fog().field.steps, fog().uploads, w.host.getRoomPassState().fogHold.restores], [steps, uploads, 0]);
+  assert.deepEqual([fog().field.settled, fog().field.floor], [true, floor]);
 });
 
 test('without a hold a plume keeps changing across a comparison-length run, and an even field does not', async t => {

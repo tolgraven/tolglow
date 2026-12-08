@@ -249,7 +249,7 @@ try {
     }
     if (controlledComparison) {
       // The constructor's startup burst must disperse before either variant is
-      // measured. Below .25 no cell enables local adaptive plume subdivision.
+      // measured. Subdivision needs a cell .22 above the even room, so below .24 none enables it.
       await page.waitForFunction(() => {
         const telemetry = document.querySelector('#preview').tolglowPreview.getTelemetry(), fog = telemetry.fog;
         return fog.maximumDensity < .24 && fog.activeSources === 0 && !fog.atmosphere && telemetry.passProbe?.detailActive === false;

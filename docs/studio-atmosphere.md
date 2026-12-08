@@ -32,11 +32,12 @@ density per cubic metre of room air.
   seconds. Pressing again while it runs extends the burst, up to eight seconds
   queued. The same action is in the command palette as **Pump fog into the
   room**, so it can take a key, a pad or a macro step.
-- The cloud spreads and mixes into the room in about a minute. The room is
-  closed, so nothing is lost on the way: one press raises the even level of a
-  12 × 5 × 10 m room by about 0.07.
-- The excess over the standing haze clears with a 180-second half-life, the
-  venue model's default. The room never clears below its standing haze.
+- The cloud spreads through the room in about a minute and is even after about
+  two and a half. The room is closed, so no fog leaves through a wall: one
+  press adds 0.07 to the mean of a 12 × 5 × 10 m room.
+- Meanwhile the excess over the standing haze clears with a 180-second
+  half-life, the venue model's default. About 0.04 of a press is left by the
+  time the room is even. The room never clears below its standing haze.
 - **Atmosphere** scales what the preview draws, from none to all of it. It does
   not change the room.
 - With reduced motion requested, the cloud is shown for eight seconds and then

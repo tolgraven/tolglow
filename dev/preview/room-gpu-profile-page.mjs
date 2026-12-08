@@ -29,7 +29,7 @@ const formatName = target => {
   return `${target.width}x${target.height} ${type}${target.samples ? ` MSAA${target.samples}` : ''}${target.depthTexture ? ' +depthTex' : target.depthBuffer ? ' +depth' : ''}`;
 };
 
-let engine, canvas, presenter, rig, frameNumber = 1, sceneSamplesDefault = 0;
+let engine, canvas, presenter, rig, frameNumber = 1, sceneSamplesDefault = 0, cloud = null;
 
 function snapshot(time, moving) {
   return {'show-id': 'gpu-profile', epoch: 1, revision: 1, 'frame-number': ++frameNumber, rig,
@@ -53,6 +53,8 @@ window.setupRoom = async ({width, height, fixtures, force = false, room = null})
   engine.setCamera('audience');
   // Let the default manual fog burst develop into a dense plume, then hold it.
   for (let i = 0; i < 80; i++) { engine.clock += .05; engine.fog.update(.05, []); }
+  const field = engine.fog.field;
+  cloud = {data: Float32Array.from(field.data), temperature: Float32Array.from(field.temperature), floor: field.floor};
   engine.draw(0);
   sceneSamplesDefault = engine.sceneTarget.samples;
   const gl = engine.renderer.getContext();
@@ -88,6 +90,15 @@ function applyConfig(config) {
   if (config.raySteps) engine.fog.uniforms.raySteps.value = config.raySteps;
   else if (engine.fog.uniforms.raySteps) engine.fog.uniforms.raySteps.value = engine.fog.budget.steps;
   engine.setFog(config.fog ?? .7);
+  // The developed cloud, or the room at rest: even at the level it stands at
+  // with no source (nothing at all before the standing haze existed).
+  const field = engine.fog.field;
+  if (config.even) field.clear(field.standing ?? 0);
+  else {
+    field.data.set(cloud.data); field.temperature.set(cloud.temperature);
+    if (cloud.floor != null) { field.floor = cloud.floor; field.settled = false; }
+  }
+  engine.fog.upload();
   engine.setFilm({bloom: config.bloom === false ? 0 : .28});
   const shadows = config.shadows ?? engine.options.shadows;
   // Visible spotlights participate in forward shading; hidden ones do not.
@@ -188,7 +199,8 @@ async function pixels() {
 }
 
 function holdField(density) {
-  engine.fog.field.data.fill(density); engine.fog.field.sources = []; engine.fog.upload();
+  // clear() makes this the field's even level too, which the shader subtracts to find plume detail.
+  engine.fog.field.clear(density); engine.fog.upload();
 }
 
 // Faked against full beams on the same rig, camera and uniform density: mean

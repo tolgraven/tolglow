@@ -118,7 +118,8 @@ function inspect(engine) {
   // Measurement-only stationary medium. A plume in the manual preview's field
   // mixes into the room and clears toward the standing haze, so a later sample
   // would otherwise render a different medium from an earlier one. An even
-  // field no longer steps at all, and then there is nothing to restore. After each simulation step
+  // field no longer steps: held, its fog time and its slowly clearing level
+  // stay at the captured ones, with nothing to copy back. After each simulation step
   // the held field is restored to one captured state before its texture
   // upload: the step and upload still cost what they cost in production,
   // but every frame of every sample renders the same density and fog time.
@@ -136,7 +137,8 @@ function inspect(engine) {
     if (fog.showAtmosphere) throw new Error('A show atmosphere owns the fog field; it cannot be held.');
     const copySources = sources => sources.map(s => ({...s, position: [...s.position], direction: [...s.direction]}));
     const captured = {data: Float32Array.from(field.data), temperature: Float32Array.from(field.temperature),
-      time: field.time, sources: copySources(field.sources)};
+      time: field.time, sources: copySources(field.sources),
+      floor: field.floor, settled: field.settled, idle: field.idle};
     hold = {field, time: captured.time, stats: field.stats(), restores: 0, restoreMs: 0, broken: false};
     const advance = field.advance;
     field.advance = function(dt) {
@@ -147,6 +149,9 @@ function inspect(engine) {
         this.time = captured.time; this.sources = copySources(captured.sources);
         hold.restoreMs += performance.now() - start; hold.restores++;
       }
+      // An even field advances only its clock and the wait for its next
+      // refresh. Put both back so a held even room never refreshes.
+      this.time = captured.time; this.floor = captured.floor; this.settled = captured.settled; this.idle = captured.idle;
       return steps;
     };
     // Make the current texture the captured state too, without waiting for a step.
@@ -281,6 +286,7 @@ function inspect(engine) {
     comparePixelsNow() {
       const fog = engine.fog, previousMode = mode, previousMaterial = fog.quad.material;
       const density = fog.field.stats().maximumDensity;
+      // Subdivision needs a cell .22 above the even room (at least the standing .1), so .25 is conservative.
       if (!frozenPolicy || density >= .25 || fog.showAtmosphere || detailActive())
         throw new Error('Frozen local dispersed haze is required for loop pixel comparison.');
       const read = target => {

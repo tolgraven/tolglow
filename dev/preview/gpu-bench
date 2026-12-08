@@ -47,7 +47,7 @@ cat "$out/environment.txt"
 
 # One fixed matrix so runs compare across PRs. Each config toggles one pass.
 profile=(--sizes "${GPU_BENCH_SIZES:-1920x1080}" --fixtures "${GPU_BENCH_FIXTURES:-32,128}"
-         --configs "${GPU_BENCH_CONFIGS:-full,no-fog,no-bloom,no-shadows,no-footprints,no-faked-beams,haze,tier-low}"
+         --configs "${GPU_BENCH_CONFIGS:-full,no-fog,fog-full,fog-even,no-bloom,no-shadows,no-footprints,no-faked-beams,haze,tier-low}"
          --rounds 2 --out "$out/profile")
 status=0
 for pass in 1 2; do

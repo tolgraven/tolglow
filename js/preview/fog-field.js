@@ -22,7 +22,7 @@ export const FOG_QUALITY = Object.freeze({
 export const STANDING_HAZE = 0.1;
 /** Fog volume a source emits per second at unit burst strength (m³/s). */
 export const FLOW_PER_STRENGTH = 1.8;
-/** One press of "more fog": about 43 m³, +0.07 density in a 12 x 5 x 10 m room. */
+/** One press of "more fog": about 43 m³, +0.07 density in a 12 x 5 x 10 m room before any of it clears. */
 export const FOG_PUMP = Object.freeze({duration: 6, strength: 4});
 // Emitted fog first mixes into the room, then the excess over the standing
 // haze clears. The half-life is the host's default `fog-half-life-s`.
@@ -295,7 +295,7 @@ export class FogField {
       const left = x ? i - 1 : i, right = x < nx - 1 ? i + 1 : i;
       const down = y ? i - nx : i, up = y < ny - 1 ? i + nx : i;
       const back = z ? i - stride : i, front = z < nz - 1 ? i + stride : i;
-      const value = this.next[i] = Math.max(0, (b[i] + cx * (b[left] + b[right] - 2 * b[i]) + cy * (b[down] + b[up] - 2 * b[i]) + cz * (b[back] + b[front] - 2 * b[i])) * gain + offset);
+      const value = this.next[i] = clamp((b[i] + cx * (b[left] + b[right] - 2 * b[i]) + cy * (b[down] + b[up] - 2 * b[i]) + cz * (b[back] + b[front] - 2 * b[i])) * gain + offset, 0, 6);
       const warmth = this.nextHeat[i] = Math.max(0, (h[i] + cx * (h[left] + h[right] - 2 * h[i]) + cy * (h[down] + h[up] - 2 * h[i]) + cz * (h[back] + h[front] - 2 * h[i])) * cooling);
       if (value < low) low = value; if (value > high) high = value; if (warmth > hot) hot = warmth;
     }
