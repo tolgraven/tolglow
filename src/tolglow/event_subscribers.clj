@@ -2267,7 +2267,7 @@
                   (at-part :cancel i
                            #(do (check (map? selection) "A cancel part is a selection map" {})
                                 (let [r (cancel model (merge {:reason :agent-decision}
-                                                             (select-keys selection [:event-ids :label :destination])
+                                                             (select-keys selection [:event-ids :posted-by :label :destination])
                                                              base))
                                       missed (remove (set (:event-ids r)) (map id-text (:event-ids selection)))]
                                   ;; A named event that is gone, or not this source's, would

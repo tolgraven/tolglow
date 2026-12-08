@@ -20,6 +20,7 @@
   The command ID is <session>/<decision id>, so the owner answers a repeated
   delivery with its first receipt and applies nothing twice."
   (:require [clojure.string :as str]
+            [clojure.walk :as walk]
             [tolglow.integrations.agent-wire :as wire]
             [tolglow.show :as show]))
 
@@ -29,6 +30,11 @@
   #{:control :immediate :configure :author-data :author-code})
 
 (def ^:private timing-keys [:at :in :grid :delay])
+
+(def ^:private correction-ops
+  "Ops that may go without a timing key and without the immediate scope:
+  sets and ends, which correct rather than start something."
+  #{"param/set" "variable/set" "instance/opacity" "instance/end" "instance/kill" "macro/stop"})
 
 (def configure-kinds #{:auto :autopilot :budget :lighting-scene :energy-scene})
 
@@ -116,9 +122,13 @@
       (when-not (contains? scopes :control)
         [{:path [] :code :out-of-scope :message "This session does not hold the control scope"}])
       (when-not (contains? scopes :immediate)
-        (for [[i e] (map-indexed vector events) :when (not-any? #(contains? e %) timing-keys)]
+        ;; Sets and ends may apply now: they are corrections. A launch or a
+        ;; ramp keeps a musical line unless the session may act immediately.
+        (for [[i e] (map-indexed vector events)
+              :when (and (map? e) (not (correction-ops (let [op (:op e)] (if (keyword? op) (subs (str op) 1) op))))
+                         (not-any? #(contains? e %) timing-keys))]
           {:path [:events i] :code :out-of-scope
-           :message "An event without :at, :in, :grid or :delay needs the immediate scope"}))
+           :message "Only a set or an end may go without :at, :in, :grid or :delay; anything else needs the immediate scope"}))
       (author-refusals author scopes)
       (when (and (some? configure) (not (sequential? configure)))
         [{:path [:configure] :code :invalid-configure :message "Configure parts are a vector"}])
@@ -145,6 +155,134 @@
       (when record
         (for [e (wire/check-basis record model)] (update e :code #(or % :stale-basis))))))))
 
+(def act-schema "tolglow-agent-act/1")
+
+(def ^:private group-extension-fields
+  "Group header fields that wait on the scheduler extensions of #645."
+  [:intent :rank :optional :on_failure :until :check :guard])
+
+(def ^:private cancel-extension-fields [:intent :after :before])
+
+(defn- present? [v] (not (or (nil? v) (false? v) (and (coll? v) (empty? v)))))
+
+(defn- field [m k] (if (contains? m k) (get m k) (get m (name k))))
+
+(defn- extension-refusals [path m fields]
+  (for [k fields :when (present? (field m k))]
+    {:path (conj path k) :code :needs-scheduler-extension
+     :message (str (name k) " waits on the scheduler's groups, intents and guards (#645)")}))
+
+(defn- lower-event
+  "An act/1 event in the schedule_events vocabulary: now drops its timing,
+  and the group header names it as its label (lower-act refuses an event
+  in a group that brings its own)."
+  [group e]
+  (if (map? e)
+    (cond-> (dissoc e :now)
+      (present? group) (assoc :label group))
+    e))
+
+(defn lower-act
+  "Lower one `tolglow-agent-act/1` decision (domain form, keyword or string
+  keys) to the form decide! takes. Parts map one to one: post groups' events
+  become :events (a group ID becomes their label), cancel selectors
+  {ids|group|label|destination|mine} become {:event-ids|:label|:destination
+  |:mine?}, move {id at|in|grid} becomes {:event-id ..}, configure
+  {kind configuration at|at_line} becomes {:kind :request :at}, author
+  passes through. What lowers to nothing today is refused by name rather than
+  dropped: group intents, guards, ranks and expiry, and cancel by intent or
+  position, wait on #645 (:needs-scheduler-extension); inspect, audition,
+  transient definitions and atomic false are :unsupported-part. Returns
+  {:decision .. :errors [{:path :code :message}]}, paths in the act form."
+  [act]
+  ;; Keyword keys throughout, so the host checks read events as the owner will.
+  (let [act (if (map? act) (walk/keywordize-keys act) {})
+        schema (field act :schema)
+        posts (field act :post)
+        cancels (field act :cancel)
+        moves (field act :move)
+        configures (field act :configure)
+        authors (field act :author)
+        unsupported (fn [path what] {:path path :code :unsupported-part :message (str what " is not supported in a decision yet")})
+        vec-of (fn [k v] (when (and (some? v) (not (sequential? v)))
+                           [{:path [k] :code :invalid-decision :message (str (name k) " is a list")}]))
+        errors (concat
+                (when-not (or (nil? schema) (= act-schema schema))
+                  [{:path [:schema] :code :invalid-decision :message (str "A decision's schema is " act-schema)}])
+                (mapcat vec-of [:post :cancel :move :configure :author :inspect]
+                        [posts cancels moves configures authors (field act :inspect)])
+                (when (false? (field act :atomic)) [(unsupported [:atomic] "A non-atomic decision")])
+                (when (present? (field act :inspect)) [(unsupported [:inspect] "inspect")])
+                (for [[i g] (map-indexed vector (when (sequential? posts) posts))
+                      e (if (map? g)
+                          (concat (extension-refusals [:post i] g group-extension-fields)
+                                  (when-not (and (sequential? (field g :events)) (seq (field g :events)))
+                                    [{:path [:post i :events] :code :invalid-decision :message "A post group lists its events"}]))
+                          [{:path [:post i] :code :invalid-decision :message "A post group is a map with events"}])]
+                  e)
+                (for [[i g] (map-indexed vector (when (sequential? posts) posts))
+                      :when (and (map? g) (present? (:group g)) (sequential? (:events g)))
+                      [j e] (map-indexed vector (:events g))
+                      :when (and (map? e) (some? (:label e)))]
+                  {:path [:post i :events j :label] :code :invalid-decision
+                   :message "An event in a group is labelled by the group; drop its own label"})
+                (for [[i c] (map-indexed vector (when (sequential? cancels) cancels))
+                      e (if (map? c)
+                          (concat (extension-refusals [:cancel i] c cancel-extension-fields)
+                                  (when (and (some? (:group c)) (some? (:label c)))
+                                    [{:path [:cancel i] :code :invalid-decision :message "Cancel by group or by label, not both"}])
+                                  (when (and (some? (:ids c)) (not (sequential? (:ids c))))
+                                    [{:path [:cancel i :ids] :code :invalid-decision :message "ids is a list"}]))
+                          [{:path [:cancel i] :code :invalid-decision :message "A cancel selector is a map"}])]
+                  e)
+                (for [[i a] (map-indexed vector (when (sequential? authors) authors))
+                      k [:audition :transient]
+                      :when (and (map? a) (present? (field a k)))]
+                  (unsupported [:author i k] (str "An " (name k) " definition")))
+                (for [[i c] (map-indexed vector (when (sequential? configures) configures))
+                      :when (and (map? c) (some? (field c :at)) (some? (field c :at_line)))]
+                  {:path [:configure i] :code :invalid-configure :message "A configure part waits for at or at_line, not both"}))
+        group-events (fn [g] (let [group (field g :group)]
+                               (mapv #(lower-event group %) (field g :events))))
+        decision (cond-> {}
+                   ;; JSON normalization makes an :id a keyword; a decision ID is text.
+                   (some? (field act :id)) (assoc :id (let [id (field act :id)] (if (keyword? id) (subs (str id) 1) id)))
+                   (some? (field act :note)) (assoc :note (field act :note))
+                   (sequential? posts) (assoc :events (into [] (comp (filter map?) (mapcat group-events)) posts))
+                   (sequential? cancels)
+                   (assoc :cancel (mapv (fn [c]
+                                          (if (map? c)
+                                            (cond-> {}
+                                              (sequential? (field c :ids)) (assoc :event-ids (vec (field c :ids)))
+                                              (some? (field c :label)) (assoc :label (field c :label))
+                                              ;; A group ID is its events' label (see lower-event).
+                                              (some? (field c :group)) (assoc :label (field c :group))
+                                              (some? (field c :destination)) (assoc :destination (field c :destination))
+                                              (true? (field c :mine)) (assoc :mine? true))
+                                            c))
+                                        cancels))
+                   (sequential? moves)
+                   (assoc :move (mapv (fn [m]
+                                        (if (map? m)
+                                          (into {:event-id (field m :id)}
+                                                (for [k [:at :in :grid] :when (some? (field m k))] [k (field m k)]))
+                                          m))
+                                      moves))
+                   (sequential? configures)
+                   (assoc :configure (mapv (fn [c]
+                                             (if (map? c)
+                                               (cond-> {:kind (some-> (field c :kind) keyword)}
+                                                 (some? (field c :configuration)) (assoc :request (field c :configuration))
+                                                 (some? (field c :at)) (assoc :at (field c :at))
+                                                 (some? (field c :at_line)) (assoc :at (field c :at_line)))
+                                               c))
+                                           configures))
+                   (sequential? authors)
+                   (assoc :author (mapv (fn [a] (if (map? a) (dissoc a :audition :transient) a))
+                                        authors)))]
+    {:decision (into {} (remove (fn [[k v]] (and (#{:events :cancel :move :configure :author} k) (empty? v)))) decision)
+     :errors (vec errors)}))
+
 (defn decide!
   "Check decision for session and submit it as one :schedule/decide owner
   command. Returns the owner's receipt, or {:status :rejected :code ..
@@ -158,7 +296,10 @@
   published in place, launched by nothing. The receipt lists them under
   :authored.
   opts: :session (required), :scopes, :record (the request record it answers),
-  :timeout-ms (default 2000, for the whole call)."
+  :expected-revision (the show revision its IDs were resolved against: any
+  commit since, other than its own publications, refuses it as stale),
+  :expected-epoch, :timeout-ms (default 2000, for the whole call; past it the
+  answer is :pending, the decision still queued)."
   [runtime decision {:keys [session timeout-ms] :or {timeout-ms 2000} :as opts}]
   (when (or (nil? session) (and (string? session) (str/blank? session)))
     (throw (ex-info "agent-decision/decide! needs a :session" {})))
@@ -181,7 +322,13 @@
                                       (mapv #(cond-> % (and (map? %) (some? (:kind %))) (update :kind keyword))
                                             (:configure decision))
                                       (:configure decision)))
-                  (seq (:cancel decision)) (assoc :cancel (vec (:cancel decision)))
+                  (some? (:note decision)) (assoc :note (:note decision))
+                  (:expected-epoch opts) (assoc :expected-epoch (:expected-epoch opts))
+                  ;; mine? names this session's own work, the only work an agent reaches anyway.
+                  (seq (:cancel decision)) (assoc :cancel (mapv #(if (and (map? %) (:mine? %))
+                                                                   (-> % (dissoc :mine?) (assoc :posted-by {:adapter :agent :session-id session}))
+                                                                   %)
+                                                                (:cancel decision)))
                   (seq (:move decision)) (assoc :move (vec (:move decision)))
                   (seq (:events decision)) (assoc :events (vec (:events decision))))
         cached (get-in model [:control :history command-id])
@@ -204,10 +351,13 @@
       {:status :rejected :code (:code (first refused)) :errors refused :message (:message (first refused))}
       :else
       (let [deadline (+ (System/currentTimeMillis) timeout-ms)
-            timeout {:status :rejected :code :timeout :message "The show owner did not answer in time"}
+            ;; Still queued, so not refused: the same decision ID gets its receipt later.
+            timeout {:status :pending :code :timeout :command-id command-id
+                     :message "The show owner has not answered yet; the decision remains queued"}
             wait #(deref % (max 0 (- deadline (System/currentTimeMillis))) timeout)
             source (:source command)
-            before (:revision model)
+            epoch (select-keys command [:expected-epoch])
+            before (or (:expected-revision opts) (:revision model))
             ;; Publish each authored definition, stopping at the first refusal.
             ;; A part already published under its ID (a retry) is not sent again.
             authored (reduce (fn [done [i part]]
@@ -216,9 +366,10 @@
                                      prior (get-in @(:state runtime) [:model :control :history sub-id :ack])
                                      ack (or (when (= :accepted (:status prior)) prior)
                                              (wait (if (= :cue kind)
-                                                     (show/submit! runtime :agent-cue {:cue (:cue part) :source source :command-id sub-id})
-                                                     (show/submit! runtime :definition {:kind :effects :definition (:definition part)
-                                                                                        :source source :decision-part-id sub-id}))))]
+                                                     (show/submit! runtime :agent-cue (merge {:cue (:cue part) :source source :command-id sub-id} epoch))
+                                                     (show/submit! runtime :definition (merge {:kind :effects :definition (:definition part)
+                                                                                               :source source :decision-part-id sub-id}
+                                                                                              epoch)))))]
                                  (if (= :rejected (:status ack))
                                    (reduced (assoc done :refused (assoc ack :path [:author i])))
                                    (update done :acks conj (assoc ack :kind kind)))))
@@ -229,13 +380,34 @@
            :message (str "author " (last (:path refused)) ": " (:message refused "refused"))
            :details (merge (:details refused) (select-keys refused [:errors])
                            {:path (:path refused) :authored receipts})}
-          ;; With a basis, every commit since the host checks must be one of
+          ;; With a basis (a record, or the revision IDs were resolved against),
+          ;; every commit since must be one of
           ;; this decision's own publications; the decide then expects the
           ;; revision they left. Anyone else's commit makes it stale.
           (let [fresh (into #{} (comp (keep :revision) (filter #(> % before))) (:acks authored))
                 now (:revision (:model @(:state runtime)))
                 revision (if (and (seq fresh) (= (count fresh) (- now before)) (= now (apply max fresh))) now before)
                 reply (show/submit! runtime :command
-                                    (cond-> command (:record opts) (assoc :expected-revision revision)))
+                                    (cond-> command (or (:record opts) (:expected-revision opts)) (assoc :expected-revision revision)))
                 ack (wait reply)]
             (cond-> ack (seq receipts) (assoc :authored receipts))))))))
+
+(def chat-scopes
+  "What a chat session's decide tool holds: what its other tools already
+  give it (schedule_events, launch_cue, the configure tools, publish_effect
+  and put_cue), so a decision gains no authority the tools lack. Generator
+  code (:author-code) is not among them."
+  #{:control :immediate :configure :author-data})
+
+(defn decide-act!
+  "Lower act (a `tolglow-agent-act/1` decision) with lower-act and apply it
+  with decide!. A lowering refusal reaches nothing: {:status :rejected :code
+  :errors} with paths in the act form. opts as decide!, plus :decision-id,
+  used when act names no :id."
+  [runtime act {:keys [decision-id] :as opts}]
+  (let [{:keys [decision errors]} (lower-act act)
+        decision (cond-> decision (and (nil? (:id decision)) decision-id) (assoc :id decision-id))]
+    (if (seq errors)
+      {:status :rejected :code (:code (first errors)) :message (:message (first errors)) :errors errors}
+      (decide! runtime decision (dissoc opts :decision-id)))))
+

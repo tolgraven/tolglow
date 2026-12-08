@@ -746,7 +746,8 @@
    "configure_energy_scene" `energy-scenes-an-agent-saved-cannot-raise-a-bound-limit
    "configure_energy_autopilot" `energy-autopilots-an-agent-configured-cannot-raise-a-bound-limit
    "configure_auto" `auto-an-agent-configured-cannot-raise-a-bound-limit
-   "run_action" `run-action-cannot-raise-a-bound-limit})
+   "run_action" `run-action-cannot-raise-a-bound-limit
+   "decide" `decisions-cannot-raise-a-bound-limit})
 
 (def ^:private action-coverage
   "How each scheduled action meets the check when it fires."
@@ -782,6 +783,26 @@
    "tolglow/rig/photometry.clj" [1 "photometry fixture publishes"]
    "tolglow/automation/prediction.clj" [1 "simulated launch on a throwaway copy"]
    "tolglow/authoring/variation_control.clj" [1 "a domain op inside `show/command`"]})
+
+(deftest decisions-cannot-raise-a-bound-limit
+  ;; #853: a decision's post is a schedule_events post, its configure parts are
+  ;; admitted per part, and its author parts publish as put_cue/publish_effect.
+  (let [h (harness)]
+    (try
+      (let [id (operator-limit! h)
+            ack (tool! h "decide" {:id "raise" :post [{:events [{:id "lift" :op "param/set" :instance-id id :param "level"
+                                                               :value 0.9 :in {:beats 1}}]}]})]
+        (is (= :accepted (:status ack)) (pr-str ack))
+        (dotimes [_ 30] ((:tick! h)))
+        (let [outcome (recent-status h "lift")]
+          (is (= [:rejected :agent-budget-loosening] ((juxt :status :code) outcome)) (pr-str outcome)))
+        (is (= 0.5 (effective h)))
+        (testing "a configure part that loosens the budget refuses the whole decision"
+          (let [refused (tool! h "decide" {:id "loosen" :configure [{:kind "budget" :configuration {:enabled? false}}]
+                                           :post [{:events [{:op "variable/set" :variable "mood" :value 1 :in {:beats 1}}]}]})]
+            (is (refused? refused) (pr-str refused))
+            (is (= 0.5 (effective h))))))
+      (finally (show/stop! (:rt h))))))
 
 (deftest every-path-to-a-bound-limit-is-classified
   (testing "every agent tool has a regression or a reason"

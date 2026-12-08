@@ -207,6 +207,30 @@
     :parameters {:type "object" :properties {:event-ids {:type "array" :items id-schema} :label {:type "string"}
                                              :destination {:type "object"} :mine? {:type "boolean"}}
                  :additionalProperties false}}
+   {:name "decide"
+    :description (str "Apply one decision (tolglow-agent-act/1) all or nothing: author, then configure, cancel, move and post, on one show state. "
+                      "One refused part refuses the whole decision with its path and code, and nothing applies. "
+                      "author [{kind effect, definition} | {kind cue, cue}] publishes data definitions as publish_effect and put_cue do, before the rest. "
+                      "configure [{kind auto|autopilot|budget|lighting-scene|energy-scene, configuration, at|at_line}] takes what that kind's tool takes; only auto waits for a line. "
+                      "cancel [{ids | group | label | destination | mine}] reaches only this conversation's pending events. "
+                      "move [{id, at|in|grid}]. post [{group, events}] posts schedule_events events; a group ID labels its events. "
+                      "Give launches and ramps at, in or grid so they land on the music; now applies on the next cycle. Milliseconds are refused. "
+                      "Group intent, rank, guard, until and check, cancel by intent or position, and inspect are refused by name for now. "
+                      "id names the decision: sending the same id again returns the first receipt and applies nothing twice; "
+                      "the same id with different parts is refused. basis {obs} refuses the decision if that observation no longer holds.")
+    :parameters {:type "object"
+                 :properties {:schema {:type "string" :enum ["tolglow-agent-act/1"]}
+                              :id {:type "string" :minLength 1 :maxLength 64}
+                              :basis {:type "object"}
+                              :note {:type "string" :maxLength 280}
+                              :atomic {:type "boolean"}
+                              :author {:type "array" :maxItems 4 :items {:type "object"}}
+                              :configure {:type "array" :maxItems 8 :items {:type "object"}}
+                              :cancel {:type "array" :maxItems 16 :items {:type "object"}}
+                              :move {:type "array" :maxItems 64 :items {:type "object"}}
+                              :post {:type "array" :maxItems 8 :items {:type "object"}}
+                              :inspect {:type "array" :maxItems 4 :items {:type "object"}}}
+                 :additionalProperties false}}
    {:name "run_action"
     :description (str "Run a Studio action from the shared action registry (#1326) by id, with its args. "
                       "Agents may run show/play and show/pause; human master, blackout and holds stay with the operator, "

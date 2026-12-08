@@ -2007,7 +2007,7 @@ all, with the failing part named (`move 0: …`). The command ID is
 `<session>/<decision id>`, so a repeated delivery gets its first receipt and
 the same ID with other parts is refused as `:command-id-conflict`. The host
 refuses first, without reaching the owner, a session lacking the `:control`
-scope, an untimed event without `:immediate`, a millisecond duration and a
+scope, an untimed launch or ramp without `:immediate`, a millisecond duration and a
 stale basis (`agent-wire/check-basis` against the request record).
 
 ```clojure
@@ -2050,6 +2050,31 @@ refuses the decision with `:path [:author i]` under `:details`. Definitions
 published before a refusal stay, launched by nothing. The receipt lists them
 under `:authored`. A repeated delivery publishes nothing again. Generator code
 (a non-`dsl` tier) is refused here.
+
+The same decision in its documented form, `tolglow-agent-act/1` (`post`
+groups of events, `cancel` selectors, `move`, `configure`, `author`), is the
+chat agent's `decide` tool and `show/agent-decide!` in the REPL. Both resolve
+textual and observed IDs as the other tools do, check `basis.obs` against the
+session's observations (any later commit but the decision's own
+publications refuses it as stale), and lower with `agent-decision/lower-act`:
+a group ID labels its events (an event in a group brings no label of its
+own), `cancel {group}` cancels that label, `{mine true}` this
+session's own events, and `configure` takes `configuration` with `at` or
+`at_line`. What has no owner message yet is refused by name, never dropped:
+group `intent`, `rank`, `guard`, `until`, `check` and `on_failure`, and cancel
+by `intent` or position, are `:needs-scheduler-extension` (#645); `inspect`,
+`audition`, `transient` and `atomic false` are `:unsupported-part`. The tool
+holds `agent-decision/chat-scopes` (what its other tools already allow, not
+generator code). A launch or a ramp needs `at`, `in` or `grid` without the
+`:immediate` scope; only a set or an end may apply `now`. The tool names a
+decision without an `id` by its run and tool call, so a redelivered call gets
+its first receipt. An owner that has not answered within the timeout gives
+`:pending` (the decision is still queued), not a refusal.
+
+```clojure
+(show/agent-decide! runtime {:id "d4" :post [{:group "lift" :events [{:op "cue/launch" :cue-id "wash" :grid {:bars 1}}]}]}
+                    {:session "repl"})
+```
 
 A master or blackout write (`master/set`, `blackout/set`, a ramp on the
 master) is refused as `:human-authority`, and an event on a scene or
