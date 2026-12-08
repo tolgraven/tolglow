@@ -48,6 +48,8 @@
    :wanted (atom #{}) :warm-wanted (atom #{}) :live (atom true)
    ;; Owner only: what the warm tier was last built from.
    :warm-key (atom ::none) :scheduled-seen (atom #{}) :scheduled-added (atom 0)
+   ;; Owner only: the live-run takes map last offered to the warm tier.
+   :warm-takes (atom nil)
    ;; Worker only: each cue's resolved selection, by cue value and rig.
    :resolutions (atom {})})
 
