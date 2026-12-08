@@ -8,6 +8,12 @@ Follow the [style guide](docs/style-guide.md) for all UI, CSS and Clojure/Clojur
 work; it is mandatory. Never `px` for sizing: `rem`/`em`, or viewport units where
 those are the point (the guide lists the few exceptions and the px→rem divisors).
 
+UI work uses the design skills (chosen here at Joen's request, #1449): invoke `frontend-design` before
+building or reshaping UI, `design-system` when adding or changing a shared
+component or token, and `design-critique` on full-page desktop and phone
+screenshots, scrolled to the bottom, before opening the PR. Fix what the
+critique finds or say in the PR why not. See style guide section 16.
+
 Read the [architecture index](docs/README.md), the [v1 contract](docs/implementation-contract-v1.md)
 and the relevant issue before architectural work.
 The later [expressive performance requirements](docs/product/expressive-performance.md)
@@ -125,6 +131,11 @@ musical Live patchbay, dual-host Link/AbleSet, rich device widgets and sharing.
 
 ## Parallel work and completion
 
+- A thread may keep one branch, and worktree, across its PRs (Joen, 2026-12-08).
+  Name it after the thread number, e.g. `claude/t16`, not after its first task,
+  and without timestamps or random suffixes. Rebase it onto master often so it
+  does not diverge; a force-push with lease to your own thread branch after a
+  rebase is fine. Never force-push master or another thread's branch.
 - Record the owner, affected paths and prerequisite issues on the existing GitHub
   issue before editing. Coordinate shared contracts with the other owners.
 - Link the pull request, tested revision, commands and observed results on the

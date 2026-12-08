@@ -136,7 +136,7 @@
      [:form.form-row {:on-submit (fn [e] (.preventDefault e) (rf/dispatch [::search]))}
       [:label "Find live variables" [:input {:type "search" :max-length 256 :value (:search ui "")
                                              :on-change #(rf/dispatch-sync [::edit :search (text-of %)])}]]
-      [:button.button {:type "submit"} "Search sources"]]
+      [:button.button {:data-icon "search" :type "submit"} "Search sources"]]
      (when-let [error (:search-error ui)] [:p {:role "alert"} error])
      (when (contains? ui :sources)
        (if (seq (:sources ui))
@@ -147,7 +147,7 @@
                                     (when-let [p (parse-path (:manual ui ""))] (choose! p nil)))}
        [:label "Nested keys, separated by spaces" [:input {:value (:manual ui "") :placeholder "weather density"
                                                           :on-change #(rf/dispatch-sync [::edit :manual (text-of %)])}]]
-       [:button.button {:type "submit" :disabled (nil? (parse-path (:manual ui "")))} "Use path"]]]]))
+       [:button.button {:data-icon "check" :type "submit" :disabled (nil? (parse-path (:manual ui "")))} "Use path"]]]]))
 
 (defn- live-trace [path]
   (let [query [:runtime/block-trace nil path]
@@ -167,7 +167,7 @@
     [:div.form-body.variable-block-editor
      [:h3 (label path)]
      (when changed? [:div {:role "alert"} "Another session changed this binding. "
-                     [:button.button {:type "button" :on-click #(rf/dispatch [::choose path (:type ui)])} "Reload binding"]])
+                     [:button.button {:data-icon "refresh-cw" :type "button" :on-click #(rf/dispatch [::choose path (:type ui)])} "Reload binding"]])
      [:div.form-row
       [:label "Dry input"
        [:select {:value (if (:fixed? ui) "fixed" "live") :on-change #(edit! :fixed? (= "fixed" (text-of %)))}
@@ -181,9 +181,9 @@
      [builder/stage-editor {:stages (:stages ui) :library (merge library (:prefabs settings))
                             :parameters {} :transport-only? true :on-change #(rf/dispatch-sync [::edit-stages %])}]
      [:div.button-row
-      [:button.button.primary {:type "button" :disabled (or (not online?) changed? (:pending ui))
+      [:button.button.primary {:data-icon "save" :type "button" :disabled (or (not online?) changed? (:pending ui))
                                :on-click #(rf/dispatch [::submit :put])} "Save variable chain"]
-      (when expected [:button.button {:type "button" :disabled (or (not online?) changed? (:pending ui))
+      (when expected [:button.button {:data-icon "trash-2" :type "button" :disabled (or (not online?) changed? (:pending ui))
                                       :on-click #(rf/dispatch [::submit :remove])} "Remove chain"])]
      (when expected
        [:div.block-trace-viewport [watch-visibility
@@ -193,7 +193,7 @@
   (let [ui @(rf/subscribe [::ui]) saved @(rf/subscribe [::settings])]
     [:section.panel.variable-blocks {:aria-label "Show variable chains"}
      [:div.panel-top [:h2 "Show variable chains"]
-      [:button.button {:type "button" :aria-expanded (boolean (:open? ui))
+      [:button.button {:data-icon (if (:open? ui) "x" "pencil") :type "button" :aria-expanded (boolean (:open? ui))
                        :on-click #(rf/dispatch [::toggle])} (if (:open? ui) "Close editor" "Edit variable chains")]]
      (when (:open? ui)
        [:div.variable-block-workspace

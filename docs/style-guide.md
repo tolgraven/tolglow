@@ -119,30 +119,36 @@ size and leaves a gap at every other.
 
 All design values are CSS custom properties in one file,
 `resources/studio/tokens.css`, linked first in `resources/studio/index.html`.
-It doesn't exist yet: the first PR that needs a token creates it and links
-it before `styles.css`. Until then `styles.css`'s `:root` holds the colours
-and `--radius`.
 Components use `var(--…)` and never restate a value a token covers. Sass is
 not used; there is no build-time token layer (tolgrAVen keeps tokens in one
 `_vars.scss` of custom properties; polytope in one `css.cljs` namespace).
 
 One size vocabulary, `3xs xxs xs s m l xl xxl 3xl`, names every scale:
-spacing, type, radius and breakpoints (polytope).
+spacing, type and breakpoints (polytope).
 
-| Step | `--space-*` | `--font-*` | `--radius-*` | Breakpoint (px) | `@media` | `@container` |
-| --- | --- | --- | --- | --- | --- | --- |
-| `3xs` | `.125rem` | `.625rem` | | | | |
-| `xxs` | `.25rem` | `.7rem` | `.1rem` | 400 | `25rem` | `28.57rem` |
-| `xs` | `.5rem` | `.8rem` | `.2rem` | 600 | `37.5rem` | `42.86rem` |
-| `s` | `.75rem` | `.9rem` | `.4rem` | 750 | `46.875rem` | `53.57rem` |
-| `m` | `1rem` | `1rem` (body) | `.6rem` | 900 | `56.25rem` | `64.29rem` |
-| `l` | `1.5rem` | `1.15rem` | `1rem` | 1200 | `75rem` | `85.71rem` |
-| `xl` | `2rem` | `1.5rem` | `1.5rem` | 1400 | `87.5rem` | `100rem` |
-| `xxl` | `2.5rem` | `2rem` | `2rem` | 1600 | `100rem` | `114.29rem` |
-| `3xl` | `3rem` | `2.5rem` | | | | |
+| Step | `--space-*` | `--font-*` | Breakpoint (px) | `@media` | `@container` |
+| --- | --- | --- | --- | --- | --- |
+| `3xs` | `.125rem` | `.625rem` | | | |
+| `xxs` | `.25rem` | `.7rem` | 400 | `25rem` | `28.57rem` |
+| `xs` | `.5rem` | `.8rem` | 600 | `37.5rem` | `42.86rem` |
+| `s` | `.75rem` | `.9rem` | 750 | `46.875rem` | `53.57rem` |
+| `m` | `1rem` | `1rem` (body) | 900 | `56.25rem` | `64.29rem` |
+| `l` | `1.5rem` | `1.15rem` | 1200 | `75rem` | `85.71rem` |
+| `xl` | `2rem` | `1.5rem` | 1400 | `87.5rem` | `100rem` |
+| `xxl` | `2.5rem` | `2rem` | 1600 | `100rem` | `114.29rem` |
+| `3xl` | `3rem` | `2.5rem` | | | |
 
 The two breakpoint columns name the same width at the default text size; use
 the column for the kind of query you write.
+
+Corners are straight rectangles (Joen): one near-zero `--radius` (`.0715rem`,
+about a pixel at the 14px root) for every component, `--radius-round` (50%)
+only for true circles such as status dots, knobs and LEDs, or `0`
+(`inherit` and `var(--glass-radius)` also pass). The old
+`--radius-xxs…xxl` steps alias `--radius`. `node dev/studio/radius-snap.mjs`
+snaps a sheet and `--check` lists offenders; `tolglow.studio.ui.radius-test`
+fails the build on any other radius. The Push 3 framebuffer
+(`push-display.css`) draws the hardware display and is exempt.
 
 - Spacing values are polytope's. Gaps default to `--space-xs`; panel padding
   to `--space-m`. An in-between value is `calc(n * var(--space-…))`, not a new
@@ -215,7 +221,7 @@ desktop-only density).
   root) so iOS Safari doesn't zoom on focus.
 - The shared form-element base, from polytope: `display: inline-flex;
   align-items: center; min-block-size: var(--control-h); padding: 0 .55em;
-  border-radius: var(--radius-xs); appearance: none; text-overflow: ellipsis`.
+  border-radius: var(--radius); appearance: none; text-overflow: ellipsis`.
   One shared select chevron with a fixed inset.
 
 ## 5. Colour and status
@@ -233,8 +239,7 @@ names (tolgrAVen's `--bg-0..6`/`--fg-0..6`; polytope's `:bg :bg-2 :bg-3` and
 - `--line-color` for rules and outlines.
 - The existing names alias the ladder until they are migrated: `--bg` is
   `--bg-0`, `--sidebar` `--bg-1`, `--panel` `--bg-2`, `--raised` `--bg-3`,
-  `--text` `--fg-0`, `--muted` `--fg-4`, `--line` `--line-color`, `--radius`
-  `--radius-l`.
+  `--text` `--fg-0`, `--muted` `--fg-4`, `--line` `--line-color`.
 - No raw hex in component rules. Two exceptions: content colours that come
   from data (a cue's `--cue-color`, a fixture colour) and the palette files
   themselves.
@@ -411,6 +416,11 @@ variant to the primitive.
   disabled button that needs its tooltip uses `aria-disabled="true"` and
   ignores clicks, rather than polytope's removal of the handler, so it stays
   focusable and announced (chosen here).
+- **Bars**: a control in a bar (the top bar above the phone breakpoint, the
+  view tab strip, the Develop bars) is a square segment that fills the bar from its top line to its
+  bottom line, with no top or bottom border (Joen). Neighbours share one
+  hairline, and a selected tab is the filled segment with an accent line along
+  its foot (chosen here). See `shell-bars.css` and `view-tabs.css`.
 - **Fields**: one field component owns label placement for every input.
   Inputs declare when they commit with `:change-type`: `:change` on every
   edit (sliders, live parameters), `:blur`, or `:blur-or-timeout` (blur or a
@@ -419,6 +429,17 @@ variant to the primitive.
   placement (`:dir`), flip or shrink on overflow and an optional arrow
   (polytope's `<popup>`), on the native Popover API or `<dialog>`. Escape and
   an outside click close it; focus returns to the opener (tolgrAVen).
+- **Glass**: translucent overlay surfaces use `.glass` (`glass.css`, tokens
+  `--glass-*` in `tokens.css`) or `tolglow.studio.ui.glass`: `[<glass> {:variant
+  :clear|:solid} …]`, or `glass/attach!` on an element a component already
+  owns (call its return value on unmount). Everywhere it is a tint over a
+  blurred, saturated backdrop with a hairline, a top rim highlight and a light
+  shadow; on Chromium it also refracts through the bezel (an SVG displacement
+  map as `backdrop-filter: url(#…)`, after kube.io's liquid glass), which no
+  other engine supports. Tiny radius (`--radius`). Reduced transparency
+  makes it opaque. Tune tokens on `/lab/glass`, which also times map draws
+  and frames against the blur fallback (chosen here; Joen asked for the
+  liquid glass look on popups).
 - **Tooltips**: `--font-xs`, `--shadow-thick`, mounted only while hovered or
   focused, listeners released on exit (tolgrAVen, polytope).
 - **Tabs**: underline tabs with the active indicator sliding between tabs; a
@@ -438,10 +459,50 @@ variant to the primitive.
   native app host provides there (SQLite or a JSON file). `:auto` comes from
   the container's width, measured with a ResizeObserver against the
   breakpoint table, not from the window. Collapsed is a slim icon rail, never
-  hidden (the Studio sidebar's current 1000px rail is the model). Width
-  animates at `--duration-fast` and closing gets a `:closing?` step so it can
-  animate (polytope has the manual rail and a local-storage db scope but
-  never wired the automatic part; the pattern is chosen here).
+  hidden: labels hide, icons grow to about `1.33em`, the logo switches to its
+  icon-only form and section titles may abbreviate. Width animates at
+  `--duration-fast` and closing gets a `:closing?` step so it can animate.
+  The panel's collapsed state is passed down as a `:collapsed?` prop, not
+  subscribed to by each child, and the width observer writes only when the
+  state changes.
+  Provenance: Joen built the automatic collapse in polytope (2024, later
+  removed in a navbar rewrite): a ResizeObserver set `narrow?` at 800px or
+  less and the rail went from 11rem to 2.8rem over 0.15s. Its effective value
+  was `(or manual-collapsed? narrow?)`, so a narrow window could not be forced
+  open, and nothing was persisted. The tri-state override fixes both (chosen
+  here).
+- **Rows** (Joen asked for compact items that open on hover as well as
+  click, and a filter box at the top; the details are chosen here): a view
+  below Perform's fold is a sheet of rows, not a stack of panels.
+  `tolglow.studio.ui.row`, styled by `rows.css`:
+  `[row/row {:id "connections/midi" :title "MIDI" :status :success
+  :values [["port" "Push 3"]] :control [...]} body…]`.
+  - A closed row is one line: a status square, the title, one to three live
+    values and at most one inline control (the thing done most often:
+    Enabled, Connect). Values are readings, never inputs. The square is
+    filled for a `--status-*` state (`:status`) and hollow in the item's own
+    colour (`:swatch`); no square means the row has no state to report.
+  - **Hover peeks, click pins.** With a mouse, resting on a row for a
+    quarter of a second shows its body as an overlay under the row; nothing moves.
+    Until then the body is not hit-testable, so a pointer passing over rows
+    never clicks a control it cannot see. Clicking the head, or using
+    anything inside a peek, pins the body open in place, where it pushes
+    down only its own column. Touch has no peek: a tap
+    pins. Pins are a device preference (`tolglow.rows-open` in local storage).
+  - A body holds the settings without chrome of their own: no nested panel,
+    border or repeated heading. Existing forms get `:body-class` rather than a
+    wrapper.
+  - Rows sit in `[row/group {:id … :title …} rows…]` and groups in
+    `[row/columns [groups…] [groups…]]`. Columns are explicit; balanced CSS
+    columns reshuffle groups whenever a row opens.
+  - `[row/view-filter {:placeholder "Filter …"}]` goes in the view heading.
+    `/` focuses it (the registered `:studio/filter` action), Escape clears
+    it. It matches every word against a row's whole text, closed body
+    included, and hides rows and empty groups; it never changes what is
+    pinned.
+  - Browser checks that drive controls inside rows pin every row first:
+    `localStorage.setItem('tolglow.rows-open', '{"*":true}')` in an init
+    script (`dev/studio/rows-qa.mjs` covers the closed behaviour itself).
 - **Terminals**: the xterm theme derives from the palette's code colours
   with a transparent background, so the surface shows through (polytope).
 - **States from data**: render loading, empty, failed and stale states from
@@ -551,6 +612,12 @@ From polytope's toolchain scripts, consistent with [bin/AGENTS.md](../bin/AGENTS
   outer margins, inner padding on every edge, spacing between controls,
   alignment and balance. Passing geometry tests is not enough (tolgrAVen; the
   widths are Studio's existing rule).
+- Run the design skills (chosen here at Joen's request): `frontend-design` before building,
+  `design-system` for shared components and tokens, and `design-critique`
+  on full-page screenshots of every view the change touches, desktop and
+  phone, scrolled to the bottom (Playwright `fullPage: true`; the page
+  scrolls the document). Below the first screen is where spacing breaks
+  unseen (#1449).
 - Screenshots go in the PR, embedded, never in a new folder in the repo
   (Joen). The REST API can't upload attachments, so commit the PNGs under
   `pr-assets/<PR>/` on the PR branch, delete them in the next commit, push
@@ -567,7 +634,7 @@ From polytope's toolchain scripts, consistent with [bin/AGENTS.md](../bin/AGENTS
 
 | Topic | tolgrAVen | polytope | Chosen | Why |
 | --- | --- | --- | --- | --- |
-| Spacing names | `--space`, `--space-lg`, `calc()` multiples | `:3xs…:3xl` keywords | `--space-3xs…3xl`, `calc()` for in-betweens | one vocabulary across spacing, type, radius and breakpoints |
+| Spacing names | `--space`, `--space-lg`, `calc()` multiples | `:3xs…:3xl` keywords | `--space-3xs…3xl`, `calc()` for in-betweens | one vocabulary across spacing, type and breakpoints |
 | Responsive scaling | change root size and tokens per breakpoint | fixed tokens, media + container queries | tokens change per breakpoint and pointer; container queries inside panels | Studio panels resize independently of the page |
 | Root size | rem from a scaled root | 16px root, body `.85rem` | root `87.5%`, body `1rem` | keeps Studio's existing rem values the same size |
 | Control height | 2.5rem minimum hit area | 1.6rem dense controls | `--control-h` by pointer; dense only on dev surfaces with a fine pointer | Studio is played on touch screens |

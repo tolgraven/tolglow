@@ -1,5 +1,6 @@
 (ns tolglow.studio.block-builder
-  (:require [cljs.reader :as edn]
+  (:require [tolglow.studio.ui.knob :as knob]
+            [cljs.reader :as edn]
             [cljs.tools.reader :as reader]
             [cljs.tools.reader.reader-types :as readers]
             [clojure.string :as str]
@@ -7,7 +8,6 @@
             [reagent.core :as r]
             [tolglow.authoring.parameter-controls :as controls]
             [tolglow.studio.block-trace :as trace]
-            [tolglow.studio.modulation :as motion]
             [tolglow.studio.pretty :as pretty]
             [tolglow.studio.parameter-widgets :as widget]
             [tolglow.studio.signal-picker :as signal]))
@@ -116,7 +116,7 @@
         changes (timing-callbacks edit! transport-only?)]
     [:div.form-row
      (when (and transport-only? (= phase-reference :launch))
-       [:button.button.secondary {:type "button" :aria-label (str label " use show transport")
+       [:button.button.secondary {:data-icon "check" :type "button" :aria-label (str label " use show transport")
                                   :on-click #((:reference changes) :transport)}
         "Use show transport"])
      (when-not transport-only?
@@ -124,15 +124,10 @@
         #(case % :launch "Cue launch" :transport "Show transport")
         (:reference changes)])
      [:label "Period"
-      ^{:key (pr-str amount)}
-      [:input {:type "text" :aria-label (str label " period") :default-value (str amount)
-               :on-blur (fn [e]
-                          (let [input (.-target e)]
-                            (try
-                              (let [n (motion/number-value (.-value input) "Period")]
-                                (when-not (pos? n) (throw (js/Error. "Period must be positive.")))
-                                ((:amount changes) n))
-                              (catch :default _ (set! (.-value input) (str amount))))))}]]
+      [knob/<step-knob> {:value (knob/number-value amount) :unit (name (or unit :beats)) :positive? true :min 0
+                         :steps (remove zero? (knob/musical-steps (name (or unit :beats)) (knob/musical-steps "beats")))
+                         :label (str label " period knob") :entry-label (str label " period")
+                         :on-change (fn [n _] ((:amount changes) n))}]]
      [options ["Period unit" (str label " period unit")] (with-current [:beats :bars :phrases] unit) unit widget/label
       (:unit changes)]
      [:label "Phase (cycles)" ^{:key (pr-str phase)}
@@ -356,7 +351,7 @@
              (or (number? value) (and (vector? value) (every? number? value))) [numeric-field label value current!]
              (and expr? (not (#{:variable :beat :bar :phrase :time} mode))) [:code (pr-str value)]))
      [signal/picker label value type set-input!]
-     (when (contains? inputs id) [:button.text-button {:type "button" :on-click clear!} "Reset"])]))
+     (when (contains? inputs id) [:button.text-button {:data-icon "rotate-ccw" :type "button" :on-click clear!} "Reset"])]))
 
 (defn- stage-controls
   "One stage's controls. `change!` takes a function of the stage's current value and
@@ -368,11 +363,11 @@
     [:article.block-stage
      [:header [:strong (str (inc i) " · " title)]
       [:span.block-stage-order
-       [:button.text-button {:type "button" :aria-label (str "Move " title " earlier") :disabled (zero? i)
-                             :on-click #(move! -1)} "↑"]
-       [:button.text-button {:type "button" :aria-label (str "Move " title " later") :disabled (= i (dec total))
-                             :on-click #(move! 1)} "↓"]
-       [:button.text-button {:type "button" :aria-label (str "Remove " title) :on-click remove!} "Remove"]]]
+       [:button.text-button {:data-icon "arrow-up" :type "button" :aria-label (str "Move " title " earlier") :disabled (zero? i)
+                             :on-click #(move! -1)}]
+       [:button.text-button {:data-icon "arrow-down" :type "button" :aria-label (str "Move " title " later") :disabled (= i (dec total))
+                             :on-click #(move! 1)}]
+       [:button.text-button {:data-icon "trash-2" :type "button" :aria-label (str "Remove " title) :on-click remove!} "Remove"]]]
      [:div.block-stage-blend
       [options "Blend" [:replace :add :multiply] (or (:mode stage) (:mode template)) widget/label #(change! assoc :mode %)]
       [options "Coordinates" (distinct [:world :surface-uv coordinates]) coordinates
@@ -459,7 +454,7 @@
                                :placeholder (if (= :variables @kind) "weather density" "ripple")
                                :on-change #(reset! path (.. % -target -value))}]]
        [options "Value type" [:number :vec3] @type #(if (= :vec3 %) "Vector" "Number") #(reset! type %)]
-       [:button.button.secondary {:type "button" :disabled (or (nil? destination) (contains? bindings destination))
+       [:button.button.secondary {:data-icon "plus" :type "button" :disabled (or (nil? destination) (contains? bindings destination))
                            :on-click #(do (create! destination initial) (reset! path ""))}
         "Create binding"]])))
 
@@ -480,7 +475,7 @@
        (if (seq ids)
          [:div.block-stage-add
           [options "New block" ids id #(get-in library [% :name] (str %)) #(reset! chosen %)]
-          [:button.button.secondary {:type "button" :disabled (>= (count stages) 32)
+          [:button.button.secondary {:data-icon "plus" :type "button" :disabled (>= (count stages) 32)
                               :on-click #(let [stage (new-stage id)]
                                            (on-change (fn [current] (conj (identified current) stage))))} "Add stage"]]
          [:p.muted {:role "status"} "Waiting for the block library…"])])))
@@ -520,7 +515,7 @@
           #(write! (fn [b] (assoc-in b [path :base] base-default)))
           {:schemas schemas :varyings varyings :self self}])
        (when (contains? bindings path)
-         [:button.text-button {:type "button" :on-click #(write! (fn [b] (dissoc b path)))} "Remove binding"])
+         [:button.text-button {:data-icon "trash-2" :type "button" :on-click #(write! (fn [b] (dissoc b path)))} "Remove binding"])
        (when path
          [stage-editor {:stages (get-in bindings [path :stages]) :library catalog :parameters schemas
                         :varyings varyings :self self
@@ -531,7 +526,7 @@
   [definition bindings change!]
   (r/with-let [open? (r/atom false)]
     [:section.block-editor
-     [:button.text-button {:type "button" :aria-expanded @open? :on-click #(swap! open? not)} "Assign blocks"]
+     [:button.text-button {:data-icon "link-2" :type "button" :aria-expanded @open? :on-click #(swap! open? not)} "Assign blocks"]
      (when @open? [editor definition bindings change!])]))
 
 (defn- keyed-block-map
@@ -597,15 +592,15 @@
                       (reset! problem nil))
                     (catch :default error (reset! problem (.-message error)))))]
       [:section.block-editor
-       [:button.text-button {:type "button" :aria-expanded (boolean @draft)
+       [:button.text-button {:data-icon "link-2" :type "button" :aria-expanded (boolean @draft)
                              :on-click #(if @draft (reset! draft nil) (load!))} "Assign blocks"]
        (when @problem [:p.error {:role "alert"} @problem])
        (when-let [{:keys [definition bindings] baseline :source} @draft]
          (if (not= source baseline)
-           [:button.button.secondary {:type "button" :on-click load!} "Reload changed definition"]
+           [:button.button.secondary {:data-icon "refresh-cw" :type "button" :on-click load!} "Reload changed definition"]
            [:<>
             [editor definition bindings #(swap! draft update :bindings %)]
-            [:button.button.secondary {:type "button"
+            [:button.button.secondary {:data-icon "pencil-line" :type "button"
                                 ;; Read the draft now: a field this tap blurred has just committed to it.
                                 :on-click #(try
                                              (replace! (write-bindings source (:bindings @draft)))

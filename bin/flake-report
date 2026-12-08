@@ -18,6 +18,7 @@ import json
 import re
 import subprocess
 import sys
+import time
 
 REPO_DEFAULT = "tolgraven/tolglow"
 WORKFLOWS_DEFAULT = ["tests.yml"]
@@ -26,11 +27,16 @@ FAILURE = re.compile(r"^(FAIL|ERROR) in \(([^)]+)\)(?: \(([^)]+)\))?")
 TIMESTAMP = re.compile(r"^\d{4}-\d\d-\d\dT[\d:.]+Z ")
 
 
-def gh(path, raw=False):
-    out = subprocess.run(["gh", "api", path], capture_output=True, text=True)
-    if out.returncode:
-        raise RuntimeError(f"gh api {path}: {out.stderr.strip()}")
-    return out.stdout if raw else json.loads(out.stdout)
+def gh(path, raw=False, attempts=4):
+    # Many parallel requests now and then get a 5xx or a secondary rate limit,
+    # so retry with backoff before giving up on the whole report.
+    for attempt in range(attempts):
+        out = subprocess.run(["gh", "api", path], capture_output=True, text=True)
+        if not out.returncode:
+            return out.stdout if raw else json.loads(out.stdout)
+        if attempt + 1 < attempts:
+            time.sleep(2 ** attempt)
+    raise RuntimeError(f"gh api {path}: {out.stderr.strip()}")
 
 
 def pages(path, key):

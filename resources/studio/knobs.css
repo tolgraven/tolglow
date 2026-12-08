@@ -1,32 +1,85 @@
 /* Linked knobs panel (#666): src/studio/tolglow/studio/knobs.cljs */
 .knobs-panel{margin-top:1.4286rem}
-.knobs-body{display:grid;gap:var(--space-m);padding:var(--space-m) 1.1429rem 1.1429rem}
-.knob-card{border:var(--line-width-hair) solid var(--line);border-radius:.7143rem;background:var(--raised);padding:.8572rem var(--space-m);display:grid;gap:.5715rem}
+/* minmax(0, 1fr): the column never grows past the panel for an input's
+   intrinsic width. */
+.knobs-body {
+  display: grid;
+  gap: var(--space-m);
+  grid-template-columns: minmax(0, 1fr);
+  padding: var(--space-m) 1.1429rem 1.1429rem;
+}
+.knob-card {
+  background: var(--raised);
+  border: var(--line-width-hair) solid var(--line);
+  border-radius: var(--radius);
+  display: grid;
+  gap: .5715rem;
+  min-width: 0;
+  padding: .8572rem var(--space-m);
+}
 .knob-head{display:flex;align-items:center;gap:.7143rem}
 .knob-head strong{font-size:.9286rem;font-weight:500;margin-right:auto}
-.knob-value{font-variant-numeric:tabular-nums;font-size:.8572rem;color:var(--accent)}
+.knob-value{font-variant-numeric:tabular-nums;font-size:var(--font-s);color:var(--accent)}
 .knob-slider{width:100%;min-height:3.1429rem}
-.knob-links{list-style:none;margin:0;padding:0;display:grid;gap:.5715rem}
-.knob-link{border-top:var(--line-width-hair) solid var(--line);padding-top:.5715rem;display:grid;gap:.2858rem}
-.knob-link-head{display:flex;justify-content:space-between;gap:.7143rem;font-size:.7858rem}
-.knob-link-label{color:#bbc6b5;min-width:0;overflow-wrap:anywhere}
-.knob-link-value{font-variant-numeric:tabular-nums;color:var(--text);white-space:nowrap}
-.knob-link[data-status=dangling] .knob-link-value,.knob-link[data-status=inactive] .knob-link-value{color:var(--muted)}
-.knob-link-status{margin:0;color:var(--muted)}
-.knob-link[data-status=dangling] .knob-link-status{color:var(--danger)}
-.knob-link-controls{display:flex;flex-wrap:wrap;align-items:center;gap:.4286rem}
-.knob-link-controls select,.knob-range-input{font-size:.7858rem;padding:.4286rem var(--space-xs);min-height:2.5715rem}
+
+/* A mouse-only screen doesn't need a touch-height track; more cards fit.
+   Same dense test as tokens.css: a hybrid touch laptop keeps 44px. */
+@media (pointer: fine) and (not (any-pointer: coarse)) {
+  .knob-card .knob-slider {
+    min-height: 1.75rem;
+  }
+}
+
+/* Icon-only buttons (remove) keep a clickable square on a mouse-only screen;
+   touch keeps the panel's 44px rule below. */
+@media (pointer: fine) and (not (any-pointer: coarse)) {
+  .knob-head .text-button:empty,
+  .knob-link-controls .text-button:empty {
+    justify-content: center;
+    min-height: 1.75rem;
+    min-width: 1.75rem;
+  }
+}
+/* A kept link's editing controls, inside its link-row detail (link-row.css). */
+/* The status note at rest (inside the row summary, see link-row.css). */
+.knob-link-status {
+  color: var(--muted);
+}
+
+.knob-link[data-status=dangling] .knob-link-status {
+  color: var(--danger);
+}
+
+.knob-link-controls {
+  align-items: center;
+  display: flex;
+  flex-basis: 100%;
+  flex-wrap: wrap;
+  gap: .4286rem;
+}
+
+.knob-link-controls select,.knob-range-input{font-size:var(--font-xs);padding:.4286rem var(--space-xs);min-height:2.5715rem}
 .knob-range-input{width:4.5715rem}
 .knob-envelope-summary{overflow-wrap:anywhere;min-width:0}
-.knob-envelope-form{display:grid;gap:.5715rem;margin:.2858rem 0;padding:.5715rem;border:var(--line-width-hair) solid var(--line);border-radius:.5715rem}
+.knob-envelope-form{display:grid;gap:.5715rem;margin:.2858rem 0;padding:.5715rem;border:var(--line-width-hair) solid var(--line);border-radius:var(--radius)}
 .knob-envelope-form .knob-add-grid{margin:0}
+/* In a row detail (a wrapping flex line) the form takes the whole width, so its grid keeps its columns. */
+.link-row__detail>.knob-envelope-form{flex-basis:100%}
 .knob-envelope-form p{margin:0}
 .knob-envelope-actions{display:flex;flex-wrap:wrap;align-items:center;gap:.4286rem}
-.knob-add-link summary{cursor:pointer;font-size:.7858rem;color:var(--muted);padding:.2858rem 0}
+.knob-add-link summary{cursor:pointer;font-size:var(--font-xs);color:var(--muted);padding:.2858rem 0}
 .knob-add-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(8.5715rem,1fr));gap:.5715rem;margin:.5715rem 0}
-.knob-add-grid label{display:grid;gap:.2858rem;font-size:.7143rem;color:var(--muted)}
-.knob-add-grid input,.knob-add-grid select{width:100%;font-size:.7858rem;padding:.4286rem var(--space-xs)}
-.knob-create{display:flex;gap:.5715rem}
-.knob-create input{flex:1}
-.knob-error{color:var(--danger);font-size:.7858rem;margin:0}
-@media(pointer:coarse){.knob-link-controls select,.knob-range-input,.knob-add-grid input,.knob-add-grid select,.knob-create input{min-height:3.1429rem;font-size:1.1429rem}.knobs-panel .text-button,.knobs-panel .button{min-height:3.1429rem;min-width:3.1429rem}.knob-add-link summary{min-height:3.1429rem;display:flex;align-items:center}}
+.knob-add-grid label{display:grid;gap:.2858rem;font-size:var(--font-xxs);color:var(--muted)}
+.knob-add-grid input,.knob-add-grid select{width:100%;font-size:var(--font-xs);padding:.4286rem var(--space-xs)}
+.knob-create {
+  display: flex;
+  gap: .5715rem;
+}
+
+/* min-width: an input's intrinsic 20ch would push the button off a phone. */
+.knob-create input {
+  flex: 1;
+  min-width: 0;
+}
+.knob-error{color:var(--danger);font-size:var(--font-xs);margin:0}
+@media(any-pointer:coarse){.knob-link-controls select,.knob-range-input,.knob-add-grid input,.knob-add-grid select,.knob-create input{min-height:3.1429rem;font-size:var(--font-l)}.knobs-panel .text-button,.knobs-panel .button{min-height:3.1429rem;min-width:3.1429rem}.knob-add-link summary{min-height:3.1429rem;display:flex;align-items:center}}

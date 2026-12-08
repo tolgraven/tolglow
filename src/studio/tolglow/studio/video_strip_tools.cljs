@@ -92,12 +92,12 @@
     [:li.video-target
      [:span.video-target-index (inc i)]
      [:span.video-target-name (or (some #(when (= id (:id %)) (:label %)) choices) (wire-id id))]
-     [:button.icon-button {:type "button" :aria-label (str "Move " (wire-id id) " earlier") :disabled (zero? i)
-                           :on-click #(put! (move-target targets i -1))} "↑"]
-     [:button.icon-button {:type "button" :aria-label (str "Move " (wire-id id) " later") :disabled (= i (dec n))
-                           :on-click #(put! (move-target targets i 1))} "↓"]
-     [:button.icon-button {:type "button" :aria-label (str "Remove " (wire-id id) " from the group") :disabled (= n 1)
-                           :on-click #(put! (vec (concat (subvec targets 0 i) (subvec targets (inc i)))))} "×"]]))
+     [:button.icon-button {:data-icon "arrow-up" :type "button" :aria-label (str "Move " (wire-id id) " earlier") :disabled (zero? i)
+                           :on-click #(put! (move-target targets i -1))}]
+     [:button.icon-button {:data-icon "arrow-down" :type "button" :aria-label (str "Move " (wire-id id) " later") :disabled (= i (dec n))
+                           :on-click #(put! (move-target targets i 1))}]
+     [:button.icon-button {:data-icon "x" :type "button" :aria-label (str "Remove " (wire-id id) " from the group") :disabled (= n 1)
+                           :on-click #(put! (vec (concat (subvec targets 0 i) (subvec targets (inc i)))))}]]))
 
 (defn targets-editor
   "The explicit targets of a fixture-group strip in sampling order: the
@@ -121,9 +121,9 @@
                                  (put! (conj targets id))))}
         [:option {:value ""} (if (seq unused) "Choose a fixture…" "Every fixture is in the group")]
         (for [{:keys [id label]} unused] ^{:key (str id)} [:option {:value (wire-id id)} label])]]
-      [:button.text-button {:type "button" :disabled (< (count targets) 2)
+      [:button.text-button {:data-icon "list-ordered" :type "button" :disabled (< (count targets) 2)
                             :on-click #(put! (left-to-right targets rig))} "Order left to right in the room"]
-      [:button.text-button {:type "button" :disabled (< (count targets) 2)
+      [:button.text-button {:data-icon "arrow-left-right" :type "button" :disabled (< (count targets) 2)
                             :on-click #(put! (vec (rseq targets)))} "Reverse order"]]]))
 
 (defn group-builder
@@ -147,14 +147,14 @@
                     :on-change #(choose! (if (>= i 0) (filterv (partial not= id) chosen) (conj chosen id)))}]
            (str " " label (when (>= i 0) (str " · " (inc i))))])]
        [:div.form-row
-        [:button.button {:type "button" :disabled (empty? chosen)
+        [:button.button {:data-icon "map-pin" :type "button" :disabled (empty? chosen)
                          :on-click #(let [strip (group-strip mapping chosen (:pending-rect ui))]
                                       (rf/dispatch [:tolglow.studio.video-strips/edit {:op :put-strip :mapping-id (:id mapping) :strip strip}])
                                       (rf/dispatch-sync [:tolglow.studio.video-strips/ui [:strip] (:id strip)])
                                       (rf/dispatch-sync [:tolglow.studio.video-strips/ui [:pending-rect] nil])
                                       (choose! []))}
          (if (:pending-rect ui) "Place group on the rectangle" "Place group")]
-        (when (seq chosen) [:button.text-button {:type "button" :on-click #(choose! [])} "Clear"])]])))
+        (when (seq chosen) [:button.text-button {:data-icon "eraser" :type "button" :on-click #(choose! [])} "Clear"])]])))
 
 ;; History ---------------------------------------------------------------------
 

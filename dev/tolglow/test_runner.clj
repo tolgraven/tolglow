@@ -65,7 +65,7 @@
     tolglow.persistence-test tolglow.show.recovery-test tolglow.expressive-test tolglow.audio.capture-test tolglow.audio.core-audio-test tolglow.audio.device-clock-test tolglow.audio.drift-test tolglow.audio.shape-test tolglow.audio.stems-test tolglow.audio-lfo-test tolglow.audio-lfo-knobs-test tolglow.qa.audio-lfo-studio-test tolglow.agents.credentials-test
     tolglow.qa.naut-hardware-test tolglow.qa.naut-display-features-test
     tolglow.fixtures.definitions-test tolglow.fixtures.library-test
-    tolglow.connections-test tolglow.studio.connections-host-test
+    tolglow.connections-test tolglow.connection-tools-test tolglow.studio.connections-host-test
     tolglow.studio.output-options-test tolglow.output-routes-test
     tolglow.studio.fixture-host-test tolglow.rig-placement-test tolglow.rig-test tolglow.pixel-layout-test tolglow.pixel-layout-host-test tolglow.rig-surfaces-test
     tolglow.reflected-surfaces-test tolglow.fixture-photometry-test
@@ -78,7 +78,7 @@
     tolglow.studio.link-pause-test tolglow.studio.sync-host-test tolglow.studio.modulation-host-test
     tolglow.studio.display-test tolglow.integrations.patch-test tolglow.studio.routing-host-test tolglow.studio.stem-routing-host-test
     tolglow.repl-test tolglow.repl.sessions-test tolglow.studio.repl-host-test
-    tolglow.development.workspace-test tolglow.development-test tolglow.studio.restart-host-test tolglow.cue-timing-host-test
+    tolglow.development.workspace-test tolglow.development-test tolglow.studio.restart-host-test tolglow.cue-timing-host-test tolglow.cue-timing-ahead-test tolglow.cue-timing-ahead-host-test
     tolglow.cue-staging-test tolglow.cue-staging-revision-test
     tolglow.development.terminal-test tolglow.development.shell-test tolglow.development.nvim-config-test tolglow.sensors-test tolglow.sensors.osc-test tolglow.sensors.audience-test
     tolglow.studio.sensor-host-test tolglow.output.scheduler-test tolglow.perf.output-deadlines-test
@@ -95,11 +95,13 @@
     tolglow.surface.x-touch-host-test tolglow.surface.push-3-cue-grid-test tolglow.surface.push-2-cue-grid-test
     tolglow.surface.push-2-display-test tolglow.surface.push-capture-test tolglow.surface.push-period-test tolglow.surface.action-bindings-test tolglow.surface.velocity-target-test tolglow.surface.push-steps-test
     tolglow.surface.push-macro-draft-test
+    tolglow.surface.push-studio-test
+    tolglow.surface.push-3-roles-test
     tolglow.surface.vector-encoders-test tolglow.surface.push-vector-encoders-test tolglow.surface.push-staging-test tolglow.param-nudge-test
     tolglow.timeline-test tolglow.surface.push-timeline-zoom-test
     tolglow.preview.airplay-test
     tolglow.personalities-test tolglow.personalities.icon-test tolglow.personalities-host-test
-    tolglow.showcase-test tolglow.showcase-cues-test tolglow.venues.gig-2023-test
+    tolglow.showcase-test tolglow.showcase-cues-test tolglow.venues.gig-2023-test tolglow.legacy-show-test
     tolglow.video-editing-test tolglow.video-strips-test tolglow.studio.video-strips-host-test
     tolglow.video-surfaces-test tolglow.studio.video-surfaces-host-test tolglow.video-shader-test])
 

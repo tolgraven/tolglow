@@ -1,5 +1,6 @@
 (ns tolglow.studio.audio-scope-test
-  (:require [cljs.test :refer-macros [deftest is]]
+  (:require [tolglow.studio.test-reactive :as reactive]
+            [cljs.test :refer-macros [deftest is]]
             [re-frame.core :as rf]
             [re-frame.db :as db]
             [reagent.core :as r]
@@ -66,7 +67,7 @@
     (frame-stream/install! :connections {:token "t" :value {:audio-waveform waveform :audio-features {:rms 0.25}
                                                             :sync-clock {:status :locked :clock {:bpm 128}}}})
     (frame-stream/notify! :connections)
-    (let [live @(rf/subscribe [:connections/live])
+    (let [live (reactive/sub [:connections/live])
           merged (connections/with-live (connections/state @db/app-db) live)]
       (is (= {:rms 0.25} (get-in merged [:audio :features])))
       (is (= {:status "locked" :clock {:bpm 128}} (get-in merged [:sync :clock])) "presented as the projection presents")

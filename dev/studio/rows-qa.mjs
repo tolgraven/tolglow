@@ -1,0 +1,170 @@
+// Compact rows, hover peek, pinning and the view filter (ui/row.cljs), on
+// Connections.
+//
+//   node dev/studio/rows-qa.mjs http://127.0.0.1:8773 target/qa/rows
+//
+// Run against the preview-only demo show (`lein run -- --port N`) from a
+// production build. Headless Chromium stands in for a desktop with a mouse
+// and for a touch phone; not evidence of iPad Safari.
+import assert from 'node:assert/strict';
+import {mkdir} from 'node:fs/promises';
+import {join} from 'node:path';
+import {chromium} from 'playwright-core';
+
+const origin = process.argv[2] || 'http://127.0.0.1:8773';
+const directory = process.argv[3] || 'target/qa/rows';
+await mkdir(directory, {recursive: true});
+
+const browser = await chromium.launch({executablePath: process.env.CHROMIUM_PATH || undefined});
+const errors = [];
+const midi = '#row-connections-midi';
+const visible = (page, selector) => page.locator(selector).evaluate(el => getComputedStyle(el).display !== 'none');
+const top = (page, selector) => page.locator(selector).evaluate(el => el.getBoundingClientRect().top);
+
+try {
+  const page = await browser.newPage({viewport: {width: 1440, height: 900}});
+  page.on('pageerror', error => errors.push(String(error)));
+  await page.goto(origin + '/connections');
+  await page.locator(midi).waitFor();
+  await page.locator('#row-connections-device-sessions').waitFor();
+
+  // Closed by default: the whole view fits one screen and no body shows.
+  const rows = await page.locator('#view-connections .row').count();
+  assert.ok(rows >= 20, `Connections lists its rows (${rows})`);
+  assert.equal(await page.locator('#view-connections .row[data-open]').count(), 0, 'rows start closed');
+  assert.equal(await visible(page, `${midi} .row__body`), false, 'a closed row hides its body');
+  const height = await page.evaluate(() => document.documentElement.scrollHeight);
+  assert.ok(height <= 1000, `closed Connections fits about one screen (${height}px)`);
+  // No panel chrome left: nothing in the view draws a card behind a row.
+  assert.equal(await page.locator('#view-connections > .panel').count(), 0, 'no boxes outside rows');
+  await page.screenshot({path: join(directory, 'desktop-closed.png'), fullPage: true});
+
+  // Hover peeks over the rows below without moving them.
+  const below = '#row-connections-beat-link';
+  const before = await top(page, below);
+  await page.locator(`${midi} .row__head`).hover();
+  await page.waitForFunction(sel => { const style = getComputedStyle(document.querySelector(sel)); return style.display !== 'none' && style.opacity === '1'; }, `${midi} .row__body`);
+  assert.equal(await top(page, below), before, 'a peek does not move the rows under it');
+  assert.equal(await page.locator(midi).getAttribute('data-open'), null, 'a peek is not a pin');
+  await page.screenshot({path: join(directory, 'desktop-peek.png')});
+  await page.mouse.move(2, 2);
+  await page.waitForFunction(sel => getComputedStyle(document.querySelector(sel)).display === 'none', `${midi} .row__body`);
+
+  // A pointer crossing rows on its way elsewhere never lands on a body that
+  // has not shown yet. With the delay stretched so timing can't decide it:
+  // resting on Show clock, the row under it is still what a click would hit.
+  const slow = await page.addStyleTag({content: '.row { --row-peek-delay: 5s !important; }'});
+  const clock = '#row-connections-clock';
+  const next = await page.locator('#row-connections-sync .row__head').boundingBox();
+  await page.locator(`${clock} .row__head`).hover();
+  await page.waitForFunction(sel => getComputedStyle(document.querySelector(sel)).display !== 'none', `${clock} .row__body`);
+  assert.equal(await page.locator(`${clock} .row__body`).evaluate(el => getComputedStyle(el).visibility), 'hidden', 'a body waiting to peek is not hit-testable');
+  const under = await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest('.row')?.id, [next.x + 40, next.y + next.height / 2]);
+  assert.equal(under, 'row-connections-sync', 'a body waiting to peek does not cover the rows under it');
+  await page.mouse.move(2, 2);
+  await slow.evaluate(el => el.remove());
+
+  // Click pins the row open in place; the neighbour column keeps its place.
+  const other = '#row-connections-fog';
+  const otherTop = await top(page, other);
+  await page.locator(`${midi} .row__head`).click();
+  await page.mouse.move(2, 2);
+  await page.locator(`${midi}[data-open]`).waitFor(); // click pins
+  assert.equal(await page.locator(`${midi} .row__head`).getAttribute('aria-expanded'), 'true');
+  assert.equal(await visible(page, `${midi} .row__body`), true, 'a pinned body stays without hover');
+  assert.ok(await top(page, below) > before, 'a pinned body pushes the rows under it down');
+  assert.equal(await top(page, other), otherTop, 'pinning leaves the other column where it was');
+  await page.locator('#midi-input').waitFor();
+
+  // Using a control inside a peek pins it, so the form can't vanish mid-edit.
+  const link = '#row-connections-link';
+  await page.locator(`${link} .row__head`).hover();
+  await page.locator('#link-port').click();
+  await page.locator(`${link}[data-open]`).waitFor(); // working in a peek pins it
+
+  // The inline control works without opening the row and does not toggle it.
+  const dj = '#row-connections-beat-link';
+  const enabled = page.locator(`${dj} .row__control input[type=checkbox]`);
+  const was = await enabled.isChecked();
+  await enabled.click();
+  assert.equal(await enabled.isChecked(), !was, 'the inline Enabled switch toggles');
+  await page.mouse.move(2, 2);
+  await page.waitForTimeout(400);
+  assert.equal(await page.locator(dj).getAttribute('data-open'), null, 'the inline control leaves the row closed');
+  await enabled.click();
+
+  // Pins survive another view and a reload.
+  await page.locator('nav a[data-view="debug"]').click();
+  await page.locator('nav a[data-view="connections"]').click();
+  await page.locator(`${midi}[data-open]`).waitFor();
+  await page.reload();
+  await page.locator(`${midi}[data-open]`).waitFor();
+  await page.locator(`${link}[data-open]`).waitFor();
+
+  // Keyboard: the head is a button; Enter unpins.
+  await page.locator(`${midi} .row__head`).focus();
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(sel => !document.querySelector(sel).hasAttribute('data-open'), midi);
+
+  // Unpinning with the pointer still on the row does not peek it back open.
+  await page.locator(`${midi} .row__head`).click();
+  await page.locator(`${midi}[data-open]`).waitFor();
+  await page.locator(`${midi} .row__head`).click();
+  await page.waitForFunction(sel => !document.querySelector(sel).hasAttribute('data-open'), midi);
+  await page.waitForTimeout(500);
+  assert.equal(await visible(page, `${midi} .row__body`), false, 'a row closed under the pointer stays closed');
+  await page.mouse.move(2, 2);
+  await page.locator(`${midi} .row__head`).hover();
+  await page.waitForFunction(sel => getComputedStyle(document.querySelector(sel)).visibility === 'visible', `${midi} .row__body`);
+  await page.mouse.move(2, 2);
+
+  // Filter: "/" focuses it, text inside a closed body matches, groups with no
+  // hit hide, Escape restores.
+  await page.evaluate(() => document.activeElement?.blur());
+  await page.keyboard.press('/');
+  assert.equal(await page.evaluate(() => document.activeElement?.className), 'view-filter__input', '/ focuses the filter');
+  await page.keyboard.type('carabiner');
+  await page.locator('.view-filter__count').waitFor();
+  assert.match(await page.locator('.view-filter__count').innerText(), /^1 of \d+ rows$/);
+  assert.equal(await visible(page, link), true, 'the row whose body mentions the query stays');
+  assert.equal(await visible(page, midi), false, 'other rows hide');
+  assert.equal(await visible(page, '[data-row-group="venue"]'), false, 'a group with no hit hides');
+  await page.screenshot({path: join(directory, 'desktop-filter.png')});
+  await page.keyboard.press('Escape');
+  await page.locator('.view-filter__count').waitFor({state: 'detached'});
+  assert.equal(await visible(page, midi), true, 'Escape clears the filter');
+  // Typing "/" in a field types it.
+  await page.locator(`${link} .row__head`).scrollIntoViewIfNeeded();
+  await page.locator('.view-filter__input').fill('');
+  await page.locator('#link-port').focus();
+  await page.keyboard.press('/');
+  assert.notEqual(await page.evaluate(() => document.activeElement?.className), 'view-filter__input', '/ in a field stays there');
+  await page.evaluate(() => localStorage.removeItem('tolglow.rows-open'));
+  await page.close();
+
+  // Phone, touch: no hover; a tap pins. Nothing overflows sideways.
+  const phone = await browser.newPage({viewport: {width: 390, height: 844}, hasTouch: true, isMobile: true});
+  phone.on('pageerror', error => errors.push(String(error)));
+  await phone.goto(origin + '/connections');
+  await phone.locator(midi).waitFor();
+  await phone.evaluate(() => document.fonts.ready);
+  // A touch browser widens its layout viewport to fit overflowing content, so
+  // compare with the screen, not with innerWidth.
+  assert.equal(await phone.evaluate(() => document.documentElement.scrollWidth), 390, 'no sideways scroll on a phone');
+  assert.equal(await visible(phone, `${midi} .row__body`), false);
+  await phone.locator(`${midi} .row__head`).tap();
+  await phone.locator(`${midi}[data-open]`).waitFor();
+  const title = await phone.locator('#row-connections-clock .row__title').evaluate(el => el.scrollWidth <= el.clientWidth);
+  assert.equal(title, true, 'row titles are not cut off on a phone');
+  // A full-page capture drops touch emulation and lays the page out again, so
+  // grow the viewport to the page instead.
+  await phone.setViewportSize({width: 390, height: await phone.evaluate(() => document.documentElement.scrollHeight)});
+  await phone.screenshot({path: join(directory, 'phone-pinned.png')});
+  await phone.evaluate(() => localStorage.removeItem('tolglow.rows-open'));
+  await phone.close();
+
+  assert.deepEqual(errors, [], 'no page errors');
+  console.log('rows-qa ok');
+} finally {
+  await browser.close();
+}

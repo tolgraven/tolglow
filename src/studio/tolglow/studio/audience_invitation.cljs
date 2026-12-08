@@ -2,7 +2,8 @@
   (:require [clojure.string :as str]
             [tolglow.studio.show-window :as show-window]
             [re-frame.core :as rf]
-            [tolglow.studio.events :as events]))
+            [tolglow.studio.events :as events]
+            [tolglow.studio.ui.row :as row]))
 
 (defn- session [db]
   [(get-in db [:show :runtime-id]) (get-in db [:show :epoch])])
@@ -62,8 +63,7 @@
       (when (empty? sources) [:option {:value ""} "Pair a sensor"])
       (for [id sources] ^{:key id} [:option {:value id} id])]]]
    (when-not receiver? [:p.small "Start an OSC receiver on loopback or all interfaces to host this stage."])
-   [:button#stage-start.button.primary (show-window/device-control
-                                        {:type "button" :disabled (or pending? (not receiver?) (nil? device-id)
+   [:button#stage-start.button.primary (show-window/device-control {:data-icon "play" :type "button" :disabled (or pending? (not receiver?) (nil? device-id)
                                                                       (str/blank? origin) (str/blank? stage-name))
                                          :on-click #(rf/dispatch [::operate :start])}
                                         @(rf/subscribe [:show-window/preview-only])) "Start stage"]])
@@ -77,7 +77,7 @@
                 [:div [:label "Invitation URL" [:input {:type "url" :read-only true :value url}]]
                  [:p "This QR expires when the stage stops or the show reloads."]
                  [:p [:a.button {:href png :download "tolglow-stage.png"} "Save QR image"]]]])
-     [:button.button {:type "button" :disabled pending? :on-click #(rf/dispatch [::operate :stop])} "Stop stage"]]))
+     [:button.button {:data-icon "square" :type "button" :disabled pending? :on-click #(rf/dispatch [::operate :stop])} "Stop stage"]]))
 
 (defn panel []
   (let [{:keys [available? phase id error] :as stage} @(rf/subscribe [::state])]
@@ -86,3 +86,14 @@
        [:div.view-heading [:h2 "Stage invitation"] [:span.badge {:role "status"} (get phase-label phase phase)]]
        (when error [:p.connection-error {:role "alert"} error])
        (if id [running stage] [setup stage])])))
+
+(defn row
+  "The stage invitation as a Connections row; nothing where the host can't
+  offer one."
+  []
+  (let [{:keys [available? phase id error]} @(rf/subscribe [::state])]
+    (when available?
+      [row/row {:id "connections/invitation" :title "Stage invitation"
+                :status (cond error :error id :success :else :faint)
+                :values [["" (str/lower-case (str (get phase-label phase phase)))]]}
+       [panel]])))

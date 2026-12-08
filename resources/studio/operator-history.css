@@ -38,7 +38,7 @@
 .operator-history-retention {
   margin: .15rem 0 0;
   color: var(--muted);
-  font-size: .875rem;
+  font-size: var(--font-s);
 }
 
 .operator-history-toolbar,
@@ -60,7 +60,7 @@
   gap: .5rem;
   min-inline-size: 0;
   color: var(--muted);
-  font-size: .875rem;
+  font-size: var(--font-s);
 }
 
 .operator-history-filter select {
@@ -98,7 +98,7 @@
   min-block-size: 3.4286rem;
   padding: 0 .65rem 0 0;
   border: var(--line-width-hair) solid transparent;
-  border-radius: .55rem;
+  border-radius: var(--radius);
   background: transparent;
   text-align: start;
 }
@@ -152,7 +152,7 @@
   inset-block-start: 50%;
   inline-size: .45rem;
   block-size: .45rem;
-  border-radius: 50%;
+  border-radius: var(--radius-round);
   color: var(--muted);
   transform: translate(-42%, -50%);
 }
@@ -172,7 +172,7 @@
 .operator-history-meta,
 .operator-history-states {
   color: var(--muted);
-  font-size: .875rem;
+  font-size: var(--font-s);
 }
 
 .operator-history-states {
@@ -214,13 +214,13 @@
 .operator-history-values > div {
   min-inline-size: 0;
   padding: .5rem .6rem;
-  border-radius: .45rem;
+  border-radius: var(--radius);
   background: var(--raised);
 }
 
 .operator-history-values dt {
   color: var(--muted);
-  font-size: .875rem;
+  font-size: var(--font-s);
 }
 
 .operator-history-values dd {
@@ -250,7 +250,7 @@
 
 .operator-history-actions button {
   min-block-size: 3.1429rem;
-  font-size: .875rem;
+  font-size: var(--font-s);
 }
 
 .operator-history-empty {
@@ -265,7 +265,7 @@
   }
 
   .operator-history-filter select {
-    font-size: 1.1429rem;
+    font-size: var(--font-l);
   }
 
   .operator-history-body {

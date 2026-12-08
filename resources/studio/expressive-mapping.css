@@ -5,7 +5,7 @@
   overflow:hidden;
 }
 .expressive-panel .panel-top h2 {
-  font-size:1.5715rem;
+  font-size:var(--font-xl);
   letter-spacing:-.0358rem;
   margin:.5715rem 0 0;
 }
@@ -30,7 +30,7 @@
   flex-direction:column;
   gap:var(--space-xs);
   min-width:0;
-  font-size:.8572rem;
+  font-size:var(--font-s);
   color:var(--muted,#a3aaa3);
 }
 .expressive-panel select,.expressive-panel input:not([type=checkbox]) {
@@ -40,7 +40,7 @@
   padding:.7143rem .8572rem;
   background:#171d19;
   border:var(--line-width-hair) solid #394139;
-  border-radius:.5715rem;
+  border-radius:var(--radius);
   color:#e8eee4;
   font:inherit;
 }
@@ -113,7 +113,7 @@
 }
 .expressive-param {
   border:var(--line-width-hair) solid #353e33;
-  border-radius:.8572rem;
+  border-radius:var(--radius);
   background:linear-gradient(135deg,#1d251d,#192019);
   padding:1.1429rem;
   min-width:0;
@@ -125,20 +125,20 @@
   gap:1.1429rem;
 }
 .expressive-param h3 {
-  font-size:1.0715rem;
+  font-size:var(--font-l);
   font-weight:550;
   margin:0 0 .4286rem;
 }
 .expressive-badge {
   padding:.4286rem .6429rem;
-  border-radius:1.4286rem;
-  font-size:.7858rem;
+  border-radius:var(--radius);
+  font-size:var(--font-xs);
 }
 .expressive-assignment {
   display:flex;
   align-items:center;
   gap:1.1429rem;
-  font-size:.8572rem;
+  font-size:var(--font-s);
   margin-top:.7143rem;
   flex-wrap:wrap;
   color:#bfd0b4;
@@ -149,7 +149,7 @@
   color:#bbd3aa;
 }
 .expressive-reason {
-  font-size:.8572rem;
+  font-size:var(--font-s);
   line-height:1.6;
   color:#d6c399;
   margin:.7143rem 0 0;
@@ -189,7 +189,7 @@
 .expressive-error {
   border:var(--line-width-hair) solid var(--status-error-line);
   background:var(--status-error-bg);
-  border-radius:.5715rem;
+  border-radius:var(--radius);
   padding:.8572rem;
   color:var(--status-error);
   font-size:.9286rem;
@@ -221,7 +221,7 @@
     gap:.5715rem;
   }
   .expressive-panel .panel-top h2 {
-    font-size:1.3572rem;
+    font-size:var(--font-xl);
   }
   .expressive-panel fieldset {
     padding:0 .8572rem 1.1429rem;
@@ -255,7 +255,7 @@
   }
   .expressive-save>.button {
     flex:1;
-    font-size:.8572rem;
+    font-size:var(--font-s);
     padding:.7143rem;
   }
   .expressive-range {

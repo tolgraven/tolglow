@@ -122,6 +122,7 @@ try {
   assert.equal(await repl(originC, '(tolglow.show/dismiss-legacy-recovery! runtime)'), 'true');
   await legacyC.waitFor({ state: 'detached', timeout: 5000 });
   assert.equal((await state(originC))['blackout?'], false, 'dismissing applies nothing');
+  await page.locator('.show-files__open').click();
   await page.locator('#restore-show').click();
   const dialogC = page.getByRole('dialog', { name: 'Show checkpoints' });
   await dialogC.getByRole('heading', { name: 'Show folder' }).waitFor();

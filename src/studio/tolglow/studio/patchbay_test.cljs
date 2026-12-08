@@ -1,5 +1,6 @@
 (ns tolglow.studio.patchbay-test
-  (:require [cljs.test :refer-macros [deftest is]]
+  (:require [tolglow.studio.test-reactive :as reactive]
+            [cljs.test :refer-macros [deftest is]]
             [cljs.reader :as reader]
             [re-frame.core :as rf]
             [re-frame.db :as rf-db]
@@ -123,8 +124,8 @@
   (frame-stream/reset-all!)
   (reset! rf-db/app-db (assoc-in base [:show :patch]
                                {:enabled? false :sources [{:source-id "live/ableton-live/ch/1/note/36" :kind "midi" :value 110}]}))
-  (is (= ["live/ableton-live/ch/1/note/36"] (map :source-id (:sources (:remote @(rf/subscribe [:patchbay/view]))))))
-  (let [html (renderToStaticMarkup (reagent/as-element [patchbay/panel base]))]
+  (is (= ["live/ableton-live/ch/1/note/36"] (map :source-id (:sources (:remote (reactive/sub [:patchbay/view]))))))
+  (let [html (reactive/reactive #(renderToStaticMarkup (reagent/as-element [patchbay/panel base])))]
     (is (.includes html "Signal patchbay"))
     (is (.includes html "live/ableton-live/ch/1/note/36"))
     (is (.includes html "Save routing"))
@@ -205,7 +206,7 @@
   (reset! rf-db/app-db (assoc-in base [:show :patch] {:enabled? true :source "{}"}))
   (frame-stream/install! :signals {:token "t" :value {:patch-sources [{:source-id "audio/rms" :kind :audio :value 0.25}]}})
   (frame-stream/notify! :signals)
-  (let [{:keys [remote]} @(rf/subscribe [:patchbay/view])]
+  (let [{:keys [remote]} (reactive/sub [:patchbay/view])]
     (is (true? (:enabled? remote)) "the patch itself comes from app-db")
     (is (= [{:source-id "audio/rms" :kind "audio" :value 0.25}] (:sources remote))
         "its per-frame sources come presented from the lane"))

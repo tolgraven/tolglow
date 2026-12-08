@@ -1,0 +1,75 @@
+/* Dense running-effect cards (Joen, #1449). A strip of few one-slot
+   controls that fits on one row lays each control out left to right: title,
+   the widget (which shows the value), then the source trigger, instead of stacking the
+   title above and the source below the knob. The column unit is read by
+   performance.cljs (inline-slot-measure) to decide whether the row fits;
+   otherwise the strip keeps the stacked slots from card-grid.css. */
+#view-perform .live-effect-parameters[data-slot-grid=strip] {
+  --slot-inline-col: 12rem;
+}
+
+#view-perform .live-effect-parameters[data-slot-grid=strip][data-slot-layout=inline] {
+  --inline-trigger: 2.5rem;
+  --inline-widget: 5rem;
+  --slot-col: var(--slot-inline-col);
+  --slot-row: 5.5rem;
+}
+
+/* Touch keeps a full --control-h source target; the knob gives up a little
+   width so the title still has room (it ellipsizes past that). */
+@media (any-pointer: coarse) {
+  #view-perform .live-effect-parameters[data-slot-grid=strip][data-slot-layout=inline] {
+    --inline-trigger: var(--control-h);
+    --inline-widget: 4.5rem;
+  }
+}
+
+#view-perform [data-slot-layout=inline]>.param-row {
+  column-gap: var(--space-xxs);
+  grid-template-columns: minmax(0, 1fr) var(--inline-widget) auto;
+  grid-template-rows: minmax(0, 1fr);
+}
+
+#view-perform [data-slot-layout=inline]>.param-row>label {
+  align-items: flex-start;
+  align-self: center;
+  flex-direction: column;
+  gap: var(--space-3xs);
+  grid-column: 1;
+  grid-row: 1;
+  justify-content: center;
+  text-align: start;
+}
+
+#view-perform [data-slot-layout=inline]>.param-row>:not(label, .param-source-trigger) {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+#view-perform [data-slot-layout=inline]>.param-row>.param-source-trigger {
+  align-self: center;
+  grid-column: 3;
+  grid-row: 1;
+  min-height: var(--inline-trigger);
+  min-width: var(--inline-trigger);
+}
+
+/* The trigger's label is its symbol alone; a stand-in still names itself. */
+.live-effect-card .param-source-trigger>.param-source-note {
+  font-size: var(--font-xxs);
+}
+
+/* Pause and zero are an icon and a digit (Joen). */
+#view-perform .live-effect-card .performance-actions>.performance-icon-action {
+  font-size: var(--font-m);
+  font-variant-numeric: tabular-nums;
+}
+
+/* A driven parameter's plot reserves its full height before the visual
+   mounts. The placeholder used to be shorter than the drawn plot (130px vs
+   152px for the 2D/3D space, 140px for history), so the plot grew a frame or
+   two after the card changed and pushed everything below it, including an
+   open source editor, out from under a tap in progress (#1376). */
+#view-perform .detail-plot .parameter-visualizer>div:not(.parameter-views) {
+  min-height: 10.8572rem;
+}

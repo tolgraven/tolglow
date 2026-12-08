@@ -213,7 +213,7 @@
         (dissoc signals current) #(edit! :autopilot [:signals current] %)])
      [:div.conduct-new-signal
       [:label "New signal name" [:input {:value name :on-change #(rf/dispatch-sync [::pick :new-signal (.. % -target -value)])}]]
-      [:button.button {:type "button" :disabled (or (str/blank? name) (= ":" name) (contains? signals id))
+      [:button.button {:data-icon "plus" :type "button" :disabled (or (str/blank? name) (= ":" name) (contains? signals id))
                        :on-click #(do (edit! :autopilot [:signals id] (signal/starting-spec :waveform unit-opts 0 signals))
                                       (rf/dispatch-sync [::pick :chosen-signal id])
                                       (rf/dispatch-sync [::pick :new-signal ""])
@@ -275,10 +275,10 @@
          [:input {:type "text" :input-mode "decimal" :value (point-text w)
                   :aria-label (str "Point " (inc i) " weight")
                   :on-change #(let [v (.. % -target -value)] (write! (fn [pts] (assoc-in pts [i 1] v))))}]]
-        [:button.text-button {:type "button" :disabled end? :aria-label (str "Remove point " (inc i))
+        [:button.text-button {:data-icon "trash-2" :type "button" :disabled end? :aria-label (str "Remove point " (inc i))
                               :on-click #(write! (fn [pts] (into (subvec pts 0 i) (subvec pts (inc i)))))} "Remove"]])
      [:div.falloff-actions
-      [:button.text-button {:type "button" :disabled (or (>= n max-falloff-points) (some? problem))
+      [:button.text-button {:data-icon "plus" :type "button" :disabled (or (>= n max-falloff-points) (some? problem))
                             :on-click #(write! add-falloff-point)} "Add point"]
       [:span.small.muted (str n " of " max-falloff-points " points")]]
      (when problem [:p.performance-error {:role "status"} problem])]))
@@ -299,7 +299,7 @@
       [signal/choice "Spill falloff" falloff (falloff-choices falloff saved-falloff) #(edit! section path %)]
       (if (vector? falloff)
         [falloff-editor section path falloff]
-        [:button.text-button {:type "button" :on-click #(edit! section path (falloff-points falloff))}
+        [:button.text-button {:data-icon "pencil" :type "button" :on-click #(edit! section path (falloff-points falloff))}
          "Edit as a curve"])])])
 
 (defn- apply-button [section label draft busy?]
@@ -353,7 +353,7 @@
       [signal/choice (str title " response") mode [[:duration "Reach in duration"] [:blend "Blend per frame"]]
        #(write! (if (= % :blend) {:blend 0.1} {:beats 0}))]]
      (if (= mode :duration)
-       [signal/duration-field (str title " duration") (or v {:beats 0}) write!]
+       [signal/duration-field (str title " duration") (or v {:beats 0}) write! {:allow-zero? true}]
        [:label (str title " fraction")
         [:input {:type "text" :input-mode "text" :value (str (:blend v))
                  :on-change #(write! {:blend (.. % -target -value)})}]])]))

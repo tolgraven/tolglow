@@ -1,6 +1,7 @@
 (ns tolglow.studio.parameter-source
   "Attach a musical source to one running input. The show supplies its sampled result."
-  (:require [clojure.string :as str]
+  (:require [tolglow.studio.ui.knob :as knob]
+            [clojure.string :as str]
             [re-frame.core :as rf]
             [re-frame.db :as rf-db]
             [reagent.core :as r]
@@ -375,7 +376,9 @@
                                   :on-click #(rf/dispatch [::toggle id params param (owner-document %)])}
      [:span {:aria-hidden true :class (when (= state :base) "transport-symbol pause")}
       (case state :driving "∿" :base nil :pending "…" :error "!" "+")]
-     (cond components "Sources" stand-in "Stand-in" :else "Source")]))
+     ;; The symbol is the label (Joen: "+", not "+ Source"); the action and
+     ;; status are in the accessible name and title. A stand-in says so.
+     (when stand-in [:span.param-source-note "Stand-in"])]))
 
 (defn- options [schema]
   (or (when (seq (:choices schema)) (mapv :value (:choices schema))) (:values schema) (:options schema)))
@@ -768,8 +771,10 @@
                                       (swap! form assoc :waveform id :inputs {}))}
                (for [{:keys [id name]} catalog] ^{:key (pr-str id)} [:option {:value (pr-str id)} (or name (widgets/label id))])]]
              [:label.source-field [:span "Period"]
-              [:input {:type "text" :aria-label "Source period" :value period :required true
-                       :on-change #(update-period! :period (.. % -target -value))}]]
+              [knob/<step-knob> {:value (knob/number-value period) :unit (name unit) :positive? true :min 0
+                                 :steps (remove zero? (knob/musical-steps (name unit) (knob/musical-steps "beats")))
+                                 :label "Source period knob" :entry-label "Source period"
+                                 :on-change (fn [_ text] (update-period! :period text))}]]
              [:label.source-field [:span "Unit"]
               [:select {:aria-label "Source period unit" :value (name unit) :on-change #(update-period! :unit (keyword (.. % -target -value)))}
                (for [u [:beats :bars :phrases]] ^{:key u} [:option {:value (name u)} (widgets/label u)])]]
@@ -823,16 +828,16 @@
           [:button.button.primary {:type "submit" :disabled (or blocked? (not wave))}
            (cond destination "Move LFO" lfo "Update LFO" :else "Attach LFO")]
           (when (and cancel! (not destination))
-            [:button.button {:type "button" :disabled (:pending? in-flight) :on-click cancel!} "Cancel"])
+            [:button.button {:data-icon "x" :type "button" :disabled (:pending? in-flight) :on-click cancel!} "Cancel"])
           ;; Kept mounted (disabled) while a change is pending, so a projection
           ;; that briefly lacks the LFO during the round trip does not remove
           ;; the buttons under a press.
           (when (and (or lfo (:pending? in-flight)) (not destination))
             [:<>
-             [:button.button {:type "button" :disabled (or blocked? (not current))
+             [:button.button {:data-icon (if (:held? lfo) "play" "check") :type "button" :disabled (or blocked? (not current))
                               :on-click #(rf/dispatch [(if (:held? lfo) :modulation/resume :modulation/hold) id param])}
               (if (:held? lfo) "Resume LFO" "Use base value")]
-             [:button.button {:type "button" :disabled (or blocked? (not current))
+             [:button.button {:data-icon "square-arrow-out-up-right" :type "button" :disabled (or blocked? (not current))
                               :on-click #(do (when forget! (forget!)) (rf/dispatch [::unbind id param]))} "Detach LFO"]])]]))))
 
 (defn lfo-identity
@@ -911,7 +916,7 @@
     [:section.live-source-editor {:id (editor-id scoped owner) :aria-labelledby (heading-id scoped owner)
                                  :on-key-down #(when (= "Escape" (.-key %)) (.stopPropagation %) (close! scoped params %))}
      [:header [:h4 {:id (heading-id scoped owner) :tab-index -1} (str title " source")]
-      [:button.text-button {:type "button" :aria-label "Close source editor" :on-click #(close! scoped params %)} "Close"]]
+      [:button.text-button {:data-icon "x" :type "button" :aria-label "Close source editor" :on-click #(close! scoped params %)} "Close"]]
      (when (source-of source :blocks) [fixture-selector id])
      (when (seq components)
        [:label.source-field "Axis" [:select {:aria-label "Source axis" :value (events/wire-id param)

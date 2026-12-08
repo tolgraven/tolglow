@@ -12,7 +12,9 @@
   A connected session whose MIDI lease ends is disconnected and counted
   under :lease-lost (#1124, #1130)."
   (:require [re-frame.core :as rf]
-            [tolglow.studio.events :as events]))
+            [tolglow.studio.events :as events]
+            [tolglow.studio.ui.help :as help]
+            [tolglow.studio.ui.row :as row]))
 
 (def counters
   "Counter key, label and whether a non-zero value is a problem."
@@ -129,7 +131,8 @@
              (seq ids) (str (count ids) " still closing")
              :else "None closing")]]
      [:div.form-body
-      [:p.small.muted "A restore, import or restart retires every connected device session, and a MIDI controller whose cable or helper goes away retires itself. Each closes on its own lane, so a stuck display or MIDI write holds only that session, and its ID cannot connect again until it has closed. MIDI controllers can be reconnected here; others at the REPL."]
+      [help/<help> "Device sessions" "Device sessions closing after a restore, import or restart. Reconnect MIDI controllers here."
+       "A MIDI controller whose cable or helper goes away also retires itself. Each session closes on its own lane, so a stuck display or MIDI write holds only that session, and its ID cannot connect again until it has closed. Other devices reconnect at the REPL."]
       (when status
         (into [:dl.retirement-counts]
               (for [[key label problem?] counters
@@ -159,3 +162,15 @@
           [:span.retirement-id (:session-id last-lease-loss)]]])
       [reconnect-list]
       [:p.small.muted "At the REPL: (get-in (show/snapshot runtime) [:status :device-retirement])."]]]))
+
+(defn row
+  "Device sessions as a Connections row: quiet while none is closing."
+  []
+  (let [status @(rf/subscribe [::status])
+        ids (closing-ids status)]
+    [row/row {:id "connections/device-sessions" :body-class "connection-form" :title "Device sessions"
+              :status (cond (nil? status) :info (seq ids) :warning :else :success)
+              :values [["" (cond (nil? status) "waiting for the show"
+                                 (seq ids) (str (count ids) " still closing")
+                                 :else "none closing")]]}
+     [panel]]))

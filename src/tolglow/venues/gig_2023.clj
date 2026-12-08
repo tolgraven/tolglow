@@ -120,9 +120,11 @@
             :list [[:rgbw-12-12-moving (at 1.5 1.2 -0.5) {:rotation-deg [0 180 0]}]
                    [:rgbw-60-moving-beam (at 0.2 0.2 0.0)]]}
    :moving-mini {:universe 1 :offset 100 :type :moving
-                 :list [[:rgbw-7-12-moving (at -3.0 3.0 0.0)]
-                        [:rgbw-7-12-moving (at 0.0 3.0 0.0)]
-                        [:rgbw-7-12-moving (at 3.0 3.0 0.0)]
+                 ;; Hung from the 3 m truss: inverted, so their 0..180 degree
+                 ;; tilt reaches the floor (#1483).
+                 :list [[:rgbw-7-12-moving (at -3.0 3.0 0.0) {:rotation-deg [0 0 180]}]
+                        [:rgbw-7-12-moving (at 0.0 3.0 0.0) {:rotation-deg [0 0 180]}]
+                        [:rgbw-7-12-moving (at 3.0 3.0 0.0) {:rotation-deg [0 0 180]}]
                         [:rgbw-7-12-moving (at 0.2 0.0 -2.0) {:rotation-deg [0 180 0]}]]}
    :wash {:universe 1 :offset 301 :type :wash
           :list (mapv (fn [x] [:cameo-thunder-wash-600-rgbw (at x 4.0 0.0)]) wash-xs)}

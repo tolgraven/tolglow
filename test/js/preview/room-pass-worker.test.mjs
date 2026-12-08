@@ -71,6 +71,7 @@ async function worker() {
     postMessage: message => messages.push(message), close() {},
     OffscreenCanvas: class {
       addEventListener() {}
+      getContext() {return {getExtension: () => null};}
       transferToImageBitmap() {return {close() {}};}
     }};
   host.self = host;

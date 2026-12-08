@@ -39,7 +39,9 @@
              ;; Layered on :benchmark to measure with the show host's collector.
              :zgc {:jvm-opts ["-XX:+UseZGC"]}
              :cljs {:source-paths ^:replace ["src/studio" "src/shared" ~(tolglow.build-manifest/fork-source "src")]
-                    :jvm-opts ["-XX:-UseZGC"]
+                    ;; Closure Compiler's bundled protobuf uses sun.misc.Unsafe;
+                    ;; allow it explicitly so Java 25 does not warn on every build.
+                    :jvm-opts ["-XX:-UseZGC" "--sun-misc-unsafe-memory-access=allow"]
                     :dependencies ^:replace [[org.clojure/clojure "1.12.8"]
                                    [org.clojure/clojurescript "1.12.145"]
                                    [com.fasterxml.jackson.core/jackson-core "2.22.3"]

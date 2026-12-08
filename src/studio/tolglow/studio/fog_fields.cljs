@@ -84,7 +84,7 @@
                             (if (js/Number.isFinite n)
                               (str (js/Number (.toPrecision n 4)) unit) "Unmeasured"))]])]
    [:p.small.muted "The measured total already includes ventilation. Switch to manual clearance to use the configured ventilation and deposition rates."]
-   [:button.button {:type "button" :on-click #(rf/dispatch [:studio/rig-atmosphere :measured-fog nil])}
+   [:button.button {:data-icon "check" :type "button" :on-click #(rf/dispatch [:studio/rig-atmosphere :measured-fog nil])}
     "Use manual clearance"]])
 
 (defn set-room-value [db field value]

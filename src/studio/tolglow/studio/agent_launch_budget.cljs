@@ -75,11 +75,11 @@
           [:input {:type "checkbox" :checked (boolean (:unlimited? draft)) :disabled locked?
                    :on-change #(change! (assoc draft :unlimited? (.. % -target -checked)))}]
           "Unlimited"]
-         [:button.agent-goal-button {:type "submit"
+         [:button.agent-goal-button {:data-icon "save" :type "submit"
                                      :disabled (or locked? conflict? (nil? edit) (= (draft-limit edit) current))}
           "Save limit"]
          (when edit
-           [:button.agent-goal-button {:type "button" :disabled (boolean busy?)
+           [:button.agent-goal-button {:data-icon "check" :type "button" :disabled (boolean busy?)
                                        :on-click #(rf/dispatch [::reset identity])}
             "Use configured limit"])]
         [:p#agent-launch-budget-help.small.muted "Shared by scheduled agent launches. Use 0 to block them."]

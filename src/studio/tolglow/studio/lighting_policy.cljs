@@ -163,7 +163,7 @@
   [:div.performance-actions
    [:button.button {:type "button" :disabled (not changed?) :on-click #(rf/dispatch [::apply section location])} title]
    (when (and (= :groups (first location)) override?)
-     [:button.button {:type "button" :on-click #(rf/dispatch [::send section (assoc-in {} location nil) [section location]])}
+     [:button.button {:data-icon "trash-2" :type "button" :on-click #(rf/dispatch [::send section (assoc-in {} location nil) [section location]])}
       "Remove group override"])])
 
 (defn- budget-reading [location]
@@ -190,14 +190,12 @@
        [:ol (for [[idx id] (map-indexed vector order)]
               ^{:key (pr-str id)}
               [:li [:span (events/wire-id id)]
-               [:button.button {:type "button" :disabled (zero? idx)
+               [:button.button {:data-icon "arrow-up" :type "button" :disabled (zero? idx)
                                 :aria-label (str "Raise priority of " (events/wire-id id))
                                 :on-click #(edit :fixture-order
-                                                 (assoc order idx (nth order (dec idx)) (dec idx) id))}
-                "↑"]
-               [:button.button {:type "button" :aria-label (str "Remove priority for " (events/wire-id id))
-                                :on-click #(edit :fixture-order (filterv (fn [entry] (not= entry id)) order))}
-                "×"]])]
+                                                 (assoc order idx (nth order (dec idx)) (dec idx) id))}]
+               [:button.button {:data-icon "x" :type "button" :aria-label (str "Remove priority for " (events/wire-id id))
+                                :on-click #(edit :fixture-order (filterv (fn [entry] (not= entry id)) order))}]])]
        [:p.small.muted "Fixtures follow patch order until you prioritize a source."])
      [:div.policy-grid
       [:label "Find source" [:input {:type "search" :value query

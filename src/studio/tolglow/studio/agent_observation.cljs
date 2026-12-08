@@ -6,7 +6,8 @@
             [reagent.core :as r]
             [tolglow.studio.candidate-look :as candidate-look]
             [tolglow.studio.events :as events]
-            [tolglow.studio.projection :as projection]))
+            [tolglow.studio.projection :as projection]
+            [tolglow.studio.ui.knob :as knob]))
 
 (def ^:private state-path [:debug :observation])
 
@@ -332,9 +333,10 @@
         [:label "Cue ID"
          [:input {:value @cue :max-length 256 :required true :on-change #(reset! cue (.. % -target -value))}]]
         [:label "Bars ahead"
-         [:input {:type "number" :min 0 :step "any" :value @bars :required true
-                  :on-change #(reset! bars (.. % -target -value))}]]
-        [:button.button {:type "submit" :disabled (not ready?)} "Preview cue"]]
+         [knob/<step-knob> {:value (js/Number @bars) :unit "bars" :steps (cons 0 (get knob/musical-steps "bars"))
+                            :min 0 :label "Bars ahead" :entry-label "Bars ahead value"
+                            :on-change #(reset! bars (str %))}]]
+        [:button.button {:data-icon "eye" :type "submit" :disabled (not ready?)} "Preview cue"]]
        [candidate-look/comparison measured notice]])))
 
 (defn- watch-page! [session]
@@ -364,10 +366,10 @@
          [:select {:value (or profile "compact") :disabled (boolean pending)
                    :on-change #(rf/dispatch-sync [::profile (.. % -target -value)])}
           (for [profile profiles] ^{:key profile} [:option {:value profile} profile])]]
-        [:button.button {:type "button" :disabled (not manual?)
+        [:button.button {:data-icon "hard-drive-download" :type "button" :disabled (not manual?)
                          :on-click #(rf/dispatch [::read :snapshot (random-uuid)])}
          "Read snapshot"]
-        [:button.button {:type "button" :disabled (not (and manual? snapshot))
+        [:button.button {:data-icon "hard-drive-download" :type "button" :disabled (not (and manual? snapshot))
                          :on-click #(rf/dispatch [::read :delta (random-uuid)])}
          "Read delta"]
         [:button.button {:type "button" :disabled (not (or follow? available?))

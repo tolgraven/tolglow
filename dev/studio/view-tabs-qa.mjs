@@ -125,7 +125,7 @@ try {
   await page.click('#view-tabs .view-tab[data-view="perform"]');
   await step('select first tab', {tabs: ['perform', 'rig'], active: 'perform'});
   await page.locator('body').focus();
-  await page.keyboard.press('3');
+  await page.keyboard.press('Control+3');
   // Shortcut 3 is Rig; the first tab now shows Rig too. Put it back on Perform.
   await step('shortcut changes the active tab', {tabs: ['rig', 'rig'], active: 'rig'});
   await page.click('.sidebar a[data-view="perform"]');
@@ -295,6 +295,8 @@ try {
   if (originC) {
     const c = await context.newPage();
     c.on('pageerror', e => errors.push(e.message));
+    // Connections rows start closed; open them all for the checks below (ui/row.cljs).
+    await c.addInitScript(() => localStorage.setItem('tolglow.rows-open', '{"*":true}'));
     await c.goto(originC + '/connections', {waitUntil: 'domcontentloaded'});
     await connected(c);
     await c.waitForSelector('#sync-start[data-preview-only]', {timeout: 30000});

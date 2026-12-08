@@ -1,6 +1,7 @@
 (ns tolglow.studio.modulation
   "Re-frame controls for the server's musical parameter modulation owner."
-  (:require [tolglow.studio.clock]
+  (:require [tolglow.studio.ui.knob :as knob]
+            [tolglow.studio.clock]
             [clojure.string :as str]
             [re-frame.core :as rf]
             [tolglow.studio.checkbox :as checkbox]
@@ -336,7 +337,7 @@
          [:span.small.muted (str (wire (:mode config)) " · every " (display (second period)) " " (wire (first period))
                                 " · " (:ticks controller) " changes")]
          [:span.small.muted (str "Next beat " (display (:next-beat controller)))]]
-        [:button.button {:type "button" :on-click #(rf/dispatch [:modulation/stop controller nil])}
+        [:button.button {:data-icon (if (:owner-instance-id controller) "hand" "square") :type "button" :on-click #(rf/dispatch [:modulation/stop controller nil])}
          (if (:owner-instance-id controller) "Release cue" "Stop")]])
      [:p.small.muted "No parameter modulation is running."])
    (when (seq (get-in show [:modulation :diagnostics]))
@@ -353,8 +354,7 @@
                                                :on-click #(set-form! :expanded? (not (:expanded? s)))}
       [:span.section-label "PARAMETER MOTION"]
       [:span.small.muted (str (count (get-in show [:modulation :controllers])) " running · "
-                             (if (false? playing?) "Transport paused" "Musical clock") " · "
-                             (if (:expanded? s) "−" "+"))]]
+                             (if (false? playing?) "Transport paused" "Musical clock"))]]
      (when (:expanded? s)
        [:div#modulation-panel-body.modulation-body
       [:h2 "Let selected parameters evolve"]
@@ -380,14 +380,14 @@
                    :on-change #(set-form! :max-change (value-of %))}]]]
        [:div [scope-form s show busy?] [parameters-form s show busy?]]]
       [:div.button-row
-       [:button.button.primary {:type "button" :disabled busy? :on-click #(rf/dispatch [:modulation/start])} "Start / replace controller"]]
+       [:button.button.primary {:data-icon "play" :type "button" :disabled busy? :on-click #(rf/dispatch [:modulation/start])} "Start / replace controller"]]
       [:details.modulation-save-cue
        [:summary "Save this behavior as a cue"]
        [:p.small.muted "Launch or hold the cue from any controller. Releasing it stops its owned modulation."]
        [:div.modulation-pair
         [:label "Cue ID" [:input {:type "text" :value (:cue-id s) :disabled busy? :on-change #(set-form! :cue-id (value-of %))}]]
         [:label "Cue name" [:input {:type "text" :value (:cue-name s) :disabled busy? :on-change #(set-form! :cue-name (value-of %))}]]]
-       [:button.button {:type "button" :disabled busy? :on-click #(rf/dispatch [:modulation/save-cue])} "Save cue on current page"]]
+       [:button.button {:data-icon "save" :type "button" :disabled busy? :on-click #(rf/dispatch [:modulation/save-cue])} "Save cue on current page"]]
       [controller-list show]
       (when (seq manual-holds)
         [:div.modulation-holds [:h3 "Manual overrides"]
@@ -395,7 +395,7 @@
            ^{:key (str instance-id "/" param)}
            [:div.modulation-hold-row [:span (str instance-id " · " param)]
             [:span.small.muted (if until-beat (str "Until beat " (display until-beat)) "Until resumed")]
-            [:button.button {:type "button" :on-click #(rf/dispatch [:modulation/resume instance-id param])} "Resume"]])])])]))
+            [:button.button {:data-icon "play" :type "button" :on-click #(rf/dispatch [:modulation/resume instance-id param])} "Resume"]])])])]))
 
 (defn parameter-widget [instance-id parameter schema _value]
   (when instance-id
@@ -403,8 +403,8 @@
           change! #(rf/dispatch-sync [:modulation/widget-set key %1 %2])]
       [:div.parameter-modulation {:data-modulation-param (wire parameter)}
        [:div.parameter-modulation-summary
-        [:button.text-button {:type "button" :aria-expanded (:expanded? form) :on-click #(change! :expanded? (not (:expanded? form)))}
-         (if (:expanded? form) "− Random motion" "+ Random motion")]
+        [:button.text-button {:data-icon (if (:expanded? form) "minus" "plus") :type "button" :aria-expanded (:expanded? form) :on-click #(change! :expanded? (not (:expanded? form)))}
+         "Random motion"]
         (when (some? value) [:span.small.muted (str "Effective " (display value))])
         (when held? [:span.modulation-held "Manual"])]
        (when error [:p.modulation-error {:role "alert"} error])
@@ -421,13 +421,15 @@
           [:div.button-row
            [:button.button {:type "button" :disabled busy? :on-click #(rf/dispatch [:modulation/widget-start instance-id parameter schema])}
             (if (and controller (not (:owner-instance-id controller))) "Update motion" "Randomize this parameter")]
-           (when controller [:button.button {:type "button" :disabled busy? :on-click #(rf/dispatch [:modulation/stop controller key])}
+           (when controller [:button.button {:data-icon (if (:owner-instance-id controller) "hand" "square") :type "button" :disabled busy? :on-click #(rf/dispatch [:modulation/stop controller key])}
                              (if (:owner-instance-id controller) "Release cue" "Stop motion")])]
           [:div.modulation-manual
-           [:label "Manual hold · beats, blank until resumed"
-            [:input {:type "text" :input-mode "decimal" :value (:hold-beats form) :disabled busy?
-                      :placeholder "Until resumed" :on-change #(change! :hold-beats (value-of %))}]]
-           [:button.button {:type "button" :disabled busy?
+           [:label "Manual hold, 0 holds until resumed"
+            [knob/<step-knob> {:value (or (knob/number-value (:hold-beats form)) 0) :unit "beats" :min 0
+                               :steps [0 1 2 4 8 16 32 64] :disabled? busy? :label (str "Manual hold for " (if (keyword? parameter) (name parameter) parameter))
+                               :entry-label (str "Manual hold for " (if (keyword? parameter) (name parameter) parameter) " value")
+                               :on-change (fn [n text] (change! :hold-beats (if (zero? n) "" text)))}]]
+           [:button.button {:data-icon (if held? "play" "check") :type "button" :disabled busy?
                              :on-click #(rf/dispatch (if held? [:modulation/resume instance-id parameter]
                                                        [:modulation/hold instance-id parameter (:hold-beats form)]))}
             (if held? "Resume modulation" "Use manual value")]]])])))

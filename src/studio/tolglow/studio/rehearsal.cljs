@@ -10,7 +10,8 @@
   (:require [clojure.string :as str]
             [re-frame.core :as rf]
             [reagent.core :as r]
-            [tolglow.studio.events :as events]))
+            [tolglow.studio.events :as events]
+            [tolglow.studio.ui.knob :as knob]))
 
 (def ^:private ui-path [:ui :rehearsal])
 
@@ -224,8 +225,10 @@
       [:label "Seed" [:input#rehearsal-seed {:type "number" :min 0 :step 1 :value (:seed f)
                                              :on-change #(rf/dispatch-sync [::edit :seed (.. % -target -value)])}]]]
      [:div.form-row
-      [:label "Agent reply time (beats)" [:input#rehearsal-latency {:type "number" :min 0 :max 64 :step "any" :value (:latency-beats f)
-                                                                    :on-change #(rf/dispatch-sync [::edit :latency-beats (.. % -target -value)])}]]
+      [:label "Agent reply time (beats)" [knob/<step-knob> {:id "rehearsal-latency" :value (js/Number (:latency-beats f)) :unit "beats"
+                                                            :steps (concat [0] (get knob/musical-steps "beats") [48 64]) :min 0 :max 64
+                                                            :label "Agent reply time" :entry-label "Agent reply time (beats)"
+                                                            :on-change #(rf/dispatch-sync [::edit :latency-beats %])}]]
       [:label "Agent" [:select#rehearsal-outage {:value (:outage f) :on-change #(rf/dispatch-sync [::edit :outage (.. % -target -value)])}
                        (for [[v t] outages] ^{:key v} [:option {:value v} t])]]
       (when (not= "none" (:outage f))
@@ -242,11 +245,11 @@
      [:div.button-row
       [:button#rehearsal-arm.button {:type "button" :disabled (or busy? (#{:arming :playing :stopping} state))
                                      :on-click #(rf/dispatch [::act :arm])} (if (= :arm pending) "Arming…" "Arm")]
-      [:button#rehearsal-start.button.primary {:type "button" :disabled (or busy? (not= :armed state))
+      [:button#rehearsal-start.button.primary {:data-icon "play" :type "button" :disabled (or busy? (not= :armed state))
                                                :on-click #(rf/dispatch [::act :start])} "Start"]
-      [:button#rehearsal-stop.button {:type "button" :disabled (or busy? (not= :playing state))
+      [:button#rehearsal-stop.button {:data-icon "square" :type "button" :disabled (or busy? (not= :playing state))
                                       :on-click #(rf/dispatch [::act :stop])} "Stop"]
-      [:button#rehearsal-review.text-button {:type "button" :disabled busy?
+      [:button#rehearsal-review.text-button {:data-icon "eye" :type "button" :disabled busy?
                                              :on-click #(rf/dispatch [::act :review])} "Review the replay"]
       (when (and (:before-rehearsal status) (:loaded? status) (not (#{:arming :playing :stopping} state)))
         [:button#rehearsal-restore.text-button {:type "button" :disabled busy?

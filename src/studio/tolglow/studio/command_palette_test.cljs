@@ -1,7 +1,8 @@
 (ns tolglow.studio.command-palette-test
   "Action invocation, @ @ and vim-style action macros (#1326) through the
   registered events, without running their effects."
-  (:require [cljs.reader]
+  (:require [tolglow.studio.test-reactive :as reactive]
+            [cljs.reader]
             [cljs.test :refer-macros [deftest is testing]]
             [re-frame.core :as rf]
             [re-frame.db :as rf-db]
@@ -57,7 +58,7 @@
     (testing "it appears in the palette, titled from its steps"
       (reset! rf-db/app-db (:db (transition (:db stopped) [:palette/open])))
       (is (some #(= "Toggle blackout, then Next view tab" (:title %))
-                @(rf/subscribe [:tolglow.studio.command-palette/results]))))
+                (reactive/sub [:tolglow.studio.command-palette/results]))))
     (testing "@a runs the steps in order, each after the previous one finished"
       (let [run (transition (:db stopped) [:action-macro/run {:register "a" :count 2}])
             [_ run-id steps index] (:dispatch run)]
@@ -247,6 +248,7 @@
   ;; The exact projection: [:show] would present these keywords as strings.
   (let [push (-> connected
                  (assoc-in [:server-projection :view :status :push-modes] {"s1" :push/live})
+                 (assoc-in [:server-projection :view :status :controller-sessions] {"s1" :push-3})
                  (assoc-in [:server-projection :view :status :controller-learn :learned] {:device-kind :push-3 :control :note :at 5})
                  (assoc-in [:server-projection :view :settings :controllers :action-bindings] {:push-3 {:mute :show/blackout-set}}))
         http (fn [fx] (keep (fn [[k v]] (when (= :studio/http k) v)) (:fx fx)))]
@@ -273,7 +275,154 @@
           (is (= {:push-3 {:note :show/play :mute :show/pause}} (get-in body [:values :action-bindings])))))
       (testing "a repeated press for a row no longer capturing does nothing"
         (is (nil? (transition (:db fx) [:actions/device-rebind :show/play {:device-kind :push-3 :control :note}]))))))
+  (testing "a generic MIDI session alone enables learn, and its press saves under :midi"
+    (let [midi (assoc-in connected [:server-projection :view :status :controller-sessions] {"m1" :midi})
+          fx (transition midi [:palette/capture :show/play])]
+      (is (some #(= {:on? true} (:body %)) (keep (fn [[k v]] (when (= :studio/http k) v)) (:fx fx))))
+      (let [fx (transition (:db fx) [:actions/device-rebind :show/play {:device-kind :midi :control :ch2-cc-20}])
+            body (some (fn [[k v]] (when (= :studio/http k) (:body v))) (:fx fx))]
+        (is (= {:midi {:ch2-cc-20 :show/play}} (get-in body [:values :action-bindings])))))
+    (testing "clearing with only MIDI connected keeps a disconnected Push's binding"
+      (let [db (-> connected
+                   (assoc-in [:server-projection :view :status :controller-sessions] {"m1" :midi})
+                   (assoc-in [:server-projection :view :settings :controllers :action-bindings]
+                             {:push-3 {:note :show/play} :midi {:ch1-cc-20 :show/play}}))
+            body (some (fn [[k v]] (when (= :studio/http k) (:body v))) (:fx (transition db [:actions/unbind :show/play])))]
+        (is (= {:push-3 {:note :show/play}} (get-in body [:values :action-bindings])))))
+    (testing "a device kind Studio can't bind is refused"
+      (let [fx (transition (assoc-in connected [:ui :palette :capturing] :show/play)
+                           [:actions/device-rebind :show/play {:device-kind :x-touch :control :mute}])]
+        (is (= :studio/failure (first (:dispatch fx)))))))
   (testing "a Studio-only action can't take a Push button"
     (let [fx (transition (assoc-in connected [:ui :palette :capturing] :palette/open)
                          [:actions/device-rebind :palette/open {:device-kind :push-3 :control :note}])]
       (is (= :studio/failure (first (:dispatch fx)))))))
+
+(deftest counted-macro-runs
+  (let [steps [{:id :tabs/next :title "Next tab"}]
+        db (assoc-in connected [:actions :macros :a] {:steps steps})]
+    (testing "3@a runs the steps three times"
+      (let [fx (transition db [:action-macro/run {:register "a"} {:count 3}])]
+        (is (= 3 (count (nth (:dispatch fx) 2))))))
+    (testing "3@@ after a plain action runs it three times, one after another"
+      (let [db (assoc-in connected [:actions :last] {:id :show/blackout-toggle :surface :keyboard})
+            {:keys [db dispatch]} (transition db [:actions/repeat-last {:count 3}])
+            [_ run-id steps index] dispatch]
+        (is (= [:action-macro/step 0] [(first dispatch) index]))
+        (is (= {:run-id run-id :surface :keyboard} (get-in db [:actions :running])))
+        (is (= (repeat 3 {:id :show/blackout-toggle :args nil}) steps))
+        (testing "each step continues only after the one before"
+          (let [[_ id surface _ then] (:dispatch (transition db dispatch))]
+            (is (= [:show/blackout-toggle :keyboard] [id surface]))
+            (is (= [:action-macro/step run-id steps 1] then))
+            (testing "an owner ack appended to the continuation doesn't change the surface"
+              (is (= :keyboard (nth (:dispatch (transition db (conj then {:status "accepted"}))) 2))))))))
+    (testing "a recorded 3@a inside another macro keeps its count"
+      (let [db (assoc-in db [:actions :macros :b] {:steps [{:id :action-macro/a :args {:count 3}}]})]
+        (is (= 3 (count (nth (:dispatch (transition db [:action-macro/run {:register "b"}])) 2))))))
+    (testing "@@ after 3@a runs it once"
+      (let [db (:db (transition db [:actions/invoke :action-macro/a :keyboard {:count 3}]))]
+        (is (= {:id :action-macro/a :surface :keyboard :args {}} (get-in db [:actions :last])))))
+    (testing "3@@ after a macro passes the count on"
+      (let [db (assoc-in db [:actions :last] {:id :action-macro/a :surface :keyboard})]
+        (is (= [:actions/invoke :action-macro/a :keyboard {:count 3}] (:dispatch (transition db [:actions/repeat-last {:count 3}]))))))))
+
+(deftest counted-cue-runs
+  (let [db (-> connected
+               (assoc-in [:connection :connected?] true)
+               (assoc-in [:show :cues] [{:id "chase" :name "Chase" :duration {:bars 2}}])
+               (assoc-in [:show :transport] {:bpm 120 :meter {:beats-per-bar 4}}))]
+    (testing "a cue's launch is an action by its ID"
+      (let [{:keys [fx]} (transition db [:actions/invoke :cue-launch/chase :palette {:count 3}])]
+        (is (some #(= [:dispatch [:actions/cue-run "chase" {:count 3}]] %) fx))))
+    (testing "one run uses the Perform launch"
+      (is (= [:studio/launch "chase"] (:dispatch (transition db [:actions/cue-run "chase"])))))
+    (testing "3 runs: the first on the next bar line, the rest posted from its due beat"
+      (let [[[_ {:keys [op fields on-success]}]] (:fx (transition db [:actions/cue-run "chase" {:count 3}]))
+            launch {:mode "one-shot" :duration {:bars 2}}]
+        (is (= "schedule/post" op))
+        (is (= [{:op :cue/launch :cue-id "chase" :launch launch :grid {:bars 1}}] (:events fields)))
+        (let [[[_ rest]] (:fx (transition db (conj on-success {:status :accepted :due-beats [16.0]})))]
+          (is (= [24.0 32.0] (map (comp :beat :at) (get-in rest [:fields :events])))))))
+    (testing "the palette passes a leading count"
+      (let [db (assoc-in db [:ui :palette :query] "3 chase")]
+        (is (= [:actions/invoke :cue-launch/chase :palette {:count 3}]
+               (:dispatch (first (:dispatch-later (transition db [:palette/run :cue-launch/chase]))))))))
+    (testing "a macro with a cue step is saved with the show"
+      (let [db (-> db (assoc :settings-supported? true)
+                   (assoc-in [:actions :macros] {:c {:steps [{:id :cue-launch/chase}]} :u {:steps [{:id :tabs/next}]}}))
+            [_ {:keys [user show settings?]}] (#'palette/store-fx db)]
+        (is (= [[:u] [:c] true] [(keys user) (keys show) settings?]))
+        (testing "and loaded back with it, replacing an earlier show's"
+          (let [loaded (tolglow.studio.events/apply-ui-preferences
+                        (assoc-in db [:actions :macros :old] {:steps [{:id :cue-launch/x}]})
+                        {:ui {:action-macros (pr-str show)}})]
+            (is (= #{:c :u} (set (keys (get-in loaded [:actions :macros])))))))
+        (testing "a register this browser fills keeps its own macro"
+          (let [loaded (tolglow.studio.events/apply-ui-preferences
+                        db {:ui {:action-macros (pr-str {:u {:steps [{:id :cue-launch/chase}]}})}})]
+            (is (= [{:id :tabs/next}] (get-in loaded [:actions :macros :u :steps])))))
+        (testing "without show settings, show macros stay in this browser"
+          (let [[_ {:keys [user]}] (#'palette/store-fx (assoc db :settings-supported? false))]
+            (is (= #{:c :u} (set (keys user))))))))))
+
+(deftest vim-style-keys-toggle-and-switch-modes
+  (let [fx (transition connected [:vim/set-style])
+        db (:db fx)]
+    (is (= [true :vim/control] [(get-in db [:actions :vim?]) (get-in db [:actions :vim-mode])]))
+    (is (= :vim/control (:actions/vim-mode fx)))
+    (is (true? (:actions/store-vim-style fx)))
+    (testing "Normal drops the show keys from the hints"
+      (let [db (:db (transition db [:vim/set-mode :vim/normal]))]
+        (is (= :vim/normal (get-in db [:actions :vim-mode])))
+        (is (nil? (get (palette/key-bindings db) "b")))))
+    (testing "modes need vim-style keys on"
+      (is (nil? (transition connected [:vim/set-mode :vim/normal]))))
+    (testing "in Normal, keys can't play the show through @@ or a macro"
+      (let [normal (-> db (assoc-in [:actions :vim-mode] :vim/normal)
+                       (assoc-in [:actions :last] {:id :show/blackout-toggle :surface :keyboard})
+                       (assoc-in [:actions :macros :a] {:steps [{:id :tabs/next} {:id :show/blackout-toggle}]})
+                       (assoc-in [:actions :macros :b] {:steps [{:id :tabs/next}]}))]
+        (doseq [id [:action/repeat-last :action-macro/a]]
+          (is (= :studio/toast (first (:dispatch (transition normal [:actions/invoke id :keyboard])))) (str id)))
+        (is (= [:action-macro/run {:register "b"}] (first (dispatched (transition normal [:actions/invoke :action-macro/b :keyboard]))))
+            "A macro that doesn't play the show runs")
+        (is (not= :studio/toast (first (:dispatch (transition normal [:actions/invoke :show/blackout-toggle :palette]))))
+            "The palette still plays the show")))
+    (testing "i and Escape can't be rebound while vim-style keys are on"
+      (is (= :studio/toast (first (:dispatch (transition db [:actions/rebind :tabs/next "i"])))))
+      (is (nil? (get-in (transition db [:actions/rebind :tabs/next "i"]) [:db :actions :key-overrides "i"]))))
+    (testing "toggling again turns it off"
+      (let [fx (transition db [:vim/set-style])]
+        (is (nil? (get-in fx [:db :actions :vim-mode])))
+        (is (nil? (:actions/vim-mode fx)))))))
+
+
+(deftest a-push-learn-press-opens-the-palette-to-pick-its-action
+  ;; Push 3 Learn (#1447): the learned control opens the palette in bind mode.
+  (let [learned {:device-kind :push-3 :control :lower-1 :at 7 :pick? true :tab-id "tab"}
+        fx (transition connected [:palette/open-bind learned])
+        db (:db fx)]
+    (is (= {:device-kind :push-3 :control :lower-1 :at 7} (get-in db [:ui :palette :binding])))
+    (testing "only actions a Push button can take are listed"
+      (is (tolglow.studio.command-palette/bindable? :push-3 {:id :show/play}))
+      (is (not (tolglow.studio.command-palette/bindable? :push-3 {:id :palette/open})) "Studio-only")
+      (is (not (tolglow.studio.command-palette/bindable? :push-3 {:id :show/play :register "a"})) "A macro register"))
+    (testing "picking binds the action instead of running it, and closes the palette"
+      (let [fx (transition db [:palette/run :show/play])
+            body (some (fn [[k v]] (when (= :studio/http k) (:body v))) (:fx fx))]
+        (is (= {:push-3 {:lower-1 :show/play}} (get-in body [:values :action-bindings])))
+        (is (nil? (get-in fx [:db :ui :palette])))
+        (is (nil? (:dispatch-later fx)) "Nothing runs")))))
+
+(deftest binding-one-knob-direction-asks-for-the-other
+  (is (= :knob-2-left (tolglow.studio.command-palette/other-direction :knob-2-right)))
+  (is (= :knob-8-right (tolglow.studio.command-palette/other-direction :knob-8-left)))
+  (is (nil? (tolglow.studio.command-palette/other-direction :lower-1)))
+  (let [db (:db (transition connected [:palette/open-bind {:device-kind :push-3 :control :knob-1-right :at 3}]))
+        fx (transition db [:palette/run :show/play])]
+    (is (= [:palette/open-bind {:device-kind :push-3 :control :knob-1-left :at 3 :paired? true :exclude :show/play}]
+           (:dispatch (first (:dispatch-later fx)))))
+    (testing "the second direction asks for nothing more"
+      (let [db (:db (transition connected [:palette/open-bind {:device-kind :push-3 :control :knob-1-left :at 3 :paired? true}]))]
+        (is (nil? (:dispatch-later (transition db [:palette/run :show/pause]))))))))

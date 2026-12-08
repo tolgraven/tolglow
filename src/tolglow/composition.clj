@@ -563,6 +563,26 @@
     {:model (save model (cond-> {:id id :mode :macro :slots slots} name (assoc :name name)))
      :id id :slot-count (count slots) :skipped skipped}))
 
+(defn capture-recording
+  "Save the cues a surface recorded (#1447, Push 3 Record) as a macro under
+  the first free :push-recording-N ID, named \"Push recording N\": the
+  instances of instance-ids still running, as capture-macro saves them.
+  Recorded instances that ended before Record stopped are left out and
+  reported in :ended. Returns {:model :id :slot-count :skipped :ended}."
+  [model {:keys [instance-ids]}]
+  (when-not (and (sequential? instance-ids) (every? string? instance-ids))
+    (fail! [:instance-ids] "Instance IDs are a list of running instance IDs"))
+  (let [{:keys [missing slots]} (running-slots model instance-ids)
+        live (vec (remove (set missing) instance-ids))
+        _ (when (empty? live)
+            (fail! [:instance-ids] "No recorded cue is still running"))
+        _ (when (empty? slots)
+            (fail! [:instance-ids] "No recorded launch has a cue in the registry"))
+        n (first (remove #(contains? (:compositions model) (keyword (str "push-recording-" %))) (iterate inc 1)))
+        result (capture-macro model {:id (keyword (str "push-recording-" n)) :name (str "Push recording " n)
+                                     :instance-ids live})]
+    (assoc result :ended missing)))
+
 (defn save-draft
   "Save a macro drafted on a surface (#546) under the first free
   :push-macro-N ID, named \"Push macro N\". Each slot is {:cue-id :params};

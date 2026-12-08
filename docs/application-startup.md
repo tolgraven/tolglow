@@ -152,7 +152,7 @@ TOLGLOW_MIDI_BRIDGE="${AFTERGLOW_ROOT:-$PWD/../afterglow}/target/coremidi-bridge
 TOLGLOW_AUDIO_BRIDGE="$PWD/target/audio-bridge/TolglowAudioBridge" lein run
 ```
 
-**Connections → Refresh device lists** and the REPL use the same inventory.
+**Connections → Adapters → Refresh device lists** and the REPL use the same inventory.
 Selecting a CoreMIDI port saves its port ID. A saved index and unique name can
 move to that ID. A missing ID, or a previous index with an ambiguous or missing
 name, requires reselection. Explicit controller connections can use the port IDs

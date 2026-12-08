@@ -3,7 +3,8 @@
             [cognitect.transit :as transit]
             [re-frame.core :as rf]
             [tolglow.transit :as wire]
-            [tolglow.studio.checkbox :as checkbox]))
+            [tolglow.studio.checkbox :as checkbox]
+            [tolglow.studio.ui.knob :as knob]))
 
 (def endpoint "/api/event-subscribers")
 
@@ -122,8 +123,20 @@
 (rf/reg-event-db :subscribers/step
   (fn [db [_ i dest]] (update-in db [:debug :form :actions] move-step i dest)))
 
-(defn- interval-text [n]
-  (if (wire/fraction? n) (str (:numerator n) "/" (:denominator n)) (str n)))
+(def ^:private beat-steps
+  "Delays and one-shot lengths reach below a quarter beat, triplets included."
+  [(/ 1 16) (/ 1 8) (/ 1 4) (/ 1 3) (/ 1 2) 1 2 3 4 6 8 12 16 24 32])
+
+(defn- interval-knob
+  "A positive musical interval on a step knob. Writes the readout text, so a
+  typed triplet stays an exact fraction when the step is saved."
+  [label unit amount change]
+  [:div.subscriber-interval
+   [:span label]
+   [knob/<step-knob> {:value (knob/number-value amount) :unit (name unit) :positive? true
+                      :steps (when (= :beats unit) beat-steps)
+                      :label label :entry-label (str label " value")
+                      :on-change (fn [_ text] (change text))}]])
 
 (defn- interval-value [source]
   (if-let [[_ n d] (re-matches #"([1-9][0-9]*)/([1-9][0-9]*)" source)]
@@ -287,7 +300,7 @@
           (let [[unit n] (or (first (get-in action [:launch :duration])) [:beats 1])]
             [:<> [select-box "Duration unit" unit [[:beats "Beats"] [:bars "Bars"] [:phrases "Phrases"]]
                   #(set-at [:launch :duration] {% n})]
-             [:label "Duration" [:input {:value (interval-text n) :on-change #(set-at [:launch :duration] {unit (raw %)})}]]]))
+             [interval-knob "Duration" unit n #(set-at [:launch :duration] {unit %})]]))
         (when (= op :instance/opacity)
           [:label "Opacity" [:input {:type "number" :min 0 :max 1 :step 0.01 :value (:value action)
                                      :on-change #(set-at [:value] (js/Number (raw %)))}]])])
@@ -295,17 +308,16 @@
        [:div.debug-fields
         [select-box "Run after" unit [[nil "Immediately"] [:beats "Beats"] [:bars "Bars"] [:phrases "Phrases"]]
          #(set-at [:delay] (when % {% (or amount 1)}))]
-        (when unit [:label "Interval" [:input {:value (interval-text amount)
-                                               :on-change #(set-at [:delay] {unit (raw %)})}]])])]))
+        (when unit [interval-knob "Interval" unit amount #(set-at [:delay] {unit %})])])]))
 
 (defn panel []
   (let [{:keys [form original saving? saved catalog-error catalog]} @(rf/subscribe [:subscribers/editor])
         registry @(rf/subscribe [:subscribers/registry]) registered @(rf/subscribe [:subscribers/list])
         events (:events catalog) match (:match form)]
     [:section.debug-subscribers
-     [:div.debug-feed-tools [:h2 "Event subscribers"] [:button.button.primary {:disabled (or saving? (nil? catalog) (nil? (:runtime-id registry)))
+     [:div.debug-feed-tools [:h2 "Event subscribers"] [:button.button.primary {:data-icon "plus" :disabled (or saving? (nil? catalog) (nil? (:runtime-id registry)))
                                                                              :on-click #(dispatch [:subscribers/edit nil])} "New subscriber"]]
-     (when catalog-error [:div.debug-gap {:role "alert"} catalog-error " " [:button.button {:on-click #(dispatch [:subscribers/load])} "Reload catalog"]])
+     (when catalog-error [:div.debug-gap {:role "alert"} catalog-error " " [:button.button {:data-icon "refresh-cw" :on-click #(dispatch [:subscribers/load])} "Reload catalog"]])
      (when saved [:p.debug-status {:role "status"} saved])
      (if (seq registered)
        [:div.debug-registrations
@@ -335,10 +347,10 @@
          (for [[i action] (map-indexed vector (:actions form))]
            ^{:key i} [action-view i action registry (count (:actions form)) catalog])
          [:div.debug-form-actions
-          [:button.button {:type "button" :on-click #(dispatch [:subscribers/append])} "Add step"]
-          [:button.button.primary {:type "submit"} (if saving? "Saving…" "Save subscriber")]
-          [:button.button {:type "button" :on-click #(dispatch [:subscribers/cancel])} "Cancel"]
-          (when original [:button.button {:type "button" :on-click #(dispatch [:subscribers/submit :remove])} "Remove subscriber"])]]])
+          [:button.button {:data-icon "plus" :type "button" :on-click #(dispatch [:subscribers/append])} "Add step"]
+          [:button.button.primary {:data-icon "save" :type "submit"} (if saving? "Saving…" "Save subscriber")]
+          [:button.button {:data-icon "x" :type "button" :on-click #(dispatch [:subscribers/cancel])} "Cancel"]
+          (when original [:button.button {:data-icon "trash-2" :type "button" :on-click #(dispatch [:subscribers/submit :remove])} "Remove subscriber"])]]])
      [:details.debug-catalog [:summary "Registered event types"]
       (if (seq events) [:ul (for [{:keys [type category]} events] ^{:key type} [:li [:code (title type)] [:small (title category)]])]
         [:p.debug-empty "Event catalog unavailable."])]]))

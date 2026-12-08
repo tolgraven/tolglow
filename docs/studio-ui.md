@@ -379,7 +379,11 @@ this screen to the built-in responsive layout without deleting saved layouts.
 **Added panels.** **+ Parameter tile** adds a tile showing one cue parameter,
 picked from a menu (running cues first) on the tile or in its edit frame.
 **+ Visualization** adds one panel that plots the running effects' numeric,
-vector and colour parameters. Added panels have **Remove** in their frame. A
+vector and colour parameters. **+ Push** adds one panel that mirrors each
+connected Push 3: its display, scene and function buttons in the colours
+their LEDs show now (`[:status :push-buttons]`, #1439), with the Push's mode
+in the display strip. Clicking a button opens the palette to pick the action
+it runs, as the Push's Learn button does. Added panels have **Remove** in their frame. A
 tile binds to a cue ID and a parameter name, not to an instance, so it follows
 the cue's latest launch, says when the cue is not running and survives
 reloads. Tiles write through the same `:studio/param-set` command and shared
@@ -546,7 +550,11 @@ appears without a bound-limit regression.
 A recording collects registry invocations (action, args), not keys, so palette
 rows, shortcuts and repeats all record; the palette, shortcut list, repeat and
 recording controls themselves don't. `@` then the letter replays the steps in
-order, each after the previous one finished (an owner command, including the
+order, each after the previous one finished. A count before it runs the steps
+that many times (`3@a`, up to 100; digits typed within 1.5 s add up, and a
+digit you bind to an action stays that action); `3@@` repeats the last action
+or macro three times. Views moved to Cmd/Ctrl+1–8 for this (Joen, Dec 7).
+Each step waits for the one before (an owner command, including the
 B/Space toggles, after its acknowledgement); a refusal stops the run. A macro
 may run another macro (inlined; a macro already being expanded is skipped, so
 a cycle runs each macro's steps once) but never records itself. Record is
@@ -566,6 +574,19 @@ cancelled after 20 s and stopped by Assistant's cancel-all) and uses it unless
 you have typed or cleared one. REPL steps go to the provider as "Evaluate REPL
 code", never their source. Without a provider the step title stays; F2 or the pencil renames one inline, × deletes it.
 
+Every cue is an action too (`:cue-launch/<cue id>`, "Launch Strobe"), listed in
+the palette once you type and recordable in macros (no keys or Push pads yet).
+Run once, it launches with the Perform launch mode. With a count (a palette
+query like `3 strobe`, up to 64, or `3@@` after it) it runs as a one-shot that many times on the owner's
+beat clock: the first on the next bar line, each next one whole bars after the
+last started (its length rounded up to a bar, one bar when it has none), so a
+2-bar chase times 3 fills 6 bars (#1423). Macros with a cue step are saved with
+the show (the show's `ui` settings, `action-macros` as EDN) instead of this
+browser (in the browser when the owner has no settings), and a show's set
+replaces the previous show's when it loads; a register this browser already
+fills keeps its own macro. Cue launches count as playing the show, so vim Normal
+mode blocks them. A counted run of a ms-timed cue lasts its length in beats.
+
 Change any keyboard action's shortcut from the palette: Option/Alt+Enter on a
 row (or its ⌨ button) waits for one key or chord, which replaces the action's
 keys and is taken from whatever action had it (the toast names it). Escape
@@ -576,13 +597,15 @@ this browser's local storage beside the macros (`tolglow.key-bindings`). A
 Cmd/Ctrl chord for the palette or the REPL console keeps working while you type,
 whichever chord it is.
 
-With a Push connected, capture also waits for a Push button: Studio turns on
-learn (`POST /api/devices/learn`), and the next free button pressed binds that
-row's action for this show (`/api/settings` scope `controllers`,
-`:action-bindings`). Only
-owner-command actions offered on Push (blackout, master, play/pause...) can
-take a button; Studio-only actions say so. Rows show their Push button beside
-the keys while a Push is connected, Backspace and ↺ clear Push bindings too,
+With a Push or a generic MIDI session connected (`[:status
+:controller-sessions]`, `{session-id kind}`), capture also waits for a
+controller press: Studio turns on learn (`POST /api/devices/learn`), and the
+next free button or control pressed binds that row's action for this show
+(`/api/settings` scope `controllers`, `:action-bindings`; generic MIDI under
+`:midi`). Only owner-command actions offered on that surface (blackout,
+master, play/pause...) can take a control; Studio-only actions say so. Rows
+show their controller binding beside the keys while one is connected,
+Backspace and ↺ clear controller bindings too,
 and a chip in the corner names the mode of any Push not in live mode
 (`[:status :push-modes]`, titles from `actions/modes`). Per Joen's
 decision, a macro whose steps name a show ID would be saved with the show;
@@ -595,6 +618,42 @@ for the same 1.5 s.
 Owner commands keep their own validation and authority rules; an action's
 surfaces only narrow where it is offered. Counts (`3@a`), agent tools and the scheduler follow in the
 later phases of #1326.
+
+### Vim-style keys
+
+"Use vim-style keys" in the palette (`:vim/style`, saved in this browser as
+`tolglow.vim-style`) turns on two modes (#1424). **Control** plays the show and
+keeps every key; Escape goes to **Normal**, where keys edit and never touch
+the lights: the bindings of `actions/control-actions` (blackout, transport,
+end all) and every owner command on the show (blackout, master, transport,
+holds) are dropped, a macro or `@ @` that
+would run one is refused, and `i` goes back to Control, as Insert in Vim.
+Escape, `i`, `\` and `,` can't be rebound while vim-style keys are on. Escape into
+Normal still reaches other Escape handlers, so it also cancels a panel drag. Views, the palette, counts and `q`/`@`
+macros work in both. Turning it on starts in Control, so nothing changes until
+you press Escape. Each mode has its own colour (Normal `--status-info`,
+Control `--status-success`), set as `--accent` from the root's
+`data-vim-mode`, so focus rings, accent borders, the header underline and the
+mode line in the bottom-right corner all follow the mode; pressing the mode
+line switches modes. `actions/vim-bindings` derives each mode's table from
+the user's bindings.
+
+Both modes add mnemonic **Leader** maps (`actions/leader-maps`, Leader is
+`\`) and the current view's **LocalLeader** maps (`actions/local-leader-maps`,
+LocalLeader is `,`); Normal still drops the ones that play the show. `\ g`
+plus a letter goes to a view (p Perform, c Compose, r Rig, d Definitions, a
+Assistant, n Connections, e Develop, b Debug); `\ s` is the show (b blackout,
+t transport, p play, s pause, e end all, h clear holds, x export, c
+checkpoints, o operator history); `\ a` the agent (l like, d dislike, k keep);
+`\ m` macros (r record, s stop); `\ t` tabs (n next, p previous, u reopen);
+`\ p` the Push (c cue grid, s step editor, m macro draft, o Studio, x close);
+`\ d r` the REPL; `\ /` the view's filter; `\ \` the palette, `\ ?` the shortcut list (which lists
+every map), `\ .` repeat and `\ v` vim-style keys. `, e` toggles cue grid
+editing on Perform. Agent and Push maps work in Normal too; show maps only in
+Control. Unbinding an action's keys removes its maps as well, `\` and `,`
+can't be bound alone while vim-style keys are on, and hints list a direct
+key before a map. A unit test fails when an action a key can run has no
+map. Visual mode on the timeline, `.` and `:` follow in later slices.
 
 ### Controller bindings
 
@@ -666,14 +725,186 @@ connect or Reconnect.
 
 To bind from a press, Studio turns learn on with `POST /api/devices/learn
 {"on?": true}` (`show/controller-learn!` at the REPL). For the next 10 s, the
-next press of a free button on any connected Push runs nothing. It appears at
+next press of a free button on any connected Push, or of a free control on
+a generic MIDI session, runs nothing. It appears at
 `[:status :controller-learn :learned]` as `{:device-kind :control :session-id
 :at}`, and learn ends; `{"on?": false}` ends it early. `actions/device-rebind`,
 `device-unbind` and `device-reset` turn the stored map into the next one, with
 keyboard rebinding's rules: the action's other control on that device is
-cleared, and a control taken from another action moves over. Editing stored
-bindings in Studio, generic MIDI devices and Push overlays as actions follow
-in later slices.
+cleared, and a control taken from another action moves over. Studio's
+palette binds and clears Push controls this way (#1399).
+
+Generic MIDI sessions (`show/connect-device! runtime :midi ...`) read stored
+bindings under `:midi`, one table shared by every generic MIDI session. A
+control is a keyword naming its channel (from 1), type and number:
+`:ch1-note-36` or `:ch10-cc-20`. Notes press on note-on and release on
+note-off; a CC presses above 0 and releases at 0, so a CC button or a fader
+runs its action once per press. A CC that never returns to 0 (a relative
+encoder, a toggle-mode button) runs once and then stays held, so bind
+momentary controls. Only actions offered on `:midi` can be
+bound, and generic MIDI has no modes, so mode rows are refused. A control
+that the session's own `:bindings` match keeps working as before, and learn
+names any other control the same way it names a Push button.
+
+```clojure
+(show/submit! runtime :settings
+  {:scope :controllers
+   :values {:action-bindings {:midi {:ch1-note-36 :show/play
+                                     :ch1-cc-20 [:show/blackout-set {:value true}]}}}})
+```
+
+Push overlays are registry actions too: "Open the Push cue grid", "Open
+the Push step editor", "Open the Push macro draft" and "Close the Push
+overlay" (`:push/open-cue-grid`, `:push/open-step-editor`,
+`:push/open-macro-draft`, `:push/close-overlay`). Each sends `{:op
+:push/mode-set :mode m}`, optionally with `:session-id`. The show doesn't hand
+it to the owner: `show/push-mode-set!` presses the overlay's own button on
+every connected Push that has one (the open overlay's button first, to close
+it), so the Push ends up as if a player had pressed it. A Push without that
+overlay, such as a Push 2 for the step editor, is skipped, and the command is
+refused when no Push can get there. The palette, keys, macros, the API and
+bound MIDI or Push controls can run them; agents and the scheduler can't.
+
+```clojure
+(show/push-mode-set! runtime {:mode :push/step-editor})
+;; => {:status :accepted :sessions {"push" :push/step-editor}}
+```
+
+#### Push 3 factory buttons
+
+A Push 3 needs no capture or mapping for its buttons ([#1447](https://github.com/tolgraven/tolglow/issues/1447)).
+Every channel-0 button in Ableton's Push MIDI map, plus the Push 3 extras, is
+named in the session's `:layout` (`push-3-roles/factory-buttons`, for example
+`:lock`, `:play`, `:session`, `:scene-1` for the top scene button, `:upper-1`
+to `:upper-8`). A name or address the capture already holds stays as captured.
+Studio's learn and action bindings see every button.
+
+Some buttons have a fixed role out of the box:
+
+| Button | Role | Light |
+|---|---|---|
+| Lock (CC 83) | Blackout on and off | red, blinking while blacked out |
+| Play (CC 85) | Play and pause the transport | green while playing, grey when stopped |
+| Tap Tempo (CC 3) | Three or more taps, each within 2 s of the last, set the tempo from the last four | amber pulse on each beat |
+| Record (CC 86) | First press starts recording; the second saves the launches that started since and still run as a composition macro, "Push recording N" (nothing new saves nothing) | red, blinking while recording; green for 1 s when saved, red when refused |
+| Learn (CC 81) | Arm learn; the next free button pressed opens the palette in the Studio tab touched last (or the focused one), listing the actions that button can take, and picking one binds it. A second Learn press ends learn | white, blinking while learning |
+| Save (CC 82) | Save the show again where it was last saved by hand (refused before the first such save) | green for 1 s when saved, red when refused |
+| Stop Clip (CC 29) | End every running launch; each releases as authored | orange while anything runs |
+| Session (CC 51) | Open the cue grid in Select (Duplicate, CC 88: Reorder; Page Left/Right: page) | the grid's button LEDs |
+| Clip (CC 113) | Open the step editor over the cue grid, on the most recently started composition: hold Mute (CC 60) and tap to mute steps, hold Delete (CC 118) to delete, hold Duplicate to copy, Page Left/Right to page. Session or Clip closes it; closed, those buttons keep their grid and Solo/Mute jobs. `:step-editor false` on the session turns it off | lit while open |
+| Browse (CC 111) | Open the Push Studio mode; the upper display row switches views | lit while open |
+| User (CC 59) | Open the User page: each pad runs the action stored for it (`:pad-1`, top left, to `:pad-64`), lit in its category colour. With Learn armed, a pad pressed there opens the palette to bind it. Each track knob runs one action per direction (`:knob-N-right`, `:knob-N-left`), one per short turn, and an unbound knob keeps its parameter; with Learn armed, a turned knob is learned by direction and the palette then asks for the other direction. Browse switches to the Studio page; User again closes | lit while the User page is open |
+
+The show reports the colour each Push 3 button shows at `[:status :push-buttons]`
+as `{session-id {button-id "#rrggbb"}}` (#1439), for a Studio mirror. Dark buttons
+are left out, and a blinking role button reads as its lit colour.
+
+The cue grid default applies only when the session has no other pad user
+(`:macro-editor`, `:step-editor`, `:staged-cue-launch`, `:cue-variation-pads?`).
+The Studio mode default applies only in an aftertouch expression mode. When
+another part holds the upper display row, the mode opens without view buttons.
+A session's own `:cue-grid` or `:studio-mode` replaces the default.
+
+Undo (CC 119) steps edit history, as it already did when captured, and Shift
+plus Undo redoes. Mute and Solo keep the effect selection. The Period button
+default still follows the capture alone. Other buttons that no part uses get a
+dim blue backlight. The session writes that colour into Push palette slot 121
+at connect (#1439: `F0 00 21 1D 01 01 03 79 …` and then `…05 F7`). A binding (stored or
+`:action-bindings`) replaces a role on its button. `:button-roles {id role}`
+moves a role to another button, or turns one off with `false`, and
+`:factory-buttons? false` turns the whole layer off. A session still needs a
+capture with at least one pad or encoder. More roles follow the
+plan in #1447.
+
+#### Push Studio mode
+
+On Push 3 (and Push 2, below), `:studio-mode {:button id}` adds a mode, `:push/studio`, in which
+the pads run registry actions ([#1415](https://github.com/tolgraven/tolglow/issues/1415)).
+The button must be a captured User Mode button that no other part uses.
+"Open Studio on the Push" (`:push/open-studio`) opens the mode too.
+
+```clojure
+(show/connect-device! runtime :push-3
+  {:session-id "push" :layout my-capture :expression-mode :poly-aftertouch
+   :studio-mode {:button :user}})
+```
+
+While the mode is open, each pad is one owner-command action offered on
+`:push` that takes no arguments. They run in the palette's order, starting at
+the top-left pad and going left to right, row by row. A press runs the action
+through the device's command path, the same way action bindings do. Pads light
+in their category's colour (Show is orange, Push is blue), and pads with no
+action stay dark. A Push overlay pad switches only the Push it is pressed on.
+Every other control works as usual. Pressing the button again gives the pads
+back to whatever was open below. "Close the Push overlay" closes every overlay
+and returns the Push to live. The button can't be one the cue grid or another
+part already uses, and the mode needs an aftertouch expression mode.
+
+Add `:view-buttons`, up to 8 captured buttons (usually the upper display
+row), to switch Studio views in navigation order: Perform, Compose, Rig,
+Defs, Assistant, Connect, Develop, Debug. The button for the view Studio is
+showing is lit.
+
+Studio-only actions, such as views, tabs and macros, run in a browser tab.
+The tab the operator used last claims Push intents, and the Push sends it the
+action. Without a claiming tab, the view buttons and Studio-action pads are
+refused with `:no-studio`.
+
+| Call | Body | What it does |
+|---|---|---|
+| `POST /api/studio/claim` | `{tab-id, renew?}` | The tab claims Push intents on pointerdown or keydown. With `renew? true`, it only refreshes a claim it already holds; the claimant renews every 10 s. A claim lasts 30 s (`show/studio-claim-ms`). |
+| `POST /api/studio/report` | `{tab-id, view, actions: [{id, title, category, available?, running?}]}` | The claimant reports its view and that view's actions in palette order, up to 64. The pads follow the report. |
+| `POST /api/studio/ack` | `{tab-id, seq, status, message}` | The claimant ran, or refused, intent `seq`. |
+
+The snapshot publishes `[:status :studio-intent]` as `{:tab-id :runtime-id
+:seq :action :args}` while a claim is live. `:seq` is nil until the first
+intent. The tab runs an intent once, when `:seq` is above the last one it ran
+for that `:runtime-id`, which changes when the show restarts. A pad or view
+button sends `{:op :studio/intent :action id}`, which `show/studio-intent!`
+publishes. The command never reaches the owner. It is refused when no claim is
+live, when the show has changed, and from any source other than people's
+controllers and UIs. With no claiming tab, the pads show
+owner-command actions only, as described above.
+
+While the mode is open, the display shows the views over the view buttons,
+with the current one marked, and the top pad row's actions in their category
+colours. When the tab refuses an action (its ack's status isn't
+`"accepted"`), the pads showing that action turn red for 0.8 s
+(`push-studio/flash-ms`) and the display shows the tab's message.
+`show/studio-refusal` returns that refusal while it is still the latest intent.
+Per-view pad arranging comes later.
+
+On Push 2, `:studio-mode {:button cc :view-buttons [cc ...]}` takes button
+CCs that no other Push 2 control uses. Setup (CC 30) suits the button, and the
+upper display row (CC 102-109) suits the view buttons when `:vector-encoders`
+is off. The mode is the Afterglow profile's pad overlay, so the pad LEDs use
+its acknowledged palette writes, and a press runs the action the Push
+acknowledged showing. Opening it closes an open cue grid. It doesn't open
+while cue variations or the Period picker hold the pads. The current view's
+button is lit white, and the other view buttons are dark grey.
+
+```clojure
+(show/connect-device! runtime :push-2
+  {:session-id "push2" :vector-encoders false
+   :studio-mode {:button 30 :view-buttons [102 103 104 105 106 107 108 109]}})
+```
+
+Studio's end of the relay is `tolglow.studio.studio-intent`. A pointer or key
+press in a Studio tab posts `POST /api/studio/claim {:tab-id}` (at most once a
+second; the tab ID is the page load's session). The claimant renews every
+10 s with `:renew? true`, which never takes the claim from another tab, so a
+session driven only from the Push keeps its tab. The owner publishes
+`[:status :studio-intent] {:tab-id :runtime-id :seq :action :args}` (`:seq` restarts with the runtime); the claimant runs
+each new `:seq` through `:actions/invoke` from surface `:push`, so a macro
+being recorded records it, and answers `POST /api/studio/ack {:tab-id :seq
+:status "accepted"|"refused" :message}`. Actions not offered on `:push`, or not
+available now (Stop with nothing recording), are refused without running.
+Whenever its view or available actions change, the claimant posts `POST
+/api/studio/report {:tab-id :view :actions}`, debounced 100 ms;
+`actions/studio-report` lists up to 64 actions offered on `:push` in palette
+order, each with `:available?`, `:running?` (a macro replaying, or recording
+for Record/Stop) and `:command?` (the owner runs it, not the tab). Until the
+owner serves these endpoints the calls fail quietly.
 
 ## Windows and tabs
 
@@ -1020,7 +1251,10 @@ do not redraw unrelated editors. Standard command/gesture events remain queued.
 
 Studio navigation takes its order, titles and named Lucide icons from the shared
 Reitit page routes. The sidebar and phone navigation use the same links. The
-number keys 1–8 follow their displayed order. Short labels fit the phone bar,
+view keys Cmd/Ctrl+1–8 follow their displayed order (bare digits are Vim
+counts for macros, see the action palette section). A browser can keep
+Cmd/Ctrl+1–8 for switching its own tabs before Studio sees them (not yet
+checked per browser); the palette and sidebar reach the same views. Short labels fit the phone bar,
 while each link keeps its full accessible name. Icons ship with the application
 and work offline. On phones all eight cue columns fit across the page, and the
 transport includes the file controls.
@@ -1058,7 +1292,15 @@ conversations show their status and can be continued by sending another message.
 
 ## Connections and musical modulation
 
-The sixth view keeps sync pairing and audio capture explicit. Read-only opening
+The sixth view is a status board: each adapter, device and venue service is one
+row with its live state and readings, grouped under Timing, Ableton Live, Audio,
+Controllers and sensors, Venue, Output and Agents. Resting the pointer on a row
+peeks at its settings, clicking (or tapping) pins them open, and the pin is
+remembered in that browser. The filter above the rows (`/`) narrows them by any
+word in a row or its settings. Enabled switches and Connect sit on the row
+itself. Row conventions: [style guide, section 11](style-guide.md#11-shared-components).
+
+The view keeps sync pairing and audio capture explicit. Read-only opening
 loads port/input lists and status. Saving a sync configuration never connects it;
 Connect starts only enabled adapters, and audio capture has its own Start button.
 Configured MIDI ports retain exact name guards, and missing or renamed ports need
@@ -1216,7 +1458,7 @@ Compact banks fill the card width. Wider screens can place eight controls in a r
 
 ## Responsive Studio qualification
 
-The `studio` CI job exercises live control geometry and route navigation after building the production application. Its **studio-layouts** artifact contains screenshots and CSS-pixel measurements for each tested viewport. Download the artifact from the architecture regression run to inspect a changed layout.
+The `studio-cards` CI job checks live control and card geometry, and the `studio` job checks route navigation, each after building the production application. Their **studio-layouts-cards** and **studio-layouts** artifacts contain screenshots and CSS-pixel measurements for each tested viewport. Download the artifact from the architecture regression run to inspect a changed layout.
 
 The page-by-page results below come from touch-enabled Chromium and desktop Chromium against a release build served by Ring. The layouts used 390 × 844, 1024 × 768 and 1440 × 900 CSS pixels.
 
@@ -1242,7 +1484,14 @@ After `npm ci` and `npm run studio:build`, install WebKit with `npx --no-install
 ## Build, verification and remaining evidence
 
 Install pinned npm dependencies with `npm ci`, then run `npm run studio:build`
-for the production Shadow CLJS bundle or `npm run studio:dev` for live compilation.
+for the production Shadow CLJS bundle or `npm run studio:dev` for live compilation
+(`bin/studio --dev` starts it with the server). `studio:dev` runs
+`dev/studio/dev-watch.mjs`: shadow-cljs watch for the studio and compute-worker
+builds, which hot reloads open pages (the client connects to the page's own
+host on port 9630, so LAN devices work when that port is reachable), plus
+esbuild watches for the Three.js preview and the compute dispatcher, which
+rebuild for the next refresh. A production build (`studio:build`) overwrites
+the watch output until the next save. Server Clojure is not watched.
 The `:cljs` Clojure CLI alias supplies Reagent/re-frame/Shadow dependencies. The
 compiled bundle is served at `/studio/js/main.js`; generated files are not source.
 

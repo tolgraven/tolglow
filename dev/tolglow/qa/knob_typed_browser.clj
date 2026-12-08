@@ -53,6 +53,8 @@
     (try
       (.mkdirs (io/file directory))
       (repl! {:op :cue/launch :cue-id :typed :launch {:mode :persistent}})
+      ;; Type restrictions are a REPL and agent option; Studio shows the result.
+      (repl! {:op :knob-candidate/generate :seed 3 :types ["choice" "switch" "number"]})
       (browser! origin directory "browser")
       ;; REPL -> Studio: a knob with a vector link, turned from the REPL.
       (repl! {:op :knob/create :knob-id "aim" :name "Aim"

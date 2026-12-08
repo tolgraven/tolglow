@@ -16,7 +16,8 @@
             [tolglow.studio.numeric-display :as display]
             [tolglow.studio.parameter-widgets :as widgets]
             [tolglow.transit :as wire]
-            [tolglow.visualization.musical-grid :as musical-grid]))
+            [tolglow.visualization.musical-grid :as musical-grid]
+            [tolglow.studio.ui.row :as row]))
 
 (def ^:private ui-path [:ui :audio-lfo])
 
@@ -377,7 +378,7 @@
       [select "Knob" (or knob "") (into [["" "Choose…"] ["new" "New knob"]]
                                         (map (juxt :value :label)) choices)
        (edit! :knob)]
-      [:button.button {:type "button" :disabled (or (not connected?) (:request-id draft) (str/blank? knob))
+      [:button.button {:data-icon "link" :type "button" :disabled (or (not connected?) (:request-id draft) (str/blank? knob))
                        :on-click #(rf/dispatch [::link-knob owner id])} "Link knob"]]
      (when-let [error (:error draft)] [:p.knob-error {:role "alert"} error])]))
 
@@ -396,7 +397,7 @@
       [:span.audio-lfo-band (:band-label lfo)]
       [ui-status/<status-badge> {:status (status-tones status) :class "audio-lfo-status" :props {:data-status status}}
        (get statuses status status)]
-      [:button.text-button {:type "button" :disabled (not connected?) :aria-label (str "Remove audio LFO " (:name config))
+      [:button.text-button {:data-icon "trash-2" :type "button" :disabled (not connected?) :aria-label (str "Remove audio LFO " (:name config))
                             :on-click #(rf/dispatch [::remove (:id lfo)])} "Remove"]]
      [:div.audio-lfo-metrics
       [metric "Waveform" (events/wire-id (:waveform-id lfo))]
@@ -415,7 +416,7 @@
       [:label "Smoothing"
        [:input {:type "range" :min 0 :max 0.95 :step 0.05 :value (:smoothing form) :on-change (edit! :smoothing)}]]
       [select "In silence" (:on-silence form) silence-policies (edit! :on-silence)]
-      [:button.button {:type "button" :disabled (or (not connected?) (drafts/pending? draft))
+      [:button.button {:data-icon "check" :type "button" :disabled (or (not connected?) (drafts/pending? draft))
                        :on-click #(rf/dispatch [::apply owner id])} "Apply"]]
      (when (drafts/pending? draft) [:p.small.muted {:role "status"} "Waiting for the show to confirm Apply."])
      (when-let [error (:error draft)] [:p.knob-error {:role "alert"} error])
@@ -452,5 +453,13 @@
                 :value (or (:new-name ui) "")
                 :on-change #(rf/dispatch [::edit [:new-name] (input-value %)])
                 :on-key-down #(when (= "Enter" (.-key %)) (rf/dispatch [::create]))}]
-       [:button.button {:type "button" :disabled (not connected?) :on-click #(rf/dispatch [::create])} "Add audio LFO"]]
+       [:button.button {:data-icon "plus" :type "button" :disabled (not connected?) :on-click #(rf/dispatch [::create])} "Add audio LFO"]]
       (when error [:p.knob-error {:role "alert"} error])]]))
+
+(defn row
+  "Audio LFOs as a Connections row."
+  []
+  (let [n (count (:lfos @(rf/subscribe [::view])))]
+    [row/row {:id "connections/audio-lfos" :title "Audio LFOs" :status (if (pos? n) :success :faint)
+              :values [["" (if (pos? n) (str n (if (= 1 n) " LFO" " LFOs")) "none")]]}
+     [panel]]))

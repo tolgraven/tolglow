@@ -118,7 +118,8 @@
   leaves the outcome in :last-launch."
   [model {:keys [status launch-command-id] :as stage}]
   (let [receipt (when (= :scheduled status) (cue-timing/receipt model launch-command-id))]
-    (if (and (= :scheduled status) (not= :pending (:status receipt)))
+    ;; A launch admitted ahead of its beat (#918) is still waiting to start.
+    (if (and (= :scheduled status) (not (cue-timing/waiting? model launch-command-id)))
       (-> stage
           (assoc :status (if (:stale stage) :stale :staged)
                  :last-launch (cond-> {:command-id launch-command-id :status (or (:status receipt) :unknown)}
@@ -275,7 +276,7 @@
                 ;; A waiting launch never fires values the operator did not see:
                 ;; it is withdrawn and the stage returns to editing.
                 withdraw? (and (seq adjusted) (= :scheduled status)
-                               (= :pending (:status (cue-timing/receipt model launch-command-id))))]
+                               (cue-timing/waiting? model launch-command-id))]
             (reduce control/touch-edit-target
                     (cond-> (update-in (cond-> model withdraw? (cue-timing/withdraw launch-command-id :stage-revised))
                                        (conj path :stages id) assoc

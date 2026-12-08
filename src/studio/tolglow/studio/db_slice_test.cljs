@@ -138,7 +138,7 @@
       (same-render db @#'views/auto-paths @#'views/auto-panel)
       (same-render db @#'views/response-paths @#'views/response-panel)
       (same-render db @#'views/knob-presets-paths knob-presets/panel)
-      (same-render db @#'views/knob-candidates-paths knob-candidates/panel)
+      (same-render db @#'views/knob-candidates-paths knob-candidates/actions)
       (same-render db @#'views/board-paths performance/board @#'views/parameter-control)
       (same-render db @#'knobs/card-paths @#'knobs/knob-card (first (get-in db [:show :knobs :knobs])) true))
     (testing "Connections shows the saved output and Push display preferences"
@@ -164,7 +164,7 @@
                                                    :candidate {:id "c1" :seed 3 :character-name "Calm"
                                                                :score {:total 0.5} :links []}}))]
     (is (= ["ember · level" "ember · shape"] (mapv :label (knobs/destination-choices (:show db)))))
-    (same-render db @#'views/knob-candidates-paths knob-candidates/panel)
+    (same-render db @#'views/knob-candidates-paths knob-candidates/draft)
     (let [sliced (db-slice/slice db @#'views/knob-candidates-paths)]
       (is (= (knobs/destination-choices (:show db)) (knobs/destination-choices (:show sliced)))))))
 

@@ -11,7 +11,8 @@
             [tolglow.studio.events :as events]
             [tolglow.studio.audio-returns :as audio-returns]
             [tolglow.studio.knobs :as knobs]
-            [tolglow.studio.modulation :as modulation]))
+            [tolglow.studio.modulation :as modulation]
+            [tolglow.studio.ui.row :as row]))
 
 (def defaults {:id "performance" :revision 0 :routes [] :dirty? false :edit-revision 0
                :generation 0 :pending nil :error nil :notice nil :server nil :visible? false})
@@ -315,7 +316,7 @@
     [:article.patch-route {:aria-label (str "Signal route " (inc index))}
      [:div.patch-route-heading [:span.patch-port-dot] [:strong (str "Route " (inc index))]
       [:span.patch-source-state (if source (str "Value " (:value source)) "Waiting for source")]
-      [:button.icon-button {:type "button" :aria-label (str "Remove route " (inc index)) :on-click #(rf/dispatch [:patchbay/remove index])} "×"]]
+      [:button.icon-button {:data-icon "x" :type "button" :aria-label (str "Remove route " (inc index)) :on-click #(rf/dispatch [:patchbay/remove index])}]]
      [:div.patch-route-flow
       [:label [:span "Source"] [:select {:aria-label "Source" :value (:source-id route) :on-change #(rf/dispatch-sync [:patchbay/source index (value-of %)])}
                                 [:option {:value ""} "Choose an observed source"]
@@ -329,7 +330,7 @@
                                                :on-change #(rf/dispatch-sync [:patchbay/target index (value-of %)])}
                                        [:option {:value ""} "Choose a cue"]
                                        (for [cue (:cues show)] ^{:key (:id cue)} [:option {:value (str "cue:" (wire (:id cue)))} (or (:name cue) (wire (:id cue)))])
-                                       [:optgroup {:label "Linked knobs"}
+                                       [:optgroup {:label "Multi-params"}
                                         (for [{:keys [value label]} knobs]
                                           ^{:key value} [:option {:value (str "knob:" value)} (str "Knob · " label)])]]]
       (when-not (seq (:knob-id route))
@@ -371,19 +372,19 @@
          [:div.panel-top [:div [:span.section-label "MUSIC INTO LIGHT"] [:h2#patchbay-title "Signal patchbay"]]
           [:span.connection-chip {:class (when (:enabled? remote) "active")} [:i] (if (:enabled? remote) "Routing on" "Routing off")]]
          [:div.form-body
-          [:p.small.muted "Connect observed notes, controllers and audio features to lighting parameters. Sources must be connected in the controls above."]
+          [:p.small.muted "Connect observed notes, controllers and audio features to lighting parameters. Sources must be connected in their own rows first."]
           [audio-returns/panel]
           [:div.patch-toolbar
            [:label [:span "Patch name"] [:input {:value (:id form) :on-change #(rf/dispatch-sync [:patchbay/edit [:id] (value-of %)])}]]
-           [:button.button {:disabled busy? :on-click #(rf/dispatch [:patchbay/load])} "Refresh sources"]
+           [:button.button {:data-icon "refresh-cw" :disabled busy? :on-click #(rf/dispatch [:patchbay/load])} "Refresh sources"]
            [:button.button {:disabled (or busy? (and (not (:enabled? remote)) (or (nil? (:spec remote)) (:dirty? form)))) :aria-pressed (boolean (:enabled? remote))
                             :on-click #(rf/dispatch [:patchbay/enabled (not (:enabled? remote))])}
             (if (:enabled? remote) "Disable routing" "Enable routing")]]
           (when (empty? sources) [:p.patch-empty "No input activity yet. Connect MIDI, the Live bridge or audio capture, then play a note or signal."])
           [:div.patch-routes (for [[index route] (map-indexed vector (:routes form))]
                               ^{:key (pr-str (or (:saved-route-id route) (:id route)))} [route-card show knobs sources index route])]
-          [:div.patch-actions [:button.text-button {:disabled (or busy? (>= (count (:routes form)) 512)) :on-click #(rf/dispatch [:patchbay/add])} "+ Add connection"]
-           [:button.button.primary {:disabled (or busy? (empty? (:routes form))) :on-click #(rf/dispatch [:patchbay/save])} (if (= :save (:pending form)) "Saving…" "Save routing")]
+          [:div.patch-actions [:button.text-button {:data-icon "plus" :disabled (or busy? (>= (count (:routes form)) 512)) :on-click #(rf/dispatch [:patchbay/add])} "Add connection"]
+           [:button.button.primary {:data-icon "save" :disabled (or busy? (empty? (:routes form))) :on-click #(rf/dispatch [:patchbay/save])} (if (= :save (:pending form)) "Saving…" "Save routing")]
            (when (:dirty? form) [:span.small.muted "Unsaved changes"])]
           (when (:error form) [:p.error {:role "alert"} (:error form)])
           (when (:notice form) [:p.small {:role "status"} (:notice form)])
@@ -391,3 +392,11 @@
             [:details.patch-envelope [:summary "Routing diagnostics"]
              [:ul (for [[index diagnostic] (map-indexed vector (take 12 (:diagnostics remote)))]
                     ^{:key index} [:li.small (str (wire (:code diagnostic)) (when-let [id (:source-id diagnostic)] (str " · " (wire id))))])]])]]))}))
+
+(defn row
+  "The signal patchbay as a Connections row."
+  [db]
+  (let [enabled? (boolean (get-in @(rf/subscribe [:patchbay/view]) [:remote :enabled?]))]
+    [row/row {:id "connections/patchbay" :title "Signal patchbay" :status (if enabled? :success :faint)
+              :values [["" (if enabled? "routing on" "routing off")]]}
+     [panel db]]))

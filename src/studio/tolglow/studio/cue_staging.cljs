@@ -566,11 +566,11 @@
                    [:output (widgets/value-label schema value)]])
           {:key key}))]
      [:div.cue-stage-actions
-      [:button.text-button {:type "button" :disabled (or (not connected?) (some? action) (some? unresolved) (nil? undo))
+      [:button.text-button {:data-icon "undo-2" :type "button" :disabled (or (not connected?) (some? action) (some? unresolved) (nil? undo))
                             :on-click #(rf/dispatch [::history :history/undo ref])} "Undo"]
-      [:button.text-button {:type "button" :disabled (or (not connected?) (some? action) (some? unresolved) (nil? redo))
+      [:button.text-button {:data-icon "redo-2" :type "button" :disabled (or (not connected?) (some? action) (some? unresolved) (nil? redo))
                             :on-click #(rf/dispatch [::history :history/redo ref])} "Redo"]
-      [:button.button {:type "button" :disabled (or (not connected?) (not editing?))
+      [:button.button {:data-icon "play" :type "button" :disabled (or (not connected?) (not editing?))
                        :on-click #(rf/dispatch [::launch ref nil versions])} "Launch now"]
       (when grid
         [:button.button.primary {:type "button" :disabled (or (not connected?) (not editing?))
@@ -605,11 +605,11 @@
                            [:p.cue-stage-note {:role "status"}
                             (or (request-status-line request) "Opening a staged cue…")]
                            (when (= :unconfirmed phase)
-                             [:button.text-button {:type "button"
+                             [:button.text-button {:data-icon "square" :type "button"
                                                    :on-click #(rf/dispatch [::stop-waiting-for-open stage-id])}
                               "Stop waiting for stage opening"])])
        (when checking?
-         [:button.text-button {:type "button" :disabled (not (connected? db))
+         [:button.text-button {:data-icon "list-checks" :type "button" :disabled (not (connected? db))
                                :on-click #(rf/dispatch [::check-status])}
           "Check show status"])
        (when error [:p.cue-stage-error {:role "alert"} error])])))
@@ -617,7 +617,7 @@
 (defn stage-button
   "The cue actions entry that stages a cue instead of launching it."
   [db cue-id]
-  [:button.button {:type "button" :data-cue-action "stage"
+  [:button.button {:data-icon "layers" :type "button" :data-cue-action "stage"
                    :disabled (or (nil? cue-id) (not (get-in db [:connection :connected?])))
                    :on-click #(rf/dispatch [::open cue-id])}
    "Stage and adjust"])

@@ -1,6 +1,7 @@
 (ns tolglow.studio.lighting-capacity
   (:require [re-frame.core :as rf]
-            [tolglow.studio.checkbox :as checkbox]))
+            [tolglow.studio.checkbox :as checkbox]
+            [tolglow.studio.ui.row :as row]))
 
 (defn- percent [x] (str (js/Math.round (* 100 x)) "%"))
 
@@ -77,3 +78,17 @@
                              (or name (str id))])
                [:p.small.muted (if (:active? fog) "Pulse active"
                                   "A high-energy crossing requests half channel drive for 0.4 s, with at least 6 s rest.")]])])])]]))
+
+(defn row
+  "Lighting capacity as a Connections row: how much of the rig's output the
+  look uses, once metering is on."
+  [pending?]
+  (let [{:keys [enabled?]} @(rf/subscribe [:lighting-capacity/settings])
+        {:keys [utilization rated-watts used-rated-watts rated-heads]} @(rf/subscribe [:lighting-capacity/output])]
+    [row/row {:id "connections/power" :body-class "connection-form" :title "Power" :status (if enabled? :success :faint)
+              :values (if enabled?
+                        [["output" (when (number? utilization) (percent utilization))]
+                         ["" (when (and (number? rated-heads) (pos? rated-heads))
+                               (str (js/Math.round used-rated-watts) " of " (js/Math.round rated-watts) " W"))]]
+                        [["" "not metered"]])}
+     [panel pending?]]))

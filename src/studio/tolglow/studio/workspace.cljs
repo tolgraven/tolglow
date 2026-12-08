@@ -7,6 +7,8 @@
             [tolglow.studio.events :as events]
             [tolglow.studio.application-agents :as application-agents]
             [tolglow.studio.ui.code-area :as code-area]
+            [tolglow.studio.ui.diff :as diff]
+            [tolglow.studio.ui.file-tree :as file-tree]
             [tolglow.studio.ui.inputs :as inputs]
             [tolglow.studio.terminal :as terminal]))
 
@@ -415,43 +417,44 @@
                    [:input {:type "text" :value (get-in s [:create k]) :disabled busy?
                             :placeholder placeholder :on-change #(set-field! [:create k] %)}]])]
      [error-box s :create]
-     [:button.button.primary {:type "button" :disabled busy? :on-click #(rf/dispatch [:workspace/create])}
+     [:button.button.primary {:data-icon "plus" :type "button" :disabled busy? :on-click #(rf/dispatch [:workspace/create])}
       (if busy? "Creating paired branches…" "Create workspace")]]))
 
 (defn- tree-panel [s]
   (let [id (:selected-id s) repo (:repo s) tree (get-in s [:trees [id repo]])
         term (str/lower-case (:filter s))
         entries (filter #(str/includes? (str/lower-case (:path %)) term) (:entries tree))
-        groups (sort-by key (group-by #(or (not-empty (str/join "/" (butlast (str/split (:path %) #"/")))) ".") entries))
         busy? (boolean (get-in s [:pending [:tree id repo]]))]
     [:aside.workspace-tree {:aria-label "Workspace files"}
      [:div.workspace-tree-top [:strong "Files"]
       [:span (str (count (:entries tree)) " / " (:total tree 0))]
-      [:button.text-button {:type "button" :disabled busy? :aria-label "Refresh file tree" :on-click #(rf/dispatch [:workspace/tree 0])} "↻"]]
+      [:button.text-button {:data-icon "refresh-cw" :type "button" :disabled busy? :aria-label "Refresh file tree" :on-click #(rf/dispatch [:workspace/tree 0])}]]
      [:input.workspace-file-search {:type "search" :value (:filter s) :placeholder "Filter loaded files"
                                      :aria-label "Filter loaded workspace files" :on-change #(set-field! [:filter] %)}]
      [error-box s [:tree id repo]]
      [:div.workspace-file-list
-      (for [[directory files] groups]
-        ^{:key directory} [:details.workspace-directory {:open true}
-                           [:summary (str directory "/")]
-                           (for [file files :let [key (file-key id repo (:path file)) draft (get-in s [:files key])]]
-                             ^{:key (:path file)}
-                             [:button.workspace-file {:type "button" :title (:path file) :disabled (not (:editable? file))
-                                                      :aria-current (when (= key (:active-file s)) "true")
-                                                      :on-click #(navigate! [:workspace/open-file (:path file)])}
-                              [:span (last (str/split (:path file) #"/"))]
-                              (when (dirty? draft) [:span.workspace-dirty {:aria-label "Unsaved edits"} "●"])
-                              (when-not (:editable? file) [:span.small.muted (status-label (:type file))])])])
-      (when (and (empty? entries) (not busy?)) [:p.small.muted "No matching files in the loaded page."])]
+      ^{:key (str id "/" (wire repo))}
+      [file-tree/<file-tree>
+       {:entries entries :label "Workspace files" :filtered? (not (str/blank? term))
+        :empty (if busy? "Loading files…" "No matching files in the loaded page.")
+        :file-row (fn [file name style]
+                    (let [key (file-key id repo (:path file)) draft (get-in s [:files key])]
+                      [:button.file-tree__row.workspace-file
+                       {:type "button" :style style :title (:path file) :disabled (not (:editable? file))
+                        :aria-current (when (= key (:active-file s)) "true")
+                        :on-click #(navigate! [:workspace/open-file (:path file)])}
+                       [:span.icon {:data-icon "file" :aria-hidden true}]
+                       [:span.file-tree__name name]
+                       (when (dirty? draft) [:span.workspace-dirty {:aria-label "Unsaved edits"} "●"])
+                       (when-not (:editable? file) [:span.file-tree__meta (status-label (:type file))])]))}]]
      (when-let [offset (:next-offset tree)]
-       [:button.button.workspace-more {:type "button" :disabled busy? :on-click #(rf/dispatch [:workspace/tree offset])} "Load more files"])
+       [:button.button.workspace-more {:data-icon "folder-open" :type "button" :disabled busy? :on-click #(rf/dispatch [:workspace/tree offset])} "Load more files"])
      [:details.workspace-new-file
       [:summary "New file"]
       [inputs/<field> {:title "Path in an existing directory"}
        [:input {:type "text" :value (:new-path s) :placeholder "tolglow/new_effect.clj" :on-change #(set-field! [:new-path] %)}]]
       [error-box s :new-file]
-      [:button.button {:type "button" :on-click #(navigate! [:workspace/new-file])} "Open new buffer"]]]))
+      [:button.button {:data-icon "external-link" :type "button" :on-click #(navigate! [:workspace/new-file])} "Open new buffer"]]]))
 
 (defn- disk-review [key file]
   (when-let [disk (:disk file)]
@@ -460,9 +463,9 @@
      [:p "Your buffer is preserved. Compare this version before replacing it or using its hash as the base for your next save."]
      [:pre [:code (or (:content disk) "Binary file — text merge unavailable.")]]
      [:div.button-row
-      [:button.button {:type "button" :disabled (boolean (:binary? disk)) :on-click #(rf/dispatch [:workspace/resolve-disk key :replace])} "Replace buffer with disk"]
-      [:button.button {:type "button" :disabled (boolean (:binary? disk)) :on-click #(rf/dispatch [:workspace/resolve-disk key :baseline])} "Use disk as merge base"]
-      [:button.button {:type "button" :on-click #(rf/dispatch [:workspace/resolve-disk key :discard-disk])} "Keep editing"]]]))
+      [:button.button {:data-icon "replace" :type "button" :disabled (boolean (:binary? disk)) :on-click #(rf/dispatch [:workspace/resolve-disk key :replace])} "Replace buffer with disk"]
+      [:button.button {:data-icon "check" :type "button" :disabled (boolean (:binary? disk)) :on-click #(rf/dispatch [:workspace/resolve-disk key :baseline])} "Use disk as merge base"]
+      [:button.button {:data-icon "check" :type "button" :on-click #(rf/dispatch [:workspace/resolve-disk key :discard-disk])} "Keep editing"]]]))
 
 (defn- editor-panel [s t]
   (let [key (:active-file s) file (get-in s [:files key]) saving? (boolean (get-in s [:pending [:write key]]))
@@ -485,10 +488,10 @@
             [:select {:value profile :aria-label "Neovim key profile"
                       :on-change #(navigate! [:workspace/keymap (.. % -target -value)])}
              (for [[value label] keymaps] ^{:key value} [:option {:value value} label])]])
-         [:div.workspace-save-bar
-          [:button.button.primary {:type "button" :disabled (or saving? (:binary? file) (and nvim? (not (:editor-ready? file))))
+         [:div.workspace-save-bar.button-group
+          [:button.button.primary {:data-icon "save" :type "button" :disabled (or saving? (:binary? file) (and nvim? (not (:editor-ready? file))))
                                     :on-click #(rf/dispatch [:workspace/save])} (if saving? "Saving…" "Save file")]
-          [:button.button {:type "button" :disabled (boolean (get-in s [:pending [:file key]]))
+          [:button.button {:data-icon "hard-drive-download" :type "button" :disabled (boolean (get-in s [:pending [:file key]]))
                            :on-click #(navigate! [:workspace/reload-file])} "Read disk version"]]]
         (if (:binary? file)
           [:p.workspace-binary "This is a binary file. The workspace can include it, but this text editor cannot change it."]
@@ -514,25 +517,21 @@
   (let [id (:selected-id s) diff (get-in s [:diffs id]) busy? (boolean (get-in s [:pending [:diff id]]))]
     [:section.workspace-diffs {:aria-label "Paired workspace changes"}
      [:div.workspace-section-heading [:h2 "Changes across both repositories"]
-      [:button.button {:type "button" :disabled busy? :on-click #(rf/dispatch [:workspace/diff])} "Refresh diff"]]
+      [:button.button {:data-icon "refresh-cw" :type "button" :disabled busy? :on-click #(rf/dispatch [:workspace/diff])} "Refresh diff"]]
      [error-box s [:diff id]]
      [:p.small.muted "Git reports saved worktree changes relative to HEAD. Unsaved editor buffers are not included."]
      (for [[repo changes] (sort-by (comp wire key) (:repositories diff))
-           :let [{:keys [files paths added removed untracked]} (change-summary changes)
-                 lines (str/split-lines (:diff changes ""))]]
+           :let [{:keys [files paths added removed untracked]} (change-summary changes)]]
        ^{:key (wire repo)}
        [:article.workspace-repo-diff
         [:h3 (wire repo)]
         [:p.workspace-diff-summary (str files " changed paths · +" added " / −" removed " tracked lines · " untracked " untracked")]
-        (if (seq paths) [:ul.workspace-changed-paths (for [[index path] (map-indexed vector paths)] ^{:key index} [:li [:code path]])]
-            [:p.small.muted "No saved changes."])
-        (when (seq lines)
-          [:pre.workspace-diff-text {:tab-index 0 :aria-label (str (wire repo) " unified diff")}
-           [:code (for [[index line] (map-indexed vector (take 6000 lines))]
-                    ^{:key index} [:span {:class (cond (str/starts-with? line "@@") "diff-hunk"
-                                                     (str/starts-with? line "+") "diff-added"
-                                                     (str/starts-with? line "-") "diff-removed" :else nil)} (str line "\n")])]])
-        (when (> (count lines) 6000) [:p.small.muted "Showing the first 6,000 diff lines. The full changes remain in the worktree."])])]))
+        (when (empty? paths) [:p.small.muted "No saved changes."])
+        [diff/<diff> (:diff changes "") {:limit 2000 :table-class "workspace-diff-text"}]
+        (when-let [untracked (seq (keep #(when (str/starts-with? % "??") (str/trim (subs % 2))) paths))]
+          [:div.workspace-untracked
+           [:h4 "Untracked"]
+           [:ul.workspace-changed-paths (for [path untracked] ^{:key path} [:li [:span.icon {:data-icon "file-plus" :aria-hidden true}] [:code path]])]])])]))
 
 (defn- checks-panel [s]
   (let [id (:selected-id s) status (get-in s [:statuses id]) running (:running-checks status)
@@ -566,7 +565,7 @@
             "Prepared from the checked paired files." "No current review candidate is prepared.")]
       [:p.small.muted "Preparing a candidate verifies the configured required checks. It does not start a preview server, merge changes or deploy the application."]
       [error-box s [:stage id]]
-      [:button.button.primary {:type "button" :disabled (boolean (or (empty? (:profiles s)) (seq running) (get-in s [:pending [:stage id]])))
+      [:button.button.primary {:data-icon "wand-sparkles" :type "button" :disabled (boolean (or (empty? (:profiles s)) (seq running) (get-in s [:pending [:stage id]])))
                                 :on-click #(rf/dispatch [:workspace/stage])} "Prepare review candidate"]]]))
 
 (defn- workspace-picker [s]
@@ -579,20 +578,21 @@
          (when-not selected-id [:option {:value ""} "Choose workspace"])
          (for [{:keys [id state]} workspaces]
            ^{:key id} [:option {:value id} (str id " · " (status-label state))])]])
-     [:button.button.workspace-refresh {:type "button" :aria-label "Refresh workspaces"
+     [:button.button.workspace-refresh {:data-icon "refresh-cw" :type "button" :aria-label "Refresh workspaces"
                                        :title "Refresh workspaces" :disabled (boolean (get-in s [:pending :list]))
                                        :on-click #(rf/dispatch [:workspace/list])} "Refresh"]
      (when (seq workspaces)
-       [:button.button {:type "button" :aria-expanded (boolean create-open?) :aria-controls "workspace-create"
+       [:button.button {:data-icon "plus" :type "button" :aria-expanded (boolean create-open?) :aria-controls "workspace-create"
                         :on-click #(rf/dispatch [:workspace/set [:create-open?] (not create-open?)])}
         "New workspace"])]))
 
 (defn- workspace-panes [{:keys [selected-id pane]}]
   [:nav.workspace-panes {:aria-label "Development workspace views"}
-   (for [[id title] [[:files (if selected-id "Files" "Workspace")] [:diff "Diff"] [:checks "Checks & preview"]
-                     [:terminal "Terminal"] [:agent "Coding agent"]]
+   (for [[id title icon] [[:files (if selected-id "Files" "Workspace") "folder"] [:diff "Diff" "git-compare"]
+                          [:checks "Checks & preview" "list-checks"] [:terminal "Terminal" "terminal"]
+                          [:agent "Coding agent" "bot"]]
          :when (or selected-id (#{:files :agent} id))]
-     ^{:key id} [:button {:type "button" :aria-current (when (= id pane) "page")
+     ^{:key id} [:button {:data-icon icon :type "button" :aria-current (when (= id pane) "page")
                           :on-click #(navigate! [:workspace/pane id])} title])])
 
 (defn- repository-picker
@@ -627,7 +627,8 @@
         create? (and (not= pane :agent) (or create-open? (empty? workspaces)))
         repo (keyword (:repo s))]
     [:div.workspace-view {:data-pane (name pane)}
-     [:header.workspace-header [:h1 "Develop"]]
+     ;; The view tab and sidebar already name the view; keep the heading for assistive tech.
+     [:h1.sr-only "Develop"]
      [error-box s :list]
      [error-box s [:status selected-id]]
      (when (:notice s) [:p.workspace-notice {:role "status"} (:notice s)])

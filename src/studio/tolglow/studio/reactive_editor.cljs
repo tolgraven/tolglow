@@ -5,7 +5,8 @@
             [clojure.string :as str]
             [tolglow.studio.checkbox :as checkbox]
             [tolglow.studio.fixture-picker :as fixtures]
-            [tolglow.studio.keyframe-editor :as keyframes]))
+            [tolglow.studio.keyframe-editor :as keyframes]
+            [tolglow.studio.ui.knob :as knob]))
 
 (defn- read-one [source]
   (try
@@ -105,9 +106,9 @@
           ^{:key id} [:div.reactive-target
            [fixtures/choose (str "Target fixture " (inc index)) "Choose fixture" fixture-id
             #(edit! (partial set-row :targets id {:fixture-id %}))]
-           [:button.button {:type "button" :aria-label (str "Remove target " (inc index))
+           [:button.button {:data-icon "trash-2" :type "button" :aria-label (str "Remove target " (inc index))
                             :on-click #(edit! (partial remove-row :targets id))} "Remove"]])
-        [:button.button {:type "button"
+        [:button.button {:data-icon "plus" :type "button"
                          :on-click (fn [] (let [row (target-row nil)] (edit! #(update % :targets conj row))))} "Add target"]
         [:h3 "Input bindings"]
         (for [[index {:keys [id alias kind address]}] (map-indexed vector bindings)
@@ -124,9 +125,9 @@
               [:input {:aria-label (str "Input " number " " label) :value address :spell-check false
                        :placeholder (if (= :source kind) ":wash/level" "[:wash/gain]")
                        :on-change #(update! {:address (text-value %)})}]])
-           [:button.button {:type "button" :aria-label (str "Remove input " number)
+           [:button.button {:data-icon "trash-2" :type "button" :aria-label (str "Remove input " number)
                             :on-click #(edit! (partial remove-row :bindings id))} "Remove"]])
-        [:button.button {:type "button" :disabled (>= (count bindings) 64)
+        [:button.button {:data-icon "plus" :type "button" :disabled (>= (count bindings) 64)
                          :on-click (fn []
                                      (let [row (binding-row "" :subscription "")]
                                        (edit! #(update % :bindings conj row))))} "Add input"]
@@ -137,6 +138,9 @@
              [:option {:value ""} "Choose input"]
              (for [[index {:keys [id alias]}] (map-indexed vector bindings)]
                ^{:key id} [:option {:value id} (if (str/blank? alias) (str "Input " (inc index)) alias)])]])
-         [:label "Transition (beats)"
-          [:input {:value transition :placeholder "Immediate" :spell-check false
-                   :on-change #(edit! (fn [draft] (assoc draft :transition (text-value %))))}]]]])]))
+         [:label "Transition"
+          ;; 0 is an immediate change; the readout keeps typed triplets exact.
+          [knob/<step-knob> {:value (if (str/blank? transition) 0 (or (knob/number-value transition) 0))
+                             :unit "beats" :steps (into [0] (knob/musical-steps "beats")) :min 0
+                             :label "Transition" :entry-label "Transition value"
+                             :on-change (fn [n text] (edit! #(assoc % :transition (if (zero? n) "" text))))}]]]])]))

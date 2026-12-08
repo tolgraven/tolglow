@@ -326,3 +326,28 @@
                                                      :envelope {:attack {:beats 1} :release {:beats 1}}}}}
            (sent (transition db [::knobs/add-link {:form-key "candidate" :op :knob-candidate/link :fields {} :link-id "picked-1"
                                                    :error-path [:ui :knob-candidates :error] :on-failure [:x]}]))))))
+
+(deftest bounded-number-destinations-get-knob-steps
+  (testing "plain numbers: a round step, about 20 of them, both bounds kept"
+    (is (= 0.025 (second (knobs/bounded-steps {:type :number :bounds [0 0.45]}))))
+    (is (= 0.45 (peek (knobs/bounded-steps {:type :number :bounds [0 0.45]}))))
+    (is (= [0.3 0.5 1] (take 3 (knobs/bounded-steps {:type :number :bounds [0.3 10]}))))
+    (let [steps (knobs/bounded-steps {:type :number :bounds [0 1]})]
+      (is (= 21 (count steps)))
+      (is (= [0 0.05 0.1] (take 3 steps)))
+      (is (= 1 (peek steps)))))
+  (testing "negative bounds"
+    (is (= [-1 -0.9] (take 2 (knobs/bounded-steps {:type :number :bounds [-1 1]})))))
+  (testing "integers: every whole number, or 17 even steps past 32"
+    (is (= [0 1 2 3 4] (knobs/bounded-steps {:type :integer :bounds [0 4]})))
+    (let [steps (knobs/bounded-steps {:type :integer :bounds [0 255]})]
+      (is (= 0 (first steps)))
+      (is (= 255 (peek steps)))
+      (is (every? integer? steps))))
+  (testing "beat periods: musical steps inside the bounds"
+    (is (= [0.125 0.25 0.5 1 2 3 4 6 8]
+           (knobs/bounded-steps {:type :number :bounds [0.125 8] :unit :beats :semantic/type :beat-ratio}))))
+  (testing "no finite bounds, or not a number: a text box stays"
+    (is (nil? (knobs/bounded-steps {:type :number})))
+    (is (nil? (knobs/bounded-steps {:type :number :bounds [1 1]})))
+    (is (nil? (knobs/bounded-steps {:type :color :bounds [0 1]})))))

@@ -2,17 +2,17 @@
 .cue-staging-panel{margin-top:1.1429rem}
 .cue-stages{list-style:none;margin:0;padding:.8572rem 1.1429rem 1.1429rem;display:grid;grid-template-columns:repeat(auto-fill,minmax(17.1429rem,1fr));gap:.7143rem}
 /* Ember: a subtle gradient in the cue's colour, as on its cue cell; dashed while it waits to launch. */
-.cue-stage{--cue-color:#8ea57e;border:var(--line-width-hair) dashed color-mix(in srgb,var(--cue-color) 55%,#3a4436);border-radius:.7143rem;padding:.7143rem .8572rem;display:grid;gap:.5715rem;min-width:0;
+.cue-stage{--cue-color:#8ea57e;border:var(--line-width-hair) dashed color-mix(in srgb,var(--cue-color) 55%,#3a4436);border-radius:var(--radius);padding:.7143rem .8572rem;display:grid;gap:.5715rem;min-width:0;
   background:linear-gradient(150deg,color-mix(in srgb,var(--cue-color) 18%,#20261f),color-mix(in srgb,var(--cue-color) 6%,#1b2119));
   box-shadow:inset 0 .0715rem 0 #ffffff08}
 .cue-stage[data-status=scheduled]{border-style:solid;border-color:var(--cue-color);
   background:linear-gradient(145deg,color-mix(in srgb,var(--cue-color) 34%,#263022),color-mix(in srgb,var(--cue-color) 14%,#192317))}
 .cue-stage[data-status=stale]{border-color:var(--status-warning-line);background:linear-gradient(150deg,var(--status-warning-bg),var(--bg-1))}
 .cue-stage-head{display:flex;justify-content:space-between;align-items:baseline;gap:.5715rem}
-.cue-stage-state{min-width:0;font-size:.7858rem;color:var(--muted);text-align:right;overflow-wrap:anywhere}
-.cue-stage-note{margin:0;font-size:.7858rem;color:var(--status-warning)}
+.cue-stage-state{min-width:0;font-size:var(--font-xs);color:var(--muted);text-align:right;overflow-wrap:anywhere}
+.cue-stage-note{margin:0;font-size:var(--font-xs);color:var(--status-warning)}
 .cue-stage-params{display:grid;gap:.4286rem}
-.cue-stage-param{display:grid;grid-template-columns:minmax(4.2858rem,auto) 1fr 3.5em;align-items:center;gap:.5715rem;font-size:.8572rem}
+.cue-stage-param{display:grid;grid-template-columns:minmax(4.2858rem,auto) 1fr 3.5em;align-items:center;gap:.5715rem;font-size:var(--font-s)}
 .cue-stage-param input[type=range]{width:100%;min-width:0}
 .cue-stage-param output{font-variant-numeric:tabular-nums;text-align:right;color:var(--muted)}
 .cue-stage-params .param-row{margin:.2858rem 0}

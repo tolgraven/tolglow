@@ -16,7 +16,7 @@
 .agent-goal{
   --scope:rgb(178 84 70);
   position:relative;display:grid;grid-template-rows:auto minmax(0,1fr) auto auto;gap:.4286rem;min-width:0;min-height:0;
-  overflow:hidden;padding:.7143rem .8572rem;border-radius:.7143rem;
+  overflow:hidden;padding:.7143rem .8572rem;border-radius:var(--radius);
   border:var(--line-width-hair) solid color-mix(in srgb,var(--line) 80%,transparent);
   background:
     radial-gradient(120% 90% at 0% 0%,color-mix(in srgb,var(--scope) 16%,transparent),transparent 60%),
@@ -27,15 +27,15 @@
 .agent-goal[data-scope=set]{--scope:rgb(178 84 70)}
 .agent-goal[data-scope=section]{--scope:rgb(196 150 70)}
 .agent-goal[data-scope=scene]{--scope:rgb(70 160 150)}
-.agent-goal-head{display:flex;align-items:center;gap:.4286rem;min-width:0;font-size:.7858rem}
+.agent-goal-head{display:flex;align-items:center;gap:.4286rem;min-width:0;font-size:var(--font-xs)}
 .agent-goal-order{
-  flex:none;display:grid;place-items:center;width:1.5715rem;height:1.5715rem;border-radius:50%;
+  flex:none;display:grid;place-items:center;width:1.5715rem;height:1.5715rem;border-radius:var(--radius-round);
   font-weight:600;font-variant-numeric:tabular-nums;color:var(--text);
   background:radial-gradient(circle at 38% 32%,rgb(70 72 76),rgb(30 31 34) 60%,rgb(18 19 21));
   box-shadow:0 0 0 .0715rem color-mix(in srgb,var(--scope) 70%,transparent),0 0 .4286rem color-mix(in srgb,var(--scope) 45%,transparent),inset 0 .0715rem 0 rgb(255 255 255/.08)
 }
 .agent-goal-scope{
-  flex:none;padding:.0715rem .5715rem;border-radius:71.3572rem;color:var(--text);
+  flex:none;padding:.0715rem .5715rem;border-radius:var(--radius);color:var(--text);
   background:linear-gradient(180deg,color-mix(in srgb,var(--scope) 55%,rgb(40 40 40)),color-mix(in srgb,var(--scope) 30%,rgb(20 20 20)));
   box-shadow:inset 0 .0715rem 0 rgb(255 255 255/.08),0 0 0 .0715rem rgb(0 0 0/.3)
 }
@@ -47,11 +47,11 @@
 }
 .agent-goal-hints{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:.5715rem;align-items:center;height:1.2858rem}
 .agent-goal-palette{
-  display:block;height:.7143rem;border-radius:71.3572rem;
+  display:block;height:.7143rem;border-radius:var(--radius);
   box-shadow:0 0 0 .0715rem rgb(0 0 0/.45),inset 0 .0715rem 0 rgb(255 255 255/.18),inset 0 -.1429rem .2143rem rgb(0 0 0/.25)
 }
 .agent-goal-energy{
-  grid-column:2;width:100%;height:1.2858rem;border-radius:.2858rem;
+  grid-column:2;width:100%;height:1.2858rem;border-radius:var(--radius);
   background:linear-gradient(90deg,rgb(26 29 32),rgb(40 44 49) 50%,rgb(26 29 32));
   box-shadow:inset 0 .0715rem .2143rem rgb(0 0 0/.4)
 }
@@ -59,19 +59,19 @@
 .agent-goal-palette:only-child{grid-column:1/-1}
 .agent-goal-actions{display:flex;gap:.2858rem;flex-wrap:wrap}
 .agent-goal-button{
-  min-height:2rem;padding:.1429rem .7143rem;border-radius:.5rem;color:var(--text);font:inherit;font-size:.8572rem;cursor:pointer;
+  min-height:2rem;padding:.1429rem .7143rem;border-radius:var(--radius);color:var(--text);font:inherit;font-size:var(--font-s);cursor:pointer;
   border:var(--line-width-hair) solid rgb(0 0 0/.35);
   background:linear-gradient(180deg,rgb(60 64 69),rgb(36 39 43) 55%,rgb(29 31 35));
   box-shadow:inset 0 .0715rem 0 rgb(255 255 255/.07),0 .0715rem .1429rem rgb(0 0 0/.35)
 }
 .agent-goal-button:hover:not(:disabled){background:linear-gradient(180deg,rgb(70 75 80),rgb(42 45 50) 55%,rgb(33 36 40))}
 .agent-goal-button:active:not(:disabled){background:linear-gradient(180deg,rgb(30 32 36),rgb(42 45 50));box-shadow:inset 0 .0715rem .2143rem rgb(0 0 0/.45)}
-.agent-goal-button:disabled{opacity:.45;cursor:default}
+.agent-goal-button:disabled{cursor:default}
 .agent-goal-button:is([data-action=up],[data-action=down]){min-width:2.1429rem;padding:.1429rem .4286rem;font-size:var(--font-m);line-height:1}
 .agent-goal-button.primary{background:linear-gradient(180deg,rgb(178 84 70/.95),rgb(140 40 36/.9));border-color:rgb(80 20 18/.6)}
 .agent-goal-button:focus-visible{outline:var(--line-width) solid var(--accent);outline-offset:.1429rem}
 .agent-goal-editor{
-  display:grid;gap:.5715rem;margin:.8572rem 1.1429rem 0;padding:.8572rem;border-radius:.7143rem;
+  display:grid;gap:.5715rem;margin:.8572rem 1.1429rem 0;padding:.8572rem;border-radius:var(--radius);
   border:var(--line-width-hair) solid color-mix(in srgb,var(--line) 80%,transparent);
   background:linear-gradient(170deg,rgb(40 44 49/.9),rgb(26 29 32/.92));
   box-shadow:inset 0 .0715rem 0 rgb(255 255 255/.04),inset 0 .1429rem .5715rem rgb(0 0 0/.25)
@@ -82,7 +82,7 @@
 .agent-goal-position{display:flex;align-items:center;gap:.2858rem}
 .agent-goal-position input{width:4.5715rem}
 .agent-goal-editor :is(select,input,textarea){
-  font:inherit;color:var(--text);border:var(--line-width-hair) solid rgb(0 0 0/.4);border-radius:.4286rem;padding:.2858rem .4286rem;
+  font:inherit;color:var(--text);border:var(--line-width-hair) solid rgb(0 0 0/.4);border-radius:var(--radius);padding:.2858rem .4286rem;
   background:linear-gradient(180deg,rgb(22 24 27),rgb(32 35 39));box-shadow:inset 0 .0715rem .2143rem rgb(0 0 0/.4)
 }
 .agent-goal-editor textarea{resize:vertical;min-height:4.5715rem;line-height:1.4}
@@ -90,7 +90,7 @@
 .agent-goal-error{margin:.5715rem 1.1429rem var(--space-m);color:var(--danger)}
 .agent-goal-notice{margin:.5715rem 1.1429rem var(--space-m);color:var(--muted)}
 .agent-goal-full{
-  margin:0 1.1429rem 1.1429rem;padding:.8572rem var(--space-m);border-radius:.7143rem;display:grid;gap:.4286rem;
+  margin:0 1.1429rem 1.1429rem;padding:.8572rem var(--space-m);border-radius:var(--radius);display:grid;gap:.4286rem;
   border:var(--line-width-hair) solid color-mix(in srgb,var(--line) 80%,transparent);
   background:linear-gradient(170deg,rgb(40 44 49/.9),rgb(26 29 32/.92));
   box-shadow:inset 0 .0715rem 0 rgb(255 255 255/.04),0 .1429rem .5715rem rgb(0 0 0/.2)
@@ -105,7 +105,7 @@
 :is(.agent-retarget-row,.agent-launch-budget-row) label{font-size:.9286rem;font-weight:600}
 .agent-retarget-row input,.agent-launch-budget-row input[type=number]{
   box-sizing:border-box;width:7ch;min-height:2.2858rem;padding:.2858rem .4286rem;color:var(--text);
-  font:inherit;border:var(--line-width-hair) solid var(--line);border-radius:.4286rem;background:rgb(22 24 27)
+  font:inherit;border:var(--line-width-hair) solid var(--line);border-radius:var(--radius);background:rgb(22 24 27)
 }
 .agent-retarget-row input:focus-visible,.agent-retarget-refusals summary:focus-visible,
 .agent-launch-budget-row input:focus-visible{outline:var(--line-width) solid var(--accent);outline-offset:.1429rem}

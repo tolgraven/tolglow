@@ -1,0 +1,45 @@
+(ns tolglow.studio.ui.row-test
+  (:require [cljs.test :refer-macros [deftest is testing]]
+            [tolglow.studio.ui.row :as row]))
+
+(deftest filter-matches-every-word-in-any-case
+  (is (row/matches? "" "anything"))
+  (is (row/matches? "   " "anything"))
+  (is (row/matches? "midi" "MIDI Input port"))
+  (is (row/matches? "port midi" "MIDI Input port") "word order doesn't matter")
+  (is (not (row/matches? "midi fog" "MIDI Input port")) "every word must occur")
+  (is (not (row/matches? "link" nil))))
+
+(deftest pinned-state-prefers-the-session-then-the-browser-then-the-default
+  (testing "this session's choice wins"
+    (is (false? (row/open-state false {"a" true} "a" true)))
+    (is (true? (row/open-state true {"a" false} "a" false))))
+  (testing "then what this browser stored for the row"
+    (is (true? (row/open-state nil {"a" true} "a" false)))
+    (is (false? (row/open-state nil {"a" false "*" true} "a" true))))
+  (testing "then the stored default for every row"
+    (is (true? (row/open-state nil {"*" true} "a" false))))
+  (testing "then the row's own default"
+    (is (false? (row/open-state nil {} "a" nil)))
+    (is (true? (row/open-state nil {} "a" true)))))
+
+(deftest stored-pins-survive-bad-text
+  (is (= {"connections/midi" true "*" false} (row/parse-stored "{\"connections/midi\":true,\"*\":false}")))
+  (is (= {} (row/parse-stored nil)))
+  (is (= {} (row/parse-stored "not json")))
+  (is (= {} (row/parse-stored "[1,2]")))
+  (is (= {"a" true} (row/parse-stored "{\"a\":true,\"b\":\"yes\"}")) "only booleans are kept"))
+
+(deftest values-drop-missing-readings
+  (let [[tag & cells] (row/values [["from" "Link"] ["conf" nil] ["" "124 BPM"]])]
+    (is (= :span.row__values tag))
+    (is (= 2 (count cells)))
+    (is (= [["from" "Link"] ["" "124 BPM"]] (map second cells)))))
+
+(deftest dom-ids-are-selector-safe
+  (is (= "row-connections-midi" (row/dom-id "connections/midi")))
+  (is (= "row-a-b" (row/dom-id "a b"))))
+
+(deftest columns-stack-their-groups
+  (is (= [:div.row-columns [:div.row-column :a :b] [:div.row-column :c]]
+         (row/columns [:a :b] [:c]))))

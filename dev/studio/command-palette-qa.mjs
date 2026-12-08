@@ -107,7 +107,7 @@ try {
   await page.keyboard.press('Enter');
   await page.waitForURL(/\/rig$/);
   await page.waitForTimeout(300);
-  await page.keyboard.press('1');
+  await page.keyboard.press('Control+1');
   await page.waitForURL(/\/perform$/);
 
   // A click on the backdrop closes it.
@@ -136,13 +136,13 @@ try {
   await page.locator('#macro-recording').waitFor();
   await page.keyboard.press('b');
   await waitFor(blackout, 'b while recording did not toggle blackout');
-  await page.keyboard.press('3');
+  await page.keyboard.press('Control+3');
   await page.waitForURL(/\/rig$/);
   await waitFor(async () => /Recording @a · 2 steps/.test(await page.locator('#macro-recording').innerText()),
                 'recording chip did not count 2 steps: ' + await page.locator('#macro-recording').innerText());
   await page.keyboard.press('q');
   await page.locator('#macro-recording').waitFor({state: 'detached'});
-  await page.keyboard.press('1');
+  await page.keyboard.press('Control+1');
   await page.waitForURL(/\/perform$/);
   await page.keyboard.press('@');
   await page.keyboard.press('a');
@@ -180,7 +180,7 @@ try {
   await page.keyboard.press('Escape');
   await palette.waitFor({state: 'detached'});
   // And the reloaded macro still runs.
-  await page.keyboard.press('1');
+  await page.keyboard.press('Control+1');
   await page.waitForURL(/\/perform$/);
   await page.keyboard.press('@');
   await page.keyboard.press('a');
@@ -188,6 +188,50 @@ try {
   await waitFor(blackout, 'reloaded @a did not toggle blackout');
   await page.keyboard.press('b');
   await waitFor(async () => !(await blackout()), 'blackout stuck after reloaded macro');
+
+  // A count runs a macro that many times: 3@a toggles blackout three times (on).
+  await page.keyboard.press('q');
+  await page.keyboard.press('d');
+  await page.locator('#macro-recording').waitFor();
+  await page.keyboard.press('b');
+  await waitFor(blackout, 'b while recording @d did not toggle blackout');
+  await page.keyboard.press('q');
+  await page.locator('#macro-recording').waitFor({state: 'detached'});
+  await page.keyboard.press('b');
+  await waitFor(async () => !(await blackout()), 'blackout stuck before 3@d');
+  // 2@d turns blackout on and off again; 3@d leaves it on.
+  let sawOn = false;
+  const watch = setInterval(async () => { if (await blackout()) sawOn = true; }, 20);
+  await page.keyboard.press('2');
+  await page.keyboard.press('@');
+  await page.keyboard.press('d');
+  await waitFor(async () => sawOn, '2@d never turned blackout on');
+  await waitFor(async () => !(await blackout()), '2@d did not toggle back off');
+  clearInterval(watch);
+  await page.waitForTimeout(1600);  // past the toggle intent window
+  await page.keyboard.press('3');
+  await page.keyboard.press('@');
+  await page.keyboard.press('d');
+  await waitFor(blackout, '3@d did not leave blackout on');
+  await page.waitForTimeout(500);
+  assert.equal(await blackout(), true, '3@d toggled an even number of times');
+  await page.keyboard.press('b');
+  await waitFor(async () => !(await blackout()), 'blackout stuck after 3@d');
+  // 2@@ repeats b twice, the second after the first one's ack (on, then off).
+  // A Shift pressed and abandoned before the count doesn't swallow it.
+  await page.waitForTimeout(1600);
+  await page.keyboard.press('Shift');
+  await page.waitForTimeout(600);
+  sawOn = false;
+  const watchRepeat = setInterval(async () => { if (await blackout()) sawOn = true; }, 20);
+  await page.keyboard.press('2');
+  await page.keyboard.press('@');
+  await page.keyboard.press('@');
+  await waitFor(async () => sawOn, '2@@ never turned blackout on');
+  await waitFor(async () => !(await blackout()), '2@@ did not toggle back off');
+  clearInterval(watchRepeat);
+  await page.waitForTimeout(500);
+  assert.equal(await blackout(), false, '2@@ toggled an odd number of times');
 
   // A REPL evaluation while recording is a step; replay evaluates it in the background.
   const replHistory = async () => (await (await fetch(origin + '/api/repl?session-id=main', {headers: {accept: 'application/json'}})).json()).history || [];
@@ -263,6 +307,85 @@ try {
   await waitFor(async () => !(await blackout()), 'API invoke did not clear blackout');
   assert.equal((await invoke({id: 'palette/open'})).status, 403);
   assert.equal((await invoke({id: 'show/master-set', args: {value: 3}})).status, 422);
+
+  // A count before a cue (#1423): "3 amber" launches the 2-bar Amber on the
+  // next bar line and schedules two more runs 2 and 4 bars after it.
+  await page.keyboard.press('Control+k');
+  await palette.waitFor();
+  await page.keyboard.type('3 amber');
+  await waitFor(async () => (await palette.locator('[role=option]').first().locator('.palette-title').innerText()) === 'Launch Amber',
+                '3 amber did not rank Launch Amber first');
+  await page.keyboard.press('Enter');
+  await palette.waitFor({state: 'detached'});
+  const upcoming = async () => ((await state()).schedule.upcoming || []).filter(e => e['cue-id'] === 'amber' || e.op === 'cue/launch');
+  await waitFor(async () => (await upcoming()).length === 2, '3 amber did not schedule two more runs', 8000);
+  const beats = (await upcoming()).map(e => e['due-beat'] ?? e.due ?? e.beat).sort((a, b) => a - b);
+  assert.equal(beats[1] - beats[0], 8, `runs not 2 bars apart: ${JSON.stringify(await upcoming())}`);
+  assert.equal(beats[0] % 4, 0, `runs not on bar lines: ${beats}`);
+  await waitFor(async () => ((await state()).instances || []).some(i => i['cue-id'] === 'amber'), 'first Amber run never started', 6000);
+
+  // Vim-style keys (#1424): Control plays, Escape goes to Normal where b does
+  // nothing, i comes back; the mode colour drives the accent.
+  const accent = () => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--accent').trim());
+  const plainAccent = await accent();
+  await page.keyboard.press('Control+k');
+  await palette.waitFor();
+  await page.keyboard.type('vim-style');
+  await waitFor(async () => (await palette.locator('[role=option]').first().locator('.palette-title').innerText()) === 'Use vim-style keys',
+                'vim-style query did not rank Use vim-style keys first');
+  await page.keyboard.press('Enter');
+  await palette.waitFor({state: 'detached'});
+  const modeLine = page.locator('#vim-mode');
+  await waitFor(async () => (await modeLine.count()) && (await modeLine.innerText()) === 'CONTROL', 'no CONTROL mode line');
+  await page.keyboard.press('Escape');
+  await waitFor(async () => (await modeLine.innerText()) === 'NORMAL', 'Escape did not enter Normal');
+  const normalAccent = await accent();
+  assert.notEqual(normalAccent, plainAccent, 'Normal mode did not change the accent');
+  await page.screenshot({path: join(directory, 'vim-normal.png')});
+  await page.keyboard.press('b');
+  await page.waitForTimeout(300);
+  assert.equal(await blackout(), false, 'b in Normal mode toggled blackout');
+  // Leader maps: \ g c goes to Compose, \ g p back to Perform.
+  await page.keyboard.press('Backslash');
+  await page.keyboard.press('g');
+  await page.keyboard.press('c');
+  await page.waitForURL(/\/compose$/);
+  await page.keyboard.press('Backslash');
+  await page.keyboard.press('g');
+  await page.keyboard.press('p');
+  await page.waitForURL(/\/perform$/);
+  await page.keyboard.press('Backslash');
+  await page.keyboard.press('s');
+  await page.keyboard.press('b');
+  await page.waitForTimeout(300);
+  assert.equal(await blackout(), false, 'Leader s b in Normal mode toggled blackout');
+  await page.keyboard.press('i');
+  await waitFor(async () => (await modeLine.innerText()) === 'CONTROL', 'i did not enter Control');
+  await page.keyboard.press('Backslash');
+  await page.keyboard.press('s');
+  await page.keyboard.press('b');
+  await waitFor(blackout, 'Leader s b in Control mode did not toggle blackout');
+  await page.keyboard.press('b');
+  await waitFor(async () => !(await blackout()), 'blackout stuck after Leader s b');
+  await page.waitForTimeout(1600);  // past the toggle intent window
+  await page.keyboard.press('b');
+  await waitFor(blackout, 'b in Control mode did not toggle blackout');
+  await page.keyboard.press('b');
+  await waitFor(async () => !(await blackout()), 'blackout stuck in Control mode');
+  await page.reload();
+  await page.locator('#blackout').waitFor();
+  await waitFor(async () => (await modeLine.count()) && (await modeLine.innerText()) === 'CONTROL', 'vim-style keys did not survive a reload');
+  await modeLine.click();
+  await waitFor(async () => (await modeLine.innerText()) === 'NORMAL', 'the mode line did not switch to Normal');
+  await page.keyboard.press('Control+k');
+  await palette.waitFor();
+  await page.keyboard.type('vim-style');
+  await waitFor(async () => (await palette.locator('[role=option]').first().locator('.palette-title').innerText()) === 'Use vim-style keys',
+                'vim-style query did not rank Use vim-style keys first (off)');
+  await page.keyboard.press('Enter');
+  await palette.waitFor({state: 'detached'});
+  await modeLine.waitFor({state: 'detached'});
+  assert.equal(await accent(), plainAccent, 'turning vim-style keys off kept the mode accent');
 
   // A phone with no keyboard shows no key hints.
   const phone = await browser.newPage({viewport: {width: 390, height: 844}, hasTouch: true, isMobile: true});

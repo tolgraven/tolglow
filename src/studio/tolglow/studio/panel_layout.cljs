@@ -36,11 +36,11 @@
 
 (def panel-ids (mapv :id panels))
 
-(def ^:private titles (assoc (into {} (map (juxt :id :title)) panels) :viz "Visualization"))
+(def ^:private titles (assoc (into {} (map (juxt :id :title)) panels) :viz "Visualization" :push "Push"))
 
 (defn param-id? [id] (boolean (and (keyword? id) (re-matches #"param-\d{1,9}" (name id)))))
 
-(defn extra? [id] (or (= :viz id) (param-id? id)))
+(defn extra? [id] (or (= :viz id) (= :push id) (param-id? id)))
 
 (defn title [id]
   (cond (titles id) (titles id)
@@ -74,9 +74,9 @@
 (defn gap [class] (get-in classes [class :gap] 16))
 
 (def ^:private default-sizes
-  {:desktop {:cues [5 30] :live [7 60] :room [5 26] :tools [5 12] :viz [6 24] :param [2 6]}
-   :tablet {:cues [6 28] :live [6 36] :room [6 30] :tools [6 12] :viz [6 20] :param [2 6]}
-   :phone {:cues [2 26] :live [2 30] :room [2 34] :tools [2 12] :viz [2 20] :param [1 6]}})
+  {:desktop {:cues [5 30] :live [7 60] :room [5 26] :tools [5 12] :viz [6 24] :push [6 22] :param [2 6]}
+   :tablet {:cues [6 28] :live [6 36] :room [6 30] :tools [6 12] :viz [6 20] :push [6 22] :param [2 6]}
+   :phone {:cues [2 26] :live [2 30] :room [2 34] :tools [2 12] :viz [2 20] :push [2 30] :param [1 6]}})
 
 (defn- clamp [low high n] (max low (min high n)))
 
@@ -142,7 +142,7 @@
   "Add the visualization panel (once) or a new parameter tile."
   [class layout kind]
   (case kind
-    :viz (if (some #(= :viz (:id %)) layout) layout (conj layout (default-entry class :viz)))
+    (:viz :push) (if (some #(= kind (:id %)) layout) layout (conj layout (default-entry class kind)))
     :param (let [n (inc (reduce max 0 (keep #(when (param-id? (:id %)) (js/parseInt (subs (name (:id %)) 6) 10)) layout)))]
              (conj layout (default-entry class (keyword (str "param-" n)))))
     layout))
@@ -847,20 +847,20 @@
                         :on-click #(rf/dispatch (conj event (str "[data-step=\"" step "\"]")))}
    text [:span.sr-only (str " " panel)]])
 
-(def ^:private window-sizes {:cues [760 560] :live [720 760] :tools [560 640] :viz [720 640]})
+(def ^:private window-sizes {:cues [760 560] :live [720 760] :tools [560 640] :viz [720 640] :push [640 520]})
 
 (defn- detach-control [db id]
   (let [room? (= :room id)
         {:keys [phase]} (if room? (room-window/state db) (panel-window/state db id))
         name (title id)]
     (case phase
-      :docked [:button.layout-detach {:type "button" :title (str "Open " name " in its own window")
+      :docked [:button.layout-detach {:data-icon "square-arrow-out-up-right" :type "button" :title (str "Open " name " in its own window")
                                       :on-click (if room?
                                                   #(rf/dispatch-sync [:room-window/pop-out])
                                                   #(rf/dispatch-sync [:panel-window/pop-out id name
                                                                       (window-sizes id (if (param-id? id) [380 300] [720 640]))]))}
                "Detach" [:span.sr-only (str " " name)]]
-      :popped [:button.layout-detach {:type "button" :title (str "Return " name " to Studio")
+      :popped [:button.layout-detach {:data-icon "panel-bottom" :type "button" :title (str "Return " name " to Studio")
                                       :on-click #(rf/dispatch (if room? [:room-window/redock] [:panel-window/redock id]))}
                "Redock" [:span.sr-only (str " " name)]]
       [:span.small.muted {:role "status"} (if (= :redocking phase) "Redocking…" "Opening…")])))
@@ -887,7 +887,7 @@
        [step-button "taller" (str "Make " name " taller") "Taller" name [:panel-layout/resize id 0 2]]
        [detach-control db id]
        (when (extra? id)
-         [:button.layout-remove {:type "button" :title (str "Remove " name " from this layout")
+         [:button.layout-remove {:data-icon "trash-2" :type "button" :title (str "Remove " name " from this layout")
                                  :on-click #(rf/dispatch [:panel-layout/remove id])}
           "Remove" [:span.sr-only (str " " name)]])]
       (when chrome-extra [chrome-extra entry])]
@@ -915,8 +915,8 @@
        [:button.text-button.layout-danger {:id "layout-delete-confirm" :type "button"
                                            :on-click #(rf/dispatch [:panel-layout/delete])}
         (str "Delete “" original "”")]
-       [:button.text-button {:type "button" :on-click #(reset! confirming false)} "Keep"]]
-      [:button.text-button {:id "layout-delete" :type "button" :on-click #(reset! confirming true)} "Delete layout"])))
+       [:button.text-button {:data-icon "check" :type "button" :on-click #(reset! confirming false)} "Keep"]]
+      [:button.text-button {:data-icon "trash-2" :id "layout-delete" :type "button" :on-click #(reset! confirming true)} "Delete layout"])))
 
 (defn- switcher [db]
   (let [{:keys [saved]} (state db) class (current-class db) layouts (named saved class)]
@@ -946,20 +946,22 @@
         [:input {:id "layout-name" :type "text" :value (or name "") :max-length 40
                  :on-change #(rf/dispatch-sync [:panel-layout/name (.. % -target -value)])}]]
        [:div.layout-add {:role "group" :aria-label "Add a panel"}
-        [:button.text-button {:id "layout-add-param" :type "button" :on-click #(rf/dispatch [:panel-layout/add :param])}
-         "+ Parameter tile"]
-        [:button.text-button {:id "layout-add-viz" :type "button" :disabled (boolean (some #(= :viz (:id %)) layout))
-                              :on-click #(rf/dispatch [:panel-layout/add :viz])} "+ Visualization"]]
-       [:button.button.primary {:id "layout-done" :type "button" :on-click #(rf/dispatch [:panel-layout/done])} "Done"]
+        [:button.text-button {:data-icon "plus" :id "layout-add-param" :type "button" :on-click #(rf/dispatch [:panel-layout/add :param])}
+         "Parameter tile"]
+        [:button.text-button {:data-icon "plus" :id "layout-add-viz" :type "button" :disabled (boolean (some #(= :viz (:id %)) layout))
+                              :on-click #(rf/dispatch [:panel-layout/add :viz])} "Visualization"]
+        [:button.text-button {:data-icon "plus" :id "layout-add-push" :type "button" :disabled (boolean (some #(= :push (:id %)) layout))
+                              :on-click #(rf/dispatch [:panel-layout/add :push])} "Push"]]
+       [:button.button.primary {:data-icon "check" :id "layout-done" :type "button" :on-click #(rf/dispatch [:panel-layout/done])} "Done"]
        (when original
-         [:button.button {:id "layout-save-as" :type "button" :on-click #(rf/dispatch [:panel-layout/save-as])} "Save as new"])
-       [:button.button {:id "layout-cancel" :type "button" :on-click #(rf/dispatch [:panel-layout/cancel])} "Cancel"]
+         [:button.button {:data-icon "save" :id "layout-save-as" :type "button" :on-click #(rf/dispatch [:panel-layout/save-as])} "Save as new"])
+       [:button.button {:data-icon "x" :id "layout-cancel" :type "button" :on-click #(rf/dispatch [:panel-layout/cancel])} "Cancel"]
        (when original [delete-button original])
-       [:button.text-button {:id "layout-reset" :type "button" :on-click #(rf/dispatch [:panel-layout/reset])}
+       [:button.text-button {:data-icon "rotate-ccw" :id "layout-reset" :type "button" :on-click #(rf/dispatch [:panel-layout/reset])}
         "Reset to default"]])
     [:div.layout-toolbar.layout-idle
      [switcher db]
-     [:button.text-button.layout-edit {:id "edit-layout" :type "button"
+     [:button.text-button.layout-edit {:data-icon "pencil" :id "edit-layout" :type "button"
                                        :title "Rearrange and resize the Perform panels for this screen"
                                        :on-click #(rf/dispatch [:panel-layout/begin])}
       "Edit layout"]])])

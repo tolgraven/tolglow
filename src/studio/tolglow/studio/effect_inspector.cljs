@@ -234,7 +234,7 @@
        [picker/choose "Inspect fixture" "Choose fixture" target #(swap! selection assoc :target %)]
        [choice "Inspect output" attributes attribute #(swap! selection assoc :attribute %)]
        [sample-view (:id instance) target attribute]
-       [:button.button {:disabled (or busy? (not= latest (:version definition)) (= @draft (:keyframes definition)))
+       [:button.button {:data-icon "cloud-upload" :disabled (or busy? (not= latest (:version definition)) (= @draft (:keyframes definition)))
                         :on-click #(rf/dispatch [:inspect/keyframes key context @draft])}
         "Publish keyframe settings"]
        (when error [:p {:role "alert"} error])

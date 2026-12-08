@@ -138,10 +138,10 @@
        (when (> total page-size)
          [:div.debug-look-pages
           [:span {:role "status"} (inc start) "–" end " of " total]
-          [:button.button {:type "button" :aria-disabled (zero? start) :aria-label "Previous changes"
+          [:button.button {:data-icon "chevron-left" :type "button" :aria-disabled (zero? start) :aria-label "Previous changes"
                            :on-click #(when (pos? start) (reset! selection [preview (dec page)]))}
            "Previous"]
-          [:button.button {:type "button" :aria-disabled (= end total) :aria-label "Next changes"
+          [:button.button {:data-icon "chevron-right" :type "button" :aria-disabled (= end total) :aria-label "Next changes"
                            :on-click #(when (< end total) (reset! selection [preview (inc page)]))}
            "Next"]])
        (when (pos? total) [change-table (subvec rows start end)])

@@ -15,7 +15,8 @@
             [tolglow.studio.parameter-source :as sources]
             [tolglow.studio.parameter-widgets :as widgets]
             [tolglow.studio.param-visualization :as visualization]
-            [tolglow.studio.performance :as performance]))
+            [tolglow.studio.performance :as performance]
+            [tolglow.studio.push-mirror :as push-mirror]))
 
 (defn- wire [value] (events/wire-id value))
 
@@ -165,12 +166,13 @@
 (defn render
   "Content for an added layout panel."
   [db parameter-control {:keys [id] :as entry} tier]
-  (if (= :viz id)
-    [viz-panel db tier]
+  (case id
+    :viz [viz-panel db tier]
+    :push [push-mirror/panel db tier]
     [param-tile db parameter-control entry tier]))
 
 (defn chrome
   "Edit-mode controls for an added panel: a parameter tile's menu."
   [db {:keys [id] :as entry}]
-  (when (not= :viz id)
+  (when-not (#{:viz :push} id)
     [picker (:show db) entry]))

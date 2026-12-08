@@ -1,0 +1,71 @@
+/* Panel layout and form fixes from the below-the-fold audit (#1449). */
+
+/* A checkbox inside a plain label: `.connection-form input` makes every
+   input full width and 2.86rem tall, which drew checkboxes as grey slabs. */
+.connection-form label:not(.checkbox-label):has(> input[type=checkbox]) {
+  align-items: center;
+  display: flex;
+  flex-direction: row;
+  gap: var(--space-xs);
+  min-block-size: var(--control-h);
+}
+
+.connection-form label:not(.checkbox-label)>input[type=checkbox] {
+  inline-size: 1.0715rem;
+  min-height: 0;
+}
+
+/* Render compute: the token field and its button on one row with a gap. */
+.compute-join {
+  align-items: end;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+}
+
+.compute-join>label {
+  display: grid;
+  flex: 1 1 14rem;
+  gap: var(--space-xs);
+}
+
+/* Rig room atmosphere: a quiet group outline instead of the browser's
+   groove border, and room before the fixture list. */
+.rig-layout fieldset.room-dimensions {
+  border: var(--line-width-hair) solid var(--line-color);
+  border-radius: var(--radius);
+  margin: var(--space-m) 0;
+  padding: var(--space-xs) var(--space-m) var(--space-m);
+}
+
+.rig-layout fieldset.room-dimensions>legend {
+  color: var(--fg-2);
+  font-size: var(--font-s);
+  padding-inline: var(--space-xxs);
+}
+
+.rig-layout fieldset.room-dimensions>label {
+  margin-block-end: 0;
+}
+
+/* Panel help (tolglow.studio.ui.help): one line, then a quiet "More" fold. */
+.panel-help {
+  margin-block-end: var(--space-m);
+}
+
+.panel-help>p,
+.panel-help__more>p {
+  margin: 0;
+}
+
+details.panel-help__more>summary {
+  align-items: center;
+  color: var(--fg-4);
+  display: inline-flex;
+  font-size: var(--font-xs);
+  min-block-size: var(--control-h);
+}
+
+.panel-help__more>p {
+  max-inline-size: 65ch;
+}

@@ -7,6 +7,8 @@
             [afterglow.control.instance-order :as instance-order]
             [afterglow.control.pages :as cue-pages]
             [tolglow.studio.actions :as actions]
+            [tolglow.surface.push :as push]
+            [afterglow.control.devices.session :as device-session]
             [tolglow.studio.parameter-precision :as precision]
             [afterglow.control.categories :as categories]
             [afterglow.control.effect-selection :as effect-selection]
@@ -44,6 +46,7 @@
             [tolglow.surface.period-picker :as period-picker]
             [tolglow.surface.push-2 :as push-2-surface]
             [tolglow.surface.push-3 :as push-3-surface]
+            [tolglow.surface.push-3-roles :as push-3-roles]
             [tolglow.surface.action-bindings :as action-bindings]
             [tolglow.surface.push-staging :as push-staging]
             [tolglow.surface.x-touch :as x-touch]
@@ -325,7 +328,7 @@
         held (into #{} (remove #(contains? admitted %)) (keys configs))]
     (cond-> video (seq held) (assoc :held-sources held))))
 
-(declare device-reconnect-view push-mode-view controller-learn-view controller-learning? controller-learned!)
+(declare device-reconnect-view push-mode-view push-button-view push-bindable-view controller-session-view controller-learn-view controller-learning? controller-learned! controller-learn-toggle! studio-intent-view studio-claimant push-save! save-show!)
 
 (defn project-snapshot [runtime {:keys [model output status modulation-view parameter-samples] :as snapshot}]
   (let [sources (parameter-sources/source-index model (assoc parameter-samples :diagnostics (:diagnostics modulation-view)))
@@ -476,6 +479,10 @@
                                    :device-retirement (some-> (:device-retirement-state runtime) deref)
                                    :device-reconnect (device-reconnect-view runtime)
                                    :push-modes (push-mode-view runtime)
+                                   :push-buttons (push-button-view runtime)
+                                   :push-bindable (push-bindable-view runtime)
+                                   :studio-intent (studio-intent-view runtime)
+                                   :controller-sessions (controller-session-view runtime)
                                    :controller-learn (controller-learn-view runtime (now-ms runtime))
                                    :output (or (get-in runtime [:sink :description]) {:type :preview})})})))
 
@@ -1026,6 +1033,7 @@
       :capture-auto-turns? (or (:capture-auto-turns? options) (some? (:recorded-auto-turns options)))
       :browser-observations browser-inputs
       :observers (atom {}) :response-sample-readers (atom {}) :frame-rate (get options :frame-rate 40)
+      :grid-lookahead-frames (or (:grid-lookahead-frames options) 0)
       :publisher publisher :presentation-clock (volatile! 0) :wire-retirement (atom nil)
       ;; Owner only: counts the clock discontinuities that move grid launches,
       ;; every presentation-clock step except a phase nudge (#936).
@@ -1073,7 +1081,7 @@
       ;; Shared parameter-visualization frames (#625), started by the first view.
       :parameter-frames (delay (parameter-frames/create (merge {:snapshot! #(deref (:state @runtime-ref))}
                                                                (:parameter-frames options))))
-      :connections owned :midi-provider midi-provider :devices (atom {}) :device-reconnects (atom {}) :controller-learn (atom {})
+      :connections owned :midi-provider midi-provider :devices (atom {}) :device-reconnects (atom {}) :controller-learn (atom {}) :studio-link (atom {}) :push-save (atom nil)
       ;; Studio reconnect of MIDI controller sessions (#928).
       :device-recipes (atom {}) :device-reconnect-state (atom {:connecting #{}})
       ;; Session IDs whose ports are opening, outside the device monitor (#1318).
@@ -1147,6 +1155,10 @@
   capability verdict on an owned thread as soon as it is scheduled; admission
   at the beat installs that work when nothing it read has changed, and is
   otherwise unchanged (`start!` turns it on). A function receives each task.
+  :grid-lookahead-frames n admits grid launches over the n owner cycles
+  before their boundary instead of all in the cycle that reaches it; each
+  starts at its boundary and renders as it would have (#918). `start!` uses
+  4; 0 (the default here) admits at the boundary.
   :spatial-sampling {:workers n :partitions n :min-fixtures n} bounds the
   workers that sample volume fields on a large patch; {:workers 1} is serial.
   An enabled :section-patterns policy publishes pattern intents from opted-in
@@ -2537,6 +2549,8 @@
                                                (:defaults payload) (true? (:legacy-velocity? payload)))
           updated (-> model (assoc-in [:settings :expressive] settings) (update :revision inc))]
       {:model updated :ack {:status :accepted :revision (:revision updated)}})
+    :composition-record (let [result (composition/capture-recording model (select-keys payload [:instance-ids]))]
+                          {:model (:model result) :ack (merge {:status :accepted} (dissoc result :model))})
     :composition-draft (let [result (composition/save-draft model (select-keys payload [:slots]))]
                          {:model (:model result) :ack (merge {:status :accepted} (dissoc result :model))})
     :composition-step (let [result (composition/edit-step model (:id payload) (select-keys payload [:op :step-id :after-id :new-id :muted? :duration :param :value]) time-ms)]
@@ -5816,7 +5830,10 @@
                  ;; Staged cues follow their cue's definition before a grid launch fires (#477).
                  model (cue-staging/refresh model)
                  model (if (cue-timing/active? model)
-                         (cue-timing/advance model (cue-clock-identity runtime model) time-ms @(:leases runtime) command)
+                         (cue-timing/advance model (cue-clock-identity runtime model) time-ms @(:leases runtime) command
+                                             (when (pos? (:grid-lookahead-frames runtime))
+                                               {:period-ms (/ 1000.0 (:frame-rate runtime))
+                                                :frames (:grid-lookahead-frames runtime)}))
                          model)
                  ;; A quantized Room draft fires at the same point as grid cue launches.
                  model (if (and (not restored?) (:pending-apply @draft-view))
@@ -6083,7 +6100,57 @@
 
 (declare ^:private check-restored-signal-save!)
 
-(defn- enqueue! [runtime type payload authority {:keys [checkpoint-request staged-outcome? sidecar-directory timeline-restore?]}]
+(declare push-mode-set! enqueue-owner! studio-intent! studio-report)
+
+(defonce ^:private push-mode-queue (agent nil))
+
+(defonce ^:private push-save-queue (agent nil))
+
+(defn- enqueue! [runtime type payload authority {:keys [checkpoint-request staged-outcome? sidecar-directory timeline-restore?] :as options}]
+   (cond
+     (and (= :command type) (= :studio/intent (keyword (:op payload))))
+     ;; Studio intents are runtime state for the claiming tab, not the model (#1415).
+     (let [epoch (get payload :expected-epoch (:epoch (:model @(:state runtime))))
+           current? (and @(:running runtime) (= epoch (:epoch (:model @(:state runtime))))
+                         (or (nil? (:runtime-id payload)) (= (:id runtime) (:runtime-id payload))))]
+       (doto (promise) (deliver (cond-> (if current?
+                                          (studio-intent! runtime payload)
+                                          {:status :rejected :code :stale-epoch :message "Show stopped or session changed"})
+                                  (:command-id payload) (assoc :command-id (:command-id payload))))))
+
+     (and (= :command type) (= :push/mode-set (keyword (:op payload))))
+     ;; Push modes live in device sessions, not the model (#1326). Off the
+     ;; caller's thread: a bound Push button arrives holding its session lock.
+     (let [reply (promise)
+           epoch (get payload :expected-epoch (:epoch (:model @(:state runtime))))]
+       ;; One transition at a time, in submission order: two quick presses
+       ;; must not both see :push/live and undo each other.
+       (send-off push-mode-queue
+                 (fn [_] (deliver reply (try (if (and @(:running runtime) (= epoch (:epoch (:model @(:state runtime))))
+                                            (or (nil? (:runtime-id payload)) (= (:id runtime) (:runtime-id payload))))
+                                     (push-mode-set! runtime payload)
+                                     {:status :rejected :code :stale-epoch :message "Show stopped or session changed"
+                                      :command-id (:command-id payload)})
+                                   (catch Exception error {:status :rejected :message (.getMessage error)})))))
+       reply)
+
+     (and (= :command type) (= :show/save (keyword (:op payload))))
+     ;; File IO, off the caller's thread (a Push press holds its session lock),
+     ;; on its own queue so a slow write never holds up Push mode changes.
+     (let [reply (promise)
+           epoch (get payload :expected-epoch (:epoch (:model @(:state runtime))))]
+       (send-off push-save-queue
+                 (fn [_] (deliver reply (try (if (and @(:running runtime) (= epoch (:epoch (:model @(:state runtime))))
+                                                      (or (nil? (:runtime-id payload)) (= (:id runtime) (:runtime-id payload))))
+                                               (push-save! runtime payload)
+                                               {:status :rejected :code :stale-epoch :message "Show stopped or session changed"
+                                                :command-id (:command-id payload)})
+                                             (catch Exception error {:status :rejected :message (.getMessage error)})))))
+       reply)
+
+     :else (enqueue-owner! runtime type payload authority options)))
+
+(defn- enqueue-owner! [runtime type payload authority {:keys [checkpoint-request staged-outcome? sidecar-directory timeline-restore?]}]
    (let [reply (promise) candidate (volatile! nil)]
      (try
        (let [before (:model @(:state runtime))
@@ -6501,6 +6568,159 @@
 (defn- agent-actor? [actor]
   (and (string? actor) (not (str/blank? actor)) (<= (count actor) 128)))
 
+(declare sync-action! audio-action!)
+
+(defn- readable
+  "A device list for an agent: the list, or why the host could not read it.
+  A missing native MIDI or audio library fails as a LinkageError."
+  [read]
+  (try (read)
+       (catch Exception error {:error (or (ex-message error) (str (class error)))})
+       (catch LinkageError error {:error (or (ex-message error) (str (class error)))})))
+
+(defn- portable-result
+  "Connection state as data an agent run can carry: Chat refuses a tool result
+  with a map key that is not text (integrations.agent/portable?), and the sync
+  status keys Live mappings by MIDI note and controller number."
+  [value]
+  (cond
+    (map? value) (into {} (map (fn [[k v]] [(if (or (string? k) (keyword? k)) k (str k)) (portable-result v)])) value)
+    (or (sequential? value) (set? value)) (mapv portable-result value)
+    (or (nil? value) (string? value) (keyword? value) (boolean? value)) value
+    (number? value) (when (Double/isFinite (double value)) value)
+    :else (str value)))
+
+(defn- inspect-connections
+  "Connection state for the inspect_connections tool: what Studio's
+  Connections view reads from /api/sync, /api/sync/ports, /api/audio and
+  /api/audio/inputs, and the output presentation setting."
+  [runtime model]
+  (portable-result
+   {:sync (sync-action! runtime :status nil)
+    :midi-ports (readable #(sync-action! runtime :ports nil))
+    :audio (audio-action! runtime :status nil)
+    :audio-inputs (readable #(audio-action! runtime :inputs nil))
+    :output {:presentation (get-in model [:settings :output :presentation])}
+    :preview-only (get-in runtime [:preview-only :message])}))
+
+(def ^:private connection-tool-operations
+  "The target and op pairs configure_connections accepts."
+  #{["sync" "configure"] ["sync" "connect"] ["sync" "disconnect"] ["sync" "source"]
+    ["audio" "start"] ["audio" "stop"] ["output" "configure"]})
+
+(def ^:private operator-sync-settings
+  "Synchronization settings an agent's configure leaves as saved. The Live
+  cue and parameter tables, the learned parameters and MIDI control mode decide
+  which pad or controller reaches which cue and parameter, and those later
+  writes run as the adapter, not the agent, so no agent limit would apply to
+  them (#901). Mode and pairing say which side owns Live and which clip a
+  recording lands in: an operator's call."
+  {:live #{:mappings :parameters :observed-parameters :mode :pairing}
+   :midi #{:control?}})
+
+(defn- agent-sync-config
+  "The saved sync configuration with an agent's sections laid over it, and
+  the operator-owned settings the agent sent, as [config ignored]. A section
+  the agent leaves out keeps what is saved, and so does a field it leaves out
+  of a section it sends. An unknown section or field is the validator's to
+  refuse."
+  [saved patch]
+  (reduce-kv
+   (fn [[config ignored] section values]
+     (if (and (map? values) (map? (get saved section)))
+       (let [kept (operator-sync-settings section #{})]
+         [(update config section merge (apply dissoc values kept))
+          (into ignored (keep #(when (contains? values %) (str (name section) "." (name %)))) (sort kept))])
+       [(assoc config section values) ignored]))
+   [saved []] patch))
+
+(def ^:private presentation-modes #{"direct" "hold-fade" "buffered-interpolation"})
+
+(defn- agent-presentation
+  "The saved presentation with an agent's mode, fade and latency laid over it,
+  held to what Studio's form accepts: a named mode, a fade of 1 ms to 10 s and
+  at most two frame periods of latency. The frame period is not an agent's to
+  set: a hold-fade with a period shorter than the render fades to black on
+  ordinary jitter. Answers {:values ...} or {:message ...}."
+  [saved patch]
+  (let [mode (:mode patch) number (fn [k] (let [v (get patch k)] (or (nil? v) (and (number? v) (Double/isFinite (double v))))))
+        merged (merge {:mode :direct :fade-ms 100 :latency-ms 25} saved
+                      (cond-> (select-keys patch [:fade-ms :latency-ms]) (some? mode) (assoc :mode (keyword mode))))]
+    (cond
+      (not (every? #{:mode :fade-ms :latency-ms} (keys patch))) {:message "presentation takes mode, fade-ms and latency-ms"}
+      (not (or (nil? mode) (presentation-modes mode))) {:message "presentation mode is direct, hold-fade or buffered-interpolation"}
+      (not (and (number :fade-ms) (number :latency-ms))) {:message "fade-ms and latency-ms are numbers"}
+      (not (<= 1 (:fade-ms merged) 10000)) {:message "fade-ms is 1 to 10000"}
+      (not (<= 0 (:latency-ms merged) (* 2 (:period-ms merged 25)))) {:message "latency-ms is at most two frame periods"}
+      :else {:values merged})))
+
+(defn- configure-connections!
+  "The configure_connections tool: the sync and audio operations Studio's
+  Connections view posts, under the agent's show epoch, and the output
+  presentation setting through the owner. Opening a device stays an explicit
+  call (connect, start), and a preview-only show refuses it as it does for
+  Studio. Other settings scopes are not reachable from here: lighting
+  capacity, fog and the pause look move light or hardware. A setting the
+  services refuse comes back as a rejection naming their reason."
+  [runtime {:keys [target op config source-id]} envelope]
+  (let [session (select-keys envelope [:expected-epoch])
+        command (when-let [id (:command-id envelope)] {:command-id id})
+        accepted (fn [result] (merge {:status :accepted :result (portable-result result)} command))
+        refused (fn refused
+                  ([message] (refused message nil))
+                  ([message reason]
+                   (merge {:status :rejected :code :invalid-connection-request :message message}
+                          (when reason {:reason reason}) command)))
+        ;; A stop answers {:stopped? false} when the worker outlived the bounded wait.
+        stopped (fn [stop status] (accepted (cond-> status (and (map? stop) (false? (:stopped? stop))) (assoc :stopped? false))))]
+    (cond
+      (not (connection-tool-operations [target op]))
+      (refused (str "No " op " operation for " target))
+
+      (and (#{["sync" "configure"] ["audio" "start"] ["output" "configure"]} [target op]) (not (map? config)))
+      (refused (str target " " op " needs a config"))
+
+      :else
+      (try
+        (case [target op]
+          ;; One step under the session lock, so a save Studio makes meanwhile
+          ;; is not laid over with what this call read before it.
+          ["sync" "configure"] (locking (:lock runtime)
+                                 (let [saved (:config (sync-action! runtime :status nil))
+                                       [config ignored] (agent-sync-config saved config)
+                                       result (sync-action! runtime :configure (assoc session :config config))]
+                                   (cond-> (accepted result) (seq ignored) (assoc :ignored ignored))))
+          ["sync" "connect"] (accepted (sync-action! runtime :start session))
+          ["sync" "disconnect"] (stopped (sync-action! runtime :stop session) (sync-action! runtime :status nil))
+          ["sync" "source"] (if (and (string? source-id) (not (str/blank? source-id)))
+                              (accepted (sync-action! runtime :source (assoc session :source-id source-id)))
+                              (refused "sync source needs a source-id"))
+          ;; Studio has no recording picker, and neither does an agent: a :file
+          ;; replay names a path on this machine (#675).
+          ["audio" "start"] (if (some #(contains? config %) [:file "file" :file-paced? "file-paced?"])
+                              (refused "Replay a recording from the REPL (tolglow.stems/replay-file!), not from an agent tool")
+                              (accepted (audio-action! runtime :start (merge (dissoc config :runtime-id :expected-epoch) session))))
+          ["audio" "stop"] (stopped (audio-action! runtime :stop session) (audio-action! runtime :status nil))
+          ["output" "configure"] (let [{:keys [values message]}
+                                       (if (and (= #{:presentation} (set (keys config))) (map? (:presentation config)))
+                                         (agent-presentation (get-in @(:state runtime) [:model :settings :output :presentation])
+                                                             (:presentation config))
+                                         {:message "output configure takes {presentation {mode, fade-ms, latency-ms}} only"})]
+                                   (if message
+                                     (refused message)
+                                     (merge (deref (submit! runtime :settings
+                                                            (merge {:scope :output :values {:presentation values}}
+                                                                   (select-keys envelope [:expected-epoch :source])))
+                                                   5000 {:status :pending :message "Command remains queued"})
+                                            command))))
+        (catch clojure.lang.ExceptionInfo error
+          ;; The sync manager and the capture validator refuse with their own
+          ;; code; anything else (a stale show, a preview-only show) is the
+          ;; boundary's to report as it does for every tool.
+          (if-let [reason (some (ex-data error) [:sync/error :audio/error])]
+            (refused (ex-message error) reason)
+            (throw error)))))))
+
 (defn- dispatch-resolved-tool!
   "Agent and REPL tool boundary; all mutation uses the same owner queue as UI."
   [runtime {:keys [model] :as state} tool arguments metadata]
@@ -6546,6 +6766,8 @@
                                               (when (:mine? arguments) {:posted-by (select-keys (:source envelope) [:adapter :session-id])})
                                               {:op :schedule/cancel})]
           "inspect_schedule" [:inspect-schedule nil]
+          "inspect_connections" [:inspect-connections nil]
+          "configure_connections" [:configure-connections arguments]
           ;; The registry resolves the command; the envelope goes last, so an
           ;; argument cannot replace its source or command ID (#1326).
           "run_action" (let [command (actions/surface-command (:id arguments) (:args arguments) :agent)]
@@ -6565,6 +6787,8 @@
       :refusal payload
       :inspect (agent-inspection runtime state #(agent-snapshot runtime state))
       :inspect-schedule (agent-inspection runtime state #(subscribers/compact-view model))
+      :inspect-connections (agent-inspection runtime state #(inspect-connections runtime model))
+      :configure-connections (configure-connections! runtime payload envelope)
       :inspect-lighting (agent-inspection runtime state
                           (fn [] (venue-tools/inspect state payload #(measure-sources runtime state %))))
       :preview-look (let [{:keys [cue-id params offsets] :or {offsets []}} payload]
@@ -6602,7 +6826,10 @@
         ;; Resolve after the textual normalization, so a resolved string ID is
         ;; not turned into a keyword of the same name afterwards. Venue tools
         ;; translate their own arguments. A preview resolves the cue as sent.
-        arguments (if (#{"set_lighting_scene" "preview_look"} tool) arguments (data/normalize-json arguments))
+        ;; configure_connections matches its target and op as text, lays the
+        ;; config over the saved one and leaves text choices to the sync,
+        ;; capture and presentation validators.
+        arguments (if (#{"set_lighting_scene" "preview_look" "configure_connections"} tool) arguments (data/normalize-json arguments))
         problems (when (= "preview_look" tool)
                    (agent/validate-arguments (:parameters agent/look-preview-tool)
                                              (cond-> arguments (keyword? (:cue-id arguments))
@@ -6886,13 +7113,26 @@
 (defn controller-learn!
   "Turn learn on ({:on? true}) or off (#1326). While it is on, for
   controller-learn-ms, the next press of a free button on any connected Push
+  or free control of a generic MIDI session
   runs nothing; it is published at [:status :controller-learn :learned] as
-  {:device-kind :control :session-id :at} for Studio to bind, and learn ends."
-  [runtime {:keys [on?]}]
+  {:device-kind :control :session-id :at} for Studio to bind, and learn ends.
+  With :pick? true (a Push's Learn button, #1447) the learned control also
+  carries :pick? and the Studio claimant's :tab-id, so that tab opens the
+  palette to pick its action."
+  [runtime {:keys [on? pick?]}]
   (let [now (now-ms runtime)]
     (swap! (:controller-learn runtime)
-           #(if (true? on?) (assoc (dissoc % :learned) :until (+ now controller-learn-ms) :started now) (dissoc % :until)))
+           #(if (true? on?)
+              (-> % (dissoc :learned) (assoc :until (+ now controller-learn-ms) :started now :pick? (true? pick?)))
+              (dissoc % :until :pick?)))
     {:status :accepted :learning? (true? on?)}))
+
+(defn- controller-learn-toggle!
+  "A Push's Learn button (#1447): end a pick it armed, else arm one (over a
+  learn a Studio row started, whose capture then just finds no press)."
+  [runtime]
+  (let [{:keys [pick?]} @(:controller-learn runtime)]
+    (controller-learn! runtime {:on? (not (and pick? (controller-learning? runtime nil))) :pick? true})))
 
 (defn- controller-learned! [runtime session-id {:keys [device-kind control time-ms]}]
   (let [learn (:controller-learn runtime)
@@ -6900,16 +7140,26 @@
     (swap! learn (fn [{:keys [until] :as current}]
                    (if (and until (< (or time-ms (now-ms runtime)) until))
                      (do (reset! result :accepted)
-                         (-> current (dissoc :until)
-                             (assoc :learned {:device-kind device-kind :control control :session-id session-id
-                                              :at (or time-ms (now-ms runtime))})))
+                         (-> current (dissoc :until :pick?)
+                             (assoc :learned (cond-> {:device-kind device-kind :control control :session-id session-id
+                                                      :at (or time-ms (now-ms runtime))}
+                                               (:pick? current) (assoc :pick? true :tab-id (studio-claimant runtime))))))
                      (do (reset! result :rejected) current))))
     {:status @result}))
 
 (defn- controller-learn-view [runtime now]
   (when-let [learn (some-> (:controller-learn runtime) deref not-empty)]
     (cond-> (select-keys learn [:learned])
-      (and (:until learn) (< now (:until learn))) (assoc :learning? true :until (:until learn)))))
+      (and (:until learn) (< now (:until learn))) (assoc :learning? true :until (:until learn))
+      (and (:until learn) (< now (:until learn)) (:pick? learn)) (assoc :pick? true))))
+
+(defn- controller-session-view
+  "{session-id kind} for each connected session that learns and runs stored
+  action bindings: Push 2, Push 3 and generic MIDI (#1326)."
+  [runtime]
+  (not-empty (into (sorted-map)
+                   (keep (fn [[id device]] (when-let [kind (::controller-kind device)] [id kind])))
+                   @(:devices runtime))))
 
 (defn- push-mode-view
   "{session-id mode} for each connected Push session: the mode of
@@ -6920,6 +7170,225 @@
                            (when-let [mode-of (::push-mode device)]
                              [id (mode-of (:local @(:state device)))])))
                    @(:devices runtime))))
+
+(defn- push-button-view
+  "{session-id {button-id \"#rrggbb\"}} for each connected Push 3: the
+  colour each button LED shows now (#1439), for Studio's mirror."
+  [runtime]
+  (not-empty (into (sorted-map)
+                   (keep (fn [[id device]]
+                           (when-let [colors (::push-button-colors device)]
+                             (when-let [shown (colors (:local @(:state device)))] [id shown]))))
+                   @(:devices runtime))))
+
+(defn- push-bindable-view
+  "{session-id #{button-id}} for each connected Push 3: the buttons a
+  stored binding takes, which Studio's mirror offers to bind (#1439)."
+  [runtime]
+  (not-empty (into (sorted-map)
+                   (keep (fn [[id device]]
+                           (when-let [bindable (::push-bindable device)]
+                             (when-let [ids (bindable (:local @(:state device)))] [id ids]))))
+                   @(:devices runtime))))
+
+(def studio-claim-ms
+  "How long a Studio tab's claim lasts without a renewal (#1415)."
+  30000)
+
+(defn- studio-claimant [runtime]
+  (when-let [{:keys [tab-id at]} (:claim (some-> (:studio-link runtime) deref))]
+    (when (< (- (now-ms runtime) at) studio-claim-ms) tab-id)))
+
+(defn- studio-intent-view
+  "The live claimant and the last Studio action a Push asked for (#1415):
+  {:tab-id :runtime-id :seq :action :args}, :seq nil before the first
+  intent. The tab runs an intent once, when :seq is above the last it ran
+  for that :runtime-id. nil without a live claim."
+  [runtime]
+  (when-let [tab-id (studio-claimant runtime)]
+    (let [{:keys [intent]} @(:studio-link runtime)]
+      ;; :runtime-id tells a tab that outlived a show restart to reset its last :seq.
+      (merge {:tab-id tab-id :runtime-id (:id runtime) :seq nil :action nil :args nil}
+             (when (= tab-id (:tab-id intent)) (select-keys intent [:seq :action :args]))))))
+
+(defn studio-claim!
+  "A Studio tab claims Push intents (#1415). Studio posts a claim on
+  pointerdown or keydown, at most once a second, so the tab the operator
+  touched last runs what a Push asks for. With :renew? true it only
+  refreshes a claim the tab already holds (the claimant renews every 10 s),
+  so a renewal never takes over. A claim lasts studio-claim-ms."
+  [runtime {:keys [tab-id renew?]}]
+  (cond
+    (not (and (string? tab-id) (seq tab-id) (<= (count tab-id) 128)))
+    {:status :rejected :code :invalid-tab-id :message "A claim needs a tab-id"}
+    (and (true? renew?) (not= tab-id (studio-claimant runtime)))
+    {:status :rejected :code :not-claimant :message "Another tab holds the claim"}
+    :else
+    (do (swap! (:studio-link runtime) assoc :claim {:tab-id tab-id :at (now-ms runtime)})
+        {:status :accepted :tab-id tab-id})))
+
+(defn- report-action [{:keys [id title category available? running?]}]
+  (let [id (cond-> id (string? id) keyword)]
+    (when (keyword? id)
+      {:id id :title (if (string? title) (subs title 0 (min 80 (count title))) (name id))
+       :category (cond-> category (string? category) keyword)
+       :available? (not (false? available?)) :running? (true? running?)})))
+
+(defn studio-report!
+  "The claiming tab reports its view and the actions available there, in
+  palette order (#1415), for the Push Studio mode's pads and display.
+  Another tab's report is refused."
+  [runtime {:keys [tab-id view actions]}]
+  (if (and tab-id (= tab-id (studio-claimant runtime)))
+    (let [report {:tab-id tab-id :view (cond-> view (string? view) keyword)
+                  :actions (into [] (comp (keep report-action) (take 64)) (when (sequential? actions) actions))}]
+      (swap! (:studio-link runtime) assoc :report report)
+      {:status :accepted :count (count (:actions report))})
+    {:status :rejected :code :not-claimant :message "Only the tab that claimed Push intents reports"}))
+
+(defn studio-report
+  "The live claimant's latest report {:tab-id :view :actions}, or nil."
+  [runtime]
+  (let [{:keys [report]} (some-> (:studio-link runtime) deref)]
+    (when (and report (= (:tab-id report) (studio-claimant runtime))) report)))
+
+(def ^:private studio-intent-adapters
+  #{:push-2 :push-3 :x-touch :midi :seaboard :web :studio :repl})
+
+(defn studio-intent!
+  "Ask the claiming Studio tab to run a registry action offered on :push
+  (#1415): published at [:status :studio-intent] with the next :seq. The
+  Push Studio mode sends {:op :studio/intent :action :args}. Refused
+  without a live Studio claim, and from agents and the scheduler."
+  [runtime {:keys [action args source]}]
+  (let [action (cond-> action (string? action) keyword)
+        entry (actions/by-id action)
+        tab-id (studio-claimant runtime)]
+    (cond
+      ;; People's controllers and UIs only: never automation, agents or the scheduler.
+      (not (or (nil? source) (studio-intent-adapters (keyword (:adapter source)))))
+      {:status :rejected :code :human-only :message "Studio intents come from people's controllers"}
+      (not (and entry (actions/allowed? entry :push)))
+      {:status :rejected :code :unknown-action :message (str action " is not an action offered on push")}
+      (nil? tab-id)
+      {:status :rejected :code :no-studio :message "No Studio tab has claimed Push intents"}
+      :else
+      (let [{:keys [intent]} (swap! (:studio-link runtime) update :intent
+                                    (fn [{:keys [seq]}]
+                                      (cond-> {:seq (inc (or seq 0)) :tab-id tab-id :action action}
+                                        (map? args) (assoc :args args))))]
+        {:status :accepted :seq (:seq intent) :tab-id tab-id}))))
+
+(defn studio-ack!
+  "The claiming tab ran (or refused) intent :seq (#1415); the last ack is
+  kept for the Push to show."
+  [runtime {:keys [tab-id seq status message]}]
+  (if (and (integer? seq) (= tab-id (studio-claimant runtime)))
+    (do (swap! (:studio-link runtime) assoc :ack (cond-> {:seq seq :status (cond-> status (string? status) keyword)}
+                                                   (string? message) (assoc :message message)))
+        {:status :accepted})
+    {:status :rejected :code :invalid-ack :message "An ack comes from the claimant and names the intent's :seq"}))
+
+(defn studio-ack
+  "The last ack {:seq :status :message}, or nil."
+  [runtime]
+  (:ack (some-> (:studio-link runtime) deref)))
+
+(defn studio-refusal
+  "The last intent the claiming tab refused, {:seq :action :message}, while
+  it is still the latest intent; nil otherwise. The Push Studio mode flashes
+  that action's pads."
+  [runtime]
+  (let [{:keys [ack intent]} (some-> (:studio-link runtime) deref)]
+    (when (and ack (not= :accepted (:status ack)) (= (:seq ack) (:seq intent)))
+      (cond-> {:seq (:seq ack) :action (:action intent)}
+        (:message ack) (assoc :message (:message ack))))))
+
+(defn push-save!
+  "Save the show again where it was last saved by hand (#1447), for the
+  Push 3 Save button ({:op :show/save}). Only people's controllers and UIs
+  may save this way (a source adapter of studio-intent-adapters); refused
+  without a hand-saved file to save to. A press from a Push keeps its
+  result, with :at and :session-id, for that button's light
+  (push-save-status)."
+  [runtime {:keys [source command-id]}]
+  (let [owner (some-> (:recovery runtime) deref)
+        show-id (:show-id (:model @(:state runtime)))
+        adapter (some-> (:adapter source) keyword)
+        file (when owner (recovery/latest-file owner show-id :named))
+        result (cond
+                 (not (studio-intent-adapters adapter))
+                 {:status :rejected :code :human-only :message "Saving from a controller stays with people"}
+                 (nil? owner)
+                 {:status :rejected :code :no-recovery :message "This host keeps no save bookmark, so the Push can't save"}
+                 (nil? file)
+                 {:status :rejected :code :no-save-path
+                  :message "No hand-saved file to save to: save the show from Studio, then Save saves it there again"}
+                 :else
+                 (try {:status :accepted :path (str (save-show! runtime (.getPath ^java.io.File file)))}
+                      (catch Exception error {:status :rejected :code :save-failed :message (.getMessage error)})))]
+    (when (#{:push-2 :push-3} adapter)
+      (reset! (:push-save runtime) (assoc (select-keys result [:status :code]) :at (now-ms runtime)
+                                          :session-id (:session-id source))))
+    (cond-> result command-id (assoc :command-id command-id))))
+
+(defn push-save-status
+  "The last Push save {:status :code :at :session-id}, or nil."
+  [runtime]
+  (some-> (:push-save runtime) deref))
+
+(defn push-mode-set!
+  "Move connected Push sessions to a mode of tolglow.studio.actions/modes
+  (#1326) by pressing their overlay buttons, as a player would: the open
+  overlay's button until it closes, then the target's. Acts on session-id,
+  or on every Push session that has the target's overlay when it is nil.
+  Returns {:status :accepted :sessions {id mode}}; :rejected (with
+  :message) when no Push has that overlay, a Push did not get there, learn
+  is on (a press would be learned), or the source is an agent or the
+  scheduler. Commands {:op :push/mode-set :mode :session-id} from Studio,
+  the API and bound controls end up here.
+
+    (push-mode-set! runtime {:mode :push/step-editor})"
+  [runtime {:keys [session-id mode source command-id]}]
+  (let [mode (cond-> mode (string? mode) keyword)
+        title (get-in actions/modes [mode :title] (str mode))
+        candidates (filter (fn [[id device]]
+                             (let [buttons (::push-mode-buttons device)]
+                               (and (::push-mode device) (seq buttons)
+                                    (or (nil? session-id) (= session-id id))
+                                    (or (= :push/live mode) (contains? buttons mode)))))
+                           @(:devices runtime))
+        reject (fn [code message & [extra]]
+                 (cond-> (merge {:status :rejected :code code :message message} extra)
+                   command-id (assoc :command-id command-id)))]
+    (cond
+      (not= :push (get-in actions/modes [mode :source]))
+      (reject :invalid-push-mode (str mode " is not a Push mode"))
+      (#{:agent :scheduler} (keyword (:adapter source)))
+      (reject :human-only "Push modes stay with people: agents and the scheduler can't switch them")
+      (controller-learning? runtime nil)
+      (reject :controller-learning "Studio is learning a control; finish or cancel learn first")
+      (empty? candidates)
+      (reject :unavailable-push-mode (str (if session-id (str "Push " session-id) "No connected Push") " can't open " title))
+      :else
+      (let [sessions (into (sorted-map)
+                           (for [[id device] candidates
+                                 :let [buttons (::push-mode-buttons device)
+                                       now #((::push-mode device) (:local @(:state device)))
+                                       press! #(doseq [message %] (device-session/receive! device message))]]
+                             (locking (:lock device)
+                               ;; The deepest stack is Studio over the step editor over a Reorder grid:
+                               ;; Browse, Clip, then Select twice.
+                               (loop [n 0]
+                                 (let [current (now)]
+                                   (when (and (< n 4) (not= :push/live current) (not= mode current))
+                                     (when-let [b (get buttons current)] (press! b) (recur (inc n))))))
+                               (when (and (not= :push/live mode) (not= mode (now)))
+                                 (press! (get buttons mode)))
+                               [id (now)])))]
+        (if (every? #(= mode %) (vals sessions))
+          (cond-> {:status :accepted :sessions sessions} command-id (assoc :command-id command-id))
+          (reject :push-mode-not-reached (str "A Push did not reach " title) {:sessions sessions}))))))
 
 (defn- midi-lease
   "[transport handle] of a device session's open MIDI lease, or nil."
@@ -7105,6 +7574,22 @@
                             nil)
             options (cond-> options
                       (#{:push-2 :push-3} kind) (assoc :period-button (or period-button false)))
+            ;; Every Push 3 button works without a capture (#1447): roles, learn and bindings
+            ;; see it. Added after the Period default, which follows the capture alone; a
+            ;; session still needs a capture with at least one control.
+            options (cond-> options
+                      (and (= :push-3 kind) (not (false? (:factory-buttons? options)))
+                           (map? (:layout options)) (some #(and (map? %) (seq %)) (vals (:layout options))))
+                      (update :layout push-3-roles/factory-layout))
+            ;; Session opens the cue grid and Browse the Studio mode by default (#1447).
+            options (cond-> options
+                      (= :push-3 kind)
+                      (push-3-roles/with-default-modes {:cue-grid push-3-surface/validate-options!
+                                                        :step-editor push-3-surface/validate-step-editor!
+                                                        :studio-mode push-3-surface/validate-studio-mode!}
+                                                       (get-in (:model @(:state runtime)) (conj action-bindings/settings-path :push-3))))
+            ;; :step-editor false keeps the default step editor off (#1447).
+            options (cond-> options (false? (:step-editor options)) (dissoc :step-editor))
             ;; The Push 3 Select/Reorder pad grid (#545), validated before any port opens.
             push-3-grid? (and (= :push-3 kind) (some? (:cue-grid options)))
             _ (when push-3-grid? (push-3-surface/validate-options! options))
@@ -7123,9 +7608,12 @@
             _ (when (and (some? (:step-editor options)) (not= :push-3 kind))
                 (throw (ex-info "The step editor is available on Push 3 only" {:kind kind :code :invalid-step-editor})))
             _ (when (= :push-3 kind) (push-3-surface/validate-step-editor! options))
+            _ (when (and (some? (:studio-mode options)) (not (#{:push-2 :push-3} kind)))
+                (throw (ex-info "The Studio mode is available on Push 2 and Push 3 only" {:kind kind :code :invalid-studio-mode})))
             _ (when (and (some? (:macro-editor options)) (not= :push-3 kind))
                 (throw (ex-info "The macro editor is available on Push 3 only" {:kind kind :code :invalid-macro-editor})))
             _ (when (= :push-3 kind) (push-3-surface/validate-macro-editor! options))
+            _ (when (= :push-3 kind) (push-3-surface/validate-studio-mode! options))
             _ (when push-2-surface? (push-2-surface/validate-options! options))
             _ (when (and (= :push-3 kind) (some? (:capture-button options)))
                 (push-3-surface/validate-capture! options))
@@ -7133,10 +7621,13 @@
                                  (or push-3-grid? push-period? (some? (:capture-button options)) (true? (:cue-variation-pads? options))
                                      (some? (:vector-encoders options)) (some? (:staged-cue-launch options))
                                      (some? (:period-buttons options)) (some? (:step-editor options))
-                                     (some? (:macro-editor options)) (some? (:action-bindings options))
+                                     (some? (:macro-editor options)) (some? (:studio-mode options))
+                                     (some? (:action-bindings options))
                                      ;; Bindings the show stores for Push 3 (#1326).
                                      (seq (get-in (:model @(:state runtime)) (conj action-bindings/settings-path :push-3)))
                                      (some? (:velocity-button options))
+                                     ;; Factory roles and the button backlight (#1447).
+                                     (not (false? (:factory-buttons? options)))
                                      (push-3-surface/timeline-encoder! options)))
             push-3-history? (and (= :push-3 kind) (push-3-surface/history-button! options))
             surface-grid? (or push-2-grid? push-3-grid?)
@@ -7148,7 +7639,7 @@
             open! (case kind :push-2 (if push-2-surface? push-2-surface/connect! devices/open-push-2!)
                          :push-3 (if (or push-3-surface? push-3-history?) push-3-surface/connect! devices/open-push-3!)
                          :push-3-midi devices/open-push-3-midi! :seaboard devices/open-seaboard! :x-touch x-touch/connect!
-                         :midi devices/open-midi! :osc devices/open-osc! :sensor devices/open-sensor!
+                         :midi action-bindings/connect-midi! :osc devices/open-osc! :sensor devices/open-sensor!
                          (throw (ex-info "Unknown device kind" {:kind kind})))
             push-3-variation-pads? (and (= kind :push-3) (true? (:cue-variation-pads? options)))
             ;; Validates the cue channel bindings before any port opens.
@@ -7170,7 +7661,13 @@
                       ;; A selection the Push picks itself is published without waiting on the owner.
                       surface-grid? (assoc :surface-id id :publish! #(surface-command! runtime epoch id %))
                       ;; Studio's learn (#1326): the next free button press names a control.
-                      (or push-2-surface? push-3-surface?)
+                      ;; The Push Studio mode reads the claiming tab's report (#1415).
+                      (and (#{:push-2 :push-3} kind) (map? (:studio-mode options)))
+                      (update :studio-mode assoc :report #(studio-report runtime) :refusal #(studio-refusal runtime))
+                      ;; The factory Save button's light (#1447).
+                      (= :push-3 kind) (assoc :save-status #(let [status (push-save-status runtime)]
+                                                              (when (= id (:session-id status)) status)))
+                      (or push-2-surface? push-3-surface? (= :midi kind))
                       (assoc action-bindings/learning-key (fn [time-ms] (controller-learning? runtime time-ms)))
                       ;; Capture runs outside the session lock, after the press (#671).
                       ;; Sending to Live from Push, (capture-action! runtime :send {:handoff? true}), is tracked in #706.
@@ -7215,6 +7712,10 @@
                                                                             (and (= :cue/launch (:op command))
                                                                                  (contains? command :grid)))
                                                              deferred? (or period-edit? quantized?
+                                                                           ;; Pressing this Push's own overlay buttons needs its lock (#1326).
+                                                                           (= :push/mode-set (:op command))
+                                                                           ;; A Push save writes a file; never under the session lock (#1447).
+                                                                           (= :show/save (:op command))
                                                                            (and x-touch? gesture?
                                                                                 (or (= :gesture/sample (:op command))
                                                                                     (::x-touch/retried-begin? command))))
@@ -7224,16 +7725,26 @@
                                                                                  (push-staging/stage-operations (:op command)))
                                                              step-edit? (= :composition/step (:op command))
                                                              draft-save? (= :composition/save-draft (:op command))
+                                                             record? (= :composition/record (:op command))
                                                              velocity-target? (= :expressive/velocity-target (:op command))
                                                              learned? (= :controllers/learned (:op command))
+                                                             learn-toggle? (= :controllers/learn-toggle (:op command))
                                                              reply (cond
                                                                      learned?
                                                                      (doto (promise) (deliver (controller-learned! runtime id command)))
+
+                                                                     learn-toggle?
+                                                                     ;; A Push's Learn button (#1447): the learned control opens Studio's palette.
+                                                                     (doto (promise) (deliver (controller-learn-toggle! runtime)))
 
                                                                      velocity-target?
                                                                      ;; Hold the velocity button and touch an encoder (#470).
                                                                      (submit! runtime :expressive-velocity-target
                                                                               (select-keys payload [:device-id :cue-id :param :defaults :legacy-velocity? :expected-epoch]))
+
+                                                                     record?
+                                                                     ;; Push 3 Record (#1447) saves what it recorded through the owner.
+                                                                     (submit! runtime :composition-record (select-keys payload [:instance-ids :expected-epoch]))
 
                                                                      draft-save?
                                                                      ;; The macro draft overlay (#546) saves through the owner.
@@ -7292,6 +7803,15 @@
                      ;; Its Push mode, for bindings and Studio (#1326).
                      (= :push-2 kind) (assoc ::push-mode push-2-surface/mode)
                      (= :push-3 kind) (assoc ::push-mode push-3-surface/mode)
+                     ;; The overlay buttons push-mode-set! presses (#1326).
+                     push-2-surface? (assoc ::push-mode-buttons (push-2-surface/mode-buttons options))
+                     push-3-surface? (assoc ::push-mode-buttons (push-3-surface/mode-buttons options)
+                                            ;; Button colours for Studio's mirror (#1439).
+                                            ::push-button-colors (push-3-surface/button-colors options)
+                                            ::push-bindable push-3-surface/bindable-buttons)
+                     ;; Sessions whose free controls learn and run stored bindings (#1326).
+                     ;; Same test as the learn hook above.
+                     (or push-2-surface? push-3-surface? (= :midi kind)) (assoc ::controller-kind kind)
                      (or x-touch? surface-grid?) (assoc ::surface-id id)
                      push-3-variation-pads? (assoc ::pad-overlay-operator operator-id)
                      restore-lease (assoc ::restore-lease restore-lease))
@@ -8730,7 +9250,7 @@
   the bridge's companion under the bridge's own sync session, in order with
   its polls, so they never take the companion's callbacks from the bridge.
   Refused as :not-connected until the bridge is connected (sync-action!
-  :start, or Studio's Connect enabled adapters). An optional predicate
+  :start, or Connect on Studio's Adapters row). An optional predicate
   fences requests that belong to a particular show session."
   ([runtime] (live-bridge-connection runtime nil))
   ([runtime admit?]
@@ -9151,7 +9671,8 @@
    (let [recovery-options (recovery/options (:recovery options))
          sink (open-sink! options)
          runtime (try (create-runtime (merge {:adaptive-keyframes {:enabled? true} :background-compile true :background-observers true
-                                              :prepare-launches true :preference-ledger (preference/default-path)} options
+                                              :prepare-launches true :grid-lookahead-frames 4
+                                              :preference-ledger (preference/default-path)} options
                                              {:sink sink :independent-output? true}))
                       (catch Throwable error
                         (when sink

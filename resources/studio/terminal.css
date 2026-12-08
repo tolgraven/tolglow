@@ -11,11 +11,12 @@
 .studio-terminal {
   background: var(--bruvbox-bg);
   border: var(--line-width-hair) solid var(--bruvbox-bg2);
-  border-radius: var(--radius-s);
+  border-radius: var(--radius);
   display: flex;
   flex-direction: column;
   min-width: 0;
   overflow: hidden;
+  position: relative;
 }
 
 /* The xterm theme background is --bruvbox-bg too, so the part of the box
@@ -26,6 +27,7 @@
   min-block-size: 11.5rem;
   min-width: 0;
   overflow: hidden;
+  padding: var(--space-xs) var(--space-s);
   resize: vertical;
   width: 100%;
 }
@@ -33,12 +35,31 @@
 .studio-terminal .xterm {
   background: var(--bruvbox-bg);
   height: 100%;
-  padding: var(--space-xxs) 0 var(--space-xxs) var(--space-xs);
+  padding: var(--space-xs) var(--space-s);
+}
+
+/* xterm's FitAddon subtracts only .xterm's own padding, so the screen's
+   padding moves onto .xterm when that engine is mounted. */
+.studio-terminal__screen:has(> .xterm) {
+  padding: 0;
 }
 
 /* xterm.css paints the viewport black, which shows around the cell grid. */
 .studio-terminal .xterm .xterm-viewport {
   background-color: var(--bruvbox-bg);
+}
+
+.studio-terminal__idle {
+  color: var(--muted);
+  display: grid;
+  font-size: var(--font-s);
+  inset: 0;
+  margin: 0;
+  place-content: center;
+  pointer-events: none;
+  position: absolute;
+  text-align: center;
+  z-index: var(--z-raised);
 }
 
 .studio-terminal__note {
@@ -67,7 +88,7 @@
 }
 
 .studio-terminal__title {
-  align-items: center;
+  align-items: baseline;
   display: flex;
   font-size: var(--font-xs);
   gap: var(--space-xs);
@@ -88,9 +109,10 @@
 }
 
 .studio-terminal__state {
+  align-self: center;
   background: var(--muted);
   block-size: .5em;
-  border-radius: 50%;
+  border-radius: var(--radius-round);
   flex: none;
   inline-size: .5em;
 }
@@ -123,13 +145,9 @@
 }
 
 /* Top-layer popover; anchored under its button where anchor positioning
-   exists, centred by the browser otherwise. */
+   exists, centred by the browser otherwise. Surface, rim and shadow come
+   from .glass. */
 .studio-terminal__popover {
-  background: var(--bruvbox-bg-medium);
-  border: var(--line-width-hair) solid var(--line);
-  border-radius: var(--radius-m);
-  box-shadow: 0 .85rem 2.85rem rgb(0 0 0 / 65%);
-  color: var(--text);
   gap: var(--space-xs);
   inline-size: min(34rem, calc(100vw - 2 * var(--space-m)));
   padding: var(--space-s);
@@ -142,7 +160,7 @@
 @supports (anchor-name: --a) {
   .studio-terminal__popover {
     inset: auto;
-    margin: var(--space-xxs) 0 0;
+    margin: 0;
     position-anchor: --studio-terminal-options;
     position-try-fallbacks: flip-block;
     right: anchor(right);

@@ -1,0 +1,53 @@
+/* Liquid glass surface (docs/style-guide.md section 11). Tokens live in
+   tokens.css; override any --glass-* on the element or a scope.
+
+   The base rule is the whole surface on Safari, iPad and Firefox: tint over a
+   blurred, saturated backdrop. On Chromium ui/glass.cljs `attach!` sets
+   --glass-filter to an SVG filter that refracts through the bezel, blurs and
+   saturates in one pass, replacing the CSS blur. The rim is an inset
+   highlight on the top edge, the shadow is deliberately light. */
+.glass {
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  backdrop-filter: var(--glass-filter, blur(var(--glass-blur)) saturate(var(--glass-saturate)));
+  background-color: color-mix(in srgb, var(--glass-tint) var(--glass-opacity), transparent);
+  border: var(--line-width-hair) solid var(--glass-line);
+  border-radius: var(--glass-radius);
+  box-shadow: inset 0 var(--line-width-hair) 0 var(--glass-rim), var(--glass-shadow);
+  color: var(--fg-0);
+}
+
+/* Lighter, for surfaces over content the user should keep seeing. */
+.glass--clear {
+  --glass-opacity: 55%;
+}
+
+/* Nearly opaque, for dense text such as menus and long forms. */
+.glass--solid {
+  --glass-opacity: 94%;
+}
+
+/* The hidden <svg> that holds every glass filter. */
+.glass-defs {
+  height: 0;
+  overflow: hidden;
+  pointer-events: none;
+  position: absolute;
+  width: 0;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .glass {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    background-color: var(--glass-tint);
+  }
+}
+
+@media (forced-colors: active) {
+  .glass {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    background-color: Canvas;
+    border-color: CanvasText;
+  }
+}

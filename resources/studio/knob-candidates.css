@@ -1,31 +1,144 @@
-/* Generated knob candidates (#667): src/studio/tolglow/studio/knob_candidates.cljs */
-.knob-candidates-panel{margin-top:1.4286rem}
-.candidates-body{display:grid;gap:.8572rem;padding:var(--space-m) 1.1429rem 1.1429rem}
-.candidate-form{display:flex;flex-wrap:wrap;align-items:flex-end;gap:.5715rem}
-.candidate-form label{display:grid;gap:.2858rem;font-size:.7143rem;color:var(--muted)}
-.candidate-form select,.candidate-form input{font-size:.7858rem;padding:.4286rem var(--space-xs);min-height:2.5715rem}
-.candidate-form input{width:6rem}
-.candidate-cues,.candidate-recipes{display:flex;flex-wrap:wrap;align-items:center;gap:.4286rem}
-.candidate-cue{font-size:.7858rem;padding:.3572rem .6429rem;min-height:2.2858rem;border:var(--line-width-hair) solid var(--line);border-radius:71.3572rem;background:transparent;color:var(--muted);cursor:pointer}
-.candidate-cue[aria-pressed=true]{border-color:var(--accent);color:var(--text);background:var(--raised)}
-.candidate-card{border:var(--line-width-hair) solid var(--line);border-radius:.7143rem;background:var(--raised);padding:.8572rem var(--space-m);display:grid;gap:.5715rem}
-.candidate-head{display:grid;gap:.2858rem}
-.candidate-name{font-size:.9286rem;padding:.4286rem var(--space-xs)}
-.candidate-sweep{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:.7143rem;font-size:.7858rem;color:var(--muted)}
-.candidate-links{list-style:none;margin:0;padding:0;display:grid;gap:.5715rem}
-.candidate-link{border-top:var(--line-width-hair) solid var(--line);padding-top:.5715rem;display:grid;gap:.2858rem}
-.candidate-link-head{display:flex;align-items:baseline;gap:.5715rem;font-size:.7858rem}
-.candidate-link-label{color:#bbc6b5;min-width:0;overflow-wrap:anywhere;margin-right:auto}
-.candidate-role{font-size:.7143rem;color:var(--muted);border:var(--line-width-hair) solid var(--line);border-radius:71.3572rem;padding:.0715rem var(--space-xs);white-space:nowrap}
-.candidate-link-value{font-variant-numeric:tabular-nums;color:var(--text);white-space:nowrap}
-.candidate-link-shape{display:flex;flex-wrap:wrap;align-items:center;gap:.5715rem;font-size:.7858rem;font-variant-numeric:tabular-nums}
-.candidate-link-shape .text-button{margin-left:auto}
-.candidate-swatches{display:inline-flex;gap:.1429rem}
-.candidate-swatch{width:1rem;height:1rem;border-radius:.2143rem;border:var(--line-width-hair) solid var(--line)}
-.candidate-why{margin:0;color:var(--muted)}
-.candidate-pair{color:var(--accent)}
-.candidate-insufficient{border:var(--line-width-hair) dashed var(--line);border-radius:.7143rem;padding:.7143rem .8572rem;font-size:.8572rem}
-.candidate-insufficient p{margin:0 0 .4286rem}
-.candidate-excluded{margin:0;padding-left:1.1429rem;display:grid;gap:.1429rem;font-size:.7858rem}
-@media(pointer:coarse){.candidate-form select,.candidate-form input,.candidate-name{min-height:3.1429rem;font-size:1.1429rem}.candidate-cue,.knob-candidates-panel .text-button,.knob-candidates-panel .button{min-height:3.1429rem;min-width:3.1429rem}}
-@media(max-width:32.5rem){.candidate-sweep{grid-template-columns:1fr auto}.candidate-sweep>span{grid-column:1/-1}}
+/* Suggest a multi-param (#667): src/studio/tolglow/studio/knob_candidates.cljs.
+   The header's + Multi-param group, the draft card at the top of the
+   Multi-params list and its one-line destination rows. */
+
+.knobs-panel .panel-top>.suggest-actions {
+  flex-wrap: nowrap;
+  margin-left: auto;
+}
+
+.suggest-actions>.button {
+  font-size: var(--font-xs);
+  min-height: 2.25rem;
+}
+
+.suggest-actions>.button:not(:first-child) {
+  padding-inline: .6rem;
+}
+
+.suggestion {
+  background: var(--raised);
+  border: var(--line-width-hair) dashed var(--accent);
+  border-radius: var(--radius);
+  display: grid;
+  gap: .5rem;
+  padding: .6rem .75rem .75rem;
+}
+
+.suggestion__head {
+  align-items: center;
+  display: grid;
+  gap: .6rem;
+  grid-template-columns: minmax(0,1fr) minmax(0,auto) auto;
+}
+
+.suggestion__name {
+  background: transparent;
+  border: 0;
+  border-bottom: var(--line-width-hair) solid transparent;
+  border-radius: 0;
+  color: var(--text);
+  font-size: var(--font-m);
+  font-weight: 500;
+  min-width: 0;
+  padding: .2rem 0;
+}
+
+.suggestion__name:hover {
+  border-bottom-color: var(--line);
+}
+
+.suggestion__name:focus-visible {
+  border-bottom-color: var(--accent);
+  outline: 0;
+}
+
+.suggestion__meta {
+  color: var(--muted);
+  font-size: var(--font-xxs);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.suggestion__head>.button-group {
+  flex-wrap: nowrap;
+}
+
+.suggestion__head>.button-group>.button {
+  font-size: var(--font-xs);
+  min-height: 2.25rem;
+}
+
+.suggestion__head>.button-group>.button:not(:first-child) {
+  padding-inline: .6rem;
+}
+
+.suggestion .suggestion__sweep {
+  min-height: 1.75rem;
+}
+
+.suggestion .knob-add-link summary {
+  padding: .35rem 0 0;
+}
+
+.suggestion-empty {
+  border: var(--line-width-hair) dashed var(--line);
+  border-radius: var(--radius);
+  display: grid;
+  font-size: var(--font-s);
+  gap: .4rem;
+  padding: .6rem .75rem;
+}
+
+.suggestion-empty p {
+  margin: 0;
+}
+
+.suggestion-empty summary {
+  color: var(--muted);
+  cursor: pointer;
+  font-size: var(--font-xs);
+}
+
+.suggestion-empty ul {
+  display: grid;
+  font-size: var(--font-xs);
+  gap: .1rem;
+  margin: .3rem 0 0;
+  padding-left: 1rem;
+}
+
+.suggestion-empty>.text-button {
+  justify-self: start;
+}
+
+@media(pointer:coarse) {
+  .suggest-actions>.button,
+  .suggestion__head>.button-group>.button {
+    min-height: var(--control-h);
+  }
+  .suggestion .suggestion__sweep,
+  .suggestion__name,
+  .suggestion-empty summary,
+  .suggestion-empty>.text-button {
+    min-height: var(--control-h);
+  }
+  .suggestion__name {
+    font-size: var(--font-l);
+  }
+}
+
+@media(max-width:32.5rem) {
+  .suggestion__head {
+    grid-template-columns: minmax(0,1fr) auto;
+  }
+  .suggestion__meta {
+    grid-column: 1;
+    grid-row: 2;
+  }
+  .suggest-actions>.button:first-child {
+    font-size: var(--font-xxs);
+  }
+}

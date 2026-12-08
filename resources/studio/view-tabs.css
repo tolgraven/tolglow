@@ -1,97 +1,148 @@
 /* Views of one show in tabs (tolglow.studio.view-tabs, #669). One strip under
    the top bar; every tab shares the page's connection and preview engine. */
+/* The strip follows the bar convention (shell-bars.css): tabs and actions are
+   square segments that fill the strip from the top bar's line to its own,
+   joined by hairlines, like Blackout and History above them. */
 .view-tabs {
-  display: flex;
-  align-items: center;
-  gap: .4286rem;
-  padding: .4286rem 1.4286rem 0;
+  align-items: stretch;
   border-bottom: var(--line-width-hair) solid var(--line);
-  min-height: 2.8572rem;
-}
-.view-tab-list {
   display: flex;
-  align-items: flex-end;
-  gap: .1429rem;
+  gap: 0;
+  min-height: var(--control-h);
+  padding: 0;
+}
+
+.view-tab-list {
+  align-items: stretch;
+  display: flex;
+  gap: 0;
   min-width: 0;
   overflow-x: auto;
   scrollbar-width: none;
 }
-.view-tab-list::-webkit-scrollbar { display: none; }
+
+.view-tab-list::-webkit-scrollbar {
+  display: none;
+}
+
 .view-tab {
-  position: relative;
-  display: flex;
   align-items: center;
-  gap: var(--space-xs);
-  flex: 0 1 auto;
-  min-width: 0;
-  max-width: 14.2858rem;
-  min-height: 2.4286rem;
-  padding: 0 .4286rem 0 .7858rem;
-  border: var(--line-width-hair) solid transparent;
-  border-bottom: 0;
-  border-radius: .5715rem .5715rem 0 0;
   background: none;
+  border: 0;
+  border-radius: 0;
+  border-right: var(--line-width-hair) solid var(--line);
   color: var(--muted);
-  font-size: .8572rem;
   cursor: pointer;
+  display: flex;
+  flex: 0 1 auto;
+  font-size: var(--font-s);
+  gap: var(--space-xs);
+  max-width: 14.2858rem;
+  min-width: 0;
+  padding: 0 var(--space-xs) 0 var(--space-m);
+  position: relative;
 }
-.view-tab:hover { background: #1d221c; color: var(--text); }
+
+.view-tab:hover {
+  background: var(--bg-3);
+  color: var(--text);
+}
+
+/* Selected: the filled segment, with the accent drawn along its foot. */
 .view-tab.selected {
-  background: var(--panel);
-  border-color: var(--line);
+  background: var(--bg-4);
+  box-shadow: inset 0 calc(-1 * var(--line-width)) 0 var(--accent);
   color: var(--accent);
-  margin-bottom: -.0715rem;
-  padding-bottom: .0715rem;
 }
-.view-tab:focus-visible { outline: var(--line-width) solid var(--accent); outline-offset: -.1429rem; }
+
+.view-tab:focus-visible {
+  outline: var(--line-width) solid var(--accent);
+  outline-offset: calc(-1 * var(--line-width));
+}
+
+/* A full-height segment doesn't sink on press (the global button nudge
+   would open a sliver under the top bar's line). */
+:is(.view-tab, .view-tab-action):active {
+  transform: none;
+}
+
 .view-tab-icon {
-  display: block;
-  width: 1.0715rem;
-  height: 1.0715rem;
-  flex: none;
-  background-color: currentColor;
   -webkit-mask: var(--nav-icon) center / contain no-repeat;
+  background-color: currentColor;
+  display: block;
+  flex: none;
+  height: 1.0715rem;
   mask: var(--nav-icon) center / contain no-repeat;
+  width: 1.0715rem;
 }
-.view-tab-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.view-tab-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* A pointer shortcut; keyboard and assistive technology use Close tab or Delete. */
 .view-tab-close {
+  border-radius: var(--radius);
   display: grid;
-  place-items: center;
   flex: none;
-  width: 1.4286rem;
+  font-size: var(--font-xs);
   height: 1.4286rem;
-  border-radius: .3572rem;
-  font-size: 1.0715rem;
   line-height: 1;
   opacity: .55;
+  place-items: center;
+  width: 1.4286rem;
 }
-.view-tab-close:hover { opacity: 1; background: #2a3127; }
+
+.view-tab-close:hover {
+  background: var(--bg-5);
+  opacity: 1;
+}
+
 .view-tab-action {
-  flex: none;
-  min-width: 2.1429rem;
-  min-height: 2.1429rem;
-  border: var(--line-width-hair) solid transparent;
-  border-radius: .5rem;
   background: none;
+  border: 0;
+  border-radius: 0;
+  border-right: var(--line-width-hair) solid var(--line);
   color: var(--muted);
-  font-size: 1.2858rem;
-  line-height: 1;
   cursor: pointer;
+  flex: none;
+  font-size: var(--font-m);
+  line-height: 1;
+  min-width: var(--control-h);
 }
-.view-tab-action:hover:not(:disabled) { color: var(--text); background: #1d221c; }
-.view-tab-action:disabled { opacity: .35; cursor: default; }
-.view-tab-action.text-button { font-size: .7858rem; padding: 0 .5715rem; }
+
+.view-tab-action:hover:not(:disabled) {
+  background: var(--bg-3);
+  color: var(--text);
+}
+
+.view-tab-action:disabled {
+  cursor: default;
+}
+
+.view-tab-action.text-button {
+  font-size: var(--font-xs);
+  gap: 0;
+  padding: 0 var(--space-m);
+}
 
 @media (max-width: 37.5rem) {
-  .view-tabs { padding: .2858rem .5715rem 0; gap: .1429rem; }
-  .view-tab { max-width: 11.4286rem; }
   /* Background tabs keep their icon; the active tab keeps its name and close button. */
-  .view-tab.selected { flex: none; }
-  .view-tab:not(.selected) .view-tab-label,
-  .view-tab:not(.selected) .view-tab-close { display: none; }
-  .view-tab { min-height: 3.1429rem; padding: 0 .5715rem; }
-  .view-tab-action { min-width: 3.1429rem; min-height: 3.1429rem; }
+  .view-tab {
+    max-width: 11.4286rem;
+    min-height: var(--control-h);
+    padding: 0 var(--space-s);
+  }
+
+  .view-tab.selected {
+    flex: none;
+  }
+
+  .view-tab:not(.selected) :is(.view-tab-label, .view-tab-close) {
+    display: none;
+  }
 }
 
 /* A preview-only show's device controls (#669). */
@@ -102,7 +153,7 @@
 /* The operator sizes this window, so the view fills it (no 1600 px cap). */
 body.view-window>#main { max-width: none; min-height: 100vh; padding: 1.1429rem 1.4286rem; box-sizing: border-box; }
 body.view-window>#main>.panel-window-content>.view { max-width: none; }
-.view-tab-detached { font-size: .7858rem; color: var(--muted); }
+.view-tab-detached { font-size: var(--font-xs); color: var(--muted); }
 .view-window-placeholder>.panel { padding: 1.1429rem 1.4286rem; }
 .view-window-placeholder .button-row { display: flex; gap: .5715rem; align-items: center; flex-wrap: wrap; }
 .view-window-placeholder .button { min-height: 3.1429rem; }

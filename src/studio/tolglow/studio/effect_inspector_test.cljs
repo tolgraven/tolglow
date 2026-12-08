@@ -1,5 +1,6 @@
 (ns tolglow.studio.effect-inspector-test
-  (:require [cljs.test :refer-macros [deftest is]]
+  (:require [tolglow.studio.test-reactive :as reactive]
+            [cljs.test :refer-macros [deftest is]]
             [re-frame.db :as rf-db]
             [tolglow.studio.effect-inspector :as inspect]))
 
@@ -45,7 +46,7 @@
                                                       :modulation {:overrides {"precision:1" {:pan (/ 32768 65535)}}}}}})
       (let [[_ _ _ effects] (inspect/panel {:instances [instance]} instance [])
             [view & args] (first effects)
-            nodes (tree-seq sequential? seq (apply view args))]
+            nodes (tree-seq sequential? seq (reactive/reactive #(apply view args)))]
         (is (some #{[:span "pan" [:b "0.50001"]]} nodes))
         (is (some #{[:span "rate" [:b "0.123"]]} nodes)))
       (finally (reset! rf-db/app-db previous)))))

@@ -146,11 +146,11 @@
                                                         (map wire-id (keys (get-in effect [:shader :uniforms])))))
       ". Write fragColor."]
      [:div.form-row
-      [:button.text-button {:type "button" :disabled (:busy? audition)
+      [:button.text-button {:data-icon "headphones" :type "button" :disabled (:busy? audition)
                             :on-click #(rf/dispatch [::audition effect glsl])} "Audition compile"]
-      [:button.button {:type "button" :disabled (or (:saving? state) (= glsl (get-in effect [:shader :glsl])))
+      [:button.button {:data-icon "save" :type "button" :disabled (or (:saving? state) (= glsl (get-in effect [:shader :glsl])))
                        :on-click #(rf/dispatch [::save effect glsl])} "Save version"]
-      [:button.text-button {:type "button" :on-click #(rf/dispatch [::ui [:editor (:id effect)] nil])} "Close"]]
+      [:button.text-button {:data-icon "x" :type "button" :on-click #(rf/dispatch [::ui [:editor (:id effect)] nil])} "Close"]]
      (cond
        (:busy? audition) [:p.small.muted "Compiling on the show's GPU worker…"]
        (true? (:compiled? audition)) [:p.shader-ok "Compiles. Save to run it."]
@@ -179,13 +179,13 @@
         (when (:log error) [:pre (:log error)])])
      [:div.form-row
       (if (seq running)
-        [:button.button {:type "button"
+        [:button.button {:data-icon "square" :type "button"
                          :on-click #(doseq [i running] (rf/dispatch [::stop (:id i)]))} "Stop"]
-        [:button.button {:type "button" :disabled (nil? cue)
+        [:button.button {:data-icon "play" :type "button" :disabled (nil? cue)
                          :on-click #(rf/dispatch [:studio/launch (:id cue) "persistent" {:grid "off"}])} "Launch"])
-      [:button.text-button {:type "button" :on-click #(rf/dispatch [::ui [:enlarged] feed])} "Enlarge"]
+      [:button.text-button {:data-icon "maximize-2" :type "button" :on-click #(rf/dispatch [::ui [:enlarged] feed])} "Enlarge"]
       [:a.text-button {:href (output-url feed) :target "_blank" :rel "noopener"} "Projector output"]
-      [:button.text-button {:type "button" :on-click #(rf/dispatch [::ui [:editor (:id effect)] (or editing {})])} "Edit GLSL"]
+      [:button.text-button {:data-icon "pencil" :type "button" :on-click #(rf/dispatch [::ui [:editor (:id effect)] (or editing {})])} "Edit GLSL"]
       [:button.text-button {:type "button" :aria-expanded (boolean (get-in ui [:uniforms-open (:id effect)]))
                             :on-click #(rf/dispatch [::ui [:uniforms-open (:id effect)] (not (get-in ui [:uniforms-open (:id effect)]))])}
        "Uniforms, size and rate"]]
@@ -203,7 +203,7 @@
     [:span (wire-id feed)]
     [:a.text-button {:href (output-url feed) :target "_blank" :rel "noopener"
                      :on-click #(.stopPropagation %)} "Open projector output"]
-    [:button.text-button {:type "button"} "Close"]]])
+    [:button.text-button {:data-icon "x" :type "button"} "Close"]]])
 
 (defn panel []
   (let [effects @(rf/subscribe [::effects]) cues @(rf/subscribe [::cues])

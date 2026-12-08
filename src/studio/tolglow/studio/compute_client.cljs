@@ -1,7 +1,8 @@
 (ns tolglow.studio.compute-client
   "Explicit, foreground-only participation in the local lighting host's compute pool."
   (:require [re-frame.core :as rf]
-            [reagent.core :as r]))
+            [reagent.core :as r]
+            [tolglow.studio.ui.row :as row]))
 
 (defonce ^:private current (atom nil))
 
@@ -57,8 +58,8 @@
         (when replies
           [:p (str replies " results sent · " rows " fixture rows")])
         (if joined?
-          [:button.button {:type "button" :on-click #(stop! "stopped" "Disconnected")} "Leave pool"]
-          [:form {:on-submit (fn [e]
+          [:button.button {:data-icon "log-out" :type "button" :on-click #(stop! "stopped" "Disconnected")} "Leave pool"]
+          [:form.compute-join {:on-submit (fn [e]
                                (.preventDefault e)
                                (let [input @field token (.-value input)]
                                  (set! (.-value input) "")
@@ -66,4 +67,13 @@
            [:label "Compute token"
             [:input {:type "password" :required true :min-length 24 :max-length 1024
                      :ref #(reset! field %) :auto-complete "off"}]]
-           [:button.button {:type "submit"} "Contribute this GPU"]])]])))
+           [:button.button {:data-icon "cloud-upload" :type "submit"} "Contribute this GPU"]])]])))
+
+(defn row
+  "Render compute as a Connections row."
+  []
+  (let [[phase] @(rf/subscribe [::status])]
+    [row/row {:id "connections/compute" :title "Render compute"
+              :status (case phase "active" :success "joining" :info "error" :error :faint)
+              :values [["" (case phase "active" "contributing" "joining" "joining" "error" "unavailable" "not contributing")]]}
+     [panel]]))

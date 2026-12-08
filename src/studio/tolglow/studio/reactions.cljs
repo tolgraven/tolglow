@@ -5,6 +5,7 @@
             [tolglow.studio.frame-stream :as frame-stream]
             [tolglow.transit :as transit]
             [re-frame.core :as rf]
+            [re-frame.registrar :as registrar]
             [reagent.core :as r]
             [reagent.ratom :as ratom]))
 
@@ -50,6 +51,11 @@
              (when (contains? (:effects context) :db)
                (ensure-valid @db-schema (get-in context [:effects :db])))
              context)))
+
+;; re-frame registers its default event error handler at load, and replacing
+;; it warns "overwriting :error handler", in production builds too. Remove
+;; the default first so the replacement is silent.
+(registrar/clear-handlers :error :event-handler)
 
 (rf/reg-event-error-handler
   (fn [error wrapped]

@@ -127,54 +127,96 @@
    :bass-fine {:band :bass :extract :cycle :points 63} :low-mid {:band :low-mid :extract :cycle}
    :mid {:band :mid :extract :cycle} :full {:band :full :extract :cycle}})
 
+(def budget-bars
+  "Bars per budget run: 12 windows per LFO at 4 beats each, so a max has
+  more than a handful of samples behind it."
+  13)
+
 (defn capture-budget
   "Play a passage in real time, 480-frame blocks at 48 kHz, through the bank
   for six LFOs as the capture thread does, with the real shape worker
   finishing window-end jobs. Returns the capture-side cost per block (bank plus
   hand-off), the cost of the blocks that close windows, each LFO's results and
-  the worst delay from a window's closing block to its published shape, against
-  the window's length."
-  [bpm bars]
-  (let [sample-rate 48000.0 block 480
-        samples (fixtures/passage :delay-synth {:bpm bpm :bars bars})
-        specs (into {} (map (fn [[id spec]] [id (assoc spec :digest (hash spec))])) budget-lfos)
-        submitted (atom {})
-        delays (atom [])
-        results (atom {})
-        worker (shape-worker/start!
-                (fn [result]
-                  (doseq [[id extraction] result]
-                    (swap! results update id (fnil conj []) (:status extraction))
-                    (when-let [at (get @submitted [id (:seq extraction)])]
-                      (swap! delays conj (/ (- (:finished-ns extraction) at) 1.0e6))))))
-        origin (System/nanoTime)]
-    (try
-      (loop [start 0 bank (shape/new-bank sample-rate) costs [] edges []]
-        (if (>= (+ start block) (alength samples))
-          (do ((:stop! worker) true 5000)
-              {:bpm bpm :lfos (count specs) :bands (count (distinct (map :band (vals specs))))
-               :window-ms (* 4 (/ 60000.0 bpm))
-               :block-us (lfo/timing costs) :closing-block-us (lfo/timing edges)
-               :results (into (sorted-map) @results)
-               :shape-delay-ms {:max (reduce max 0.0 @delays) :count (count @delays)}})
-          (let [due (+ origin (long (* 1.0e9 (/ (+ start block) sample-rate))))]
-            (loop [] (let [wait (- due (System/nanoTime))] (when (pos? wait) (Thread/sleep (max 0 (quot wait 1000000)) (int (mod wait 1000000))) (recur))))
-            (let [t0 (System/nanoTime)
-                  {:keys [bank jobs]} (shape/advance-bank bank specs
-                                                          {:samples (java.util.Arrays/copyOfRange samples (int start) (int (+ start block)))
-                                                           :sample-rate sample-rate :started-at-ms (* 1000.0 (/ start sample-rate))
-                                                           :clock {:time-ms 0.0 :beat 0.0 :bpm bpm :playing? true}})
-                  handed (System/nanoTime)
-                  _ (doseq [job jobs] (swap! submitted assoc [(:id job) (:seq job)] handed))
-                  _ ((:submit! worker) jobs)
-                  cost (- (System/nanoTime) t0)]
-              (recur (+ start block) bank (conj costs cost) (cond-> edges (seq jobs) (conj cost)))))))
-      (finally ((:stop! worker) false 1000)))))
+  the delay from a window's closing block to its finished analysis and to its
+  published shape (warm windows, and the first window apart), against the
+  window's length. threads is the shape worker's analysis threads (1 =
+  serial; nil = the worker's default). Capture blocks are also timed by the
+  capture thread's CPU time (p99.9 is the #912 budget), and each window job
+  by wall and CPU time on the thread that ran it, to tell a slow analysis
+  from a descheduled one."
+  ([bpm bars] (capture-budget bpm bars nil))
+  ([bpm bars threads]
+   (let [sample-rate 48000.0 block 480
+         samples (fixtures/passage :delay-synth {:bpm bpm :bars bars})
+         specs (into {} (map (fn [[id spec]] [id (assoc spec :digest (hash spec))])) budget-lfos)
+         cpu (java.lang.management.ManagementFactory/getThreadMXBean)
+         job-times (atom [])
+         submitted (atom {})
+         delays (atom [])
+         published (atom [])
+         results (atom {})
+         worker (shape-worker/start!
+                 (fn [result]
+                   (let [now (System/nanoTime)]
+                     (doseq [[id extraction] result]
+                       (swap! results update id (fnil conj []) (:status extraction))
+                       (when-let [at (get @submitted [id (:seq extraction)])]
+                         (swap! delays conj [(:seq extraction) (/ (- (:finished-ns extraction) at) 1.0e6)])
+                         (swap! published conj [(:seq extraction) (/ (- now at) 1.0e6)])))))
+                 nil
+                 (when threads {:threads threads}))
+         spread (fn [values]
+                  (let [sorted (vec (sort values)) n (count sorted)
+                        at (fn [q] (if (zero? n) 0.0 (nth sorted (max 0 (dec (long (Math/ceil (* q n))))))))]
+                    {:p50 (at 0.5) :p95 (at 0.95) :max (if (zero? n) 0.0 (peek sorted)) :count n}))
+         ;; The first window runs cold (JIT, first allocations); the
+         ;; deadline is about the steady state, so it is reported apart.
+         split (fn [timed]
+                 (let [first-seq (reduce min Long/MAX_VALUE (map first timed))
+                       {cold true warm false} (group-by #(= first-seq (first %)) timed)]
+                   {:warm (spread (map second warm)) :cold-max (reduce max 0.0 (map second cold))}))
+         origin (System/nanoTime)
+         finish-job shape/finish-job]
+     (try
+      (with-redefs [shape/finish-job (fn [job]
+                                       (let [w0 (System/nanoTime) c0 (.getCurrentThreadCpuTime cpu)
+                                             extraction (finish-job job)]
+                                         (swap! job-times conj [(/ (- (System/nanoTime) w0) 1.0e6)
+                                                                (/ (- (.getCurrentThreadCpuTime cpu) c0) 1.0e6)])
+                                         extraction))]
+        (loop [start 0 bank (shape/new-bank sample-rate) costs [] edges [] cpus []]
+          (if (>= (+ start block) (alength samples))
+            (do ((:stop! worker) true 5000)
+                {:bpm bpm :threads (or threads (shape-worker/default-threads)) :lfos (count specs) :bands (count (distinct (map :band (vals specs))))
+                 :window-ms (* 4 (/ 60000.0 bpm))
+                 :block-us (lfo/timing costs) :closing-block-us (lfo/timing edges)
+                 :block-cpu-us (let [sorted (vec (sort cpus)) n (count sorted)]
+                                 {:p50 (/ (nth sorted (quot n 2)) 1000.0)
+                                  :p999 (/ (nth sorted (max 0 (dec (long (Math/ceil (* 0.999 n)))))) 1000.0)
+                                  :max (/ (peek sorted) 1000.0) :count n})
+                 :job-ms {:wall (spread (map first @job-times)) :cpu (spread (map second @job-times))}
+                 :results (into (sorted-map) @results)
+                 :shape-delay-ms (split @delays) :publish-delay-ms (split @published)})
+            (let [due (+ origin (long (* 1.0e9 (/ (+ start block) sample-rate))))]
+              (loop [] (let [wait (- due (System/nanoTime))] (when (pos? wait) (Thread/sleep (max 0 (quot wait 1000000)) (int (mod wait 1000000))) (recur))))
+              (let [t0 (System/nanoTime) c0 (.getCurrentThreadCpuTime cpu)
+                    {:keys [bank jobs]} (shape/advance-bank bank specs
+                                                            {:samples (java.util.Arrays/copyOfRange samples (int start) (int (+ start block)))
+                                                             :sample-rate sample-rate :started-at-ms (* 1000.0 (/ start sample-rate))
+                                                             :clock {:time-ms 0.0 :beat 0.0 :bpm bpm :playing? true}})
+                    handed (System/nanoTime)
+                    _ (doseq [job jobs] (swap! submitted assoc [(:id job) (:seq job)] handed))
+                    _ ((:submit! worker) jobs)
+                    cost (- (System/nanoTime) t0)
+                    cpu-cost (- (.getCurrentThreadCpuTime cpu) c0)]
+                (recur (+ start block) bank (conj costs cost) (cond-> edges (seq jobs) (conj cost)) (conj cpus cpu-cost)))))))
+       (finally ((:stop! worker) false 1000))))))
 
 (defn -main [& [out-dir]]
   (let [directory (io/file (or out-dir "target/audio-lfo-676"))
         runs (vec (for [kind fixtures/passages bpm tempos mode modes] (run kind mode bpm)))
-        budget (mapv #(capture-budget % 5) [70.0 180.0])
+        ;; Serial, two-thread and default workers interleaved in one JVM, two rounds each (#912).
+        budget (vec (for [_round (range 2) bpm [70.0 180.0] threads [1 2 nil]] (capture-budget bpm budget-bars threads)))
         report {:issue 676 :settings settings :bars bars :capture-budget budget :sample-rate 48000.0 :block-frames 480 :fps 60.0
                 :clojure (clojure-version) :java (System/getProperty "java.version")
                 :excluded "device capture and decode, the capture worker's other analysis, owner scheduling, IPC and rendering"
@@ -187,10 +229,16 @@
       (with-open [out (io/output-stream (io/file directory (str (name kind) "-120.wav")))]
         (.write out (fixtures/wav-bytes (fixtures/passage kind {:bpm 120.0 :bars bars}) 48000.0))))
     (println "audio-lfo report" (.getPath directory))
-    (doseq [{:keys [bpm block-us closing-block-us shape-delay-ms window-ms results]} budget]
-      (println (format "budget %3.0f BPM, 6 cycle LFOs: block us %s, closing block us %s, shape delay max %.1f ms of a %.0f ms window, results %s"
-                       bpm (pr-str ((juxt :median :p99 :max) block-us)) (pr-str ((juxt :median :max) closing-block-us))
-                       (double (:max shape-delay-ms)) window-ms (pr-str (update-vals results count)))))
+    (doseq [{:keys [bpm threads block-us block-cpu-us closing-block-us shape-delay-ms publish-delay-ms job-ms window-ms results]} budget
+            :let [cents #(/ (Math/round (* 100.0 (double %))) 100.0)]]
+      (println (format "budget %3.0f BPM, 6 cycle LFOs, %d thread(s): block us %s, block cpu us p50/p99.9/max %s, closing block us %s, job ms wall p50/p95/max %s cpu %s, finished ms warm p50/p95/max %s cold %s, published ms warm p50/p95/max %s cold %s of a %.0f ms window, results %s"
+                       bpm (long threads) (pr-str ((juxt :median :p99 :max) block-us))
+                       (pr-str (mapv cents ((juxt :p50 :p999 :max) block-cpu-us)))
+                       (pr-str ((juxt :median :max) closing-block-us))
+                       (pr-str (mapv cents ((juxt :p50 :p95 :max) (:wall job-ms)))) (pr-str (mapv cents ((juxt :p50 :p95 :max) (:cpu job-ms))))
+                       (pr-str (mapv cents ((juxt :p50 :p95 :max) (:warm shape-delay-ms)))) (cents (:cold-max shape-delay-ms))
+                       (pr-str (mapv cents ((juxt :p50 :p95 :max) (:warm publish-delay-ms)))) (cents (:cold-max publish-delay-ms))
+                       window-ms (pr-str (update-vals results count)))))
     (doseq [{:keys [passage extract bpm windows max-table-jump latency-ms extract-us-per-block sample-us-per-frame]} (:runs report)]
       (println (format "%-14s %-9s %5.0f  %-62s jump %.1e  latency %s ms  extract %s us/block  sample %s us/frame"
                        (name passage) (name extract) bpm (str/join " " (map (comp name :status) windows))

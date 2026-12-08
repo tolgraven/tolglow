@@ -210,9 +210,9 @@
         (when-let [source (:source-effect-id scene)] [:span (label source)])])
      (when (seq (:sources scene)) [source-readings scene])
      [:div.performance-actions
-      [:button.button {:type "button" :disabled (boolean invalid?) :on-click #(rf/dispatch [::send :apply rendered-selection])} (if (:target-var scene) "Set manual target" "Apply target")]
+      [:button.button {:data-icon "check" :type "button" :disabled (boolean invalid?) :on-click #(rf/dispatch [::send :apply rendered-selection])} (if (:target-var scene) "Set manual target" "Apply target")]
       [:button.button {:type "button" :disabled (boolean (or invalid? (nil? scene))) :on-click #(rf/dispatch [::send :vary rendered-selection])} "Something different"]
-      [:button.button {:type "button" :disabled (boolean (or disabled? (nil? scene))) :on-click #(rf/dispatch [::send :release rendered-selection])} "Release group"]]
+      [:button.button {:data-icon "hand" :type "button" :disabled (boolean (or disabled? (nil? scene))) :on-click #(rf/dispatch [::send :release rendered-selection])} "Release group"]]
      (cond (:error state) [:p.performance-error {:role "alert"} (:error state)]
            (:missing-role? option) [:p.performance-hint "This role was removed from the rig. You can release the running scene."]
            occupied? [:p.performance-hint "Another active group owns fixtures in this selection."]

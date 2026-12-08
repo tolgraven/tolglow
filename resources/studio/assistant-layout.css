@@ -19,7 +19,7 @@
 .assistant-setup .chat-compose textarea { min-height: 7.1429rem; }
 
 #view-assistant .provider-intro { padding: 1.1429rem 1.2858rem 0; }
-#view-assistant .provider-intro h2 { font-size: 1.4286rem; line-height: 1.2; margin: 0 0 .3572rem; }
+#view-assistant .provider-intro h2 { font-size: var(--font-xl); line-height: 1.2; margin: 0 0 .3572rem; }
 #view-assistant .provider-fields {
   display: grid; gap: .8572rem;
   padding: 1.1429rem 1.2858rem;
@@ -39,12 +39,6 @@
   min-height: 3.1429rem; display: flex; align-items: center; flex-direction: row; padding: 0;
   color: var(--muted); font-size: .9286rem; font-weight: 500;
 }
-#view-assistant .provider-advanced > summary::after,
-#view-assistant .chat-settings .provider-panel > summary::after {
-  content: "⌄"; margin-left: auto;
-}
-#view-assistant .provider-advanced[open] > summary::after,
-#view-assistant .chat-settings .provider-panel[open] > summary::after { transform: rotate(180deg); }
 #view-assistant .provider-fields .provider-clear {
   display: flex; align-items: center; gap: .7143rem; min-height: 3.1429rem;
 }
@@ -57,7 +51,7 @@
 .provider-save p { flex: 1 1 11.4286rem; margin: 0; line-height: 1.45; }
 #view-assistant .chat-settings .provider-panel > summary {
   min-height: 3.4286rem; display: flex; align-items: center; flex-direction: row; flex-wrap: wrap;
-  gap: .4286rem .8572rem; font-size: .8572rem; padding: .5715rem var(--space-m); overflow-wrap: anywhere;
+  gap: .4286rem .8572rem; font-size: var(--font-s); padding: .5715rem var(--space-m); overflow-wrap: anywhere;
 }
 #view-assistant .chat-settings .provider-panel > summary .section-label { margin: 0; }
 #view-assistant .provider-panel .chat-error { margin: 0; padding: .5715rem; }
@@ -67,7 +61,7 @@
     grid-template-areas: "connection" "conversation" "context";
     grid-template-rows: auto;
   }
-  #view-assistant .provider-fields :is(select,input:not([type="checkbox"])) { font-size: 1.1429rem; }
+  #view-assistant .provider-fields :is(select,input:not([type="checkbox"])) { font-size: var(--font-l); }
   #view-assistant .provider-intro { padding: var(--space-m) var(--space-m) 0; }
   #view-assistant .provider-fields { padding: .9286rem var(--space-m); gap: .7143rem; }
 }
