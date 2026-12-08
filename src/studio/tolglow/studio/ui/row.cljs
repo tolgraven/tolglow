@@ -116,19 +116,25 @@
   [row]
   (let [head (or (.querySelector row ".row__head") row)
         box (.getBoundingClientRect head)
-        over (.elementFromPoint js/document (+ (.-left box) (/ (.-width box) 2)) (+ (.-top box) (/ (.-height box) 2)))]
+        ;; Near the top edge: `row` may be a tall detail pane, not a row.
+        over (.elementFromPoint js/document (+ (.-left box) (/ (.-width box) 2))
+                                (+ (.-top box) (min 12 (/ (.-height box) 2))))]
     (when (and over (not (.contains row over)))
       (let [cover (.getBoundingClientRect (bar-over over))]
-        (.scrollBy js/window 0 (if (<= (.-top cover) (.-top box))
+        ;; A bar in the window's upper half hangs from its top; the head
+        ;; goes under it. One in the lower half (a phone's tab bar) stands
+        ;; on the bottom; the head goes above it.
+        (.scrollBy js/window 0 (if (< (.-top cover) (/ (.-innerHeight js/window) 2))
                                  (- (.-top box) (.-bottom cover))
                                  (- (.-bottom box) (.-top cover))))))))
 
 (defn reveal!
-  "Bring row `id` into view after the next render and, when focus is not
-  already inside it, focus what `focus` selects there (the row's head
-  without one). For a row that something just opened from elsewhere: its
-  editor may have appeared below the fold, and the button that asked for
-  it may be gone, which leaves focus on the page."
+  "Bring row `id` into view after the next render, clear of the shell's
+  bars, and, when focus is not already inside it, focus what `focus`
+  selects there (the row's head without one). For a row that something
+  just opened from elsewhere: its editor may have appeared below the fold,
+  and the button that asked for it may be gone, which leaves focus on the
+  page."
   [id focus]
   (r/after-render
     (fn []
@@ -140,6 +146,22 @@
                   (.focus #js {:preventScroll true})))))))
 
 (rf/reg-fx :row/reveal (fn [[id focus]] (reveal! id focus)))
+
+(defn reveal-detail!
+  "For the detail of selecting rows (`:on-select`): the element with DOM id
+  `detail`, which shows what the chosen row of the list `master` holds.
+  Beside its list nothing moves. Below it (a narrow window), the detail
+  comes into view under the shell's bars, since choosing a row there would
+  otherwise change something off screen. Focus stays where it is."
+  [detail master]
+  (r/after-render
+    (fn []
+      (let [el (.getElementById js/document detail) list (.getElementById js/document master)]
+        (when (and el list (>= (.-top (.getBoundingClientRect el)) (.-bottom (.getBoundingClientRect list))))
+          (.scrollIntoView el #js {:block "start"})
+          (uncover! el))))))
+
+(rf/reg-fx :row/reveal-detail (fn [[detail master]] (reveal-detail! detail master)))
 
 (defn hold
   "Renders nothing. Each time `held?` turns true it pins row `id` open and
@@ -181,18 +203,24 @@
     :lazy?    mount the body only while the row is pinned or the pointer is
               on it, for a body that is costly to keep rendered. The view
               filter then matches such a row by its line alone
+    :on-select  makes this a row that selects: one item of a list whose
+              detail shows elsewhere (a definition and its editor). A click
+              or tap calls it instead of pinning; the body is a peek only
+    :current? this selecting row is the one whose detail is showing
   `body` is what the peek and the pinned row show. A row without a body has
   no chevron and nothing to pin."
   [_ & _]
   ;; Form-2: `peeked` is this row's own, and only a lazy row reads it.
   (let [peeked (r/atom false)]
-    (fn [{:keys [id title status swatch control agent? agent open? body-class on-peek lazy?] :as opts} & body]
+    (fn [{:keys [id title status swatch control agent? agent open? body-class on-peek lazy? on-select current?] :as opts} & body]
       (let [body? (boolean (some some? body))
-            open (and body? (open-state @(rf/subscribe [:row/session id]) @(rf/subscribe [:row/stored]) id open?))
-            pin! #(when-not open (rf/dispatch [:row/pin id true]))
+            open (and body? (not on-select)
+                      (open-state @(rf/subscribe [:row/session id]) @(rf/subscribe [:row/stored]) id open?))
+            pin! (when-not on-select #(when-not open (rf/dispatch [:row/pin id true])))
             element (dom-id id)
             body-id (str element "-body")]
-        [:div.row {:id element :data-row id :data-open (when open "") :class (when body? "row--has-body")
+        [:div.row {:id element :data-row id :data-open (when open "") :data-current (when current? "")
+                   :class [(when body? "row--has-body") (when on-select "row--selects")]
                    :on-mouse-enter (when (or on-peek lazy?)
                                      (fn [_] (when lazy? (reset! peeked true)) (when on-peek (on-peek))))
                    ;; Closing a row under the pointer must not peek it straight
@@ -201,14 +229,17 @@
                                      (when lazy? (reset! peeked false))
                                      (.removeAttribute (.-currentTarget e) "data-shut"))}
          [:div.row__line
-          [:button.row__head {:type "button" :aria-expanded (when body? open) :aria-controls (when body? body-id)
-                              :disabled (not body?)
+          [:button.row__head {:type "button" :aria-expanded (when (and body? (not on-select)) open)
+                              :aria-controls (when (and body? (not on-select)) body-id)
+                              :aria-current (when current? "true")
+                              :disabled (not (or body? on-select))
                               :on-click (fn [e]
-                                          (when open
-                                            ;; Closing ends a lazy body too, though the pointer is still here.
+                                          (when (or open on-select)
+                                            ;; Closing ends a lazy body too, though the pointer is still
+                                            ;; here; so does selecting, whose detail shows elsewhere.
                                             (reset! peeked false)
                                             (some-> (.-currentTarget e) (.closest ".row") (.setAttribute "data-shut" "")))
-                                          (rf/dispatch [:row/pin id (not open)]))}
+                                          (if on-select (on-select) (rf/dispatch [:row/pin id (not open)])))}
            [:span.row__square {:class (when status (str "row__square--" (name status)))
                                :style (when swatch {"--row-swatch" swatch}) :aria-hidden true}]
            [:span.row__title title]

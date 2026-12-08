@@ -2950,3 +2950,39 @@
     (is (nil? (get-in fresh [:ui :definition :baseline])))
     (is (= "{:id" (get-in publish [:studio/http :body :source])))
     (is (nil? (get-in publish [:studio/http :body :expected-version])))))
+
+(deftest a-definition-is-a-cue-when-its-text-names-an-effect
+  (testing "the kind is read from the text"
+    (is (= "cues" (events/definition-kind "{:id :warm :effect-id :ember :params {}}" "effects")))
+    (is (= "effects" (events/definition-kind "{:id :ember :outputs {:dimmer {:op :const :value 1}}}" "cues")))
+    (is (= "effects" (events/definition-kind events/initial-source "cues")))
+    (is (= "cues" (events/definition-kind (events/initial-cue-source {:id :ember :swatch "#f45232"}) "effects"))))
+  (testing "text that is not a map yet keeps what the editor was opened for"
+    (is (= "cues" (events/definition-kind "{:id :warm" "cues")))
+    (is (= "effects" (events/definition-kind "" "effects")))
+    (is (= "cues" (events/definition-kind "[:effect-id]" "cues"))))
+  (testing "New on the Cues group starts a cue for the show's first effect, as source"
+    (let [db (-> base
+                 (assoc-in [:show :effects] [{:id "ember" :name "Ember" :swatch "#f45232"}])
+                 (assoc-in [:ui :definition :mode] :form)
+                 (assoc-in [:ui :definition :pane] :material))
+          made (transition db [:studio/definition-new "cues"])
+          definition (get-in made [:db :ui :definition])]
+      (is (= "cues" (:kind definition)))
+      (is (= "New cue" (:status definition)))
+      (is (= :source (:mode definition)) "the visual builder makes effects")
+      (is (= :definition (:pane definition)) "the editor takes the material designer's place")
+      (is (= :ember (:effect-id (reader/read-string (:source definition)))))
+      (is (= events/definition-detail (:row/reveal-detail made)))))
+  (testing "New on the Effects group keeps the editing mode"
+    (let [made (transition (assoc-in base [:ui :definition :mode] :form) [:studio/definition-new "effects"])]
+      (is (= "effects" (get-in made [:db :ui :definition :kind])))
+      (is (= "New effect" (get-in made [:db :ui :definition :status])))
+      (is (= :form (get-in made [:db :ui :definition :mode])))
+      (is (= "effects" (get-in (transition base [:studio/definition-new]) [:db :ui :definition :kind])))))
+  (testing "publishing sends the kind the text has, whatever the editor was opened for"
+    (let [token (assoc (select-keys (:show base) [:epoch :runtime-id]) :id "t")
+          db (update-in base [:ui :definition] merge {:kind "effects" :publication token :publishing? true})
+          sent (transition db [:studio/publish-source token false nil "{:id :warm :version 1 :effect-id :ember}"])]
+      (is (= "cues" (get-in sent [:studio/http :body :kind])))
+      (is (= "cues" (get-in sent [:db :ui :definition :kind]))))))

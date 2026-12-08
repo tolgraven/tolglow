@@ -6,6 +6,9 @@
    m 900px 56.25rem 64.29rem, l 1200px 75rem 85.71rem, xl 1400px 87.5rem 100rem,
    xxl 1600px 100rem 114.29rem. */
 :root {
+  /* The shell's top bar above 37.5rem; a phone's bar wraps and has no one
+     height. What sticks below the bar starts here. */
+  --topbar-h: 4rem;
   --control-h: 2.75rem;
   --control-h-dense: var(--control-h);
   --control-pad-x: .625rem;

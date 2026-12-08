@@ -48,15 +48,16 @@ async function open(width, height, hasTouch) {
   const page = await browser.newPage({viewport: {width, height}, hasTouch});
   page.on('pageerror', error => errors.push(error.message));
   await page.goto(origin + '/library');
-  await page.locator('.definition-item').first().waitFor();
+  await page.locator('#definition-list .row').first().waitFor();
   return page;
 }
 
 const visualBuilder = page => page.getByRole('button', {name: 'Visual builder', exact: true}).click();
 const form = page => page.locator('#visual-editor');
 const optIn = page => form(page).getByRole('checkbox', {name: 'Evaluate when inputs change'});
-const selectedEffect = (page, version) => page.locator('.definition-item').filter({hasText: title})
-  .filter({hasText: `Effect · v${version}`});
+// The effect's row; a first version shows no version on its line.
+const selectedEffect = (page, version) => page.locator('[data-row-group="library/effects"] .row').filter({hasText: title})
+  .filter({hasText: version > 1 ? `v${version}` : title}).locator('.row__head');
 const loadEffect = async (page, version) => {
   await selectedEffect(page, version).click();
   await page.locator('#definition-status').filter({hasText: `${id} · v${version}`}).waitFor();
@@ -193,7 +194,7 @@ try {
 
   for (const [name, width, height] of [['phone', 390, 844], ['ipad', 834, 1010]]) {
     const page = await open(width, height, true);
-    await page.locator('#definition-search').fill(title);
+    await page.locator('#view-library .view-filter__input').fill(title);
     await loadEffect(page, 4);
     assert.equal(await optIn(page).isChecked(), true);
     await page.locator('.reactive-effect-editor').scrollIntoViewIfNeeded();

@@ -29,11 +29,17 @@ async function open() {
   const page = await browser.newPage({viewport: {width, height}, hasTouch: true});
   page.on("pageerror", error => errors.push(error.message));
   await page.goto(url + "/library");
-  await page.getByRole("button", {name: /Material library/}).tap();
+  // Materials are a group of the Definitions list (#1488): New puts one in
+  // the designer, a saved one is chosen by its row.
+  await page.getByRole("button", {name: "New material", exact: true}).tap();
   const panel = page.locator(".material-designer");
   await panel.getByText(/^Output /).waitFor();
   return {page, panel};
 }
+
+// The row of the saved material `id`; its peek names the identifier.
+const saved = (page, id) => page.locator('[data-row-group="library/materials"] .row').filter({hasText: id});
+const choose = (page, id) => saved(page, id).locator(".row__head").tap();
 
 async function waitForName(page, panel, expected) {
   const name = await panel.getByLabel("Material name").elementHandle();
@@ -71,20 +77,24 @@ try {
   await capture(depth);
   await write(page, panel.getByRole("button", {name: "Save material"}), 200);
   await panel.getByText("Material saved.", {exact:true}).waitFor();
-  await capture(panel.getByLabel("Saved material"));
+  await saved(page, id).locator(".row__head[aria-current=true]").waitFor();
+  await capture(saved(page, id));
 
   const other = await open();
-  await other.panel.getByLabel("Saved material").selectOption(id);
+  await choose(other.page, id);
   await other.panel.getByLabel("Material name").fill("Stale edit");
   await panel.getByLabel("Material name").fill("Tidal glass · deep");
   await write(page, panel.getByRole("button", {name: "Save material"}), 200);
   await write(other.page, other.panel.getByRole("button", {name: "Save material"}), 422);
   await other.panel.getByText(/Another operator changed/).waitFor();
   await other.panel.getByRole("button", {name: "Reload library"}).tap();
-  await other.panel.getByLabel("Saved material").selectOption(id);
+  await other.panel.getByText(/^Output /).waitFor();
+  await choose(other.page, id);
   await waitForName(other.page, other.panel, "Tidal glass · deep");
   await other.page.close();
 
+  // A template starts a new material, so its picker shows for one only.
+  await page.getByRole("button", {name: "New material", exact: true}).tap();
   await template.selectOption("shader/custom");
   await panel.getByText("Add an input", {exact: true}).tap();
   await panel.getByLabel("Input name").fill("chroma");
@@ -111,15 +121,14 @@ try {
       await capture(slider);
     }
   }
-  await panel.getByLabel("Saved material").selectOption(id);
+  await choose(page, id);
   await panel.getByText(/^Output /).waitFor();
   await waitForName(page, panel, "Tidal glass · deep");
   await capture(panel.getByLabel("Material preview"));
   await panel.getByRole("button", {name: "Remove material", exact:true}).tap();
   await write(page, panel.getByRole("button", {name: "Confirm removal"}), 200);
   await panel.getByText("Material removed.", {exact:true}).waitFor();
-  assert.equal(await panel.getByLabel("Saved material").locator('option[value="' + id + '"]').count(), 0);
-  await panel.getByRole("button", {name: /Material library/}).tap();
+  await saved(page, id).waitFor({state: "detached"});
   assert.deepEqual(errors, []);
   console.log("Passed draft preview, scrub, edit, stale write, shader feedback and delete at " + width + "px.");
 } finally {

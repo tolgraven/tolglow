@@ -1,0 +1,151 @@
+/* Definitions as rows (ground-up redesign, #1488 step 6): every effect,
+   cue and material is one line in a list; a click loads it into the editor
+   beside the list (below it on a narrow window). The rows are the shared
+   sheet's (rows.css); authoring-layout.css and material-designer.css keep
+   styling the editors. */
+
+.definitions {
+  align-items: start;
+  display: grid;
+  gap: var(--space-l);
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* On a phone the list is above the editor, and every row is a finger
+   tall: the whole list would put the code two screens down. It shows a
+   group's heading and three rows and a part of the next, and scrolls
+   there, so the code and Publish are on the first screen. The filter
+   shares the title's line for the same reason. */
+@media (width < 45rem) {
+  .definitions__list {
+    max-block-size: 11.75rem;
+    overflow-y: auto;
+  }
+
+  #view-library .view-heading > .view-filter {
+    flex-basis: 8rem;
+  }
+}
+
+/* Beside the list from a portrait tablet up: the list takes its names'
+   width, at most three tenths, and the editor everything else. */
+@media (width >= 45rem) {
+  .definitions {
+    grid-template-columns: minmax(13rem, min(22rem, 30%)) minmax(0, 1fr);
+  }
+
+  /* The list can be longer than the window (a touch row is a finger
+     tall). The editor stays in view under the top bar while the list
+     scrolls, and scrolls by itself when it is the taller one. */
+  .definitions__detail {
+    inset-block-start: calc(var(--topbar-h) + var(--space-s));
+    max-block-size: calc(100dvh - var(--topbar-h) - var(--space-s));
+    overflow-y: auto;
+    position: sticky;
+  }
+}
+
+.definitions__list {
+  container-type: inline-size;
+  display: grid;
+  gap: var(--space-l);
+  min-inline-size: 0;
+}
+
+/* A narrow list keeps a group's title and what it adds on one line; what
+   the group is goes first. */
+@container (width < 21rem) {
+  .definitions__list .row-group__meta {
+    display: none;
+  }
+}
+
+.definitions__detail {
+  min-inline-size: 0;
+}
+
+/* What the editor holds, as the first thing in its toolbar. */
+.definition-title {
+  align-items: baseline;
+  display: flex;
+  flex: 1 1 12rem;
+  font-size: var(--font-l);
+  font-weight: 500;
+  gap: var(--space-xs);
+  letter-spacing: 0;
+  margin: 0;
+  min-inline-size: 0;
+}
+
+.definition-title > .row__square {
+  align-self: center;
+}
+
+.definition-title > small {
+  color: var(--fg-4);
+  font-size: var(--font-xs);
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+/* How this browser edits, under the editor: a preference, not part of the
+   definition, so it reads as a foot and not as a form. */
+#view-library .definition-settings {
+  align-items: center;
+  border-block-start: var(--line-width-hair) solid var(--line-color);
+  color: var(--fg-4);
+  display: flex;
+  flex-wrap: wrap;
+  font-size: var(--font-xs);
+  gap: var(--space-xs) var(--space-l);
+  padding-block: var(--space-xs);
+}
+
+#view-library .definition-settings label {
+  align-items: center;
+  display: flex;
+  gap: var(--space-xs);
+  margin: 0;
+}
+
+#view-library .definition-settings select {
+  font-size: var(--font-xs);
+  inline-size: auto;
+  min-block-size: var(--control-h-dense);
+  padding-block: 0;
+}
+
+/* A row's peek: what the definition holds, as label and value. */
+.definition-facts {
+  column-gap: var(--space-s);
+  display: grid;
+  font-size: var(--font-s);
+  grid-template-columns: max-content minmax(0, 1fr);
+  margin: 0;
+  row-gap: var(--space-xxs);
+}
+
+.definition-facts dt {
+  color: var(--fg-4);
+  font-size: var(--font-xs);
+}
+
+.definition-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* The designer shares the editor's place; it brings no box of its own. */
+#view-library .material-designer {
+  margin: 0;
+}
+
+#view-library .material-edit {
+  padding: 0 0 var(--space-m);
+}
+
+#view-library .material-edit > .definition-title {
+  border-block-end: var(--line-width-hair) solid var(--line-color);
+  margin-block-end: var(--space-s);
+  padding-block: var(--space-s);
+}

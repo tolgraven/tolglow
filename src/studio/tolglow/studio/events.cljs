@@ -128,7 +128,7 @@
    :connection {:connected? false :error "Connecting to the studio…"}
    :ui {:view :perform :page-id nil :selected-instance nil :launch-mode "toggle" :launch-grid "off" :edit? false
         :preview-settings default-preview-settings :preview-expanded? false :preview-controls? false
-        :definition-search "" :assign-cue "" :toast nil :action-cell nil :clipboard nil :prompt nil
+        :assign-cue "" :toast nil :action-cell nil :clipboard nil :prompt nil
         :composition {:id "evening-drift" :name "Evening drift" :mode "sequence" :loop "once" :slots []}
         :definition {:kind "effects" :source initial-source :version 1 :engine :textarea :mode :source
                      :auto? false :status "Ready to create" :result "" :error? false}
@@ -1646,6 +1646,11 @@
 (defn- definition-owner [db]
   (select-keys (:show db) [:runtime-id :epoch]))
 
+(def definition-detail
+  "DOM ids of the Definitions editor pane and of the list whose rows it is
+  the detail of (ui/row `reveal-detail!`)."
+  ["definition-editor" "definition-list"])
+
 (rf/reg-event-fx :studio/definition-load
   (fn [{:keys [db]} [_ kind id]]
     (let [token (assoc (definition-owner db) :id (str (random-uuid)))
@@ -1661,6 +1666,7 @@
       (let [version (or (:version definition) (js/parseInt (or (second (re-find #":version\s+(\d+)" source)) "1") 10))
             typed (when (and (= "effects" kind) (:reactive definition)) definition)]
         {:db (cond-> (update-in db [:ui :definition] merge {:kind kind :source source :loaded-id id :version version
+                                                          :pane :definition
                                                           :loaded-owner (dissoc token :id)
                                                           :mode :source :auto? false :status (str id " · v" version)
                                                           :result "Loaded from the running show." :error? false
@@ -1669,15 +1675,43 @@
                (or typed (get-in db [:ui :builder :reactive :base])) (assoc-in [:ui :builder] default-builder)
                typed (update-in [:ui :builder] merge {:id id :name (or (:name typed) id) :cue? false
                                                     :reactive (reactive-editor/loaded-draft typed)}))
-         :studio/nvim-source source}))))
+         :studio/nvim-source source
+         ;; The editor is beside the list on a wide window and below it on a
+         ;; narrow one, where choosing a definition has to bring it into view.
+         :row/reveal-detail definition-detail}))))
+
+(defn initial-cue-source
+  "A first cue to edit: it launches `effect`, or the starting effect's
+  identifier before the show has one."
+  [effect]
+  (str "{:id :after-hours\n :version 1\n :name \"After hours\"\n :effect-id :" (wire-id (or (:id effect) "after-hours"))
+       "\n :swatch \"" (or (:swatch effect) "#b981a3") "\"\n :params {}\n :duration {:beats 4}\n :reload-policy :preserve-state}"))
+
+(defn definition-kind
+  "\"cues\" or \"effects\": what `source` defines. A cue names the effect it
+  launches (:effect-id); an effect does not. `fallback` when the text does
+  not read as a map yet."
+  [source fallback]
+  (let [form (try (reader/read-string (str source)) (catch :default _ nil))]
+    (cond (not (map? form)) fallback
+          (contains? form :effect-id) "cues"
+          :else "effects")))
+
 (rf/reg-event-fx :studio/definition-new
-  (fn [{:keys [db]} _]
-    {:db (cond-> (update-in db [:ui :definition] merge {:kind "effects" :source initial-source :loaded-id nil :version 1
-                                                       :loaded-owner nil
-                                                       :auto? false :status "New definition" :result "" :error? false
-                                                       :baseline nil :publication nil :publishing? false :load-token nil})
-           (get-in db [:ui :builder :reactive]) (assoc-in [:ui :builder] default-builder))
-     :studio/nvim-source initial-source}))
+  (fn [{:keys [db]} [_ kind]]
+    (let [kind (or kind "effects")
+          source (if (= "cues" kind) (initial-cue-source (first (get-in db [:show :effects]))) initial-source)]
+      {:db (cond-> (update-in db [:ui :definition] merge {:kind kind :source source :loaded-id nil :version 1
+                                                         :pane :definition
+                                                         :loaded-owner nil
+                                                         :auto? false :status (if (= "cues" kind) "New cue" "New effect")
+                                                         :result "" :error? false
+                                                         :baseline nil :publication nil :publishing? false :load-token nil})
+               ;; The visual builder makes effects.
+               (= "cues" kind) (assoc-in [:ui :definition :mode] :source)
+               (get-in db [:ui :builder :reactive]) (assoc-in [:ui :builder] default-builder))
+       :studio/nvim-source source
+       :row/reveal-detail definition-detail})))
 (def ^:private auto-publish-delay-ms
   "Quiet time after the latest edit before Publish valid edits sends it."
   850)
@@ -1862,7 +1896,9 @@
   (fn [{:keys [db]} [_ token automatic? built source]]
     (when (publication-current? db token)
       (let [{:keys [kind loaded-id version]} (get-in db [:ui :definition])
-            kind (if built "effects" kind)
+            ;; What the text defines, not what the editor was opened for: a
+            ;; cue pasted over a new effect publishes as a cue.
+            kind (if built "effects" (definition-kind source kind))
             existing (when built (effect db (:id built)))
             baseline (get-in built [:reactive :base :version])
             expected (cond

@@ -126,7 +126,7 @@ try {
     await page.locator('#validation-result').screenshot({path: join(directory, 'block-builder-gradient-published.png')});
     console.log('Authored and published a gradient sample:\n' + written);
   } else {
-    await page.locator('.definition-item', {hasText: 'Tide gel'}).filter({hasText: 'Effect'}).click();
+    await page.locator('[data-row-group="library/effects"] .row', {hasText: 'Tide gel'}).locator('.row__head').click();
     await page.waitForFunction(() => document.querySelector('#definition-source').value.includes(':op :gradient'));
     const panel = await openColorStage(page);
     await combo(panel, 'Block binding').selectOption({label: 'outputs / color'});

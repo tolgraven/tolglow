@@ -128,6 +128,7 @@ export const entries = [
   onHost('rows', 'rows-qa.mjs', demoHost),
   onHost('dropdown', 'dropdown-qa.mjs', demoHost),
   onHost('compose-rows', 'compose-rows-qa.mjs', demoHost),
+  onHost('definition-rows', 'definition-rows-qa.mjs', demoHost),
   onHost('block-builder', 'block-builder-browser-qa.mjs', demoHost),
   onHost('definition-controls', 'definition-controls-qa.mjs', demoHost),
   onHost('group-lighting', 'group-lighting-browser-qa.mjs', demoHost),

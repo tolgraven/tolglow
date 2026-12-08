@@ -1434,84 +1434,194 @@
          "Create matching cue"]])
      [button "builder-preview" "Generate EDN" [:studio/builder-generate]]]))
 
-(defn- registry-results [show search]
-  (let [query (str/lower-case search)
-        matches? (fn [[_ item]] (str/includes? (str/lower-case (str (:name item) " " (:id item))) query))]
-    (->> (concat (map #(vector "effects" %) (:effects show)) (map #(vector "cues" %) (:cues show)))
-         (filter matches?))))
+(defn- definition-row-id
+  "The Definitions row of an effect or cue (ui/row id)."
+  [kind id]
+  (str "library/" (if (= "cues" kind) "cue" "effect") "/" (row/id-part (events/wire-id id))))
 
-(defn- registry-option [definition kind item]
-  (let [selected? (and (= kind (:kind definition)) (= (:id item) (:loaded-id definition)))]
-    [:button.definition-item {:class (when selected? "selected") :aria-current (when selected? "true")
-                              :style (color-style item) :on-click #(send! [:studio/definition-load kind (:id item)])}
-     [:span.definition-swatch] [:span [:strong (display-name item)]
-                                [:small (str (if (= kind "effects") "Effect" "Cue") " · v" (:version item 1))]]]))
+(defn- length-text
+  "A definition's length as text (\"2 bars\"), nil when it declares none."
+  [duration]
+  (when (seq duration) (slot-length {:duration duration})))
 
-(defn- definition-registry [catalog selected search]
-  (let [results (registry-results catalog search)]
-    [:aside.panel.definition-library {:aria-label "Definition registry"}
-     [:div.registry-toolbar
-      [:label.search-label [:input#definition-search {:type "search" :placeholder "Search registry" :aria-label "Search definitions"
-                                                     :value search :on-change #(set-ui! [:definition-search] (input-value %))}]]
-      ;; Replace the source before the next input event, which would otherwise be overwritten.
-      [:button#new-definition.text-button {:data-icon "plus" :aria-label "New definition" :on-click #(input! [:studio/definition-new])} "New"]]
-     [:div#definition-list.definition-list
-      (if (seq results)
-        (for [[kind item] results]
-          ^{:key (str kind "/" (:id item))} [registry-option selected kind item])
-        [:p.registry-empty {:role "status"} "No matching definitions."])]]))
+(defn- version-text
+  "\"v3\" for a definition published more than once; a first version says
+  nothing, so a list of them is not a column of v1."
+  [item]
+  (when (< 1 (:version item 1)) (str "v" (:version item))))
 
-(defn- definition-toolbar [definition]
-  [:<>
-   [:div.definition-toolbar
-    [:div#editor-modes.segmented {:role "group" :aria-label "Editing mode"}
-     (for [[mode title] [[:source "EDN source"] [:form "Visual builder"]]]
-       (let [selected? (= mode (:mode definition))]
-         ^{:key mode} [:button {:class (when selected? "selected") :data-editor-mode (name mode) :aria-pressed selected?
-                                :on-click #(set-ui! [:definition :mode] mode)} title]))]
-    [:button#publish-definition.button.primary {:disabled (boolean (:publishing? definition))
-                                                 :on-click #(send! [:studio/definition-publish])} "Validate & publish"]]
-   [:div.definition-settings
-    [:label "Definition type" [:select#definition-kind {:value (:kind definition "effects")
-                                                        :on-change #(set-ui! [:definition :kind] (input-value %))}
-                               [:option {:value "effects"} "Effect"] [:option {:value "cues"} "Cue"]]]
-    [:label "Editor" [:select#editor-engine {:value (name (:engine definition :textarea)) :disabled (= :form (:mode definition))
-                                             :on-change #(send! [:studio/editor-engine (keyword (input-value %))])}
-                      [:option {:value "textarea"} "Text editor"] [:option {:value "neovim"} "Neovim · WASM"]]]
-    [:label.auto-publish [checkbox/input {:id "auto-publish" :checked (boolean (:auto? definition))
-                                          :on-change #(set-ui! [:definition :auto?] (checked? %))}]
-     "Publish valid edits"]]
-   [:div.definition-feedback
-    [:span#definition-status.small.muted (:status definition "Ready to create")]
-    [:div#validation-result.validation-result {:class (when (:error? definition) "error") :role "status" :aria-live "polite"}
-     (:result definition "")]]])
+(defn- value-text [value]
+  (cond (keyword? value) (name value)
+        (and (number? value) (not (integer? value))) (str (/ (js/Math.round (* 1000 value)) 1000))
+        (sequential? value) (str/join " " (map value-text value))
+        :else (str value)))
+
+(defn- facts
+  "Label and value pairs as a description list; pairs without a value are
+  left out."
+  [& pairs]
+  (into [:dl.definition-facts]
+        (for [[label value] (partition 2 pairs) :when (and value (not= "" value))]
+          ^{:key label} [:<> [:dt label] [:dd value]])))
+
+(defn- effect-summary
+  "What an effect holds, read only: the peek of its row."
+  [effect cues]
+  (let [launchers (filter #(= (events/wire-id (:id effect)) (events/wire-id (:effect-id %))) cues)
+        release (length-text (or (:release-duration effect) (get-in effect [:envelope :release])))]
+    [facts
+     "Identifier" [:code (events/wire-id (:id effect))]
+     "Outputs" (not-empty (str/join ", " (map name (keys (:outputs effect)))))
+     "Parameters" (not-empty (str/join ", " (for [[k spec] (:params effect)]
+                                             (str (name k) (when (some? (:default spec)) (str " " (value-text (:default spec))))))))
+     "Length" (some-> (length-text (:duration effect)) (str (when release (str ", release " release))))
+     "Launched by" (if (seq launchers) (str/join ", " (map display-name launchers)) "no cue yet")
+     "Tags" (not-empty (str/join ", " (map value-text (:tags effect))))
+     "Version" (str (:version effect 1))]))
+
+(defn- cue-summary
+  "What a cue holds, read only: the peek of its row."
+  [cue effects]
+  (let [effect (some #(when (= (events/wire-id (:id %)) (events/wire-id (:effect-id cue))) %) effects)]
+    [facts
+     "Identifier" [:code (events/wire-id (:id cue))]
+     "Launches" (if effect (display-name effect) (str (events/wire-id (:effect-id cue)) ", which is not published"))
+     "Parameters" (not-empty (str/join ", " (for [[k v] (:params cue)] (str (name k) " " (value-text v)))))
+     "Length" (length-text (:duration cue))
+     "Priority" (when-not (contains? #{nil 0} (:priority cue)) (str (:priority cue)))
+     "On reload" (some-> (:reload-policy cue) value-text (str/replace "-" " "))
+     "Version" (str (:version cue 1))]))
+
+(defn- definition-row [kind item current? facts-line summary]
+  [row/row {:id (definition-row-id kind (:id item)) :title (display-name item) :swatch (swatch item)
+            :values facts-line :current? current?
+            :on-select #(send! [:studio/definition-load kind (:id item)])}
+   summary])
+
+(defn- definition-list
+  "Every definition as a one-line row: effects, cues, materials. A row
+  loads its definition into the editor; the pointer resting on it peeks at
+  what it holds."
+  [show definition]
+  (let [material? (= :material (:pane definition))
+        current? (fn [kind item]
+                   (and (not material?) (= kind (:kind definition)) (= (:id item) (:loaded-id definition))))
+        by-name #(sort-by (juxt (comp str/lower-case str display-name) (comp events/wire-id :id)) %)
+        effects (by-name (:effects show)) cues (by-name (:cues show))
+        effect-names (into {} (map (juxt (comp events/wire-id :id) display-name)) effects)]
+    [:div#definition-list.definitions__list
+     (into [row/group {:id "library/effects" :title "Effects" :meta "what the light does"
+                       ;; Replace the source before the next input event, which would otherwise be overwritten.
+                       :action [:button#new-definition.text-button {:data-icon "plus" :aria-label "New effect"
+                                                                    :on-click #(input! [:studio/definition-new "effects"])}
+                                "New"]}]
+           (if (seq effects)
+             (for [effect effects]
+               ^{:key (definition-row-id "effects" (:id effect))}
+               [definition-row "effects" effect (current? "effects" effect)
+                [["" (length-text (:duration effect))] ["" (version-text effect)]]
+                [effect-summary effect cues]])
+             [[:p.row-group__empty "No effects yet. New starts one."]]))
+     (into [row/group {:id "library/cues" :title "Cues" :meta "effects ready to launch"
+                       :action [:<>
+                                [button "generate-registry-page" "Build page" [:studio/generate-page] "text-button"]
+                                [:button#new-cue.text-button {:data-icon "plus" :aria-label "New cue"
+                                                              :on-click #(input! [:studio/definition-new "cues"])}
+                                 "New"]]}]
+           (if (seq cues)
+             (for [cue cues]
+               (let [effect (get effect-names (events/wire-id (:effect-id cue)))]
+                 ^{:key (definition-row-id "cues" (:id cue))}
+                 [definition-row "cues" cue (current? "cues" cue)
+                  ;; A cue named after its effect says so by its name alone.
+                  [["" (when (not= effect (display-name cue)) (or effect (events/wire-id (:effect-id cue))))]
+                   ["" (length-text (:duration cue))] ["" (version-text cue)]]
+                  [cue-summary cue effects]]))
+             [[:p.row-group__empty "No cues yet. New starts one for the first effect."]]))
+     [row/group {:id "library/materials" :title "Materials" :meta "optics for effect blocks"
+                 :action [:button#new-material.text-button
+                          {:data-icon "plus" :aria-label "New material"
+                           :on-click #(do (rf/dispatch-sync [::materials/new])
+                                          (set-ui! [:definition :pane] :material)
+                                          (row/reveal-detail! "definition-editor" "definition-list"))}
+                          "New"]}
+      [materials/rows material? #(do (set-ui! [:definition :pane] :material)
+                                    (row/reveal-detail! "definition-editor" "definition-list"))]]]))
+
+(defn- definition-title
+  "What the editor holds: the definition's name and kind, or that it is new."
+  [show definition builder]
+  (let [kind (:kind definition "effects") cue? (= "cues" kind)
+        item (when-let [id (:loaded-id definition)]
+               (some #(when (= (events/wire-id id) (events/wire-id (:id %))) %) (get show (if cue? :cues :effects))))
+        form? (= :form (:mode definition))]
+    [:h2.definition-title
+     (when item [:span.row__square {:style {"--row-swatch" (swatch item)} :aria-hidden true}])
+     (cond item (display-name item)
+           form? (or (not-empty (:name builder)) "New effect")
+           cue? "New cue"
+           :else "New effect")
+     [:small (if item
+               (str (if cue? "Cue" "Effect") " · v" (:version definition (:version item 1)))
+               "not published")]]))
+
+(defn- definition-editor [db]
+  (let [show (:show db) ui (:ui db) definition (:definition ui)]
+    [:section.definition-editor {:aria-label "Definition editor"}
+     [:div.definition-toolbar
+      [definition-title show definition (:builder ui)]
+      [:div#editor-modes.segmented {:role "group" :aria-label "Editing mode"}
+       (for [[mode title] [[:source "EDN source"] [:form "Visual builder"]]]
+         (let [selected? (= mode (:mode definition))]
+           ^{:key mode} [:button {:class (when selected? "selected") :data-editor-mode (name mode) :aria-pressed selected?
+                                  :on-click #(set-ui! [:definition :mode] mode)} title]))]
+      [:button#publish-definition.button.primary {:disabled (boolean (:publishing? definition))
+                                                   :on-click #(send! [:studio/definition-publish])} "Validate & publish"]]
+     [:div.definition-feedback
+      [:span#definition-status.small.muted (:status definition "Ready to create")]
+      [:div#validation-result.validation-result {:class (when (:error? definition) "error") :role "status" :aria-live "polite"}
+       (:result definition "")]]
+     [:div.form-body
+      [:div#source-editor {:hidden (= :form (:mode definition))}
+       (if (= :neovim (:engine definition))
+         [interop/neovim definition]
+         [:<> [:label.sr-only {:html-for "definition-source"} "Declarative EDN definition"]
+          [code-area/<code-area> {:id "definition-source" :language "edn" :value (:source definition "") :aria-describedby "source-help"
+                                  :on-change #(input! [:studio/definition-source (input-value %)])
+                                  :on-key-down (fn [event]
+                                                 (when (and (or (.-ctrlKey event) (.-metaKey event)) (= "Enter" (.-key event)))
+                                                   (.preventDefault event) (send! [:studio/definition-publish])))}]])
+       [:p#source-help.muted.small "EDN is data. Publishing validates the definition and compiles its effect expressions; arbitrary Clojure is not evaluated."]]
+      (when (and (= :library (:view ui)) (= :source (:mode definition)) (= "effects" (:kind definition)))
+        [block-builder/source-field (:source definition) #(input! [:studio/apply-block-source (:source definition) %])])
+      [visual-builder db]]
+     ;; How this browser edits, not part of any definition: one quiet line.
+     [:div.definition-settings
+      [:label "Editor" [:select#editor-engine {:value (name (:engine definition :textarea)) :disabled (= :form (:mode definition))
+                                               :on-change #(send! [:studio/editor-engine (keyword (input-value %))])}
+                        [:option {:value "textarea"} "Text editor"] [:option {:value "neovim"} "Neovim · WASM"]]]
+      [:label.auto-publish [checkbox/input {:id "auto-publish" :checked (boolean (:auto? definition))
+                                            :on-change #(set-ui! [:definition :auto?] (checked? %))}]
+       "Publish valid edits"]]]))
 
 (defn- definition-view [db]
-  (let [show (:show db) ui (:ui db) definition (:definition ui)]
-    [:section#view-library.view {:hidden (not= :library (:view ui))}
-     [heading "Effect & cue definitions"
-      [button "generate-registry-page" "Build registry page" [:studio/generate-page]]]
-     (when (= :library (:view ui))
-       ^{:key [(:runtime-id show) (:show-id show) (:epoch show)]} [materials/panel])
-     [:div.definition-layout
-      [definition-registry (select-keys show [:effects :cues])
-       (select-keys definition [:kind :loaded-id]) (:definition-search ui "")]
-      [:section.panel.definition-editor
-       [definition-toolbar definition]
-       [:div.form-body
-        [:div#source-editor {:hidden (= :form (:mode definition))}
-         (if (= :neovim (:engine definition))
-           [interop/neovim definition]
-           [:<> [:label.sr-only {:html-for "definition-source"} "Declarative EDN definition"]
-            [code-area/<code-area> {:id "definition-source" :language "edn" :value (:source definition "") :aria-describedby "source-help"
-                                    :on-change #(input! [:studio/definition-source (input-value %)])
-                                    :on-key-down (fn [event]
-                                                   (when (and (or (.-ctrlKey event) (.-metaKey event)) (= "Enter" (.-key event)))
-                                                     (.preventDefault event) (send! [:studio/definition-publish])))}]])
-         [:p#source-help.muted.small "EDN is data. Publishing validates the definition and compiles its effect expressions; arbitrary Clojure is not evaluated."]]
-        (when (and (= :library (:view ui)) (= :source (:mode definition)) (= "effects" (:kind definition)))
-          [block-builder/source-field (:source definition) #(input! [:studio/apply-block-source (:source definition) %])])
-        [visual-builder db]]]]]))
+  (let [show (:show db) ui (:ui db) definition (:definition ui)
+        library? (= :library (:view ui))]
+    [:section#view-library.view {:hidden (not library?)}
+     [:div.view-heading
+      [:h1 "Definitions"]
+      [row/view-filter {:placeholder "Filter effects, cues and materials…"}]]
+     ;; The list's material rows and the designer read one library, open
+     ;; while Definitions is in front.
+     (when library?
+       ^{:key [(:runtime-id show) (:show-id show) (:epoch show)]} [materials/library])
+     [:div.definitions
+      [definition-list (select-keys show [:effects :cues]) (select-keys definition [:kind :loaded-id :pane])]
+      [:div#definition-editor.definitions__detail
+       ;; Both stay mounted: the definition editor keeps its text and its
+       ;; Neovim while a material is designed.
+       [:div {:hidden (= :material (:pane definition))} [definition-editor db]]
+       (when (and library? (= :material (:pane definition))) [materials/designer])]]]))
 
 (defn- dialog [attrs & children]
   (into [:dialog (assoc attrs :ref (fn [node] (when (and node (not (.-open node))) (.showModal node))))] children))
@@ -1655,7 +1765,7 @@
    [:ui :fixture-library] [:show] [:server-presentation] [:session] [:server-projection :view :settings :spatial]])
 
 (def ^:private definition-paths
-  [[:ui :view] [:ui :definition] [:ui :definition-search] [:ui :builder]
+  [[:ui :view] [:ui :definition] [:ui :builder]
    [:show :effects] [:show :cues] [:show :pages] [:show :runtime-id] [:show :show-id] [:show :epoch]])
 
 (def ^:private chat-paths

@@ -2,7 +2,8 @@
   (:require [clojure.string :as str]
             [re-frame.core :as rf]
             [reagent.core :as r]
-            [tolglow.studio.signal-picker :as signal]))
+            [tolglow.studio.signal-picker :as signal]
+            [tolglow.studio.ui.row :as row]))
 
 (def ^:private path [:ui ::designer])
 
@@ -184,14 +185,8 @@
                                        (reset! id ""))}
         "Add input"]])))
 
-(defn- select-material [{:keys [materials presets expected id]}]
+(defn- start-from-template [{:keys [presets]}]
   [:div.material-library-select
-   [:label "Saved material"
-    [:select {:aria-label "Saved material" :value (if expected id "")
-              :on-change #(when-let [k (material-id (field-value %))] (rf/dispatch-sync [::choose :materials k]))}
-     [:option {:value ""} "New material"]
-     (for [[k m] (sort-by (comp :name val) materials)]
-       ^{:key k} [:option {:value (slug k)} (:name m)])]]
    [:label "Start from a template"
     [:select {:aria-label "Start from a template" :value ""
               :on-change #(rf/dispatch-sync [::choose :presets (keyword (field-value %))])}
@@ -219,7 +214,10 @@
 (defn- editor [form]
   (let [{:keys [id draft expected write-token notice error confirm-delete? sampling? preview-error]} form]
     [:fieldset.material-edit {:disabled (some? write-token)}
-     [select-material form]
+     [:h2.definition-title (if expected (:name expected) "New material")
+      [:small (if expected (str "Material · " id) "not saved")]]
+     ;; A saved material is chosen from its row in the list.
+     (when-not expected [start-from-template form])
      [:div.material-designer-grid
       [preview-card form]
       [:div.material-definition
@@ -250,17 +248,77 @@
       [:button.text-button {:data-icon "refresh-cw" :on-click #(rf/dispatch [::open])} "Reload library"]
       (when (or error notice) [:output {:role "status" :class (when error "danger")} (or error notice)])]]))
 
-(defn panel []
-  (r/with-let [opened? (r/atom false)]
-    (let [form @(rf/subscribe [::state])]
-      [:section.panel.material-designer
-       [:button.material-heading
-        {:aria-expanded @opened? :on-click #(do (swap! opened? not) (rf/dispatch [(if @opened? ::open ::close)]))}
-        [:span [:strong "Material library"] [:small "Optical materials and signal generators"]]
-        [:span (if @opened? "Close" "Design materials")]]
-       (when @opened?
-         (cond (:draft form) [editor form]
-               (:error form) [:div.material-actions [:output.danger (:error form)]
-                              [:button.text-button {:data-icon "refresh-cw" :on-click #(rf/dispatch [::open])} "Retry"]]
-               :else [:p.muted "Opening material library…"]))])
-    (finally (rf/dispatch [::close]))))
+(defn library
+  "Keeps the material library open while mounted: the list needs the saved
+  materials, the designer its draft. Renders nothing."
+  []
+  ;; Mount and unmount, not with-let: its `finally` runs after the next
+  ;; mount when the key changes (a new show), which closed the library the
+  ;; new mount had just opened.
+  (r/create-class
+    {:display-name "material-library"
+     :component-did-mount (fn [_] (rf/dispatch [::open]))
+     :component-will-unmount (fn [_] (rf/dispatch [::close]))
+     :reagent-render (fn [] nil)}))
+
+(defn row-id
+  "The Definitions row of the saved material `id` (ui/row id)."
+  [id]
+  (str "library/material/" (row/id-part (slug id))))
+
+(defn- input-summary [value]
+  (cond (number? value) (str value)
+        (vector? value) (str/join " " value)
+        (:op value) (name (:op value))
+        :else (pr-str value)))
+
+(defn- material-summary
+  "What a saved material holds, read only: the peek of its row."
+  [id material]
+  [:dl.definition-facts
+   [:dt "Identifier"] [:dd [:code (slug id)]]
+   [:dt "Blend"] [:dd (name (:mode material :multiply))]
+   (when (seq (:inputs material))
+     [:<> [:dt "Inputs"]
+      [:dd (str/join ", " (for [[k v] (sort-by (comp str key) (:inputs material))] (str (name k) " " (input-summary v))))]])
+   (when (:glsl material) [:<> [:dt "GLSL"] [:dd [:code (:glsl material)]]])])
+
+(defn rows
+  "One selecting row per saved material. `showing?` says the designer is
+  the pane in view, so the material in it is the current row; `on-select`
+  runs once a row's material is in the designer."
+  [showing? on-select]
+  (let [{:keys [materials id expected error] :as form} @(rf/subscribe [::state])]
+    (cond
+      (seq materials)
+      (into [:<>]
+            (for [[k material] (sort-by (comp str/lower-case str :name val) materials)]
+              (let [n (count (:inputs material))]
+                ^{:key (str k)}
+                [row/row {:id (row-id k) :title (:name material) :status :faint
+                          :values [["" (name (:mode material :multiply))]
+                                   ["" (str n " input" (when (not= 1 n) "s"))]]
+                          :current? (boolean (and showing? expected (= (slug k) id)))
+                          :on-select #(do (rf/dispatch-sync [::choose :materials k]) (on-select))}
+                 [material-summary k material]])))
+      (and error (nil? (:draft form))) [:p.row-group__note {:role "alert"} error]
+      (nil? (:draft form)) [:p.row-group__empty "Reading the material library…"]
+      :else [:p.row-group__empty "No materials yet. New starts one from a template."])))
+
+;; A new material, from the starting template, in the designer. Nothing
+;; before the library has arrived: its first reply fills the designer.
+(rf/reg-event-fx ::new
+  (fn [{:keys [db]} _]
+    (when-let [template (get-in db (into path [:presets initial-preset]))]
+      {:db (update-in db path editing nil template)
+       :dispatch [::schedule]})))
+
+(defn designer
+  "The designer of the material chosen from the list, or of a new one."
+  []
+  (let [form @(rf/subscribe [::state])]
+    [:section.material-designer {:aria-label "Material designer"}
+     (cond (:draft form) [editor form]
+           (:error form) [:div.material-actions [:output.danger (:error form)]
+                          [:button.text-button {:data-icon "refresh-cw" :on-click #(rf/dispatch [::open])} "Retry"]]
+           :else [:p.muted "Opening material library…"])]))

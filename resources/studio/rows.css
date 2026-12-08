@@ -144,6 +144,22 @@
   rotate: 90deg;
 }
 
+/* A row that selects (one item of a list whose detail shows elsewhere) has
+   nothing to open, so no chevron. The current one, whose detail is showing,
+   carries the accent on its leading edge. */
+.row--selects .row__head {
+  cursor: pointer;
+}
+
+.row--selects .row__head::before {
+  content: none;
+}
+
+.row[data-current] {
+  background-color: var(--bg-3);
+  box-shadow: inset var(--line-width-lg) 0 0 var(--accent);
+}
+
 /* Filled square = live status; hollow square = the item's own colour. */
 .row__square {
   block-size: .6rem;

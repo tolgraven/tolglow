@@ -102,12 +102,28 @@ gives the chain its own row and closes the finder. If another Studio removes
 the chain being edited, its editor moves to the New chain row and says so. The outcome of a save or
 removal is written under the group, since a removal takes its row with it.
 
-In **Definitions**, search the registry by effect or cue name or ID. The selected
-entry shows its version. **New** opens an unpublished draft. The same toolbar
-switches between EDN and the visual builder and validates and publishes the
-current editor. Publication feedback appears beside the editor settings.
-On a phone the registry scrolls horizontally and leaves the code below it
-available for editing. The text editor and the Bruvbox Neovim editor share the
+**Definitions** is one list beside an editor. The list has a one-line row for
+every effect, cue and material, by name, under the view's filter (`/`), which
+also reaches what a row holds (an output, a tag, an identifier). A row shows
+the definition's colour, name and length; a cue named apart from its effect
+also shows which effect it launches, and a version shows from the second on.
+Resting the pointer on a row peeks at what it holds: identifier, outputs,
+parameters, which cues launch an effect. A click or tap loads the row into the
+editor and marks it as the current one. **New** on the Effects group opens an
+unpublished effect, **New** on the Cues group a cue for the show's first
+effect. There is no type picker: publishing reads the kind from the text (a
+cue names its `:effect-id`), so a cue pasted over a new effect publishes as a
+cue. The editor's toolbar names what it holds, switches between EDN and the
+visual builder, and validates and publishes. Publication feedback is the line
+under the toolbar. How this browser edits (text editor or Neovim, **Publish
+valid edits**) is one line under the editor. From a portrait tablet up the
+editor sits beside the list and stays in view while a long list scrolls; on a
+phone the list shows a few rows above the editor and scrolls there, so
+the code and **Validate & publish** are on the first screen; choosing a row
+brings the editor up under the top bar. A saved
+material's row puts it in the material designer, which takes the editor's
+place; **New** on the Materials group starts one from a template. The text
+editor and the Bruvbox Neovim editor share the
 same publication action. EDN source is loaded from the server, validated,
 compiled and published. The server prints a loaded definition as pretty-printed
 EDN, and **Generate EDN** uses the same layout
@@ -118,7 +134,7 @@ duration and attack/release envelope, optionally with a matching cue. This is a
 small working code-free subset; it is not yet a general visual expression graph.
 Fixture types have their own editor in Rig & space. Empty grid cells can place
 the resulting cue.
-“Build registry page” reconciles an 8×8 page with registered effects, preserves
+**Build page**, on the Cues group, reconciles an 8×8 page with registered effects, preserves
 existing occupied cells, and reports new placements, conflicts and overflow.
 
 In the visual builder, **Evaluate when inputs change** is the opt-in for a
