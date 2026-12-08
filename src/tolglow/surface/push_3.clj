@@ -49,6 +49,7 @@
             [afterglow.control.devices.push-launch :as launch]
             [afterglow.control.views :as views]
             [tolglow.controllers.push-variations :as push-variations]
+            [tolglow.studio.actions :as actions]
             [tolglow.surface.action-bindings :as action-bindings]
             [tolglow.surface.cue-grid :as cue-grid]
             [tolglow.surface.descriptor :as descriptor]
@@ -159,6 +160,19 @@
                            [id backlight]
                            (when-let [rgb (get palette value)] (when (some pos? rgb) [id (hex rgb)])))))))
              (get state button-leds-key))))))
+
+(defn user-pad-actions
+  "The User page's pad actions for model (#1447): {:id :category} per pad
+  from the show's stored Push 3 bindings of :pad-1 (top left) to :pad-64,
+  nil where a pad has none."
+  [model]
+  (let [stored (get-in model (conj action-bindings/settings-path :push-3))]
+    (mapv (fn [i]
+            (when-let [target (some-> (get stored (keyword (str "pad-" (inc i)))) (actions/device-target :push/live))]
+              (let [id (if (vector? target) (first target) target)]
+                (when-let [action (actions/by-id id)]
+                  {:id id :title (:title action) :category (:category action)}))))
+          (range 64))))
 
 (defn bindable-buttons
   "The buttons of a Push 3 session's state that a stored binding takes:
@@ -898,8 +912,8 @@
                         {:push-3/error :invalid-macro-editor :macro-editor macro-editor})))
       macro-editor)))
 
-(defn- studio-buttons [{:keys [button view-buttons]}]
-  (remove nil? (into [button] view-buttons)))
+(defn- studio-buttons [{:keys [button view-buttons user-button]}]
+  (remove nil? (into [button user-button] view-buttons)))
 
 (defn validate-studio-mode!
   "Check :studio-mode (#1415) before any port opens: a captured, unbound
@@ -911,13 +925,14 @@
   (when (some? studio-mode)
     (let [button (when (map? studio-mode) (:button studio-mode))
           view-buttons (when (map? studio-mode) (:view-buttons studio-mode))
-          ids (remove nil? (into [button] (when (sequential? view-buttons) view-buttons)))
+          user-button (when (map? studio-mode) (:user-button studio-mode))
+          ids (remove nil? (into [button user-button] (when (sequential? view-buttons) view-buttons)))
           taken (set (remove nil? (concat [capture-button (history-button! options)]
                                           (vals (staging-options! options)) (:buttons vector-encoders)
                                           (keys period-buttons) (step-editor-buttons step-editor) (vals macro-editor)
                                           (keys (:buttons cue-grid)) [(:host-button pad-overlay)])))]
       (when-not (and (map? studio-mode) (every? studio/option-keys (keys studio-mode))
-                     (keyword? button) (or (nil? view-buttons) (and (vector? view-buttons) (<= (count view-buttons) 8)))
+                     (keyword? button) (or (nil? user-button) (keyword? user-button)) (or (nil? view-buttons) (and (vector? view-buttons) (<= (count view-buttons) 8)))
                      (every? keyword? ids) (apply distinct? ids)
                      (every? (partial free-button? options) ids) (not-any? taken ids)
                      (or (nil? (:report studio-mode)) (fn? (:report studio-mode)))
@@ -1058,6 +1073,8 @@
                                       :pad-message pad-message :button-message button-message
                                       :session-id (:session-id options)
                                       :modes (set (keys (mode-buttons options)))
+                                      :user-actions user-pad-actions
+                                      :learning? (get options action-bindings/learning-key)
                                       :pad-caches (cond-> [::overlay-sent]
                                                     (:cue-grid options) (conj ::sent)
                                                     step-editor (conj [::steps/steps :sent])
