@@ -64,10 +64,10 @@
 (def row-id "perform/rehearsal")
 
 ;; The status is read while the row is pinned open (the timer), and once
-;; when the pointer comes to it, so a peek shows the current state.
+;; when the pointer comes to a closed row, so a peek shows the current state.
 (rf/reg-event-fx ::poll
   (fn [{:keys [db]} [_ peek?]]
-    (when (or peek? (row/pinned? db row-id false))
+    (when (not= (boolean peek?) (row/pinned? db row-id false))
       {:studio/http {:path "/api/rehearsal" :on-success [::status] :on-failure [::poll-failed]}})))
 
 (rf/reg-event-db ::status
@@ -278,7 +278,13 @@
   (let [timer (atom nil)]
     (r/create-class
      {:display-name "rehearsal-panel"
-      :component-did-mount (fn [] (reset! timer (js/setInterval #(rf/dispatch [::poll]) poll-ms)))
+      ;; The pin is remembered across sessions and Perform stays mounted
+      ;; behind the other views, so the timer asks only while the row is on
+      ;; screen (a hidden view's elements have no offset parent).
+      :component-did-mount (fn [] (reset! timer (js/setInterval
+                                                 #(when (some-> (js/document.getElementById (row/dom-id row-id)) .-offsetParent)
+                                                    (rf/dispatch [::poll]))
+                                                 poll-ms)))
       :component-will-unmount (fn [] (some-> @timer js/clearInterval) (reset! timer nil))
       :reagent-render
       (fn [db]

@@ -139,7 +139,7 @@ value and Accent's restored value, even if several writes resolve in one frame.
 When the panel shows a completed take ID, choose **Save recording**. **Saved
 recordings** shows which take the signals belong to, row counts and a per-beat
 summary for each track. A cue that misses or is cancelled before launch reports
-the failure in the panel. You can cancel an armed or active capture there.
+the failure in the open panel; the closed row names the phase. You can cancel an armed or active capture there.
 
 A stored recording can be loaded by its displayed recording ID with
 `(tracks/bundle runtime recording-id)` for the capture-only rehearsal described

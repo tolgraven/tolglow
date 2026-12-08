@@ -619,8 +619,8 @@ real touchscreen.
 ## Suspend automatic section patterns
 
 When the show starts with an enabled section pattern policy, open **Perform**
-and find **Section patterns** above the live controls. On a narrow screen, first
-select **Live**. **Suspend** and **Resume** send the shared show settings
+and find the **Section patterns** row under **Autonomy**, below the board. On a
+narrow screen, first select **Live**. **Suspend** and **Resume** send the shared show settings
 operation. **Override active** means the show has committed the suspension.
 **Override off** allows automatic patterns when the policy's timing and input
 conditions are met.
@@ -957,7 +957,7 @@ From the REPL of a running show, set the allowance to three with:
 
 The owner acknowledges the setting immediately and uses it when the transport enters a new bar. Nudging the transport back to an adjacent bar retains that bar’s original allowance. Zero prevents new ordinary agent retargets. Saving the show preserves the setting. Loading it starts fresh counts.
 
-In **Perform → Live → Goals**, edit **Retargets per bar** and apply the change. The panel shows both the allowance for the playing bar and the configured allowance for the next new bar. Expand **Rate-limited retargets** to see which agent sessions have tried to exceed it. Counts accumulate during the running show and reset on restore. Up to 64 source rows are retained, with further sources counted together.
+In **Perform → Autonomy → Agent goals**, edit **Retargets per bar** and apply the change. The panel shows both the allowance for the playing bar and the configured allowance for the next new bar. Expand **Rate-limited retargets** to see which agent sessions have tried to exceed it. Counts accumulate during the running show and reset on restore. Up to 64 source rows are retained, with further sources counted together.
 
 Read the same values from the running REPL:
 
@@ -991,7 +991,7 @@ per-phrase one from the next phrase.
                                  :source {:adapter :repl :session-id "repl"}})
 ```
 
-Studio: Perform → Live → Goals → "Agent schedule limits" shows this bar's
+Studio: Perform → Autonomy → Agent goals → "Agent schedule limits" shows this bar's
 agent events by source and edits each limit. A save names the value it was
 edited from (`:expected-event-limits`) and is refused as
 `:stale-agent-event-limits` when another operator changed it first; a REPL
@@ -2517,7 +2517,7 @@ the list empties. [Source](../src/tolglow/agent_goals.clj)
 (map (juxt :order :id :text) (:active (:agent-goals (show/snapshot runtime))))
 ```
 
-In Studio, **Perform → Live → Goals** lists the same goals in order, each as
+In Studio, **Perform → Autonomy → Agent goals** lists the same goals in order, each as
 a wide card on the standard slot grid (Detail slot size on every screen) with
 its scope, range, author, palette strip and energy curve. **Read** opens a
 long goal's full text below the grid. **Add goal**, **Edit**, **Move up**,
@@ -2652,7 +2652,7 @@ The browser shows its session ID. Use it with the displayed profile and token
 in the REPL calls above to continue from the same observation. See the
 [Studio Debug guide](studio-debug.md#agent-observation).
 
-Set the scheduled agent launch limit in **Perform → Live → Goals** under
+Set the scheduled agent launch limit in **Perform → Autonomy → Agent goals** under
 **Launches per beat** and choose **Save limit**. The new value appears in
 `(show/agent-launch-limit runtime)`. Change it back with
 `@(show/configure-agent-launch-budget! runtime 8)` and compare the form's
