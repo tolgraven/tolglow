@@ -320,7 +320,8 @@
                                                     model context)))]
     (is (= {:layout :knob-presets} (step nil {})))
     (is (= {:layout :knob-presets} (step {:instance-id "x" :layout :rows :row-page 0 :seed 0} {})))
-    (is (nil? (step {:layout :knob-presets} {})))
+    (is (= {:layout :recent-states :page 0} (step {:layout :knob-presets} {})) "Recent states (#1436) follow")
+    (is (nil? (step {:layout :recent-states :page 0} {})))
     (is (= {:layout :knob-presets} (step {:layout :knob-presets} {:record? true})) "Record + Cycle does not close")
     (testing "non-pad controls stay with Push while knob looks are open"
       (is (nil? (input {:layout :knob-presets} {:type :control-change :controller 71 :raw-value 1} model {})))
@@ -434,7 +435,9 @@
           (settle!)
           (is (= :empty (last-pad-color @messages 1 7))))
         (button! 50)
-        (is (nil? (overlay)) "Cycle closes the knob looks")
+        (is (= :recent-states (:layout (overlay))) "Cycle moves on to the recent states")
+        (button! 50)
+        (is (nil? (overlay)) "and then closes")
         (is (empty? (:errors (session/snapshot device)))))
       (finally (show/stop! rt)))))
 
@@ -516,7 +519,13 @@
         (present!)
         (reset! sent [])
         (button! 28)
-        (is (nil? (overlay)))
-        (is (= #{[0x80 12 0] [0x80 13 0]} (set @sent)) "Closing turns off only the pads it lit")
+        (is (= :recent-states (:layout (overlay))))
+        (is (= #{[0x80 12 0] [0x80 13 0]} (set (filter #(= 0x80 (first %)) @sent))) "Leaving turns off only the pads it lit")
+        (let [lit (set (keep #(when (= 0x90 (first %)) (second %)) @sent))]
+          (is (seq lit) "the knob edits above auto-saved a cue state (#1436)")
+          (reset! sent [])
+          (button! 28)
+          (is (nil? (overlay)))
+          (is (= (set (map #(vector 0x80 % 0) lit)) (set @sent)) "Closing turns off only the pads it lit"))
         (is (empty? (:errors (session/snapshot device)))))
       (finally (show/stop! rt)))))

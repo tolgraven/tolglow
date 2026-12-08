@@ -5,6 +5,7 @@
             [afterglow.control.devices.session :as session]
             [clojure.test :refer [deftest is testing]]
             [tolglow.authoring.variation-control :as variations]
+            [tolglow.controllers.push-variations :as push-variations]
             [tolglow.controllers.push-xyz :as push-xyz]
             [tolglow.demo :as demo]
             [tolglow.persistence :as persistence]
@@ -13,6 +14,7 @@
             [tolglow.studio.access :as access]
             [tolglow.studio.display :as display]
             [tolglow.surface.push-2 :as push-2-surface]
+            [tolglow.surface.push-2-display :as push-2-display]
             [tolglow.transit :as transit]
             [tolglow.visualization.parameter-views :as colors])
   (:import [java.awt.image BufferedImage]
@@ -1179,4 +1181,65 @@
             (is (= :accepted (:status @restore)))
             (is (= saved (recent)))
             (is (= saved (mapv :params (:slots (states))))))))
+      (finally (show/stop! runtime)))))
+
+(deftest push-recent-states-overlay-pages-cues-by-column-and-restores-or-launches
+  (let [runtime (show/create-runtime {:model (fixture-model) :workspace-options nil})
+        {:keys [project input]} push-variations/pad-overlay
+        cycle {:type :control-change :controller 50 :raw-value 127}
+        next-page {:type :control-change :controller 63 :raw-value 127}]
+    (try
+      (let [{id :instance-id} (at! runtime 0 {:op :cue/launch :cue-id :ember})
+            _ (doseq [[t v] [[1000 0.2] [4000 0.4] [8000 0.6]]]
+                (at! runtime t {:op :param/set :instance-id id :param :level :value v}))
+            ember-cue (get-in (model runtime) [:registry :cues :ember])
+            extra (map #(keyword (str "copy-" %)) (range 11))
+            saved {:level 0.5 :period 1 :tint [0.2 0.4 1.0]}]
+        ;; Eleven stopped copies of Ember, each with one saved state: 12 cues.
+        (swap! (:state runtime) update :model
+               (fn [m] (reduce (fn [m cue-id]
+                                 (-> m (assoc-in [:registry :cues cue-id] (assoc ember-cue :id cue-id :name (name cue-id)))
+                                     (assoc-in [:extensions variations/state-key cue-id :recent] [saved])))
+                               m extra)))
+        (let [m (model runtime)
+              opened (:state (input {:layout :knob-presets} cycle m {}))
+              p0 (project opened m nil)
+              display (:display p0)]
+          (is (= {:layout :recent-states :page 0} opened))
+          (testing "twelve cues give two pages; the running cue is first"
+            (is (= 2 (:pages display)))
+            (is (= 8 (count (:columns display))))
+            (is (= [:ember true 3] ((juxt :cue-id :running? :count) (first (:columns display)))))
+            (is (= "#f45232" (:swatch (first (:columns display))))))
+          (testing "column x holds the cue's slots, newest at the bottom, in the colour each restores"
+            (is (= #{[0 0] [0 1] [0 2]} (set (keep #(when (= 0 (first (:position %))) (:position %)) (:cells (:view p0))))))
+            (is (= [230 102 38] (get (:colors p0) [0 0])) "Ember's tint at slot 0")
+            (is (= [15 31 77] (get (:colors p0) [1 0])) "a stopped cue's tint, dimmed"))
+          (let [p1 (project (:state (input opened next-page m {:presented (:display p0)})) m p0)]
+            (testing "paging follows the display names"
+              (is (= 1 (get-in p1 [:display :page])))
+              (is (= ["copy-6" "copy-7" "copy-8" "copy-9"] (mapv :name (get-in p1 [:display :columns]))))))
+          (let [press (fn [position record?] (:commands (input opened {:type :note-on} m
+                                                                 {:position position :presented (:view p0)
+                                                                  :record? record?})))
+                [recall] (press [0 1] false)
+                [pin] (press [0 1] true)
+                [launch] (press [1 0] false)]
+            (testing "a running cue's pad restores, Record + pad pins"
+              (is (= :cue-variation/recall-recent (:op recall)))
+              (is (= :accepted (:status (at! runtime 9000 recall))))
+              (is (= 0.4 (get-in (model runtime) [:instances id :params :level])))
+              (is (= :cue-variation/pin-recent (:op pin))))
+            (testing "a stopped cue's pad launches it with that state"
+              (is (= {:op :cue/launch :cue-id :copy-0 :launch {:params saved}} launch))
+              (let [{launched :instance-id :as ack} (at! runtime 9100 launch)]
+                (is (= :accepted (:status ack)) (pr-str ack))
+                (is (= saved (select-keys (get-in (model runtime) [:instances launched :params]) (keys saved))))))
+            (testing "Cycle closes the overlay"
+              (is (nil? (:state (input opened cycle m {})))))))
+        (testing "the Push 2 display names each column's cue in its colour"
+          (let [panel (push-2-display/recent-states-panel
+                       {:pad-overlay (:display (project {:layout :recent-states :page 0} (model runtime) nil))})]
+            (is (= "Recent states  1/2" (:title panel)))
+            (is (= {:label "Ember" :text "3 saved" :rgb [244 82 50] :dim? false :value 1.0} (first (:columns panel)))))))
       (finally (show/stop! runtime)))))

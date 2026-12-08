@@ -29,7 +29,8 @@ the mapping needs a hardware check.
 
 Connect Push 2 with `:cue-variations? true` to use the overlay for the
 selected running cue. Press **Note** to cycle through full states, parameter
-rows, [knob looks](linked-knobs.md#knob-looks) and the regular pads. With no
+rows, [knob looks](linked-knobs.md#knob-looks), [recent states](#recent-states)
+and the regular pads. With no
 cue selected, **Note** opens knob looks directly. The generated pads are amber. Parameter rows follow
 the authored parameter order and Page Left and Right move through extra rows.
 Press a generated pad to apply its prospective authored state to the selected
@@ -54,6 +55,16 @@ slot. Only edits that change the cue count: touching an encoder without
 turning it saves nothing. Agent, automation, sensor and REPL writes never
 auto-save. Restoring a state is not an edit, so the slots keep their order.
 Instances of the same cue share its ring. The ring is part of the show file.
+
+On Push, **Note** after the knob looks opens the recent states. Each pad
+column is one cue, named over it on the display with its colour. Its states
+run up the column, newest at the bottom, lit in the colour each one restores
+(the cue's first colour parameter, else its swatch) and darker with age.
+Press a pad to restore that state; hold **Record** and press it to append
+it to the saved bank. A stopped cue's column is dim, and pressing one of its
+pads launches the cue with that state in one command. Page Left and Right
+(or `:variation/previous-page`/`:variation/next-page`) move eight cues at a
+time, so twelve cues take two pages. Pink pads no longer fit the cue.
 
 `(show/cue-recent-states runtime)` lists running cues first, then other cues
 that have states. Each slot carries a `:digest`. Submit
@@ -85,10 +96,10 @@ buttons in your captured `:layout`.
 
 | Action | Control |
 | --- | --- |
-| `:variation/cycle` | Cycle full states, parameter rows, [knob looks](linked-knobs.md#knob-looks) and regular cues. |
+| `:variation/cycle` | Cycle full states, parameter rows, [knob looks](linked-knobs.md#knob-looks), recent states and regular cues. |
 | `:variation/record` | Hold while pressing Cycle to append, or while pressing a saved pad (cue state or knob look) to overwrite. |
 | `:variation/ratio-mode` | Toggle Preferred and Free. |
-| `:variation/previous-page`, `:variation/next-page` | Move through extra parameter rows. |
+| `:variation/previous-page`, `:variation/next-page` | Move through extra parameter rows, or eight cues at a time in recent states. |
 
 The screen marks the captured pad positions and distinguishes generated
 choices from saved states. Choose a pad once the corresponding frame arrives.

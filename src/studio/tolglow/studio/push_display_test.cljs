@@ -512,6 +512,24 @@
       (is (str/includes? editing "class=\"editing\"") "The value an encoder is turning is marked")
       (is (str/includes? editing "class=\"unset\"") "A cue default is marked"))))
 
+(deftest recent-states-name-each-column-cue-above-its-pads
+  (let [view {:pad-overlay {:layout :recent-states :title "Recent states" :page 1 :pages 2 :ignored true
+                            :cells [{:position [0 0] :slot 0}]
+                            :columns [{:cue-id :ember :name "Ember" :swatch "#f45232" :running? true :count 3 :params {}}
+                                      {:cue-id :ice :name "Ice" :running? false :count 1}]}}
+        shown (display/normalize-view view)
+        html (renderToStaticMarkup (r/as-element [display/display shown]))]
+    (is (= #{:layout :title :page :pages :columns} (set (keys (:pad-overlay shown)))))
+    (is (nil? (get-in shown [:pad-overlay :columns 0 :params])) "states stay out of display data")
+    (is (str/includes? html "Recent states"))
+    (is (str/includes? html "Page 2/2"))
+    (is (str/includes? html "Cue 9") "column numbers follow the page")
+    (is (str/includes? html "3 saved"))
+    (is (str/includes? html "--cell-color:#f45232"))
+    (is (= 1 (count (re-seq #"class=\"available\"" html))))
+    (is (= 1 (count (re-seq #"class=\"stopped\"" html))))
+    (is (= 6 (count (re-seq #"class=\"empty\"" html))))))
+
 (deftest a-touched-knob-shows-its-value-while-knob-looks-are-open
   (let [view {:pad-overlay {:layout :knob-presets :title "Knob looks"
                             :cells [{:position [0 7] :slot 0 :state :empty :label "Look 1"}]}
