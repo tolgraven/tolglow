@@ -1,7 +1,8 @@
 (ns tolglow.studio.connections
   "Explicit connection controls. Reading status never acquires a device; every
   start, stop, clock selection and Live handoff is a named re-frame event."
-  (:require [clojure.string :as str]
+  (:require [tolglow.studio.ui.knob :as knob]
+            [clojure.string :as str]
             [tolglow.studio.show-window :as show-window]
             [afterglow.sync.peer :as pairing]
             [re-frame.core :as rf]
@@ -960,9 +961,12 @@
                                     :on-change #(rf/dispatch-sync [:connections/mapping-edit kind index :mode (text %)])}
                            [:option {:value "one-shot"} "One-shot"] [:option {:value "held"} "Held"]
                            [:option {:value "persistent"} "Persistent"] [:option {:value "timed"} "Timed"]]]
-         [:label "Duration" [:input {:type "text" :input-mode "decimal" :value (:duration-value row) :disabled disabled?
-                                     :aria-label (str "notes " (inc index) " duration")
-                                     :on-change #(rf/dispatch-sync [:connections/mapping-edit kind index :duration-value (text %)])}]
+         [:label "Duration"
+          [knob/<step-knob> {:value (knob/number-value (:duration-value row)) :unit (:duration-unit row "beats")
+                             :positive? true :min 0 :disabled? disabled?
+                             :label (str "Notes " (inc index) " duration")
+                             :entry-label (str "notes " (inc index) " duration value")
+                             :on-change (fn [_ v] (rf/dispatch-sync [:connections/mapping-edit kind index :duration-value v]))}]
           [:select {:aria-label "Mapping duration unit" :value (:duration-unit row) :disabled disabled?
                     :on-change #(rf/dispatch-sync [:connections/mapping-edit kind index :duration-unit (text %)])}
            (for [unit ["beats" "bars" "phrases" "ms"]] ^{:key unit} [:option {:value unit} unit])]]]

@@ -63,3 +63,5 @@
 .step-knob input.step-knob__entry[data-chars="4"] { font-size: calc(var(--knob-size) * .17); }
 .step-knob input.step-knob__entry[data-chars="5"] { font-size: calc(var(--knob-size) * .14); }
 .step-knob input.step-knob__entry:focus:invalid { border-color: var(--status-error); }
+.step-knob--disabled { opacity: .5; }
+.step-knob--disabled .step-knob__control { cursor: default; }

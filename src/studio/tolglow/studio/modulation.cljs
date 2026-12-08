@@ -1,6 +1,7 @@
 (ns tolglow.studio.modulation
   "Re-frame controls for the server's musical parameter modulation owner."
-  (:require [tolglow.studio.clock]
+  (:require [tolglow.studio.ui.knob :as knob]
+            [tolglow.studio.clock]
             [clojure.string :as str]
             [re-frame.core :as rf]
             [tolglow.studio.checkbox :as checkbox]
@@ -424,9 +425,11 @@
            (when controller [:button.button {:data-icon (if (:owner-instance-id controller) "hand" "square") :type "button" :disabled busy? :on-click #(rf/dispatch [:modulation/stop controller key])}
                              (if (:owner-instance-id controller) "Release cue" "Stop motion")])]
           [:div.modulation-manual
-           [:label "Manual hold · beats, blank until resumed"
-            [:input {:type "text" :input-mode "decimal" :value (:hold-beats form) :disabled busy?
-                      :placeholder "Until resumed" :on-change #(change! :hold-beats (value-of %))}]]
+           [:label "Manual hold, 0 holds until resumed"
+            [knob/<step-knob> {:value (or (knob/number-value (:hold-beats form)) 0) :unit "beats" :min 0
+                               :steps [0 1 2 4 8 16 32 64] :disabled? busy? :label "Manual hold"
+                               :entry-label "Manual hold value"
+                               :on-change (fn [n text] (change! :hold-beats (if (zero? n) "" text)))}]]
            [:button.button {:data-icon (if held? "play" "check") :type "button" :disabled busy?
                              :on-click #(rf/dispatch (if held? [:modulation/resume instance-id parameter]
                                                        [:modulation/hold instance-id parameter (:hold-beats form)]))}

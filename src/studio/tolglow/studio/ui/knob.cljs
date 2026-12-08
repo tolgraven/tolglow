@@ -169,10 +169,10 @@
   `:steps` (ascending; default from `:unit`),
   `:unit` (\"beats\" \"bars\" \"phrases\" \"ms\"), `:fine` (the Shift step),
   `:min`/`:max` (typed-value bounds; an empty entry means `:min` when that is
-  0 or less), `:positive?` (typed values must be above 0), `:label` (accessible name),
+  0 or less), `:positive?` (typed values must be above 0), `:disabled?`, `:label` (accessible name),
   `:entry-label` (the readout's name, default \"<label> exact value\"),
   `:id` (the readout input's id) and `:class`."
-  [{:keys [value on-change steps unit fine min max positive? label entry-label id class]}]
+  [{:keys [value on-change steps unit fine min max positive? disabled? label entry-label id class]}]
   (r/with-let [node (atom nil)
                latest (atom nil)
                draft (r/atom nil)
@@ -196,7 +196,7 @@
           steps (or (seq steps) (get musical-steps unit) (get musical-steps "beats"))
           steps (vec steps)
           fine (or fine (get fine-steps unit) 1)
-          emit! (fn [n] (on-change n (amount-text n unit)))
+          emit! (fn [n] (when-not disabled? (on-change n (amount-text n unit))))
           _ (reset! latest {:steps steps :value value :emit! emit!})
           text (str (value-label value) (when unit (str " " unit)))
           ;; A typed draft shows only while the value is still the one it set,
@@ -211,9 +211,9 @@
                     (when-let [a (geometry/dial-amount x y :drag)]
                       (let [next (value-at steps a (when (.-shiftKey event) fine))]
                         (when (not= next value) (emit! next))))))]
-      [:div.step-knob {:class class :ref attach!}
+      [:div.step-knob {:class [class (when disabled? "step-knob--disabled")] :ref attach!}
        [:div.step-knob__control
-        {:role "slider" :tab-index 0
+        {:role "slider" :tab-index (if disabled? -1 0) :aria-disabled (when disabled? true)
          :aria-label (or label "Value")
          :aria-valuemin (first steps) :aria-valuemax (or max (peek steps))
          :aria-valuenow value :aria-valuetext text
@@ -223,13 +223,13 @@
                           (when (not= next value) (emit! next))))
          ;; Inside a <label>, a click would focus the readout instead.
          :on-click (fn [^js event] (.preventDefault event))
-         :on-pointer-down (fn [event] (when (capture! event) (turn! event)))
+         :on-pointer-down (fn [event] (when (and (not disabled?) (capture! event)) (turn! event)))
          :on-pointer-move (fn [event] (when (captured? event) (turn! event)))
          :on-pointer-up release!
          :on-lost-pointer-capture release!}
         [dial steps value unit]]
        [:input
-        {:id id :type "text" :class "step-knob__entry" :auto-complete "off" :spell-check false
+        {:id id :type "text" :class "step-knob__entry" :auto-complete "off" :spell-check false :disabled disabled?
          :input-mode (when (every? integer? steps) "decimal")
          :value shown
          :data-chars (cljs.core/min 5 (cljs.core/max 2 (count shown)))

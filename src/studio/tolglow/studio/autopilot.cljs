@@ -353,7 +353,7 @@
       [signal/choice (str title " response") mode [[:duration "Reach in duration"] [:blend "Blend per frame"]]
        #(write! (if (= % :blend) {:blend 0.1} {:beats 0}))]]
      (if (= mode :duration)
-       [signal/duration-field (str title " duration") (or v {:beats 0}) write!]
+       [signal/duration-field (str title " duration") (or v {:beats 0}) write! {:allow-zero? true}]
        [:label (str title " fraction")
         [:input {:type "text" :input-mode "text" :value (str (:blend v))
                  :on-change #(write! {:blend (.. % -target -value)})}]])]))

@@ -1,6 +1,7 @@
 (ns tolglow.studio.autopilot-signal
   "Edit portable target and HDR bindings against the show’s waveform registry."
-  (:require [cljs.reader :as reader]
+  (:require [tolglow.studio.ui.knob :as knob]
+            [cljs.reader :as reader]
             [re-frame.core :as rf]
             [reagent.core :as r]
             [tolglow.studio.events :as events]
@@ -23,11 +24,17 @@
                                       (change! (first entry))))} opts)
       (for [[v title] choices] ^{:key (pr-str v)} [:option {:value (pr-str v)} title])]]))
 
-(defn duration-field [title duration change!]
-  (let [[unit raw] (first duration)]
+(defn duration-field
+  "A musical duration on a step knob plus its unit. `allow-zero?` adds a 0 step."
+  [title duration change! & [{:keys [allow-zero?]}]]
+  (let [[unit raw] (first duration)
+        unit-name (name (or unit :beats))]
     [:div.conduct-duration
-     [:label title [:input {:aria-label title :type "text" :input-mode "text" :value (str raw)
-                            :on-change #(change! {unit (.. % -target -value)})}]]
+     [:label title [knob/<step-knob> {:value (knob/number-value raw) :unit unit-name
+                                      :steps (cond->> (remove zero? (knob/musical-steps unit-name)) allow-zero? (cons 0))
+                                      :min 0 :positive? (not allow-zero?)
+                                      :label title :entry-label (str title " value")
+                                      :on-change (fn [_ text] (change! {unit text}))}]]
      [choice (str title " unit") unit units #(change! {% raw})]]))
 
 (defn parse-duration [duration label]
