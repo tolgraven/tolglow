@@ -66,3 +66,9 @@
   (is (= 0.125 (knob/number-value {:numerator "1" :denominator "8"})))
   (is (= 2 (knob/number-value "2")))
   (is (nil? (knob/number-value {:beats 1}))))
+
+(deftest a-second-readout-tap-resets-to-the-given-default-or-a-neutral-step
+  (is (= 2 (knob/default-value [1 2 4] 2)))
+  (is (= 0 (knob/default-value [0 0.25 1 4] nil)))
+  (is (= 1 (knob/default-value [0.25 0.5 1 2] nil)))
+  (is (= 4 (knob/default-value [4 8 16] nil))))
