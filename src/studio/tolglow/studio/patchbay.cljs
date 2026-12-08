@@ -330,7 +330,7 @@
                                                :on-change #(rf/dispatch-sync [:patchbay/target index (value-of %)])}
                                        [:option {:value ""} "Choose a cue"]
                                        (for [cue (:cues show)] ^{:key (:id cue)} [:option {:value (str "cue:" (wire (:id cue)))} (or (:name cue) (wire (:id cue)))])
-                                       [:optgroup {:label "Linked knobs"}
+                                       [:optgroup {:label "Multi-params"}
                                         (for [{:keys [value label]} knobs]
                                           ^{:key value} [:option {:value (str "knob:" value)} (str "Knob · " label)])]]]
       (when-not (seq (:knob-id route))

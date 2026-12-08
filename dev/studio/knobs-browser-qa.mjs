@@ -38,10 +38,10 @@ async function addLink(page, card, destination, fields) {
 
 async function browserPhase(page, browser) {
   await page.goto(origin + '/perform');
-  const panel = page.getByRole('region', {name: 'Linked knobs'});
+  const panel = page.getByRole('region', {name: 'Multi-params'});
   await panel.waitFor();
-  await panel.getByLabel('New knob name').fill('Look');
-  await panel.getByRole('button', {name: 'Create knob'}).click();
+  await panel.getByLabel('New multi-param name').fill('Look');
+  await panel.getByRole('button', {name: 'Create empty'}).click();
   const card = panel.locator('article.knob-card').first();
   await card.waitFor();
 
@@ -130,7 +130,7 @@ async function browserPhase(page, browser) {
   try {
     const tablet = await touch.newPage();
     await tablet.goto(origin + '/perform');
-    const touchPanel = tablet.getByRole('region', {name: 'Linked knobs'});
+    const touchPanel = tablet.getByRole('region', {name: 'Multi-params'});
     await touchPanel.locator('article.knob-card').first().waitFor();
     assert.ok(await tablet.evaluate(() => matchMedia('(pointer: coarse)').matches));
     const small = await touchPanel.evaluate(root => [...root.querySelectorAll('button, input, select, summary')]
@@ -147,7 +147,7 @@ async function browserPhase(page, browser) {
 
 async function replPhase(page) {
   await page.goto(origin + '/perform');
-  const panel = page.getByRole('region', {name: 'Linked knobs'});
+  const panel = page.getByRole('region', {name: 'Multi-params'});
   await panel.waitFor();
   await page.waitForFunction(() =>
     document.querySelector('[aria-label="breathe · period resolved value"]')?.textContent === '1/2 beats');

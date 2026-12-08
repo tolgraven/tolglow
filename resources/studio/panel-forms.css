@@ -33,7 +33,7 @@
    groove border, and room before the fixture list. */
 .rig-layout fieldset.room-dimensions {
   border: var(--line-width-hair) solid var(--line-color);
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius);
   margin: var(--space-m) 0;
   padding: var(--space-xs) var(--space-m) var(--space-m);
 }

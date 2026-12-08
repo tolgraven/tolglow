@@ -337,7 +337,7 @@
           existing (set (map (comp events/wire-id :id) (get-in db [:show :knobs :knobs])))
           id (first (remove existing (map #(str "knob-" %) (iterate inc 1))))]
       (if (str/blank? name)
-        {:db (assoc-in db (conj ui-path :error) "Name the knob first.")}
+        {:db (assoc-in db (conj ui-path :error) "Name the multi-param first.")}
         (-> (send db :knob/create {:knob-id id :name name})
             (assoc-in [:db :ui :knobs :new-name] ""))))))
 
@@ -717,6 +717,12 @@
      [:div.knob-head
       [:strong (:name knob)]
       [:output.knob-value {:aria-label (str (:name knob) " value")} (.toFixed (js/Number value) 3)]
+      (when (:recipe knob)
+        ;; Literal keyword: knob-candidates requires this namespace.
+        [:button.text-button {:data-icon "rotate-ccw" :type "button" :disabled (not connected?)
+                              :aria-label (str "Regenerate " (:name knob) " from its recipe")
+                              :title "Suggest this multi-param again from its recipe"
+                              :on-click #(rf/dispatch [:tolglow.studio.knob-candidates/repeat (:id knob)])}])
       [:button.text-button {:data-icon "trash-2" :type "button" :disabled (not connected?) :aria-label (str "Remove knob " (:name knob))
                             :on-click #(rf/dispatch [::remove (:id knob)])} "Remove"]]
      [:input.knob-slider {:type "range" :min 0 :max 1 :step 0.001 :value value :disabled (not connected?)
@@ -740,20 +746,23 @@
 
 (defn panel
   "Perform panel listing every knob with its resolved destinations. It and
-  each knob card subscribe to their own slice of app-db."
-  []
+  each knob card subscribe to their own slice of app-db. `actions` sits in the
+  header and `draft` above the knobs (Suggest a knob: knob-candidates, which
+  requires this namespace, so the caller passes them in)."
+  [& [{:keys [actions draft]}]]
   (let [db (db-slice/subscribe panel-paths)
         knobs (get-in db [:server-projection :view :knobs :knobs])
         connected? (get-in db [:connection :connected?])
         error (get-in db (conj ui-path :error))]
-    [:section.knobs-panel.panel {:aria-label "Linked knobs"}
-     [:div.panel-top [:strong "Knobs"] [:span.small.muted "One knob, several destinations"]]
+    [:section.knobs-panel.panel {:aria-label "Multi-params"}
+     [:div.panel-top [:strong "Multi-params"] actions]
      [:div.knobs-body
+      draft
       (for [knob knobs] ^{:key (pr-str (:id knob))} [db-slice/view card-paths knob-card knob connected?])
       [:div.knob-create
-       [:input {:type "text" :placeholder "New knob name" :aria-label "New knob name"
+       [:input {:type "text" :placeholder "Name an empty multi-param" :aria-label "New multi-param name"
                 :value (or (get-in db (conj ui-path :new-name)) "")
                 :on-change #(rf/dispatch [::edit [:new-name] (input-value %)])
                 :on-key-down #(when (= "Enter" (.-key %)) (rf/dispatch [::create]))}]
-       [:button.button {:data-icon "plus" :type "button" :disabled (not connected?) :on-click #(rf/dispatch [::create])} "Create knob"]]
+       [:button.button {:data-icon "plus" :type "button" :disabled (not connected?) :on-click #(rf/dispatch [::create])} "Create empty"]]
       (when error [:p.knob-error {:role "alert"} error])]]))

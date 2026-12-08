@@ -284,6 +284,10 @@
   --icon: url("/studio/icons/lucide/orbit.svg");
 }
 
+[data-icon="palette"] {
+  --icon: url("/studio/icons/lucide/palette.svg");
+}
+
 [data-icon="panel-bottom"] {
   --icon: url("/studio/icons/lucide/panel-bottom.svg");
 }

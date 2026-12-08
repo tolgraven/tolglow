@@ -64,3 +64,12 @@
   font-size: var(--font-m);
   font-variant-numeric: tabular-nums;
 }
+
+/* A driven parameter's plot reserves its full height before the visual
+   mounts. The placeholder used to be shorter than the drawn plot (130px vs
+   152px for the 2D/3D space, 140px for history), so the plot grew a frame or
+   two after the card changed and pushed everything below it, including an
+   open source editor, out from under a tap in progress (#1376). */
+#view-perform .detail-plot .parameter-visualizer>div:not(.parameter-views) {
+  min-height: 10.8572rem;
+}

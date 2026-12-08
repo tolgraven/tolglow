@@ -21,7 +21,7 @@
   .variable-block-workspace {grid-template-columns: minmax(0, 1fr)}
   .variable-block-workspace .variable-block-editor {border-inline-start: 0; border-top: var(--line-width-hair) solid var(--line)}
 }
-.variable-block-workspace .secondary {border: var(--line-width-hair) solid #48553f; border-radius: .5rem; background: #283322; color: var(--text); padding: .55rem .9rem; font-size: var(--font-xs)}
+.variable-block-workspace .secondary {border: var(--line-width-hair) solid #48553f; border-radius: var(--radius); background: #283322; color: var(--text); padding: .55rem .9rem; font-size: var(--font-xs)}
 .variable-block-workspace .secondary:hover {background: #35452d}
 .variable-block-workspace .block-stage-blend, .variable-block-workspace .block-input, .variable-block-workspace .block-stage-add {gap: .5rem .8rem}
 .variable-block-workspace .block-stage label {display: inline-flex; align-items: center; gap: .45rem}

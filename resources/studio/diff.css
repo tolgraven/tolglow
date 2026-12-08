@@ -9,7 +9,7 @@
 .diff-card {
   background: var(--bg-1);
   border: var(--line-width-hair) solid var(--line);
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius);
   min-width: 0;
   overflow: hidden;
 }
@@ -57,7 +57,7 @@
 }
 
 .diff-pill {
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius);
   font-size: var(--font-xxs);
   font-variant-numeric: tabular-nums;
   padding: .15em .45em;

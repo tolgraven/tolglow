@@ -326,9 +326,12 @@ The waveform must be bound first, for example with `:modulation-bind` as in
 
 ## Using it from Studio
 
-**Perform → Live → Knobs** lists every knob with a slider, and under it each
-link's destination, resolved value with units (for example **1/2 beats**), its
-range, direction and curve. Type a name and select **Create knob**. Open **Add
+Studio calls a knob a **multi-param**, since anything can drive it.
+**Perform → Live → Multi-params** lists every knob with a slider, and under it
+each link's destination, resolved value with units (for example **1/2
+beats**), its range, direction and curve. **+ Multi-param** in the header
+suggests one from the running cues ([generated knobs](generated-knobs.md#using-it-from-studio));
+to start an empty one, type a name and select **Create empty**. Open **Add
 destination**, choose a running cue's numeric parameter, a bound waveform's
 low, gain (high), period or input, or a show variable, then set **From**,
 **To**, **Direction**, **Curve**, **Steps** (continuous, whole numbers,
@@ -524,7 +527,7 @@ removed knob.
 (get-in (show/snapshot runtime) [:knob-presets :slots 0 :state]) ;; => :selected
 ```
 
-**Studio.** Under **Perform → Live → Knobs**, **Knob looks** shows the eight
+**Studio.** Under **Perform → Live → Multi-params**, **Knob looks** shows the eight
 slots with each stored knob position. An empty slot offers **Save**; a saved
 one **Recall**, **Overwrite** and **Clear**. The selected look is outlined, and
 outlined in blue once its knobs have moved. A refusal shows its reason.
