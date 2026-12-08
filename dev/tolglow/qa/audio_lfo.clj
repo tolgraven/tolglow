@@ -156,7 +156,7 @@
                  (when threads {:threads threads}))
          spread (fn [values]
                   (let [sorted (vec (sort values)) n (count sorted)
-                        at (fn [q] (if (zero? n) 0.0 (nth sorted (min (dec n) (long (Math/floor (* q n)))))))]
+                        at (fn [q] (if (zero? n) 0.0 (nth sorted (max 0 (dec (long (Math/ceil (* q n))))))))]
                     {:p50 (at 0.5) :p95 (at 0.95) :max (if (zero? n) 0.0 (peek sorted)) :count n}))
          origin (System/nanoTime)]
      (try
@@ -199,11 +199,12 @@
       (with-open [out (io/output-stream (io/file directory (str (name kind) "-120.wav")))]
         (.write out (fixtures/wav-bytes (fixtures/passage kind {:bpm 120.0 :bars bars}) 48000.0))))
     (println "audio-lfo report" (.getPath directory))
-    (doseq [{:keys [bpm threads block-us closing-block-us shape-delay-ms publish-delay-ms window-ms results]} budget]
+    (doseq [{:keys [bpm threads block-us closing-block-us shape-delay-ms publish-delay-ms window-ms results]} budget
+            :let [cents #(/ (Math/round (* 100.0 (double %))) 100.0)]]
       (println (format "budget %3.0f BPM, 6 cycle LFOs, %d thread(s): block us %s, closing block us %s, finished ms p50/p95/max %s, published ms p50/p95/max %s of a %.0f ms window, results %s"
                        bpm (long threads) (pr-str ((juxt :median :p99 :max) block-us)) (pr-str ((juxt :median :max) closing-block-us))
-                       (pr-str (mapv #(Double/parseDouble (format "%.2f" (double %))) ((juxt :p50 :p95 :max) shape-delay-ms)))
-                       (pr-str (mapv #(Double/parseDouble (format "%.2f" (double %))) ((juxt :p50 :p95 :max) publish-delay-ms)))
+                       (pr-str (mapv cents ((juxt :p50 :p95 :max) shape-delay-ms)))
+                       (pr-str (mapv cents ((juxt :p50 :p95 :max) publish-delay-ms)))
                        window-ms (pr-str (update-vals results count)))))
     (doseq [{:keys [passage extract bpm windows max-table-jump latency-ms extract-us-per-block sample-us-per-frame]} (:runs report)]
       (println (format "%-14s %-9s %5.0f  %-62s jump %.1e  latency %s ms  extract %s us/block  sample %s us/frame"

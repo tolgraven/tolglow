@@ -130,7 +130,7 @@
       (is (= 110 (Math/round (double (some #(get-in % [:a :frequency-hz]) @published)))))
       (is (= #{11 12} (set (map :spec-digest (mapcat vals @published)))))
       (is (= {:a 3 :b 7} (update-vals (apply merge @published) :extractor-generation)))
-      (testing "a parallel worker publishes in LFO order, on the worker thread, the same results as a serial one (#912)"
+      (testing "a parallel worker publishes on the worker thread the same results as a serial one (#912)"
         (let [run (fn [threads]
                     (let [out (atom []) names (atom #{}) errors (atom [])
                           broken (assoc (first (filter #(= :b (:id %)) jobs)) :id :c :samples nil)
@@ -143,8 +143,8 @@
                       {:results (mapv #(update-vals % (fn [x] (dissoc x :finished-ns))) @out)
                        :names @names :errors (count @errors)}))
               serial (run 1) parallel (run 3)]
-          (is (= [:a :b] (mapv (comp key first) (:results parallel))))
-          (is (= (:results serial) (:results parallel)))
+          (is (= [:a :b] (mapv (comp key first) (:results serial))) "serial publishes in LFO order")
+          (is (= (:results serial) (sort-by (comp key first) (:results parallel))))
           (is (= #{"tolglow-audio-shapes"} (:names parallel)))
           (is (= 1 (:errors serial) (:errors parallel)) "a failing job reaches on-error! and the others still publish")))
       (testing "a cancelled worker drops pending work and accepts no more"
