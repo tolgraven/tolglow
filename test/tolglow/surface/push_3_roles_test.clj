@@ -176,3 +176,21 @@
           (is (= :human-only (:code (show/push-save! runtime {:source {:adapter :agent}}))))
           (is (= :human-only (:code (show/push-save! runtime {}))) "Nor anything without a source")))
       (finally (show/stop! runtime)))))
+
+(deftest record-saves-the-launches-between-two-presses
+  (let [{:keys [input! runtime tick!] :as h} (#'capture/harness)
+        compositions #(get-in @(:state runtime) [:model :compositions])]
+    (try
+      (#'capture/connect-3! h "p3" {:layout layout :vector-encoders nil :encoder-bindings {}})
+      (apply input! "p3" (press 86)) (tick!)
+      (is (empty? (compositions)) "The first press only starts recording")
+      (#'capture/submit! h {:op :cue/launch :cue-id :c0 :launch {:mode :persistent}})
+      (apply input! "p3" (press 86)) (tick!)
+      (is (= [:c0] (mapv :cue-id (get-in (compositions) [:push-recording-1 :slots]))))
+      (is (= "Push recording 1" (get-in (compositions) [:push-recording-1 :name])))
+      (is (= [0xb0 86 (push/nearest-palette-index palette [0 1 0])] (last-cc (#'capture/take-sent! h "p3") 86)) "Saved: a green flash")
+      (testing "what already ran when recording started is not recorded"
+        (apply input! "p3" (press 86)) (tick!)
+        (apply input! "p3" (press 86)) (tick!)
+        (is (= [:push-recording-1] (keys (compositions)))))
+      (finally (show/stop! runtime)))))
