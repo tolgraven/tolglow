@@ -2040,6 +2040,17 @@ in a request (`{:ms ..}`, `:interval-ms`, `:duration-ms`) is refused.
                   {:session "chat-1" :scopes #{:control :configure}})
 ```
 
+A decision can author looks as data with the `:author-data` scope: `:author
+[{:kind :effect :definition ..} {:kind :cue :cue ..}]`, at most 4. Each is
+published as `publish_effect` or `put_cue` would publish it, and they go
+first, because a definition is checked on the compile worker before it
+commits. The rest of the decision is submitted only once every one is
+accepted, so its post can launch what it authored. A refused definition
+refuses the decision with `:path [:author i]` under `:details`. Definitions
+published before a refusal stay, launched by nothing. The receipt lists them
+under `:authored`. A repeated delivery publishes nothing again. Generator code
+(a non-`dsl` tier) is refused here.
+
 A master or blackout write (`master/set`, `blackout/set`, a ramp on the
 master) is refused as `:human-authority`, and an event on a scene or
 show-control instance as `:operator-protected`; the code is on the ack and on

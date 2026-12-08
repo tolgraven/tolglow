@@ -2565,7 +2565,9 @@
               (throw (ex-info "A shader edit names another effect" {:code :shader/history-moved})))
             (video-history/check-shader-edit! model edit definition))
           (let [publication (cond-> {:op :registry/publish :kind kind :definition definition}
-                              (requester payload) (assoc :source (requester payload)))
+                              (requester payload) (assoc :source (requester payload))
+                              ;; An agent decision's author part (#853) is recorded under its own ID.
+                              (:decision-part-id payload) (assoc :command-id (:decision-part-id payload)))
                 result (update (binding [spatial/*checked* checked]
                                  (command model publication time-ms))
                                :ack merge {:kind kind :id (:id definition) :version (:version definition)})

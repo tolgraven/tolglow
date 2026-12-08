@@ -222,3 +222,65 @@
           (is (= :accepted (:status ack)) (pr-str ack))
           (is (= 0.5 (get-in (budget rt) [:global :limit])))))
       (finally (show/stop! rt)))))
+
+(def ^:private drift
+  {:id "agent/drift" :version 1 :name "Drift"
+   :params {:level {:type :number :default 0.4 :bounds [0.0 1.0]}}
+   :outputs {:dimmer {:op :param :key :level}}})
+
+(deftest author-parts-publish-before-the-rest
+  (let [rt (runtime)
+        author #{:control :author-data}
+        registry #(get-in @(:state rt) [:model :registry])]
+    (try
+      (testing "an effect and its cue publish, then the post launches the cue"
+        (let [ack (decide-at! rt 10 {:id "a1" :author [{:kind :effect :definition drift}
+                                                      {:kind :cue :cue {:id "agent/drift" :effect-id "agent/drift" :version 1}}]
+                                     :events [{:op :cue/launch :id "drift-in" :cue-id "agent/drift" :at {:bar 4}}]}
+                              {:session "s" :scopes author})]
+          (is (= :accepted (:status ack)) (pr-str ack))
+          (is (= 2 (count (:authored ack))))
+          (is (get-in (registry) [:effects "agent/drift"]))
+          (is (get-in (registry) [:cues "agent/drift"]))
+          (is (some #{"drift-in"} (upcoming rt)))))
+      (testing "a repeated decision publishes nothing again"
+        (let [version (get-in (registry) [:effects "agent/drift" :version])
+              again (decide-at! rt 20 {:id "a1" :author [{:kind :effect :definition drift}
+                                                         {:kind :cue :cue {:id "agent/drift" :effect-id "agent/drift" :version 1}}]
+                                       :events [{:op :cue/launch :id "drift-in" :cue-id "agent/drift" :at {:bar 4}}]}
+                                {:session "s" :scopes author})]
+          (is (= :accepted (:status again)))
+          (is (= [:effect :cue] (mapv :kind (:authored again))) "a repeat still lists what it published")
+          (is (= version (get-in (registry) [:effects "agent/drift" :version])))))
+      (testing "the same decision ID with a changed definition is a conflict, not the old receipt"
+        (let [changed (decide-at! rt 25 {:id "a1" :author [{:kind :effect :definition (assoc-in drift [:params :level :default] 0.8)}
+                                                           {:kind :cue :cue {:id "agent/drift" :effect-id "agent/drift" :version 1}}]
+                                         :events [{:op :cue/launch :id "drift-in" :cue-id "agent/drift" :at {:bar 4}}]}
+                                  {:session "s" :scopes author})]
+          (is (= :command-id-conflict (:code changed)))))
+      (testing "with a basis, the decision's own publications do not make it stale"
+        (let [model (:model @(:state rt))
+              record (wire/request-record "req-a" (wire/request-basis model {:adapter :agent :session-id "s"} "o-a"))
+              ack (decide-at! rt 27 {:id "a7" :author [{:kind :effect :definition (assoc drift :id "agent/glow")}
+                                                      {:kind :cue :cue {:id "agent/glow" :effect-id "agent/glow" :version 1}}]
+                                     :events [{:op :cue/launch :id "glow-in" :cue-id "agent/glow" :at {:bar 6}}]}
+                              {:session "s" :scopes author :record record})]
+          (is (= :accepted (:status ack)) (pr-str ack))))
+      (testing "a refused definition refuses the decision with its path and posts nothing"
+        (let [ack (decide-at! rt 30 {:id "a2" :author [{:kind :effect :definition (assoc drift :id "agent/bad" :outputs {:dimmer {:op :no-such-op}})}]
+                                     :events [{:op :cue/launch :id "bad-in" :cue-id "agent/drift" :at {:bar 5}}]}
+                              {:session "s" :scopes author})]
+          (is (= :rejected (:status ack)) (pr-str ack))
+          (is (= [:author 0] (get-in ack [:details :path])))
+          (is (not (some #{"bad-in"} (upcoming rt))))))
+      (testing "host checks: the author-data scope, code tiers, malformed parts"
+        (let [codes #(set (map :code (:errors %)))]
+          (is (= #{:out-of-scope} (codes (decide-at! rt 40 {:id "a3" :author [{:kind :effect :definition drift}]}
+                                                     {:session "s" :scopes control}))))
+          (is (= #{:out-of-scope} (codes (decide-at! rt 50 {:id "a4" :author [{:kind :effect :tier :code :definition drift}]}
+                                                     {:session "s" :scopes author}))))
+          (is (= #{:invalid-author} (codes (decide-at! rt 60 {:id "a5" :author [{:kind :shader :definition drift}]}
+                                                       {:session "s" :scopes author}))))
+          (is (= #{:invalid-author} (codes (decide-at! rt 70 {:id "a6" :author [{:kind :cue :cue {}}]}
+                                                       {:session "s" :scopes author}))))))
+      (finally (show/stop! rt)))))
