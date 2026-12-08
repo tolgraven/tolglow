@@ -1,0 +1,204 @@
+/* Push panel light editor (#1441): a button's animation as colour stops on
+   one cycle of its own colour. The strip is the one loud element; the rest
+   stays in the panel's quiet form vocabulary. */
+.push-light {
+  display: grid;
+  gap: var(--space-s);
+  padding-block-start: var(--space-s);
+  border-block-start: var(--line-width-hair) solid var(--line-color);
+}
+
+.push-light__head,
+.push-light__foot,
+.push-light__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--space-s);
+}
+
+.push-light__head {
+  align-items: center;
+}
+
+.push-light__title {
+  margin: 0;
+  min-width: 6rem;
+  font-size: var(--font-s);
+  font-weight: 500;
+  color: var(--fg-0);
+}
+
+.push-light__count {
+  margin-inline-start: auto;
+}
+
+.push-mirror .button-group > .button[aria-pressed="true"] {
+  background: var(--bg-4);
+  color: var(--fg-0);
+  box-shadow: inset 0 -.15rem 0 var(--accent);
+}
+
+.push-light__mode {
+  justify-self: start;
+}
+
+/* Stops hang above the strip; each draws a hairline down through it. */
+.push-light__strip-wrap {
+  position: relative;
+  padding-inline: .75rem;
+}
+
+.push-light__stops {
+  position: relative;
+  height: 1.5rem;
+}
+
+.push-light__stop {
+  position: absolute;
+  inset-block-start: 0;
+  width: 1rem;
+  height: 1.25rem;
+  padding: 0;
+  transform: translateX(-50%);
+  border: var(--line-width-hair) solid var(--fg-4);
+  border-radius: var(--radius);
+  background: var(--stop-color);
+  cursor: grab;
+  touch-action: none;
+}
+
+.push-light__stop::after {
+  content: "";
+  position: absolute;
+  inset-block-start: 100%;
+  inset-inline-start: 50%;
+  width: var(--line-width-hair);
+  height: 3.25rem;
+  background: color-mix(in srgb, var(--fg-0) 55%, transparent);
+  pointer-events: none;
+}
+
+/* A larger invisible target than the marker it belongs to. */
+.push-light__stop::before {
+  content: "";
+  position: absolute;
+  inset: -.25rem -.4rem;
+}
+
+.push-light__stop--selected {
+  z-index: 1;
+  border-color: var(--bg-0);
+  outline: var(--line-width) solid var(--accent);
+}
+
+.push-light__stop--selected::after {
+  background: var(--accent);
+  width: var(--line-width);
+}
+
+.push-light__stop:focus-visible {
+  outline: var(--line-width) solid var(--status-info);
+  outline-offset: var(--line-width-hair);
+}
+
+.push-light__strip {
+  position: relative;
+  height: 3rem;
+  border: var(--line-width-hair) solid var(--line-color);
+  border-radius: var(--radius);
+  cursor: copy;
+}
+
+.push-light__tick {
+  position: absolute;
+  inset-block-end: 0;
+  width: var(--line-width-hair);
+  height: .5rem;
+  background: color-mix(in srgb, var(--fg-0) 40%, transparent);
+  pointer-events: none;
+}
+
+.push-light__inspector {
+  display: grid;
+  gap: var(--space-xs);
+}
+
+.push-light__field {
+  display: grid;
+  gap: var(--space-3xs);
+  font-size: var(--font-xxs);
+  color: var(--fg-4);
+}
+
+.push-light__field:has(.push-light__unit) {
+  grid-template-columns: auto auto;
+  column-gap: var(--space-3xs);
+}
+
+.push-light__field:has(.push-light__unit) > span:first-child {
+  grid-column: 1 / -1;
+}
+
+.push-light__unit {
+  align-self: center;
+}
+
+.push-light__field input[type="color"] {
+  width: 3rem;
+  height: 1.9rem;
+  padding: 0;
+  border: var(--line-width-hair) solid var(--line-color);
+  border-radius: var(--radius);
+  background: none;
+}
+
+.push-light__number {
+  width: 4.5rem;
+}
+
+.push-light__duration {
+  display: flex;
+  align-items: end;
+  gap: var(--space-xs);
+}
+
+.push-light__curve {
+  max-width: 22rem;
+}
+
+.push-light__css textarea {
+  width: 100%;
+  min-height: 9rem;
+  resize: vertical;
+  font: var(--font-xs)/1.6 ui-monospace, monospace;
+}
+
+.push-light__error {
+  margin: 0;
+  font-size: var(--font-xs);
+  color: var(--status-error);
+}
+
+.push-light__spacer {
+  flex: 1;
+}
+
+@media (pointer: coarse) {
+  .push-light__strip-wrap {
+    padding-inline: 1rem;
+  }
+
+  .push-light__stops {
+    height: 2.125rem;
+  }
+
+  .push-light__stop {
+    width: 1.5rem;
+    height: 1.875rem;
+  }
+
+  .push-light__stop::before {
+    inset: -.25rem;
+  }
+}

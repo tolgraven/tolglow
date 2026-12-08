@@ -208,10 +208,16 @@
     (when (and bpm (pos? bpm))
       (when-let [beats (in-beats t context)] (/ (* beats 60000.0) bpm)))))
 
+(defn- number-css [n]
+  (let [r (/ (Math/round (* 1000.0 (double n))) 1000.0)]
+    (if (== r (Math/floor r)) (str (long r)) (str r))))
+
 (defn- time-css [t context]
+  (if-let [unit (and (:musical-units? context) (some #(when (get t %) %) [:beats :bars]))]
+    (let [n (number-css (get t unit))] (str n (cond-> (name unit) (= "1" n) (subs 0 (dec (count (name unit)))))))
   (if-let [ms (in-ms t context)]
-    (str (/ (Math/round (* 1000.0 ms)) 1000000.0) "s")
-    (throw (ex-info "A musical time needs a tempo (:bpm) to become CSS" {:time t}))))
+    (str (number-css (/ ms 1000.0)) "s")
+    (throw (ex-info "A musical time needs a tempo (:bpm) to become CSS" {:time t})))))
 
 ;; ---------------------------------------------------------------------------
 ;; Parsing
@@ -297,6 +303,15 @@
                                 {})
                         vals (sort-by (juxt :offset :order)) (mapv #(dissoc % :order)))])))
         (blocks (strip-comments css))))
+
+(def built-in-css
+  "Tolglow's built-in keyframes, usable by name wherever animations are
+  stored (Push 3 buttons, Studio's Push panel)."
+  "@keyframes tolglow-blink { 0%, 49.9% { color: #ff2a1a } 50%, 100% { color: #000 } }
+@keyframes tolglow-pulse { from { color: #7692ab } 50% { color: #eef8f4 } to { color: #7692ab } }
+@keyframes tolglow-breathe { from { color: #000 } 50% { color: #bad2b1 } to { color: #000 } }")
+
+(def built-in "parse-keyframes of built-in-css." (parse-keyframes built-in-css))
 
 (defn- split-top-level
   "Split s on commas outside parentheses."
@@ -439,8 +454,10 @@
 ;; ---------------------------------------------------------------------------
 ;; Writing CSS
 
-(defn timing-css [curve]
-  (cond (= :linear curve) "linear"
+(defn timing-css
+  "CSS for a curve, by keyword where one names it."
+  [curve]
+  (cond (some (fn [[k c]] (when (= c curve) k)) keyword-curves) (some (fn [[k c]] (when (= c curve) k)) keyword-curves)
         (= :cubic-bezier (:type curve)) (str "cubic-bezier(" (str/join ", " (:points curve)) ")")
         (= :steps (:type curve)) (str "steps(" (:count curve) ", " (name (:position curve)) ")")
         :else (throw (ex-info "This curve has no CSS form" {:curve curve}))))
@@ -463,10 +480,23 @@
 
 (defn animation-css
   "The animation shorthand for a parsed animation; musical times become
-  seconds at context's :bpm (and :beats-per-bar)."
+  seconds at context's :bpm (and :beats-per-bar), or stay beats and bars
+  with :musical-units? true. :short? true leaves out values that are the
+  CSS defaults."
   ([animation] (animation-css animation {}))
   ([{:keys [name duration delay timing iterations direction fill play-state]} context]
-   ;; The name last, so one like \"reverse\" stays a name (CSS Animations 1).
-   (str/join " " [(time-css duration context) (timing-css timing) (time-css delay context)
-                  (if (infinite? (double iterations)) "infinite" (str iterations))
-                  (clojure.core/name direction) (clojure.core/name fill) (clojure.core/name (or play-state :running)) name])))
+   (let [lower (str/lower-case (str name))
+         ;; A name that reads as a keyword needs every value before it to stay a name.
+         short? (and (:short? context)
+                     (not (or (directions lower) (fill-modes lower) (#{"infinite" "running" "paused"} lower)
+                              (parse-timing lower) (parse-time lower))))
+         default? (fn [k v] (and short? (= v (get defaults k))))
+         delay? (not (and short? (zero? (double (or (:ms delay) (:beats delay) (:bars delay) 0)))))]
+     ;; The name last, so one like \"reverse\" stays a name (CSS Animations 1).
+     (str/join " " (remove nil? [(time-css duration context) (timing-css timing) (when delay? (time-css delay context))
+                                 (when-not (and short? (== 1 (double iterations)))
+                                   (if (infinite? (double iterations)) "infinite" (number-css iterations)))
+                                 (when-not (default? :direction direction) (clojure.core/name direction))
+                                 (when-not (default? :fill fill) (clojure.core/name fill))
+                                 (when-not (default? :play-state (or play-state :running)) (clojure.core/name (or play-state :running)))
+                                 name])))))

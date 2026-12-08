@@ -62,7 +62,10 @@
   (-> points (assoc i (limit 0.0 (/ (- x 18) 264.0) 1.0))
       (assoc (inc i) (limit lo (- hi (* (/ (- y 12) 148.0) (- hi lo))) hi))))
 
-(defn- chart [curve change]
+(defn chart
+  "An easing curve's response, with draggable handles for a cubic Bézier;
+  change gets the edited curve (also used by the Push panel's light editor)."
+  [curve change]
   (r/with-let [drag (r/atom nil)]
     (let [points (when (= :cubic-bezier (:type curve)) (:points curve))
           f (easing/evaluator curve)

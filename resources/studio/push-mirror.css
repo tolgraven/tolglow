@@ -5,6 +5,14 @@
   padding: var(--space-xs);
 }
 
+/* In a layout tile the panel scrolls inside its cell, as the other tiles do,
+   rather than spilling over the panels below. */
+#view-perform .custom-layout .layout-content > .push-mirror {
+  height: 100%;
+  overflow: auto;
+  align-content: start;
+}
+
 .push-mirror__device {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -119,5 +127,25 @@
 @media (pointer: coarse) {
   .push-mirror__key {
     min-height: var(--control-h);
+  }
+}
+
+/* Light mode (#1441): animated keys run their CSS through --key-color, so
+   the lit glow above follows the animation. Registered so it interpolates. */
+@property --key-color {
+  syntax: "<color>";
+  inherits: false;
+  initial-value: transparent;
+}
+
+.push-mirror__key--selected {
+  outline: var(--line-width) solid var(--accent);
+  outline-offset: var(--line-width-hair);
+}
+
+/* Without motion an animated key shows the steady colour the Push reports. */
+@media (prefers-reduced-motion: reduce) {
+  .push-mirror__key[data-button] {
+    animation: none !important;
   }
 }
