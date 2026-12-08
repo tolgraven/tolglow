@@ -1051,3 +1051,28 @@
                                                                      {:type :audio/breakdown-end :sequence 3 :time-ms 10}])
                                     (assoc-in [:transport :beat] 4.0)) 0 {})
                    "hold")))))
+
+(deftest a-continuous-guard-cancels-as-soon-as-the-music-turns
+  (let [agent {:adapter :agent :session-id "s"}
+        guard [{:var :energy :op :gt :value 0.5}]
+        model (-> (demo/model) (assoc-in [:transport :beat] 0.0) (assoc-in [:variables :energy] 0.8))
+        m (:model (sub/apply-operation model {:op :schedule/post :source agent :command-id "c" :time-ms 0
+                                              :events [{:op :variable/set :id "watch" :variable :mood :value 1 :at {:bar 4} :guard guard :check :continuous}
+                                                       {:op :variable/set :id "due" :variable :mood :value 2 :at {:bar 4} :guard guard}]}))
+        turned (sub/advance (-> m (assoc-in [:transport :beat] 2.0) (assoc-in [:variables :energy] 0.2)) 0 {})
+        status #(get (into {} (map (juxt :event-id (juxt :status :reason))) (get-in %1 [:event-subscribers :recent])) %2)]
+    (is (= [:cancelled :guard] (status turned "watch")) "cancelled at beat 2, long before it was due")
+    (is (= ["due"] (mapv :event-id (sub/upcoming turned :variable/set))) "a due-checked guard waits for its beat")
+    (is (= :continuous (:check (first (sub/upcoming m :variable/set)))))
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"continuous check needs a guard"
+                          (sub/apply-operation model {:op :schedule/post :source agent :command-id "x" :time-ms 0
+                                                      :events [{:op :variable/set :variable :mood :value 1 :at {:bar 4} :check :continuous}]})))
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Check is due or continuous"
+                          (sub/apply-operation model {:op :schedule/post :source agent :command-id "y" :time-ms 0
+                                                      :events [{:op :variable/set :variable :mood :value 1 :at {:bar 4} :guard guard :check 7}]})))
+    (testing "an unset variable is only judged on the due frame"
+      (let [m (:model (sub/apply-operation model {:op :schedule/post :source agent :command-id "u" :time-ms 0
+                                                  :events [{:op :variable/set :id "later" :variable :mood :value 1 :at {:bar 4} :check :continuous
+                                                            :guard [{:var :not-yet :op :gt :value 0}]}]}))]
+        (is (= ["later"] (mapv :event-id (sub/upcoming (sub/advance (assoc-in m [:transport :beat] 2.0) 0 {}) :variable/set))))
+        (is (= [:cancelled :guard] (status (sub/advance (assoc-in m [:transport :beat] 16.0) 0 {}) "later")))))))

@@ -303,9 +303,8 @@
     (let [codes (fn [file] (set (map (juxt :path :code) (:errors (decision/lower-act (example file))))))]
       (is (= #{[[:author 0 :audition] :unsupported-part]} (codes "action.author-effect.json")))
       (is (not-any? #(= :intent (last (first %))) (codes "action.plan-phrase.json")) "intents lower (#645)")
-      (is (= #{[[:post 0 :check] :needs-scheduler-extension] [[:post 1 :guard 1 :budget] :needs-scheduler-extension]}
-             (codes "action.plan-phrase.json"))
-          "rank and breakdown guards lower (#645); continuous checks and budget guards wait")
+      (is (= #{[[:post 1 :guard 1 :budget] :needs-scheduler-extension]} (codes "action.plan-phrase.json"))
+          "rank, breakdown guards and continuous checks lower (#645); budget guards wait")
       (is (not-any? #(= [:post 0 :guard 0] (vec (take 4 (first %)))) (codes "action.plan-phrase.json")) "var guards lower (#645)")))
   (testing "parts map one to one"
     (is (= {:decision {:id "d1" :note "n"
@@ -345,13 +344,17 @@
           (is (= [{:var "audio/energy" :op "gt" :value 0.5}]
                  (get-in (decision/lower-act {"post" [{"guard" [{"var" "audio/energy" "op" "gt" "value" 0.5}] "check" "due" "events" [e]}]})
                          [:decision :events 0 :guard])))
-          (is (= #{[[:post 0 :guard 0 :section] :needs-scheduler-extension] [[:post 0 :check] :needs-scheduler-extension]}
+          (is (= #{[[:post 0 :guard 0 :section] :needs-scheduler-extension]}
                  (codes {:post [{:guard [{:section "break"}] :check "continuous" :events [e]}]})))
+          (is (= #{[[:post 0 :check] :invalid-decision]} (codes {:post [{:check "continuous" :events [e]}]})))
+          (is (= :continuous (get-in (decision/lower-act {:post [{:guard [{:var "x" :op "gt" :value 1}] :check "continuous" :events [e]}]})
+                                     [:decision :events 0 :check])))
           (is (= #{[[:post 0 :guard 0] :invalid-decision]} (codes {:post [{:guard ["loud"] :events [e]}]})))
           (is (= #{[[:post 0 :guard 0 :for_bars] :needs-scheduler-extension]}
                  (codes {:post [{:guard [{:var "x" :op "gt" :value 1 :for_bars 2}] :events [e]}]})))
           (is (= #{[[:post 0 :events 0 :guard] :invalid-decision]} (codes {:post [{:events [(assoc e :guard [{:var "x" :op "gt" :value 1}])]}]})))
           (is (empty? (codes {:post [{:guard [] :check false :events [e]}]})))
+          (is (= #{[[:post 0 :events 0 :check] :invalid-decision]} (codes {:post [{:events [(assoc e :check "continuous")]}]})))
           (is (= [{:no-event "audio/section-change"}]
                  (get-in (decision/lower-act {:post [{:guard [{:no_event "audio/section-change" :since "post"}] :events [e]}]})
                          [:decision :events 0 :guard])))
@@ -448,7 +451,7 @@
           (is (= ["lift-1"] (mapv name (:cancelled mine))) "mine reaches this conversation's own events")
           (is (= ["lift-2"] (mapv name (:event-ids next-turn))) (pr-str next-turn))))
       (testing "Studio's list keeps each decision's latest outcome; an agent's inspection leaves it out"
-        (decision/decide-act! rt {:id "bad-group" :post [{:group "g" :check "continuous" :events [{:op "param/set" :label "own" :value 1}]}]}
+        (decision/decide-act! rt {:id "bad-group" :post [{:group "g" :guard [{:section "break"}] :events [{:op "param/set" :label "own" :value 1}]}]}
                               {:session "repl"})
         (show/dispatch-tool! rt "decide" {:id "ghost" :post [{:events [{:op "cue/launch" :cue-id "~deadbeef0000" :at {:bar 30}}]}]}
                              {:run-id "r" :conversation-id "chat-9" :command-id "r/ghost"})

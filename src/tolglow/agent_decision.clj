@@ -220,10 +220,9 @@
           [{:path [:post i :optional] :code :invalid-decision :message "optional is true or false"}])))
      (let [check (field g :check)]
        (cond
-         (contains? #{"continuous" :continuous} check)
-         [{:path [:post i :check] :code :needs-scheduler-extension
-           :message "check continuous waits on a measured owner cost (#645); guards are checked when due"}]
-         (and (present? check) (not (contains? #{"due" :due} check)))
+         (and (contains? #{"continuous" :continuous} check) (not (present? (field g :guard))))
+         [{:path [:post i :check] :code :invalid-decision :message "check continuous needs a guard"}]
+         (and (present? check) (not (contains? #{"due" :due "continuous" :continuous} check)))
          [{:path [:post i :check] :code :invalid-decision :message "check is due or continuous"}]))
      (let [guard (field g :guard)]
        (if (and (present? guard) (not (and (sequential? guard) (<= (count guard) 4))))
@@ -280,21 +279,22 @@
        [{:path [:post i :intent] :code :invalid-decision
          :message "intent is a list of up to four lowercase tags, such as build or section:c"}])
      (for [[j e] (map-indexed vector (when (sequential? events) events))
-           k [:group :intent :on_failure :until :guard :rank :optional]
-           :when (and (map? e) (some? (field e k)) (or (present? (field g k)) (and (= :optional k) (some? (field g k))) (= :guard k)))]
+           k [:group :intent :on_failure :until :guard :rank :optional :check]
+           :when (and (map? e) (some? (field e k)) (or (present? (field g k)) (and (= :optional k) (some? (field g k))) (#{:guard :check} k)))]
        {:path [:post i :events j k] :code :invalid-decision
         :message (if (present? (field g k))
                    (str "This event's group sets " (name k) "; give it on the group, not the event")
-                   "A guard goes on the group, not the event")}))))
+                   (str "A " (name k) " goes on the group, not the event"))}))))
 
 (defn- lower-event
   "An act/1 event in the schedule_events vocabulary: now drops its timing,
   and the group header's ID, intent tags, failure policy, expiry, guard, rank
   and optional go on each of its events."
-  [group intent on-failure until guard rank optional e]
+  [group intent on-failure until guard rank optional check e]
   (if (map? e)
     (cond-> (dissoc e :now)
       (integer? rank) (assoc :rank rank)
+      (contains? #{"continuous" :continuous} check) (assoc :check :continuous)
       (true? optional) (assoc :optional true)
       (and (sequential? guard) (seq guard))
       (assoc :guard (mapv #(cond (not (map? %)) %
@@ -319,7 +319,7 @@
   {:event-id ..}, configure
   {kind configuration at|at_line} becomes {:kind :request :at}, author
   passes through. What lowers to nothing today is refused by name rather than
-  dropped: check continuous, guard kinds the scheduler cannot evaluate
+  dropped: guard kinds the scheduler cannot evaluate
   (section, budget, for_bars, no_event types it keeps no history for), and
   cancel by position, wait on #645 (:needs-scheduler-extension); look-views, audition,
   transient definitions and atomic false are :unsupported-part. inspect
@@ -396,7 +396,7 @@
                                (when (and decision-id (contains? #{"cancel-rest" :cancel-rest} (field g :on_failure)))
                                  (str decision-id "/" i))))
         group-events (fn [[i g]] (mapv #(lower-event (group-id i g) (field g :intent) (field g :on_failure) (field g :until) (field g :guard)
-                                                    (field g :rank) (field g :optional) %)
+                                                    (field g :rank) (field g :optional) (field g :check) %)
                                        (field g :events)))
         decision (cond-> {}
                    ;; JSON normalization makes an :id a keyword; a decision ID is text.

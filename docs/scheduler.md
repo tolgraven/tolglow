@@ -538,9 +538,15 @@ after release so the answer survives the grace (`human-holds/idle-for`).
 `{:no-event :audio/breakdown-start}` and `:audio/breakdown-end` read
 `[:variables :audio :breakdowns]` the same way (any clock). Events may carry
 `:rank` (-8..8) and `:optional true` for arbitration; the scheduler stores and
-lists them and fires the event regardless. Guards are checked when due only.
-Section-label and budget predicates, other event types, and continuous
-checking are not in the scheduler yet. Moves still go by event ID.
+lists them and fires the event regardless. Guards are checked on the frame that would
+fire the event; `:check :continuous` checks them every frame from the post
+and cancels as soon as one fails, starting the frame after the post. Before
+the due frame it skips `:human-idle` predicates and variables with no current
+value (unset, or analyser energy older than 2 s); those are judged when due (measure the cost with
+`lein run -m tolglow.perf.guard-checks`; results on
+[#1559](https://github.com/tolgraven/tolglow/issues/1559)).
+Section-label and budget predicates and other event types are not in the
+scheduler yet. Moves still go by event ID.
 
 An event ID is text. A keyword or a JSON string gives the same ID. If you omit
 it, the ID is `"<command-id>/<index>"`. An ID cannot be reused while its event
