@@ -44,41 +44,11 @@ on:
       - 'bin/profile-*'
       - '.github/scripts/profile-comparison.py'
       - '.github/workflows/performance.yml'
-  push:
-    branches: [master]
-    paths:
-      - 'src/tolglow/**'
-      - 'dev/tolglow/bench_show.clj'
-      - 'dev/tolglow/bench_performance_controls.clj'
-      - 'dev/tolglow/bench_activity_opacity.clj'
-      - 'dev/tolglow/bench_autopilot.clj'
-      - 'dev/tolglow/bench_subscribers.clj'
-      - 'dev/tolglow/bench_movers.clj'
-      - 'dev/tolglow/bench_movers_reference.clj'
-      - 'dev/tolglow/perf/venue_rig.clj'
-      - 'dev/tolglow/perf/weighted_venue.clj'
-      - 'dev/tolglow/perf/weighted_live*.clj'
-      - 'dev/tolglow/perf/weighted_live/**'
-      - 'dev/tolglow/perf/adaptive_keyframes.clj'
-      - 'dev/tolglow/perf/output_deadlines.clj'
-      - 'dev/tolglow/perf/multirate_*.clj'
-      - 'dev/tolglow/perf/transient_scheduling.clj'
-      - 'dev/tolglow/perf/sampling_cost.clj'
-      - 'dev/tolglow/perf/beam_*.clj'
-      - 'dev/tolglow/perf/venue_fog.clj'
-      - 'dev/tolglow/perf/compound_layers.clj'
-      - 'dev/tolglow/perf/pixel_modifiers.clj'
-      - 'dev/tolglow/perf/independent_effects.clj'
-      - 'bin/profile-master'
-      - 'bin/profile-subscribers'
-      - 'bin/profile-movers'
-      - 'src/shared/tolglow/**'
-      - 'project.clj'
-      - '.github/workflows/tests.yml'
-      - '.gitmodules'
-      - 'checkouts/afterglow'
-      - '.github/scripts/profile-comparison.py'
-      - '.github/workflows/performance.yml'
+  # Nightly on master instead of on every push (about 20 runner-minutes each;
+  # 53 completed per-push runs in 32 hours on Dec 7-8). A schedule also profiles
+  # Afterglow master ("upstream") beside the pinned companion.
+  schedule:
+    - cron: '23 2 * * *'
 permissions:
   contents: read
 concurrency:
