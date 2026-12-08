@@ -2239,12 +2239,29 @@
 (deftest more-fog-pumps-the-preview-room-unless-dmx-foggers-own-the-atmosphere
   (testing "a rig without profiled foggers pumps the preview's own room"
     (is (= {:studio/preview [:burst nil]} (dissoc (transition base [:studio/preview-burst]) :db))))
-  (testing "a rig with them is told where its fog comes from, and the preview is left alone"
-    (let [result (transition (assoc-in base [:show :output :atmosphere] {:mixed-density 0.1 :sources []})
-                             [:studio/preview-burst])]
-      (is (nil? (:studio/preview result)))
-      (is (= :studio/toast (first (:dispatch result))))
-      (is (re-find #"DMX foggers" (second (:dispatch result))))))
+  (let [dmx (assoc-in base [:show :output :atmosphere] {:mixed-density 0.1 :sources []})
+        rig-cues (fn [cues effects] (-> dmx (assoc-in [:show :cues] cues) (assoc-in [:show :effects] effects)))]
+    (testing "a rig with them and no fog cue is told where its fog comes from, and the preview is left alone"
+      (let [result (transition (rig-cues [{:id "ember" :effect-id "ember"}] [{:id "ember" :outputs {:dimmer 1}}])
+                               [:studio/preview-burst])]
+        (is (nil? (:studio/preview result)))
+        (is (= :studio/toast (first (:dispatch result))))
+        (is (re-find #"DMX foggers" (second (:dispatch result))))))
+    (testing "a rig with them runs its fog cue once, now, and leaves the preview alone"
+      (let [result (transition (rig-cues [{:id "ember" :effect-id "ember"} {:id "fog" :effect-id "fog"}]
+                                         [{:id "ember" :outputs {:dimmer 1}} {:id "fog" :outputs {:fog 1}}])
+                               [:studio/preview-burst])]
+        (is (nil? (:studio/preview result)))
+        (is (= [:studio/launch "fog" "one-shot" {:grid "off"}] (:dispatch result)))))
+    (testing "an effect built with the effect DSL lists its outputs as a vector of output maps"
+      (is (= "haze" (:id (events/fog-cue (rig-cues [{:id "wash" :effect-id "wash"} {:id "haze" :effect-id "haze"}]
+                                                   [{:id "wash" :outputs [{:attribute :color :value 1}]}
+                                                    {:id "haze" :outputs [{:attribute :fog :value 1}]}])))))
+      (is (nil? (events/fog-cue (rig-cues [{:id "wash" :effect-id "wash"} {:id "gone" :effect-id "missing"}]
+                                          [{:id "wash" :outputs [{:attribute :color :value 1}]}])))))
+    (testing "a cue filed under atmosphere stands in when no effect names a fog output"
+      (is (= "haze" (:id (events/fog-cue (rig-cues [{:id "ember" :effect-id "ember"} {:id "haze" :effect-id "haze" :category :atmosphere}]
+                                                   [{:id "ember"} {:id "haze"}])))))))
   (testing "the command palette reaches the same event"
     (is (= [:studio/preview-burst] (:run (actions/by-id :room/fog))))))
 

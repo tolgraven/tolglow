@@ -60,8 +60,8 @@
 
 (deftest deferred-pure-steps-share-one-program-for-complete-show-output
   (let [cpu-frames (atom {}) gpu-frames (atom {})
-        cpu (show/create-runtime {:sink (capture cpu-frames) :workers 2})
-        runtime (show/create-runtime {:sink (capture gpu-frames) :workers 2 :compute-backend :native-gpu :gpu-budget-ms 5000
+        cpu (show/create-runtime {:model (demo/model) :sink (capture cpu-frames) :workers 2})
+        runtime (show/create-runtime {:model (demo/model) :sink (capture gpu-frames) :workers 2 :compute-backend :native-gpu :gpu-budget-ms 5000
                                       :gpu-options {:max-programs 2 :timeout-ms 500}})
         session (get-in runtime [:compute :session])
         rig (demo/fixtures)
@@ -112,7 +112,7 @@
 
 (deftest one-frame-budget-discards-late-output-across-show-restart
   (let [frames (atom {})
-        runtime (show/create-runtime {:compute-backend :native-gpu :movement-backend :native-gpu :gpu-budget-ms 200
+        runtime (show/create-runtime {:model (demo/model) :compute-backend :native-gpu :movement-backend :native-gpu :gpu-budget-ms 200
                                       :sink (capture frames) :workers 2})
         session (get-in runtime [:compute :session])
         entered (promise) release (promise) finished (promise)

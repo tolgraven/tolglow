@@ -78,8 +78,13 @@ async function checkDesktop(stage) {
   const check = await readDesktopSession(); metadata.desktopSession.checks.push({stage, ...check});
   if (check.status !== 'unlocked') throw new Error('Desktop session qualification failed: '+check.reason);
 }
-const config = join(temp, 'room.edn');
-await writeFile(config, '{:init {:components [:show] :modules [:web-server]} :show {:workspace-options nil} :web-server {:host "127.0.0.1" :port 0}}');
+// The eight beams with no fog machine: the preview then keeps its own fog
+// field, which a comparison can hold still. The built-in show's venue fog is
+// topped up through fog DMX and never rests (#1531). A source checkout from
+// before that has no such config var, and its built-in show is that same rig.
+const clearRoom = /clear-room-config/.test(await readFile(join(source, 'src/tolglow/demo.clj'), 'utf8').catch(() => ''));
+const config = clearRoom ? 'tolglow.demo/clear-room-config' : join(temp, 'room.edn');
+if (!clearRoom) await writeFile(config, '{:init {:components [:show] :modules [:web-server]} :show {:workspace-options nil} :web-server {:host "127.0.0.1" :port 0}}');
 const leinPrefix = [];
 if (passes) {
   const {build} = await import('esbuild');

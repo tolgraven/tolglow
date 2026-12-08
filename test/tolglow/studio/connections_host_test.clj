@@ -6,7 +6,8 @@
             [tolglow.show :as show]
             [tolglow.agents :as agents]
             [tolglow.audio.capture :as audio]
-            [tolglow.connections :as connections])
+            [tolglow.connections :as connections]
+            [tolglow.demo :as demo])
   (:import [java.util.concurrent CountDownLatch TimeUnit]
            [java.nio.file Files]
            [java.nio.file.attribute FileAttribute]))
@@ -33,8 +34,9 @@
 (def launch-descriptor
   {:id ::launch :kind :fx :implementation {:type :var :symbol "tolglow.studio.connections-host-test/launch-on-beat"}})
 
+;; The eight beams in clear air: importing the built-in show disarms its fog hold, so its output differs.
 (deftest restore-publishes-saved-state-output-and-clock-without-an-extra-effect-step
-  (with-runtime [r {}]
+  (with-runtime [r {:model (demo/model)}]
     (let [ack (apply-at! r {:op :cue/launch :cue-id :ember} 0)]
       (is (= :accepted (:status ack)))
       (show/tick! r 150)

@@ -903,7 +903,8 @@
 
 (defn- configure-runtime
   [compute-owner {:keys [model sink workers agent-options batch?] :or {workers 2 batch? true} :as options}]
-   (let [model (-> (or model (demo/model))
+   (let [model (-> (or model
+                       (demo/built-in {:physical? (some? (get-in options [:sink :send!]))}))
                    signal-tracks/prepare-stored-model
                    (assoc-in timeline/window-path (timeline/options (:timeline-window options)))
                    prefabs/startup

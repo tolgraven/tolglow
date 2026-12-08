@@ -1,6 +1,6 @@
 # Measure the optional 3D Room on a Mac
 
-This measures the production WebGL room in a real foreground Chrome window. The launcher creates a fresh eight-head demo on an ephemeral loopback port with preview-only output. It opens and closes one tab in an existing local Chrome debugging session. It does not use the currently running lighting show.
+This measures the production WebGL room in a real foreground Chrome window. The launcher creates a fresh eight-head demo with no fog machine (`tolglow.demo/clear-room-config`, so the preview keeps its own fog field) on an ephemeral loopback port with preview-only output. It opens and closes one tab in an existing local Chrome debugging session. It does not use the currently running lighting show.
 
 Use a separate checkout or worktree for each pinned source. From this Tolglow checkout, use the Afterglow revision pinned by its `checkouts/afterglow` submodule. Install Node 26, JDK 21 and Leiningen, then build the release before sampling.
 
