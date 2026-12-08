@@ -278,7 +278,7 @@
   (cond (and (vector? x) (= 3 (count x)) (every? #(and (number? %) (<= 0 % 1)) x)) (mapv double x)
         (string? x) (hex-rgb x)))
 
-(defn- cue-color
+(defn cue-color
   "Cue swatch or colour, effect swatch, colour parameter, then the effect's
   first category colour; white when nothing declares one."
   [model cue-id]
