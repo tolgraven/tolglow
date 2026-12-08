@@ -1,5 +1,6 @@
 (ns tolglow.registry-test
   (:require [clojure.test :refer [deftest is testing]]
+            [tolglow.data :as data]
             [tolglow.registry :as registry]))
 
 (def effect {:id :red :version 1 :params {:level {:type :number :default 0.5 :bounds [0 1]}}
@@ -241,4 +242,8 @@
     (is (empty? (paths {:end-keys [:movement]})))
     (is (contains? (paths {:effect-key "sparkle"}) [:effect-key]))
     (is (contains? (paths {:end-keys :movement}) [:end-keys]))
-    (is (contains? (paths {:end-keys ["movement"]}) [:end-keys]))))
+    (is (contains? (paths {:end-keys ["movement"]}) [:end-keys]))
+    (is (contains? (paths {:end-keys {:a :b}}) [:end-keys]))
+    (is (empty? (paths {:end-keys #{}})))
+    (testing "a keyed cue pasted from Studio's presentation form normalizes back"
+      (is (empty? (paths (data/normalize-json {:effect-key "sparkle" :end-keys ["move-moving"]})))))))

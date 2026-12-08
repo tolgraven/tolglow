@@ -276,13 +276,13 @@
   "Cells of `tolglow.page/movement` (page [4 1] of the legacy grid)."
   (let [prio (fn [n m] (assoc m :priority n))]
     [(cell [0 0] (sweep :saw :moving-mini)
-           {:name "Sweep (saw)" :color :red :tags [:intensity]}
+           {:name "Sweep (saw)" :color :red :tags [:intensity] :effect-key :moving-mini-sweep}
            "tolglow.cue/sweep-column :moving-mini, \"sawtooth\"")
      (cell [0 1] (sweep :triangle :moving-mini)
-           {:name "Sweep (triangle)" :color :red :tags [:intensity]}
+           {:name "Sweep (triangle)" :color :red :tags [:intensity] :effect-key :moving-mini-sweep}
            "tolglow.cue/sweep-column :moving-mini, \"triangle\"")
      (cell [0 2] (sweep :random :moving-mini)
-           {:name "Sweep (random)" :color :red :tags [:intensity]}
+           {:name "Sweep (random)" :color :red :tags [:intensity] :effect-key :moving-mini-sweep}
            "tolglow.cue/sweep-column :moving-mini, \"random\"")
      (cell [1 2] moving-cross {:name "Moving Cross" :color :red :tags [:intensity] :effect-key :moving-dimmers}
            "tolglow.page/movement :moving-dimmers chase")

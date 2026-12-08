@@ -195,7 +195,8 @@ Differences from the legacy cues:
   pad ends running pads with the same key. Aim fan, Twirl and both inline Can
   Cans share `:movement`; the two `:move-all` can-cans end `:movement` cues,
   but not the other way round (those listed `:move-moving`, which no pad here
-  uses).
+  uses), and end each other. The three sweeps share `:moving-mini-sweep`. A
+  pad already releasing is left to finish.
 
 `gather-orbit` is new, from Joen's description: the heads hold a spread line,
 join on one point, circle around each other, then spread back out and repeat.
@@ -359,8 +360,8 @@ Differences from the legacy cues:
 - Random bloom positions and widths ignore `:min-change` (a new value at
   least that far from the last).
 - Pads sharing a legacy effect key end each other on launch, as before: all
-  sparkles (`:sparkle`), all confetti (`:confetti`), both stripes (`:stripe`)
-  and the pinstripes (`:pinstripe`).
+  sparkles (`:sparkle`), all confetti (`:confetti`), both stripes (`:stripe`),
+  the pinstripes (`:pinstripe`) and the six whole-rig blooms (`:bloom`).
 
 ## Effects 2 page
 
