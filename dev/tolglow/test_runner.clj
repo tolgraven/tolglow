@@ -58,7 +58,7 @@
     tolglow.integrations.reference-position-test tolglow.integrations.track-profile-test tolglow.integrations.section-patterns-test
     tolglow.integrations.mpv-observations-test tolglow.integrations.mpv-player-test tolglow.studio.section-reference-host-test
     tolglow.integrations.gdtf-test
-    tolglow.venue-fog-test tolglow.fog-optics-test tolglow.fog-calibration-test tolglow.venue-performance-test tolglow.perf.beam-admission-test tolglow.perf.independent-effects-test tolglow.perf.weighted-live-test tolglow.perf.weighted-live-report-test tolglow.perf.mixed-rig-test tolglow.stride-break-even-test
+    tolglow.demo-test tolglow.venue-fog-test tolglow.fog-optics-test tolglow.fog-calibration-test tolglow.venue-performance-test tolglow.perf.beam-admission-test tolglow.perf.independent-effects-test tolglow.perf.weighted-live-test tolglow.perf.weighted-live-report-test tolglow.perf.mixed-rig-test tolglow.stride-break-even-test
     tolglow.calibration-test tolglow.studio-test tolglow.effects.faults-test tolglow.effects.state-migration-test tolglow.effects.modulation-reload-test tolglow.effects.reload-compile-test tolglow.show.publication-test tolglow.show.rig-edit-test tolglow.launch-burst-test tolglow.launch-admission-test tolglow.launch-prep-test tolglow.studio.web-test tolglow.studio.agent-route-test tolglow.studio.pretty-test tolglow.guest-admission-test tolglow.composition-test tolglow.agents-test tolglow.agents.forms-test
     tolglow.agent-observation-test
     tolglow.studio.observation-stream-test

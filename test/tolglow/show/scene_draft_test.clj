@@ -129,7 +129,9 @@
                                                     :sink {:send! (fn [packets frame]
                                                                     (swap! sent conj [frame (update-vals packets vec)]))}}
                                                    options)
-                                      model (assoc :model model)))})))
+                                      ;; The eight beams in clear air: a fog machine's venue estimate
+                                      ;; follows the wall clock on a sink, so two runs never compare equal.
+                                      true (assoc :model (or model (demo/model)))))})))
 
 (defn- submit [{:keys [runtime]} command]
   (show/submit! runtime (assoc command :source {:adapter :repl :session-id "test"})))
