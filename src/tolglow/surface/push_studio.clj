@@ -27,7 +27,11 @@
   from :user-actions model -> 64 actions or nils) instead of Studio's;
   only one page is open at a time. While Studio learns (:learning?), a pad
   pressed on the User page is learned instead of run, so Studio's palette
-  binds it."
+  binds it. On the User page a bound track knob (:knob-names, :user-knobs
+  model -> {:knob-N-right action :knob-N-left action}) runs its action for
+  that direction once per knob-ticks; an unbound one keeps its parameter.
+  While Studio learns, a turned knob is learned as :knob-N-right or
+  :knob-N-left."
   (:require [clojure.string]
             [tolglow.studio.actions :as actions]
             [tolglow.studio.page-routes :as page-routes]
@@ -41,6 +45,11 @@
   claiming tab's report, and :refusal, a fn returning the last intent the
   tab refused, {:seq :action :message}, or nil."
   #{:button :view-buttons :report :refusal :user-button})
+
+(def knob-ticks
+  "Encoder ticks per action a User page knob runs (Joen: one action per
+  direction): a short turn runs one."
+  8)
 
 (def flash-ms
   "How long pads flash after Studio refuses their action."
@@ -188,7 +197,39 @@
 
 (defn- flashing? [studio id] (and id (= id (get-in studio [:flash :action]))))
 
-(defn- studio-input [{:keys [button view-buttons session-id report modes user-button user-actions learning?]}
+(defn- knob-input
+  "A User page knob turn or touch, or nil to pass it on: learned while
+  Studio learns, else its direction's action once per knob-ticks."
+  [{:keys [knob-names user-knobs learning? session-id modes]} state {:keys [type control-id delta]} model envelope]
+  (when-let [knob (get knob-names control-id)]
+    (let [right (keyword (str (name knob) "-right"))
+          left (keyword (str (name knob) "-left"))
+          bound (when user-knobs
+                  (into {} (filter (fn [[_ action]] (user-runnable? modes action)))
+                        (select-keys (user-knobs model) [right left])))
+          learn? (and (= :encoder type) (number? delta) (not (zero? delta)) learning? (learning? (:time-ms envelope)))]
+      (cond
+        learn?
+        {:state (update state ::studio dissoc :knob-ticks)
+         :commands (push/fence model [{:op :controllers/learned :device-kind :push-3 :control (if (pos? delta) right left)}])}
+
+        (empty? bound) nil
+
+        (= :encoder-touch type) {:state (update state ::studio dissoc :knob-ticks) :commands []}
+
+        (and (= :encoder type) (number? delta) (not (zero? delta)))
+        (let [direction (if (pos? delta) right left)
+              [was ticks] (get-in state [::studio :knob-ticks knob])
+              ticks (+ (if (= was direction) ticks 0) (Math/abs (long delta)))
+              runs (quot ticks knob-ticks)
+              action (get bound direction)
+              command (when (and action (pos? runs)) (run-command (or (:target action) (:id action)) session-id))]
+          {:state (assoc-in state [::studio :knob-ticks knob] [direction (mod ticks knob-ticks)])
+           :commands (if command (push/fence model (vec (repeat (min runs 4) command))) [])})
+
+        :else {:state state :commands []}))))
+
+(defn- studio-input [{:keys [button view-buttons session-id report modes user-button user-actions learning?] :as options}
                      underlying state event model envelope]
   (let [{:keys [type control-id pressed?]} event
         studio (::studio state)
@@ -200,6 +241,8 @@
         own-button? (some? page-button)
         view-index (when (and open? (= :studio page) (= :button type))
                      (first (keep-indexed #(when (= %2 control-id) %1) view-buttons)))
+        knob-result (when (and open? (= :user page) (#{:encoder :encoder-touch} type))
+                      (knob-input options state event model envelope))
         [route takeover] (takeover/route (:takeover studio) open? event)
         below (fn [studio]
                 (let [result (or (underlying state event model envelope) {:state state})]
@@ -224,6 +267,9 @@
                                                   (update :takeover takeover/opened))))
        :commands []}
 
+      ;; The User page's knobs (#1447).
+      knob-result knob-result
+
       (= :below route) (below (assoc studio :takeover takeover))
 
       (= :swallow route) {:state (assoc-in state [::studio :takeover] takeover) :commands []}
@@ -243,8 +289,19 @@
 
       :else (below studio))))
 
+(defn- knob-labels
+  "The User page display's eight knob labels, knob 1 first: the titles of
+  its left and right actions."
+  [user-knobs model]
+  (let [bound (if user-knobs (user-knobs model) {})]
+    (mapv (fn [n]
+            (let [title #(:title (get bound (keyword (str "knob-" n "-" %))))
+                  titles (remove nil? [(title "left") (title "right")])]
+              {:id (keyword (str "knob-" n)) :label (when (seq titles) (clojure.string/join " / " titles))}))
+          (range 1 9))))
+
 (defn- studio-feedback [{:keys [layout leds button view-buttons report refusal modes pad-message button-message pad-caches
-                                user-button user-actions]}
+                                user-button user-actions user-knobs]}
                         underlying state model envelope]
   (let [base (if underlying (or (underlying state model envelope) {:state state}) {:state state})
         current (:state base state)
@@ -288,7 +345,7 @@
         drawn (:drawn studio)
         decorated (when (and open? view)
                     (assoc view :pad-overlay (cond-> (display-overlay report shown (get-in studio [:flash :message]))
-                                               user? (assoc :title "User" :page :user :views []
+                                               user? (assoc :title "User" :page :user :views (knob-labels user-knobs model)
                                                             :count (count (filter some? shown))))))
         display (cond decorated (when (or (:display base) (not= decorated drawn)) decorated)
                       drawn view)]

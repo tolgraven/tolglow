@@ -653,11 +653,12 @@
             user? [:small "Pads you bound with Learn · Learn, then a pad, to bind one"]
             claimed? [:small "Pads follow the Studio tab you used last"]
             :else [:small "No Studio tab: show actions only"])]
-     (when-not user?
+     ;; The User page shows its knobs' actions over the encoders instead of views.
+     (when (or (not user?) (some :label views))
        [:div.push-target-columns.push-studio-views
         (for [i (range 8) :let [{:keys [label current?] :as v} (get views i)]]
           ^{:key (str "v" i)}
-          [:article {:class (cond (nil? v) "empty" current? "selected" :else "available")}
+          [:article {:class (cond (or (nil? v) (and user? (nil? label))) "empty" current? "selected" :else "available")}
            [:strong (or label "—")]])])
      [:div.push-target-columns.push-studio-actions
       (for [i (range 8) :let [{:keys [title color available?] :as a} (get actions i)]]

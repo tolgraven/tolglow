@@ -5,6 +5,7 @@
             [tolglow.surface.push :as push]
             [tolglow.surface.push-3 :as push-3]
             [tolglow.surface.push-3-roles :as roles]
+            [tolglow.surface.push-studio :as studio]
             [tolglow.surface.push-vector-encoders-test :as capture]))
 
 (def ^:private layout
@@ -266,4 +267,28 @@
         (is (= :push/user (mode)))
         (is (= :accepted (:status (show/push-mode-set! runtime {:mode :push/studio}))))
         (is (= :push/studio (mode))))
+      (finally (show/stop! runtime)))))
+
+(deftest user-page-knobs-run-one-action-per-direction
+  (let [{:keys [input! runtime tick!] :as h} (#'capture/harness)
+        turn (fn [value n] (dotimes [_ n] (input! "p3" [0xb0 71 value])) (tick!))]
+    (try
+      (#'capture/connect-3! h "p3" {:layout layout :vector-encoders nil :encoder-bindings {}})
+      (#'capture/submit! h {:op :transport/set :transport {:playing? false}})
+      (let [reply (show/submit! runtime :settings {:scope :controllers
+                                                   :values {:action-bindings {:push-3 {:knob-1-right :show/play :knob-1-left :show/pause}}}})]
+        (tick!)
+        (is (= :accepted (:status (deref reply 1000 ::missing)))))
+      (apply input! "p3" (press 59)) (tick!)
+      (turn 1 (dec studio/knob-ticks))
+      (is (not (playing? runtime)) "Less than a step runs nothing")
+      (turn 1 1)
+      (is (playing? runtime) "Turning right runs the right action")
+      (turn 127 studio/knob-ticks)
+      (is (not (playing? runtime)) "Turning left runs the left action")
+      (testing "while learning, a turned knob is learned by direction"
+        (apply input! "p3" (press 81)) (tick!)
+        (turn 127 1)
+        (is (= {:device-kind :push-3 :control :knob-1-left}
+               (select-keys (get-in (show/snapshot runtime) [:status :controller-learn :learned]) [:device-kind :control]))))
       (finally (show/stop! runtime)))))

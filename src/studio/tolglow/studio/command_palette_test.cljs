@@ -414,3 +414,15 @@
         (is (= {:push-3 {:lower-1 :show/play}} (get-in body [:values :action-bindings])))
         (is (nil? (get-in fx [:db :ui :palette])))
         (is (nil? (:dispatch-later fx)) "Nothing runs")))))
+
+(deftest binding-one-knob-direction-asks-for-the-other
+  (is (= :knob-2-left (tolglow.studio.command-palette/other-direction :knob-2-right)))
+  (is (= :knob-8-right (tolglow.studio.command-palette/other-direction :knob-8-left)))
+  (is (nil? (tolglow.studio.command-palette/other-direction :lower-1)))
+  (let [db (:db (transition connected [:palette/open-bind {:device-kind :push-3 :control :knob-1-right :at 3}]))
+        fx (transition db [:palette/run :show/play])]
+    (is (= [:palette/open-bind {:device-kind :push-3 :control :knob-1-left :at 3 :paired? true}]
+           (:dispatch (first (:dispatch-later fx)))))
+    (testing "the second direction asks for nothing more"
+      (let [db (:db (transition connected [:palette/open-bind {:device-kind :push-3 :control :knob-1-left :at 3 :paired? true}]))]
+        (is (nil? (:dispatch-later (transition db [:palette/run :show/pause]))))))))
