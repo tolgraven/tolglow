@@ -231,3 +231,72 @@
     (is (= [:c :d :e :a :b] (:order state)))
     (is (= #{:a :c :d :e} (:active state)))
     (is (= {:c 1.0 :d 1.0 :e 1.0 :a 0.2833333333333326 :b 0.0} (:gains state)))))
+
+(deftest launches-that-stop-raising-the-level-back-off
+  ;; Seen live: brightness 1.0 asked of a rig that measured 0.07, so a cue
+  ;; launched on every beat forever.
+  (let [in (-> (inputs 0 [0.07 0.07] 0.07 0.0)
+               (assoc :targets {:brightness 1.0 :activity 0.0})
+               (assoc :options {:strategy :gradual :rotate? false :preference :cues :max-gain 1.0}))
+        run (fn [state beats f]
+              (reduce (fn [[state log] beat]
+                        (let [out (control/advance state (f (assoc in :clock {:beat beat :time-ms (* 500.0 beat) :playing? true})))]
+                          [(:state out) (conj log {:beat beat :ops (mapv :op (:actions out)) :held (get-in out [:report :held])})]))
+                      [state []] beats))
+        [_ log] (run nil (range 0 40) identity)
+        launches (keep #(when (some #{:launch} (:ops %)) (:beat %)) log)
+        first-hold (some #(when (:held %) %) log)]
+    (testing "launching stops after two flat windows and the report says why"
+      (is (seq launches))
+      (is (some? first-hold))
+      (is (<= (:beat first-hold) 12))
+      (is (re-find #"New cues stopped raising brightness \(7% of 100%\)" (get-in first-hold [:held :brightness :message])))
+      (is (empty? (filter #(and (<= (:beat first-hold) %) (< % (+ (:beat first-hold) 8))) launches))
+          "no launches during a two-window hold"))
+    (testing "it probes again, and a repeated stall holds twice as long"
+      (let [later (filter #(> % (+ (:beat first-hold) 8)) launches)
+            holds (keep #(get-in % [:held :brightness :windows-left]) log)]
+        (is (seq later))
+        (is (some #{4} holds))))
+    (testing "a new out-of-reach target keeps the hold; a reached one ends it"
+      (let [beat (+ 2 (:beat first-hold))
+            [held-state _] (run nil (range 0 beat) identity)
+            at (fn [f] (control/advance held-state (f (assoc in :clock {:beat beat :time-ms (* 500.0 beat) :playing? true}))))
+            target (fn [t] (at #(assoc-in % [:targets :brightness] t)))]
+        (is (get-in (target 1.0) [:report :held :brightness]) "still holding at the same target")
+        (is (= 0.9 (get-in (target 0.9) [:report :held :brightness :target])) "reports the new target")
+        (is (empty? (:actions (target 0.9))))
+        (is (nil? (get-in (target 0.08) [:report :held :brightness])) "reached")
+        (is (nil? (get-in (at #(assoc-in % [:statistics :brightness :mean] 0.98)) [:report :held :brightness]))
+            "the level reaching the target clears the warning at once")))
+    (testing "a target that keeps swinging out of reach still backs off"
+      (let [[_ log] (run nil (range 0 40) #(assoc-in % [:targets :brightness] (if (even? (quot (get-in % [:clock :beat]) 2)) 0.6 1.0)))]
+        (is (< (count (filter #(some #{:launch} (:ops %)) log)) 20))))
+    (testing "a flat mean wobbling inside tolerance still backs off and doubles"
+      ;; Wobble wider than :tolerance reads as movement; raise :tolerance for such a rig.
+      (let [[_ log] (run nil (range 0 48) #(assoc-in % [:statistics :brightness :mean]
+                                                      (if (even? (quot (get-in % [:clock :beat]) 3)) 0.07 0.09)))]
+        (is (some #{4} (keep (fn [e] (get-in e [:held :brightness :windows-left])) log)))))
+    (testing "freed room ends the hold at the next window close"
+      (let [beat (+ 1 (:beat first-hold))
+            [held-state _] (run nil (range 0 beat) identity)
+            dim #(assoc-in % [:statistics :brightness :mean] 0.01)
+            [_ log] (run held-state (range beat (+ beat 5)) dim)]
+        (is (:held (first log)) "not on one reading")
+        (is (some #(some #{:launch} (:ops %)) log))))
+    (testing "a probe after a hold stalls again after one window, not two"
+      (let [holds (partition-by (comp some? :held) log)
+            [_ first-held probe] holds]
+        (is (every? :held first-held))
+        (is (<= (count probe) 4) "one bar of probing launches")))
+    (testing "a rig that responds, even slowly, never holds"
+      ;; 0.02 a window: under tolerance per window, over it across a watch.
+      (let [[_ log] (run nil (range 0 40) (fn [in] (let [level (min 1.0 (+ 0.07 (* 0.005 (get-in in [:clock :beat]))))]
+                                                     (-> in (assoc-in [:statistics :brightness :mean] level)
+                                                         (assoc-in [:statistics :brightness :instant] level)))))]
+        (is (not-any? :held log))))
+    (testing "a level that drops while watching, then climbs, never holds"
+      (let [[_ log] (run nil (range 0 40) (fn [in] (let [beat (get-in in [:clock :beat])
+                                                         level (if (< beat 6) 0.5 (+ 0.10 (* 0.01 (- beat 6))))]
+                                                     (assoc-in in [:statistics :brightness :mean] level))))]
+        (is (not-any? :held log))))))

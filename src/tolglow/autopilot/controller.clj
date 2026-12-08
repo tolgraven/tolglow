@@ -196,14 +196,119 @@
      :achieved achieved :residual residual :request request
      :raw (weighted sources {} total) :wanted wanted :delivered delivered}))
 
-(defn- actions [light activity-change opts cue-ids]
+(defn- creates? [{:keys [op direction]}]
+  (and (#{:launch :generate :author} op) (= :up direction)))
+
+(defn- actions [light activity-change opts cue-ids held]
   (let [{:keys [ids lit before]} light
         make-request #(request %1 %2 (zero? before) opts ids lit cue-ids)]
     (if (empty? ids) []
-        (choose-actions (cond-> []
-                          (not (zero? (:request light))) (conj (make-request :brightness (:request light)))
-                          (not (zero? activity-change)) (conj (make-request :activity activity-change)))
+        (choose-actions (into [] (remove #(and (creates? %) (contains? held (:domain %))))
+                              (cond-> []
+                                (not (zero? (:request light))) (conj (make-request :brightness (:request light)))
+                                (not (zero? activity-change)) (conj (make-request :activity activity-change))))
                         (:strategy opts)))))
+
+;; Back-off: creations that stop raising an axis (an unreachable target, such as
+;; brightness 1.0 from 0.07). An axis whose creations leave its rolling mean
+;; flat for `stall-windows` statistics windows holds creations for 2, then 4,
+;; up to `max-hold-windows` windows, then probes with one more window. The
+;; mean is judged when a window closes, so a noisy reading neither restarts
+;; the count nor ends a hold. Reaching the target ends it; the level having
+;; fallen below where the launches began (room freed) ends it at the next
+;; window. A moving target alone does not: if the rig stalled at a level, a
+;; new out-of-reach target stalls there too. Adjusting gains and retiring
+;; continue throughout.
+
+(def ^:private stall-windows 2)
+
+(def ^:private max-hold-windows 8)
+
+(defn- elapsed? [timer clock] (:done? (time/sample timer clock)))
+
+(defn- reached? [observed target tolerance] (>= observed (- target tolerance)))
+
+(defn- windows-of [window n]
+  (let [[unit length] (first window)] {unit (* n length)}))
+
+(defn- widen [range observed]
+  (if range
+    (-> range (update :low min observed) (update :high max observed))
+    {:low observed :high observed}))
+
+(defn- release-hold
+  "One axis's hold before this decision's requests: kept, ended, or turned
+  into a probe once its windows have passed."
+  [{:keys [hold length range] :as axis} {:keys [observed target clock window tolerance]}]
+  (if (nil? hold)
+    axis
+    (let [{:keys [done? progress]} (time/sample (:timer hold) clock)
+          check? (elapsed? (:check hold) clock)]
+      (cond
+        (or (not (number? observed)) (reached? observed target tolerance)) (dissoc axis :hold :length :probe? :range)
+        ;; Room freed, judged as a window closes: try again from the new
+        ;; level, but a repeat stall still doubles.
+        (and check? (< observed (- (:low range) tolerance))) (dissoc axis :hold :range)
+        done? (-> axis (dissoc :hold) (assoc :probe? true))
+        :else (assoc axis :hold (cond-> (assoc hold :target target
+                                               :windows-left (max 1 (long (Math/ceil (* length (- 1.0 (double progress)))))))
+                                  check? (assoc :check (time/start window clock))))))))
+
+(defn- watch-creations
+  "Before (created? nil) and after this decision's requests: while an axis
+  keeps creating, close each statistics window by comparing its rolling mean
+  with the range read before this watch since the launches began (window
+  closes and the reading that started it). A window that saw a creation and
+  stayed within tolerance of that range counts; at `stall-windows` start a
+  hold. The range outlives the hold, so a noisy reading on a probe isn't
+  taken for progress. Decisions that create
+  nothing (pending light, another axis chosen) keep the watch."
+  [{:keys [watch hold length probe? range] :as axis} created? {:keys [observed target clock window tolerance]}]
+  (cond
+    (some? hold) axis
+    (not (number? observed)) (dissoc axis :watch :range)
+    (reached? observed target tolerance) (dissoc axis :watch :length :probe? :range)
+    (nil? watch)
+    (if created?
+      ;; The creation that starts a watch counts toward its first window.
+      (assoc axis :range (widen range observed)
+             :watch {:timer (time/start window clock) :windows (if probe? (dec stall-windows) 0) :created? true})
+      axis)
+    :else
+    (let [watch (cond-> watch created? (assoc :created? true))]
+      (cond
+        (not (elapsed? (:timer watch) clock)) (assoc axis :watch watch)
+        ;; Judged against the range before this watch, so a slow rise over
+        ;; its windows still counts as progress: a fresh episode, and the
+        ;; doubling starts over.
+        (> observed (+ (:high range) tolerance))
+        (-> axis (dissoc :watch :length :probe? :range) (watch-creations created? {:observed observed :target target :clock clock
+                                                                                   :window window :tolerance tolerance}))
+        ;; Room freed while watching: start counting again from here.
+        (< observed (- (:low range) tolerance))
+        (assoc axis :range (widen nil observed) :watch (assoc watch :windows 0 :seen nil :created? false :timer (time/start window clock)))
+        :else
+        (let [windows (cond-> (:windows watch) (:created? watch) inc)
+              seen (widen (:seen watch) observed)]
+          (if (< windows stall-windows)
+            (assoc axis :watch (assoc watch :windows windows :seen seen :created? false :timer (time/start window clock)))
+            (let [length (min max-hold-windows (if length (* 2 length) 2))]
+              (-> axis (dissoc :watch :probe?)
+                  (assoc :length length
+                         ;; The hold and later probes judge against every reading so far.
+                         :range (-> range (widen (:low seen)) (widen (:high seen)))
+                         :hold {:level observed :target target :windows-left length
+                                :timer (time/start (windows-of window length) clock) :check (time/start window clock)})))))))))
+
+(defn- hold-report [axes]
+  (not-empty (into {} (keep (fn [[axis {:keys [hold]}]]
+                              (when hold
+                                [axis {:windows-left (:windows-left hold) :level (:level hold) :target (:target hold)
+                                       :message (str "New cues stopped raising " (name axis) " ("
+                                                     (Math/round (* 100.0 (double (:level hold)))) "% of "
+                                                     (Math/round (* 100.0 (double (:target hold)))) "%); not launching more for "
+                                                     (:windows-left hold) (if (= 1 (:windows-left hold)) " window" " windows"))}])))
+                       axes)))
 
 (defn- source-membership [sources targets]
   (when-not (every? #(unit? (get targets %)) [:brightness :activity])
@@ -262,15 +367,29 @@
                        (predicted statistics pending :activity) (:activity targets))
             light (light-plan state sources brightness (:brightness targets) opts)
             activity-change (change activity (:activity targets) opts)
-            requested (actions light activity-change opts cue-ids)
+            axis-inputs (fn [axis] {:observed (get-in statistics [axis :mean]) :target (get targets axis)
+                                    :clock clock :window window :tolerance (:tolerance opts)})
+            ;; Holds count windows of the current window length and rig, like :pending.
+            creations (when (and (= window (:window state)) (= membership (:membership state))) (:creations state))
+            ;; Close a finished window before choosing, so the decision that
+            ;; starts a hold already launches nothing; then record this one.
+            axes (into {} (map (fn [axis] (let [in (axis-inputs axis)]
+                                            [axis (-> (get creations axis) (release-hold in) (watch-creations nil in))])))
+                       [:brightness :activity])
+            held (into #{} (keep (fn [[axis a]] (when (:hold a) axis))) axes)
+            requested (actions light activity-change opts cue-ids held)
+            created (into #{} (comp (filter creates?) (map :domain)) requested)
+            axes (into {} (map (fn [[axis a]] [axis (watch-creations a (contains? created axis) (axis-inputs axis))])) axes)
             decision (inc (:decision state 0))
             report {:targets targets :forecast {:brightness brightness :activity activity}
                     :raw-brightness (:raw light) :requested-brightness (:wanted light)
                     :estimated-brightness (:delivered light) :active-count (count (:active light))
                     :decision decision :time-ms (:time-ms clock)}
+            report (if-let [holds (hold-report axes)] (assoc report :held holds) report)
             next-state (merge (select-keys light [:order :gains :active :seed])
                               {:clock clock :epoch epoch :initial-seed (:seed opts) :membership membership
                                :window window :pending (retain-correction pending clock window light activity-change requested)
                                :timer (next-timer (:timer state) (:interval opts) clock)
-                               :report report :decision decision})]
+                               :report report :decision decision
+                               :creations (into {} (remove (comp empty? val)) axes)})]
         {:state next-state :report report :actions requested :gains (:gains light) :due? true}))))
