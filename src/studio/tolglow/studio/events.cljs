@@ -1807,9 +1807,12 @@
             id (or (:id ack) (:definition-id ack) (:id built) (:loaded-id definition))
           version (or (:version ack) (when expected (inc expected)) 1)
           existing-cue (when built (cue db (:id built)))
-          cue-source (when built (pr-str {:id (keyword (:id built)) :version 1 :name (:name built)
-                                         :effect-id (keyword (:id built)) :swatch (:color built)
-                                         :params {} :duration (musical-duration (:duration-value built) (:duration-unit built)) :reload-policy :preserve-state}))]
+          ;; The builder writes the cue's own fields; the operator's declared
+          ;; cross-rig intent (#882) is show data it must keep.
+          cue-source (when built (pr-str (merge (select-keys existing-cue [:intent])
+                                                {:id (keyword (:id built)) :version 1 :name (:name built)
+                                                 :effect-id (keyword (:id built)) :swatch (:color built)
+                                                 :params {} :duration (musical-duration (:duration-value built) (:duration-unit built)) :reload-policy :preserve-state})))]
       {:db (cond-> (update-in db [:ui :definition] merge {:publishing? false :loaded-id id :version version
                                                         :loaded-owner (dissoc token :id) :error? false
                                                         :baseline {:source sent :status "Published"}}

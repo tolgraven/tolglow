@@ -9,7 +9,7 @@
             [tolglow.rig.surfaces :as surfaces]
             [tolglow.spatial.targets :as targets]))
 
-(def schema "tolglow-cue-intent/1")
+(def schema "tolglow-cue-intent/2")
 
 (defn- role-index [groups]
   ;; `roles/groups` includes synthetic base groups for declared ordinals.
@@ -71,29 +71,46 @@
   (cond (number? value) (double value)
         (surfaces/xyz? value) (double (apply max (map abs value)))))
 
+(defn- distance [a b] (Math/sqrt (reduce + (map #(let [d (- (double %1) (double %2))] (* d d)) a b))))
+
 (defn- group-extent
-  "The heads' extent along their longest axis, in metres."
+  "The heads' extent along their principal axis, in metres: the distance
+  between the two heads farthest apart, found by two farthest-point passes
+  (exact for a line of heads, close for a matrix)."
   [positions]
   (when (seq positions)
-    (let [[lo hi] (geometry/bounds positions)]
-      (apply max (map - hi lo)))))
+    (let [farthest (fn [p] (apply max-key #(distance p %) positions))
+          a (farthest (first positions))
+          b (farthest a)]
+      (distance a b))))
+
+(defn- room-surfaces
+  "Surfaces a point can lie on: the rig's own first, then the room's when it
+  has one. A rig without a room has no floor or walls to stand on."
+  [rig]
+  (let [own (set (map :id (:surfaces rig)))]
+    (cond->> (sort-by #(not (own (:id %))) (surfaces/receivers rig))
+      (not (contains? rig :room)) (filter #(own (:id %))))))
 
 (defn- surface-of
-  "The room surface a point lies on, within `surface-tolerance`."
+  "The room surface a point lies on, within `surface-tolerance`. A rig's own
+  surface is reported as :own-surface: its name belongs to the venue."
   [rig point]
-  (some (fn [{:keys [normal] :as surface}]
-          (let [n (mapv double normal)
-                offset (reduce + (map * n (mapv - point (:point surface))))
-                projected (mapv - point (mapv #(* offset %) n))]
-            (when (and (<= (abs offset) surface-tolerance) (surfaces/on-surface? surface projected))
-              (:id surface))))
-        (surfaces/receivers rig)))
+  (let [own (set (map :id (:surfaces rig)))]
+    (some (fn [surface]
+            (when-let [n (:n (try (surfaces/surface-axes surface) (catch Exception _ nil)))]
+              (let [offset (reduce + (map * n (mapv - point (:point surface))))
+                    projected (mapv - point (mapv #(* offset %) n))]
+                (when (and (<= (abs offset) surface-tolerance) (surfaces/on-surface? surface projected))
+                  (if (own (:id surface)) :own-surface (:id surface))))))
+          (room-surfaces rig))))
 
 (defn- derived-frame
   "The frame rule of the cross-rig spec (section 4, IR2). A length close to
   its heads' extent is group-relative; a point on a room surface is
   surface-relative; another point is room-relative when the rig has a room.
-  Everything else is rig-relative."
+  A scalar that may go negative is a coordinate, not a length, so it never
+  reads as group-relative. Everything else is rig-relative."
   [rig extent schema value]
   (cond
     (point? schema value) (if-let [surface (surface-of rig value)]
@@ -101,7 +118,7 @@
                             (if (contains? rig :room)
                               {:frame :room :reason :in-room}
                               {:frame :rig :reason :no-room}))
-    (and (length value) extent (pos? extent)
+    (and (length value) (not (neg? (double (or (first (:bounds schema)) 0)))) extent (pos? extent)
          (<= (abs (- (length value) extent)) (* group-tolerance extent)))
     {:frame :group :reason :group-extent}
     :else {:frame :rig :reason :default}))
@@ -139,15 +156,17 @@
                                :else selection)
               :attributes (into (sorted-set) (map (comp :attribute :entry)) writes)}
              (when (seq writes)
-               {:write-digest (replay/digest
-                               {:writes (mapv (fn [{:keys [kind entry heads]}] [kind entry (coverage context heads)]) writes)
-                                :parameters (registry/resolve-params (:params effect)
-                                                                     (merge (:params cue) (:saved-params cue)))
-                                :program (write-program model effect)})})
-             (when-let [frames (not-empty (frame-rows (:rig model) (keep (:positions context) heads) (:params effect)
-                                                      (registry/resolve-params (:params effect) (merge (:params cue) (:saved-params cue)))
-                                                      (get-in cue [:intent :frames])))]
-               {:frames frames})
+               (let [values (registry/resolve-params (:params effect) (merge (:params cue) (:saved-params cue)))
+                     written (into #{} (mapcat :heads) writes)
+                     declared (get-in cue [:intent :frames])
+                     frames (frame-rows (:rig model) (keep (:positions context) written) (:params effect) values declared)
+                     unmatched (into (sorted-set) (remove frames) (keys declared))]
+                 (cond-> {:write-digest (replay/digest
+                                         {:writes (mapv (fn [{:keys [kind entry heads]}] [kind entry (coverage context heads)]) writes)
+                                          :parameters values
+                                          :program (write-program model effect)})}
+                   (seq frames) (assoc :frames frames)
+                   (seq unmatched) (assoc :unmatched-frames unmatched))))
              (select-keys (:intent cue) [:pin :note])
              (coverage context (into #{} (mapcat :heads) writes))))
     {:cue-id (:id cue) :selection :missing-effect :attributes #{} :roles {}}))
@@ -173,7 +192,10 @@
   `:surface`, `:room` or `:rig`, with the rule's reason. A cue's declared
   intent, `:intent {:frames {param frame} :pin :keep-exactly|:may-drop :note
   \"…\"}`, is show data saved with the cue; a declared frame replaces the
-  derived one, which stays beside it as `:derived`.
+  derived one, which stays beside it as `:derived`. A declared frame naming
+  no metre parameter of the effect is listed in `:unmatched-frames`. A point
+  on one of the rig's own surfaces reads `:own-surface`, since its name is
+  the venue's.
 
   This operation reads the saved registry and rig only. It does not evaluate
   frames, sample signals or resolve performance-time launch overrides."

@@ -99,7 +99,8 @@ parameter, its IR2 frame (`:group`, `:surface`, `:room` or `:rig`) with the
 rule's reason. A cue's declared intent is show data on the cue,
 `:intent {:frames {param frame} :pin :keep-exactly|:may-drop :note "…"}`;
 a declared frame replaces the derived one, which stays beside it. Edit it in
-Studio's Definitions editor or from the REPL like any cue field, then read
+Studio's Definitions editor (EDN source; the visual builder keeps it) or from
+the REPL like any cue field, then read
 `(tolglow.rig.cue-intent/analyze model)`. `translate` does not yet scale by
 the decided frame.
 

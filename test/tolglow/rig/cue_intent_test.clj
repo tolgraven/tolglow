@@ -186,8 +186,24 @@
               :air-spot {:frame :room :reason :in-room}}
              (:frames row))
           "a unitless :level has no frame")
-      (is (= {:frame :rig :reason :no-room}
-             (get-in (cue-rows (intent/analyze (update-in model [:rig] dissoc :room))) [:span :frames :air-spot]))))
+      (let [roomless (get (cue-rows (intent/analyze (update-in model [:rig] dissoc :room))) :span)]
+        (is (= {:frame :rig :reason :no-room} (get-in roomless [:frames :air-spot])))
+        (is (= {:frame :rig :reason :no-room} (get-in roomless [:frames :floor-spot]))
+            "no made-up floor without a room"))
+      (testing "a rig's own surface, even with an unnormalised normal, reads without its venue name"
+        (let [riser {:id :riser-left :point [0.0 2.0 1.0] :normal [0.0 2.0 0.0] :u-axis [1.0 0.0 0.0] :size [2.0 2.0]}]
+          (is (= {:frame :surface :reason :on-surface :surface :own-surface}
+                 (get-in (cue-rows (intent/analyze (assoc-in model [:rig :surfaces] [riser]))) [:span :frames :air-spot]))))))
+    (testing "a scalar that may go negative is a coordinate, never group-relative"
+      (let [[extent model] (with-span nil)
+            model (assoc-in model [:registry :effects :span :params :wavelength :bounds] [-40.0 40.0])]
+        (is (pos? extent))
+        (is (= :rig (get-in (cue-rows (intent/analyze model)) [:span :frames :wavelength :frame])))))
+    (testing "the group extent follows the heads' principal axis, not the box axes"
+      (is (< (Math/abs (- (* 4.0 (Math/sqrt 2.0)) (#'intent/group-extent [[0 0 0] [1 0 1] [2 0 2] [4 0 4]]))) 1e-9)))
+    (testing "a declaration naming no metre parameter shows"
+      (let [[_ m] (with-span {:frames {:radius :group :level :rig :typo :room}})]
+        (is (= #{:level :typo} (get-in (cue-rows (intent/analyze m)) [:span :unmatched-frames])))))
     (testing "declared on the cue: the frame wins, the rule's answer stays beside it"
       (let [[_ declared] (with-span {:frames {:radius :group} :pin :keep-exactly :note "Ring around the riser"})
             record (intent/analyze declared)
