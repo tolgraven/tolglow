@@ -13,8 +13,7 @@ await mkdir(directory, {recursive: true});
 const seconds = Number(process.env.MIX_CHURN_SECONDS || 8);
 const browser = await chromium.launch({executablePath: process.env.CHROMIUM_PATH || '/usr/bin/chromium',
   args: ['--disable-dev-shm-usage', '--use-angle=swiftshader', '--enable-unsafe-swiftshader']});
-const context = await browser.newContext({viewport: {width: 1440, height: 1000}, deviceScaleFactor: 2,
-  ...(process.env.MIX_CHURN_VIDEO ? {recordVideo: {dir: directory, size: {width: 1440, height: 1000}}} : {})});
+const context = await browser.newContext({viewport: {width: 1440, height: 1000}, deviceScaleFactor: 2});
 const page = await context.newPage();
 const errors = [];
 page.on('pageerror', error => errors.push(String(error)));
@@ -78,8 +77,10 @@ try {
   await writeFile(join(directory, 'mix-churn.json'), JSON.stringify({summary, frames}));
 
   // A board with an ended card still on screen.
-  await page.locator('.live-board .live-effect-grid>[data-live-instance][data-ended]').first()
-    .waitFor({timeout: 5000}).catch(() => {});
+  const ghost = page.locator('.live-board .live-effect-grid>[data-live-instance][data-ended]').first();
+  await ghost.waitFor({timeout: 5000}).then(() => ghost.evaluate(card => card.scrollIntoView({block: 'center'})))
+    .catch(() => {});
+  await page.waitForTimeout(120);
   // Viewport shot: an element shot of the tall board resizes the viewport,
   // which restarts the card animations.
   await page.screenshot({path: join(directory, 'mix-churn-ended.png')});
