@@ -257,10 +257,11 @@
 (defn- watch-creations
   "Before (created? nil) and after this decision's requests: while an axis
   keeps creating, close each statistics window by comparing its rolling mean
-  with the range it has read at window closes since the launches began. A
-  window that saw a creation and didn't rise past that range by tolerance
-  counts; at `stall-windows` start a hold. The range outlives the hold, so a
-  noisy reading on a probe isn't taken for progress. Decisions that create
+  with the range read before this watch since the launches began (window
+  closes and the reading that started it). A window that saw a creation and
+  stayed within tolerance of that range counts; at `stall-windows` start a
+  hold. The range outlives the hold, so a noisy reading on a probe isn't
+  taken for progress. Decisions that create
   nothing (pending light, another axis chosen) keep the watch."
   [{:keys [watch hold length probe? range] :as axis} created? {:keys [observed target clock window tolerance]}]
   (cond
@@ -277,18 +278,25 @@
     (let [watch (cond-> watch created? (assoc :created? true))]
       (cond
         (not (elapsed? (:timer watch) clock)) (assoc axis :watch watch)
-        ;; Progress: a fresh episode, and the doubling starts over.
+        ;; Judged against the range before this watch, so a slow rise over
+        ;; its windows still counts as progress: a fresh episode, and the
+        ;; doubling starts over.
         (> observed (+ (:high range) tolerance))
         (-> axis (dissoc :watch :length :probe? :range) (watch-creations created? {:observed observed :target target :clock clock
                                                                                    :window window :tolerance tolerance}))
+        ;; Room freed while watching: start counting again from here.
+        (< observed (- (:low range) tolerance))
+        (assoc axis :range (widen nil observed) :watch (assoc watch :windows 0 :seen nil :created? false :timer (time/start window clock)))
         :else
         (let [windows (cond-> (:windows watch) (:created? watch) inc)
-              axis (assoc axis :range (widen range observed))]
+              seen (widen (:seen watch) observed)]
           (if (< windows stall-windows)
-            (assoc axis :watch (assoc watch :windows windows :created? false :timer (time/start window clock)))
+            (assoc axis :watch (assoc watch :windows windows :seen seen :created? false :timer (time/start window clock)))
             (let [length (min max-hold-windows (if length (* 2 length) 2))]
               (-> axis (dissoc :watch :probe?)
                   (assoc :length length
+                         ;; The hold and later probes judge against every reading so far.
+                         :range (-> range (widen (:low seen)) (widen (:high seen)))
                          :hold {:level observed :target target :windows-left length
                                 :timer (time/start (windows-of window length) clock) :check (time/start window clock)})))))))))
 

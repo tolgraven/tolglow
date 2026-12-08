@@ -272,9 +272,10 @@
     (testing "a target that keeps swinging out of reach still backs off"
       (let [[_ log] (run nil (range 0 40) #(assoc-in % [:targets :brightness] (if (even? (quot (get-in % [:clock :beat]) 2)) 0.6 1.0)))]
         (is (< (count (filter #(some #{:launch} (:ops %)) log)) 20))))
-    (testing "a noisy flat mean still backs off and doubles"
+    (testing "a flat mean wobbling inside tolerance still backs off and doubles"
+      ;; Wobble wider than :tolerance reads as movement; raise :tolerance for such a rig.
       (let [[_ log] (run nil (range 0 48) #(assoc-in % [:statistics :brightness :mean]
-                                                      (if (even? (quot (get-in % [:clock :beat]) 3)) 0.07 0.10)))]
+                                                      (if (even? (quot (get-in % [:clock :beat]) 3)) 0.07 0.09)))]
         (is (some #{4} (keep (fn [e] (get-in e [:held :brightness :windows-left])) log)))))
     (testing "freed room ends the hold at the next window close"
       (let [beat (+ 1 (:beat first-hold))
@@ -289,7 +290,13 @@
         (is (every? :held first-held))
         (is (<= (count probe) 4) "one bar of probing launches")))
     (testing "a rig that responds, even slowly, never holds"
-      (let [[_ log] (run nil (range 0 40) (fn [in] (let [level (min 1.0 (+ 0.07 (* 0.008 (get-in in [:clock :beat]))))]
+      ;; 0.02 a window: under tolerance per window, over it across a watch.
+      (let [[_ log] (run nil (range 0 40) (fn [in] (let [level (min 1.0 (+ 0.07 (* 0.005 (get-in in [:clock :beat]))))]
                                                      (-> in (assoc-in [:statistics :brightness :mean] level)
                                                          (assoc-in [:statistics :brightness :instant] level)))))]
+        (is (not-any? :held log))))
+    (testing "a level that drops while watching, then climbs, never holds"
+      (let [[_ log] (run nil (range 0 40) (fn [in] (let [beat (get-in in [:clock :beat])
+                                                         level (if (< beat 6) 0.5 (+ 0.10 (* 0.01 (- beat 6))))]
+                                                     (assoc-in in [:statistics :brightness :mean] level))))]
         (is (not-any? :held log))))))
