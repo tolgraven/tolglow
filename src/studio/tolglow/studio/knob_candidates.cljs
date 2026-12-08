@@ -282,7 +282,7 @@
          ;; The glyph already shows the colour range; three channel numbers
          ;; only crowd the row.
          [:span.suggestion-link__swatch {:style {:background (css-colour value)}}]
-         (or text "—"))]]
+         (or (not-empty text) "—"))]]
      [:div.suggestion-link__detail {:id detail-id}
       (for [[i d] (map-indexed vector details)] ^{:key i} [:span d])
       (when why
