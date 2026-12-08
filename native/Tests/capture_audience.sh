@@ -6,7 +6,9 @@ output_dir="${1:?Pass an artifact directory}"
 mkdir -p "$output_dir"
 device="$(xcrun simctl list devices available -j | python3 -c 'import json,sys
 devices = json.load(sys.stdin)["devices"]
-print(next(d["udid"] for runtime,group in sorted(devices.items(), reverse=True) if ".iOS-" in runtime for d in group if d["name"].startswith("iPhone")))')"
+phones = [d for runtime,group in sorted(devices.items(), reverse=True) if ".iOS-" in runtime for d in group if d["name"].startswith("iPhone")]
+# A multi-display iPhone (e.g. iPhone Duo) makes `simctl io screenshot` ask which display.
+print(next(d for d in phones if "Duo" not in d["name"])["udid"])')"
 xcrun simctl boot "$device" || xcrun simctl bootstatus "$device" -b
 xcrun simctl bootstatus "$device" -b
 clip="$native_root/DerivedData/Build/Products/Debug-iphonesimulator/TolglowAudienceClip.app"
