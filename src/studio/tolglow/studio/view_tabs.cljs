@@ -423,30 +423,26 @@
                                   :style {"--nav-icon" (str "url('/studio/icons/lucide/" (name (icon view)) ".svg')")}}]
             [:span.view-tab-label (short-label view)]
             (when (detached? db view)
-              [:span.view-tab-detached {:title "In its own window"} [:span.sr-only " · in its own window"] [:span {:aria-hidden true} "↗"]])
+              [:span.view-tab-detached {:title "In its own window"} [:span.sr-only " · in its own window"] [:span.icon {:aria-hidden true :data-icon "square-arrow-out-up-right"}]])
             (when several?
-              [:span.view-tab-close {:aria-hidden true :title "Close tab"
+              [:span.view-tab-close.icon {:aria-hidden true :title "Close tab" :data-icon "x"
                                      :on-click (fn [event]
                                                  (.stopPropagation event)
-                                                 (rf/dispatch [:view-tabs/close id]))}
-               "×"])]))]
+                                                 (rf/dispatch [:view-tabs/close id]))}])]))]
        [:button#view-tab-new.view-tab-action
-        {:type "button" :aria-label "New tab" :title "New tab on this view"
-         :disabled (>= (count tabs) max-tabs) :on-click #(rf/dispatch [:view-tabs/open nil])}
-        [:span {:aria-hidden true} "+"]]
+        {:type "button" :aria-label "New tab" :title "New tab on this view" :data-icon "plus"
+         :disabled (>= (count tabs) max-tabs) :on-click #(rf/dispatch [:view-tabs/open nil])}]
        (when several?
          [:button#view-tab-close.view-tab-action
           {:type "button" :aria-label (str "Close " (label (active-view tabs-state)) " tab") :title "Close tab"
-           :on-click #(rf/dispatch [:view-tabs/close active])}
-          [:span {:aria-hidden true} "×"]])
+           :data-icon "x" :on-click #(rf/dispatch [:view-tabs/close active])}])
        (let [view (active-view tabs-state)]
          (when (and (detachable? view) (not (detached? db view)))
            [:button#view-tab-detach.view-tab-action
             {:type "button" :aria-label (str "Open " (label view) " in its own window") :title "Open this view in its own window"
-             :on-click #(detach! view)}
-            [:span {:aria-hidden true} "↗"]]))
+             :data-icon "square-arrow-out-up-right" :on-click #(detach! view)}]))
        (when (seq closed)
          [:button#view-tab-reopen.view-tab-action.text-button
           {:type "button" :title (str "Reopen " (label (peek closed)))
-           :on-click #(rf/dispatch [:view-tabs/reopen])}
+           :data-icon "undo-2" :on-click #(rf/dispatch [:view-tabs/reopen])}
           "Reopen " (short-label (peek closed))])])))

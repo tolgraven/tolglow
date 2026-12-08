@@ -3,7 +3,7 @@
 .file-tree {
   background: var(--bg-1);
   border: var(--line-width-hair) solid var(--line);
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius);
   display: grid;
   font-size: var(--font-xs);
   overflow: hidden;

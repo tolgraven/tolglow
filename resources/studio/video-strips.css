@@ -6,7 +6,7 @@
 #video-strips button, #video-strips select { min-height: 3.1429rem }
 .video-source-list { list-style: none; margin: 0; padding: 0; display: grid; gap: .5715rem }
 .video-source { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .2858rem .8572rem; align-items: center;
-  border: var(--line-width-hair) solid var(--line); border-radius: .5715rem; padding: .4286rem .8572rem }
+  border: var(--line-width-hair) solid var(--line); border-radius: var(--radius); padding: .4286rem .8572rem }
 .video-source.selected { border-color: var(--accent) }
 .video-source .text-button { text-align: left; padding: 0 }
 .video-source p { grid-column: 1 / -1; margin: 0 }
@@ -14,7 +14,7 @@
 .video-source-actions, .syphon-server { display: flex; flex-wrap: wrap; gap: .5715rem; align-items: center }
 .syphon-list { display: grid; gap: .4286rem; font-size: var(--font-s) }
 .video-canvas { position: relative; width: 100%; max-width: 68.5715rem; background: #000; border: var(--line-width-hair) solid var(--line);
-  border-radius: .5715rem; overflow: hidden; touch-action: none; user-select: none }
+  border-radius: var(--radius); overflow: hidden; touch-action: none; user-select: none }
 .video-frame { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: fill; opacity: .82 }
 .video-empty { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; font-size: var(--font-s); color: var(--muted) }
 .video-overlay { position: absolute; inset: 0; width: 100%; height: 100% }
@@ -40,7 +40,7 @@
 #video-surfaces button, #video-surfaces select { min-height: 3.1429rem }
 #video-surfaces input[type=number] { width: 7em; min-height: 3.1429rem }
 #video-surfaces fieldset { display: flex; flex-wrap: wrap; gap: .8572rem; align-items: end; border: var(--line-width-hair) solid var(--line);
-  border-radius: .5715rem; padding: .5715rem .8572rem; margin: 0 }
+  border-radius: var(--radius); padding: .5715rem .8572rem; margin: 0 }
 #video-surfaces legend { font-size: var(--font-xs); color: var(--muted); padding: 0 .2858rem }
 #video-surfaces button[aria-pressed=true] { color: var(--accent) }
 .video-surface-editor { border-top: var(--line-width-hair) solid var(--line); padding-top: .8572rem; display: grid; gap: .8572rem }
@@ -65,7 +65,7 @@
 .video-slot-grid>.param-row {
   position: relative; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr);
   align-items: center; gap: .1429rem; min-width: 0; min-height: 0; margin: 0; padding: .2858rem .4286rem;
-  border: var(--line-width-hair) solid color-mix(in srgb, var(--line) 75%, transparent); border-radius: .4286rem; overflow: clip;
+  border: var(--line-width-hair) solid color-mix(in srgb, var(--line) 75%, transparent); border-radius: var(--radius); overflow: clip;
 }
 .video-slot-grid>.param-row>label {
   display: flex; flex-direction: row; align-items: baseline; justify-content: space-between; gap: .2858rem; min-width: 0; margin: 0;
@@ -89,8 +89,8 @@
   box-shadow: inset 0 .0715rem 0 rgb(255 255 255/.04), 0 .0715rem .1429rem rgb(0 0 0/.25);
 }
 .video-slot-grid[data-skin=ember] .param-row>select { background: var(--chevron) no-repeat right var(--control-pad-x) center / var(--chevron-size) auto, linear-gradient(rgb(46 51 56), rgb(30 33 37)) }
-.video-slot-grid[data-skin=ember] input[type=range]::-webkit-slider-runnable-track { height: .4286rem; border-radius: .2143rem; background: linear-gradient(rgb(26 29 32), rgb(48 53 58)); box-shadow: inset 0 .0715rem .1429rem rgb(0 0 0/.55), 0 0 0 .0715rem rgb(20 20 20/.45) }
-.video-slot-grid[data-skin=ember] input[type=range]::-webkit-slider-thumb { width: 1.2858rem; height: 1.2858rem; margin-top: -.4286rem; border-radius: .2858rem; background: linear-gradient(rgb(58 58 58), rgb(22 22 22)); box-shadow: 0 0 .4286rem .0715rem rgb(150 70 55/.55), inset 0 .0715rem 0 rgb(255 255 255/.08) }
+.video-slot-grid[data-skin=ember] input[type=range]::-webkit-slider-runnable-track { height: .4286rem; border-radius: var(--radius); background: linear-gradient(rgb(26 29 32), rgb(48 53 58)); box-shadow: inset 0 .0715rem .1429rem rgb(0 0 0/.55), 0 0 0 .0715rem rgb(20 20 20/.45) }
+.video-slot-grid[data-skin=ember] input[type=range]::-webkit-slider-thumb { width: 1.2858rem; height: 1.2858rem; margin-top: -.4286rem; border-radius: var(--radius); background: linear-gradient(rgb(58 58 58), rgb(22 22 22)); box-shadow: 0 0 .4286rem .0715rem rgb(150 70 55/.55), inset 0 .0715rem 0 rgb(255 255 255/.08) }
 
 /* Rectangle gesture, history and fixture groups (#672) */
 .video-overlay .video-draw-area { fill: transparent; cursor: crosshair }

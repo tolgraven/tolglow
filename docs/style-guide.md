@@ -119,30 +119,36 @@ size and leaves a gap at every other.
 
 All design values are CSS custom properties in one file,
 `resources/studio/tokens.css`, linked first in `resources/studio/index.html`.
-It doesn't exist yet: the first PR that needs a token creates it and links
-it before `styles.css`. Until then `styles.css`'s `:root` holds the colours
-and `--radius`.
 Components use `var(--…)` and never restate a value a token covers. Sass is
 not used; there is no build-time token layer (tolgrAVen keeps tokens in one
 `_vars.scss` of custom properties; polytope in one `css.cljs` namespace).
 
 One size vocabulary, `3xs xxs xs s m l xl xxl 3xl`, names every scale:
-spacing, type, radius and breakpoints (polytope).
+spacing, type and breakpoints (polytope).
 
-| Step | `--space-*` | `--font-*` | `--radius-*` | Breakpoint (px) | `@media` | `@container` |
-| --- | --- | --- | --- | --- | --- | --- |
-| `3xs` | `.125rem` | `.625rem` | | | | |
-| `xxs` | `.25rem` | `.7rem` | `.1rem` | 400 | `25rem` | `28.57rem` |
-| `xs` | `.5rem` | `.8rem` | `.2rem` | 600 | `37.5rem` | `42.86rem` |
-| `s` | `.75rem` | `.9rem` | `.4rem` | 750 | `46.875rem` | `53.57rem` |
-| `m` | `1rem` | `1rem` (body) | `.6rem` | 900 | `56.25rem` | `64.29rem` |
-| `l` | `1.5rem` | `1.15rem` | `1rem` | 1200 | `75rem` | `85.71rem` |
-| `xl` | `2rem` | `1.5rem` | `1.5rem` | 1400 | `87.5rem` | `100rem` |
-| `xxl` | `2.5rem` | `2rem` | `2rem` | 1600 | `100rem` | `114.29rem` |
-| `3xl` | `3rem` | `2.5rem` | | | | |
+| Step | `--space-*` | `--font-*` | Breakpoint (px) | `@media` | `@container` |
+| --- | --- | --- | --- | --- | --- |
+| `3xs` | `.125rem` | `.625rem` | | | |
+| `xxs` | `.25rem` | `.7rem` | 400 | `25rem` | `28.57rem` |
+| `xs` | `.5rem` | `.8rem` | 600 | `37.5rem` | `42.86rem` |
+| `s` | `.75rem` | `.9rem` | 750 | `46.875rem` | `53.57rem` |
+| `m` | `1rem` | `1rem` (body) | 900 | `56.25rem` | `64.29rem` |
+| `l` | `1.5rem` | `1.15rem` | 1200 | `75rem` | `85.71rem` |
+| `xl` | `2rem` | `1.5rem` | 1400 | `87.5rem` | `100rem` |
+| `xxl` | `2.5rem` | `2rem` | 1600 | `100rem` | `114.29rem` |
+| `3xl` | `3rem` | `2.5rem` | | | |
 
 The two breakpoint columns name the same width at the default text size; use
 the column for the kind of query you write.
+
+Corners are straight rectangles (Joen): one near-zero `--radius` (`.0715rem`,
+about a pixel at the 14px root) for every component, `--radius-round` (50%)
+only for true circles such as status dots, knobs and LEDs, or `0`
+(`inherit` and `var(--glass-radius)` also pass). The old
+`--radius-xxs…xxl` steps alias `--radius`. `node dev/studio/radius-snap.mjs`
+snaps a sheet and `--check` lists offenders; `tolglow.studio.ui.radius-test`
+fails the build on any other radius. The Push 3 framebuffer
+(`push-display.css`) draws the hardware display and is exempt.
 
 - Spacing values are polytope's. Gaps default to `--space-xs`; panel padding
   to `--space-m`. An in-between value is `calc(n * var(--space-…))`, not a new
@@ -215,7 +221,7 @@ desktop-only density).
   root) so iOS Safari doesn't zoom on focus.
 - The shared form-element base, from polytope: `display: inline-flex;
   align-items: center; min-block-size: var(--control-h); padding: 0 .55em;
-  border-radius: var(--radius-xs); appearance: none; text-overflow: ellipsis`.
+  border-radius: var(--radius); appearance: none; text-overflow: ellipsis`.
   One shared select chevron with a fixed inset.
 
 ## 5. Colour and status
@@ -233,8 +239,7 @@ names (tolgrAVen's `--bg-0..6`/`--fg-0..6`; polytope's `:bg :bg-2 :bg-3` and
 - `--line-color` for rules and outlines.
 - The existing names alias the ladder until they are migrated: `--bg` is
   `--bg-0`, `--sidebar` `--bg-1`, `--panel` `--bg-2`, `--raised` `--bg-3`,
-  `--text` `--fg-0`, `--muted` `--fg-4`, `--line` `--line-color`, `--radius`
-  `--radius-l`.
+  `--text` `--fg-0`, `--muted` `--fg-4`, `--line` `--line-color`.
 - No raw hex in component rules. Two exceptions: content colours that come
   from data (a cue's `--cue-color`, a fixture colour) and the palette files
   themselves.
@@ -411,6 +416,11 @@ variant to the primitive.
   disabled button that needs its tooltip uses `aria-disabled="true"` and
   ignores clicks, rather than polytope's removal of the handler, so it stays
   focusable and announced (chosen here).
+- **Bars**: a control in a bar (the top bar above the phone breakpoint, the
+  view tab strip, the Develop bars) is a square segment that fills the bar from its top line to its
+  bottom line, with no top or bottom border (Joen). Neighbours share one
+  hairline, and a selected tab is the filled segment with an accent line along
+  its foot (chosen here). See `shell-bars.css` and `view-tabs.css`.
 - **Fields**: one field component owns label placement for every input.
   Inputs declare when they commit with `:change-type`: `:change` on every
   edit (sliders, live parameters), `:blur`, or `:blur-or-timeout` (blur or a
@@ -426,7 +436,7 @@ variant to the primitive.
   blurred, saturated backdrop with a hairline, a top rim highlight and a light
   shadow; on Chromium it also refracts through the bezel (an SVG displacement
   map as `backdrop-filter: url(#…)`, after kube.io's liquid glass), which no
-  other engine supports. Tiny radius (`--radius-xxs`). Reduced transparency
+  other engine supports. Tiny radius (`--radius`). Reduced transparency
   makes it opaque. Tune tokens on `/lab/glass`, which also times map draws
   and frames against the blur fallback (chosen here; Joen asked for the
   liquid glass look on popups).
@@ -584,7 +594,7 @@ From polytope's toolchain scripts, consistent with [bin/AGENTS.md](../bin/AGENTS
 
 | Topic | tolgrAVen | polytope | Chosen | Why |
 | --- | --- | --- | --- | --- |
-| Spacing names | `--space`, `--space-lg`, `calc()` multiples | `:3xs…:3xl` keywords | `--space-3xs…3xl`, `calc()` for in-betweens | one vocabulary across spacing, type, radius and breakpoints |
+| Spacing names | `--space`, `--space-lg`, `calc()` multiples | `:3xs…:3xl` keywords | `--space-3xs…3xl`, `calc()` for in-betweens | one vocabulary across spacing, type and breakpoints |
 | Responsive scaling | change root size and tokens per breakpoint | fixed tokens, media + container queries | tokens change per breakpoint and pointer; container queries inside panels | Studio panels resize independently of the page |
 | Root size | rem from a scaled root | 16px root, body `.85rem` | root `87.5%`, body `1rem` | keeps Studio's existing rem values the same size |
 | Control height | 2.5rem minimum hit area | 1.6rem dense controls | `--control-h` by pointer; dense only on dev surfaces with a fine pointer | Studio is played on touch screens |

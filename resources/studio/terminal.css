@@ -11,7 +11,7 @@
 .studio-terminal {
   background: var(--bruvbox-bg);
   border: var(--line-width-hair) solid var(--bruvbox-bg2);
-  border-radius: var(--radius-s);
+  border-radius: var(--radius);
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -112,7 +112,7 @@
   align-self: center;
   background: var(--muted);
   block-size: .5em;
-  border-radius: 50%;
+  border-radius: var(--radius-round);
   flex: none;
   inline-size: .5em;
 }

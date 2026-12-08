@@ -37,7 +37,7 @@
 @container rig-fixtures (width > 40rem) {
   .rig-layout .fixture-list {
     border: var(--line-width-hair) solid var(--line-color);
-    border-radius: var(--radius-xs);
+    border-radius: var(--radius);
     column-gap: var(--space-xs);
     grid-template-columns: minmax(8rem, 1.6fr) repeat(5, minmax(4rem, 1fr)) var(--control-h);
     row-gap: 0;

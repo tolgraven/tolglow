@@ -2,7 +2,7 @@
 .cue-staging-panel{margin-top:1.1429rem}
 .cue-stages{list-style:none;margin:0;padding:.8572rem 1.1429rem 1.1429rem;display:grid;grid-template-columns:repeat(auto-fill,minmax(17.1429rem,1fr));gap:.7143rem}
 /* Ember: a subtle gradient in the cue's colour, as on its cue cell; dashed while it waits to launch. */
-.cue-stage{--cue-color:#8ea57e;border:var(--line-width-hair) dashed color-mix(in srgb,var(--cue-color) 55%,#3a4436);border-radius:.7143rem;padding:.7143rem .8572rem;display:grid;gap:.5715rem;min-width:0;
+.cue-stage{--cue-color:#8ea57e;border:var(--line-width-hair) dashed color-mix(in srgb,var(--cue-color) 55%,#3a4436);border-radius:var(--radius);padding:.7143rem .8572rem;display:grid;gap:.5715rem;min-width:0;
   background:linear-gradient(150deg,color-mix(in srgb,var(--cue-color) 18%,#20261f),color-mix(in srgb,var(--cue-color) 6%,#1b2119));
   box-shadow:inset 0 .0715rem 0 #ffffff08}
 .cue-stage[data-status=scheduled]{border-style:solid;border-color:var(--cue-color);
