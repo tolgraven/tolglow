@@ -6,6 +6,7 @@
             [tolglow.studio.navigation :as nav]
             [tolglow.studio.panel-layout :as panel-layout]
             [tolglow.studio.command-palette :as palette]
+            [tolglow.studio.ui.dropdown :as dropdown]
             [tolglow.studio.studio-intent :as studio-intent]
             [tolglow.studio.subs]
             [tolglow.studio.interop]
@@ -55,6 +56,8 @@
   (palette/install!))
 
 (defn ^:export init! []
+  ;; Every surface: selects open our list, not the browser's menu.
+  (dropdown/install!)
   (let [match (nav/current-match)]
     (case (get-in match [:data :surface])
       :push-display (do (.add (.-classList (.-body js/document)) "push-display-page")

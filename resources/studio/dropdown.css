@@ -1,0 +1,159 @@
+/* Pickers (#1538): one spec for the control, and our own list under it.
+
+   The control is the <select> itself. Feature sheets used to give it seven
+   different insets, and a few let the chevron sit on the value; this sheet
+   loads after them and settles the inset for all of them, which is why it
+   is !important (as button-states.css is for disabled buttons). Height and
+   text size follow the controls a picker sits beside. */
+select:not([multiple], [size]) {
+  padding-inline: var(--control-pad-x) calc(2 * var(--control-pad-x) + var(--chevron-size)) !important;
+}
+
+/* In a field the title shares the chevron's corner (controls.css). */
+.field > select:not([multiple], [size]) {
+  padding-inline-end: calc(2 * var(--control-pad-x) + max(var(--chevron-size), var(--field-title-room))) !important;
+}
+
+/* A picker in a bar is as tall as the buttons beside it and uses their
+   text size. (The cue board's Launch grid keeps its small text: its bar
+   has no room for more at 1440.) */
+.knob-skin-choice select,
+.effect-group-mixer-heading select {
+  font-size: var(--font-s);
+  min-block-size: 3.1429rem;
+}
+
+/* A picker never stretches with its grid row: it keeps the height of the
+   fields beside it. */
+label > select:not([multiple], [size]) {
+  max-block-size: 3.1429rem;
+}
+
+label:has(> select:not([multiple], [size])) {
+  align-content: start;
+}
+
+/* The list (tolglow.studio.ui.dropdown): what opens under the control
+   instead of the browser's menu. Surface, rim and shadow come from .glass. */
+.dropdown {
+  --dropdown-option-h: 2rem;
+  --glass-opacity: 92%;
+  box-sizing: border-box;
+  color: var(--fg-2);
+  /* The control's own text size, but never smaller than small text. */
+  font-size: max(var(--dropdown-font, 0rem), var(--font-s));
+  /* Flush: the list starts on the control's edge and shares its hairline. */
+  inset: auto;
+  line-height: 1.2;
+  margin: 0;
+  max-inline-size: min(28rem, calc(100vw - 1rem));
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  padding: 0;
+  position: fixed;
+  scrollbar-width: thin;
+  user-select: none;
+  z-index: var(--z-toast);
+}
+
+.dropdown[data-side="below"] {
+  border-block-start-color: var(--accent);
+}
+
+.dropdown[data-side="above"] {
+  border-block-end-color: var(--accent);
+}
+
+/* An option's text starts where the control's value does. */
+.dropdown__option {
+  align-items: center;
+  border-inline-start: .1429rem solid transparent;
+  cursor: pointer;
+  display: flex;
+  min-block-size: var(--dropdown-option-h);
+  overflow: hidden;
+  padding-block: var(--space-3xs);
+  padding-inline: calc(var(--control-pad-x) - .1429rem) var(--control-pad-x);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dropdown__option--grouped {
+  padding-inline-start: calc(var(--control-pad-x) + var(--space-xs));
+}
+
+/* The current choice keeps an accent edge; the highlight is where Enter
+   or a click lands. */
+.dropdown__option[aria-selected="true"] {
+  border-inline-start-color: var(--accent);
+  color: var(--fg-0);
+}
+
+.dropdown__option[data-active] {
+  background: var(--bg-5);
+  color: var(--fg-0);
+}
+
+.dropdown__option[aria-disabled="true"] {
+  color: var(--fg-6);
+  cursor: default;
+}
+
+.dropdown__group {
+  color: var(--muted);
+  font-size: var(--font-3xs);
+  letter-spacing: .04em;
+  padding: var(--space-xs) var(--control-pad-x) var(--space-3xs);
+}
+
+.dropdown__group:not(:first-child) {
+  border-block-start: var(--line-width-hair) solid var(--line-color);
+  margin-block-start: var(--space-3xs);
+}
+
+/* Touch: every option is a full control. */
+@media (any-pointer: coarse) {
+  .dropdown {
+    --dropdown-option-h: var(--control-h);
+  }
+}
+
+/* The control while its list is open: the edge the list hangs from lights
+   up, so the two read as one piece. */
+select[data-dropdown-open] {
+  border-color: var(--accent);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .dropdown {
+    animation: dropdown-open var(--duration-fast) var(--ease-out);
+  }
+
+  .dropdown[data-side="above"] {
+    animation-name: dropdown-open-above;
+  }
+}
+
+@keyframes dropdown-open {
+  from {
+    clip-path: inset(0 0 100% 0);
+    opacity: 0;
+  }
+
+  to {
+    clip-path: inset(0 0 0 0);
+    opacity: 1;
+  }
+}
+
+@keyframes dropdown-open-above {
+  from {
+    clip-path: inset(100% 0 0 0);
+    opacity: 0;
+  }
+
+  to {
+    clip-path: inset(0 0 0 0);
+    opacity: 1;
+  }
+}

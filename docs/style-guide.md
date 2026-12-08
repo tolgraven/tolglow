@@ -427,6 +427,39 @@ variant to the primitive.
   placement (`:dir`), flip or shrink on overflow and an optional arrow
   (polytope's `<popup>`), on the native Popover API or `<dialog>`. Escape and
   an outside click close it; focus returns to the opener (tolgrAVen).
+- **Pickers** (Joen, 2026-12-08: our own dropdowns, not the browser's;
+  #1538): a single-choice picker is a plain `[:select …]`. Views write
+  nothing else. `tolglow.studio.ui.dropdown/install!` (called once per page
+  in `core/init!`) replaces only the browser's menu: the `<select>` stays
+  the control, the value, the label target and what browser checks drive
+  with `selectOption`; a press, a key or a hover opens our list under it,
+  and choosing fires the same `input` and `change` the browser would.
+  `dropdown.css` holds both halves (chosen here unless noted):
+  - *The control*: one inset for every select (`--control-pad-x`, chevron
+    room on the right; `!important`, because feature sheets used seven).
+    Height and text size follow the controls beside it: a picker in a bar
+    is as tall as the bar's buttons, and one in a form grid never
+    stretches with its row. Do not set `padding` on a select in a feature
+    sheet.
+  - *The list*: flush under the control (above when there is more room),
+    at least as wide, never past the viewport, scrolls inside when long,
+    chosen option in view. Glass surface; option text starts where the
+    control's value does. The chosen option has an accent edge, the
+    highlight a filled row. Option rows are `--control-h` on touch.
+  - *Keys* (ARIA select-only combobox): arrows, Home, End and Page keys
+    move the highlight, typing jumps to a label, Enter or Space choose,
+    Escape cancels, Tab chooses and moves on. Focus stays on the select.
+  - *Hover* (an experiment Joen asked for): on a mouse the list opens after
+    140 ms on the control and closes 260 ms after the pointer has left
+    control and list; a press pins it. Choosing always takes a click.
+    Stored per browser (`tolglow.dropdown-hover`), toggled by the "Open
+    dropdowns on hover" action.
+  - Left to the browser: `multiple` and `size` selects, and anything under
+    `data-native`. Inside a modal `<dialog>` the list is appended to the
+    dialog, since the rest of the page is inert.
+  - It is a DOM enhancer, not a component, on purpose: 220 selects in the
+    views keep working unchanged, and no application state lives in it.
+  - Check with `bin/studio-qa dropdown` (`dev/studio/dropdown-qa.mjs`).
 - **Glass**: translucent overlay surfaces use `.glass` (`glass.css`, tokens
   `--glass-*` in `tokens.css`) or `tolglow.studio.ui.glass`: `[<glass> {:variant
   :clear|:solid} …]`, or `glass/attach!` on an element a component already
