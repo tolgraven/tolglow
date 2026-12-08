@@ -250,7 +250,22 @@
                                        :events [{:op :cue/launch :id "drift-in" :cue-id "agent/drift" :at {:bar 4}}]}
                                 {:session "s" :scopes author})]
           (is (= :accepted (:status again)))
+          (is (= [:effect :cue] (mapv :kind (:authored again))) "a repeat still lists what it published")
           (is (= version (get-in (registry) [:effects "agent/drift" :version])))))
+      (testing "the same decision ID with a changed definition is a conflict, not the old receipt"
+        (let [changed (decide-at! rt 25 {:id "a1" :author [{:kind :effect :definition (assoc-in drift [:params :level :default] 0.8)}
+                                                           {:kind :cue :cue {:id "agent/drift" :effect-id "agent/drift" :version 1}}]
+                                         :events [{:op :cue/launch :id "drift-in" :cue-id "agent/drift" :at {:bar 4}}]}
+                                  {:session "s" :scopes author})]
+          (is (= :command-id-conflict (:code changed)))))
+      (testing "with a basis, the decision's own publications do not make it stale"
+        (let [model (:model @(:state rt))
+              record (wire/request-record "req-a" (wire/request-basis model {:adapter :agent :session-id "s"} "o-a"))
+              ack (decide-at! rt 27 {:id "a7" :author [{:kind :effect :definition (assoc drift :id "agent/glow")}
+                                                      {:kind :cue :cue {:id "agent/glow" :effect-id "agent/glow" :version 1}}]
+                                     :events [{:op :cue/launch :id "glow-in" :cue-id "agent/glow" :at {:bar 6}}]}
+                              {:session "s" :scopes author :record record})]
+          (is (= :accepted (:status ack)) (pr-str ack))))
       (testing "a refused definition refuses the decision with its path and posts nothing"
         (let [ack (decide-at! rt 30 {:id "a2" :author [{:kind :effect :definition (assoc drift :id "agent/bad" :outputs {:dimmer {:op :no-such-op}})}]
                                      :events [{:op :cue/launch :id "bad-in" :cue-id "agent/drift" :at {:bar 5}}]}

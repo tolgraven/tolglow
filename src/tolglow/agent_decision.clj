@@ -87,7 +87,7 @@
          :let [kind (when (map? part) (some-> (:kind part) keyword))
                body (when (map? part) (if (= :cue kind) (:cue part) (:definition part)))]
          refusal [(cond
-                    (not (map? part)) {:code :invalid-author :message "An author part is a map {:kind :definition|:cue}"}
+                    (not (map? part)) {:code :invalid-author :message "An author part is a map {:kind :effect|:cue ..}"}
                     (not (author-kinds kind)) {:code :invalid-author :message "An author part is an effect or a cue"}
                     (and (some? (:tier part)) (not= :dsl (keyword (:tier part))))
                     {:code :out-of-scope :message "Only data (dsl) definitions can be authored in a decision"}
@@ -158,7 +158,7 @@
   published in place, launched by nothing. The receipt lists them under
   :authored.
   opts: :session (required), :scopes, :record (the request record it answers),
-  :timeout-ms (default 2000)."
+  :timeout-ms (default 2000, for the whole call)."
   [runtime decision {:keys [session timeout-ms] :or {timeout-ms 2000} :as opts}]
   (when (or (nil? session) (and (string? session) (str/blank? session)))
     (throw (ex-info "agent-decision/decide! needs a :session" {})))
@@ -168,9 +168,12 @@
         command (cond-> {:op :schedule/decide :command-id command-id :decision-id (:id decision)
                          :source {:adapter :agent :session-id session}}
                   (seq (:author decision))
+                  ;; Each part's body hash, so a redelivery that changes a definition is a conflict.
                   (assoc :authored (if (sequential? (:author decision))
-                                     (mapv #(when (map? %) [(some-> (:kind %) keyword)
-                                                            (:id (if (= :cue (some-> (:kind %) keyword)) (:cue %) (:definition %)))])
+                                     (mapv #(when (map? %)
+                                              (let [kind (some-> (:kind %) keyword)
+                                                    body (if (= :cue kind) (:cue %) (:definition %))]
+                                                [kind (:id body) (hash body)]))
                                            (:author decision))
                                      []))
                   (seq (:configure decision))
@@ -189,37 +192,50 @@
       cached
       (if (= (select-keys command [:op :source :authored :configure :cancel :move :events])
              (select-keys (:command cached) [:op :source :authored :configure :cancel :move :events]))
-        (:ack cached)
+        (cond-> (:ack cached)
+          (seq (:authored command))
+          (assoc :authored (vec (keep-indexed (fn [i [kind]]
+                                                (when-let [ack (get-in model [:control :history (str command-id "/author/" i) :ack])]
+                                                  (assoc (select-keys ack [:id :version :command-id]) :kind kind)))
+                                              (:authored command)))))
         {:status :rejected :code :command-id-conflict :command-id command-id
          :message "Decision ID reused with different parts"})
       (seq refused)
       {:status :rejected :code (:code (first refused)) :errors refused :message (:message (first refused))}
       :else
-      (let [timeout {:status :rejected :code :timeout :message "The show owner did not answer in time"}
+      (let [deadline (+ (System/currentTimeMillis) timeout-ms)
+            timeout {:status :rejected :code :timeout :message "The show owner did not answer in time"}
+            wait #(deref % (max 0 (- deadline (System/currentTimeMillis))) timeout)
             source (:source command)
+            before (:revision model)
             ;; Publish each authored definition, stopping at the first refusal.
+            ;; A part already published under its ID (a retry) is not sent again.
             authored (reduce (fn [done [i part]]
                                (let [kind (keyword (:kind part))
                                      sub-id (str command-id "/author/" i)
-                                     ack (deref (if (= :cue kind)
-                                                  (show/submit! runtime :agent-cue {:cue (:cue part) :source source :command-id sub-id})
-                                                  (show/submit! runtime :definition {:kind :effects :definition (:definition part)
-                                                                                     :source source :command-id sub-id}))
-                                                timeout-ms timeout)]
+                                     prior (get-in @(:state runtime) [:model :control :history sub-id :ack])
+                                     ack (or (when (= :accepted (:status prior)) prior)
+                                             (wait (if (= :cue kind)
+                                                     (show/submit! runtime :agent-cue {:cue (:cue part) :source source :command-id sub-id})
+                                                     (show/submit! runtime :definition {:kind :effects :definition (:definition part)
+                                                                                        :source source :decision-part-id sub-id}))))]
                                  (if (= :rejected (:status ack))
                                    (reduced (assoc done :refused (assoc ack :path [:author i])))
-                                   (update done :acks conj ack))))
-                             {:acks []} (map-indexed vector (:author decision)))]
+                                   (update done :acks conj (assoc ack :kind kind)))))
+                             {:acks []} (map-indexed vector (:author decision)))
+            receipts (mapv #(select-keys % [:kind :id :version :command-id]) (:acks authored))]
         (if-let [refused (:refused authored)]
           {:status :rejected :code (or (:code refused) :invalid-author) :command-id command-id
            :message (str "author " (last (:path refused)) ": " (:message refused "refused"))
-           :details {:path (:path refused) :authored (count (:acks authored))}}
-          ;; With a basis, the owner refuses the decision if anything committed
-          ;; after the revision these checks saw, or after its own publications.
-          (let [revision (or (some :revision (rseq (:acks authored))) (:revision model))
+           :details (merge (:details refused) (select-keys refused [:errors])
+                           {:path (:path refused) :authored receipts})}
+          ;; With a basis, every commit since the host checks must be one of
+          ;; this decision's own publications; the decide then expects the
+          ;; revision they left. Anyone else's commit makes it stale.
+          (let [fresh (into #{} (comp (keep :revision) (filter #(> % before))) (:acks authored))
+                now (:revision (:model @(:state runtime)))
+                revision (if (and (seq fresh) (= (count fresh) (- now before)) (= now (apply max fresh))) now before)
                 reply (show/submit! runtime :command
                                     (cond-> command (:record opts) (assoc :expected-revision revision)))
-                ack (deref reply timeout-ms timeout)]
-            (cond-> ack
-              (seq (:acks authored))
-              (assoc :authored (mapv #(select-keys % [:kind :id :version :command-id]) (:acks authored))))))))))
+                ack (wait reply)]
+            (cond-> ack (seq receipts) (assoc :authored receipts))))))))
