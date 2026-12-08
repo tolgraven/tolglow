@@ -29,7 +29,8 @@ the mapping needs a hardware check.
 
 Connect Push 2 with `:cue-variations? true` to use the overlay for the
 selected running cue. Press **Note** to cycle through full states, parameter
-rows, [knob looks](linked-knobs.md#knob-looks) and the regular pads. With no
+rows, [knob looks](linked-knobs.md#knob-looks), [recent states](#recent-states)
+and the regular pads. With no
 cue selected, **Note** opens knob looks directly. The generated pads are amber. Parameter rows follow
 the authored parameter order and Page Left and Right move through extra rows.
 Press a generated pad to apply its prospective authored state to the selected
@@ -41,6 +42,42 @@ state. Hold **Record** and press **Note** to append current parameters, or hold
 all slots are full, append removes the oldest entry and shifts the others left.
 Incompatible states appear pink after a schema change and can be overwritten.
 The bank is part of the show file.
+
+### Recent states
+
+Every finished human edit of a running cue auto-saves the cue's whole authored
+parameter state (#1436). A finished edit is a released Push or X-Touch
+encoder gesture, a vector edit, or a run of Studio writes on one cue without
+a gap longer than 1.5 s. Each cue keeps its last eight states, newest first, as
+`:recent` next to the saved bank. A state equal to the defaults, or one that
+is already in the ring (which moves it to the front), never takes a second
+slot. Only edits that change the cue count: touching an encoder without
+turning it saves nothing. Agent, automation, sensor and REPL writes never
+auto-save. Restoring a state is not an edit, so the slots keep their order.
+Instances of the same cue share its ring. The ring is part of the show file.
+
+On Push, **Note** after the knob looks opens the recent states. Each pad
+column is one cue, named over it on the display with its colour. Its states
+run up the column, newest at the bottom, lit in the colour each one restores
+(the cue's first colour parameter, else its swatch) and darker with age.
+Press a pad to restore that state; hold **Record** and press it to append
+it to the saved bank. A stopped cue's column is dim, and pressing one of its
+pads launches the cue with that state in one command. Page Left and Right
+(or `:variation/previous-page`/`:variation/next-page`) move eight cues at a
+time, so twelve cues take two pages. Pink pads no longer fit the cue.
+
+In Studio, a running cue's **Detail → Cue variations** shows the same ring
+as **Recent edits**: each slot is marked with the colour it restores, a press
+restores it, and the pin keeps it in the saved states.
+
+`(show/cue-recent-states runtime)` lists running cues first, then other cues
+that have states. Each slot carries a `:digest`. Submit
+`{:op :cue-variation/recall-recent :instance-id id :slot n :digest d}` to
+write that state in one command, or `:cue-variation/pin-recent` to append it
+to the saved bank. The digest names the state and the slot is only a hint.
+A state that has left the ring, or no longer fits the cue, is refused as
+`:stale-variation`. Running cue variation previews also return
+the selected cue's `:recent` slots.
 
 **Scales** toggles Preferred and Free beat ratios while the overlay is open.
 Preferred uses the integer components 1, 2, 3, 4, 6 and 8. Free permits other
@@ -63,10 +100,10 @@ buttons in your captured `:layout`.
 
 | Action | Control |
 | --- | --- |
-| `:variation/cycle` | Cycle full states, parameter rows, [knob looks](linked-knobs.md#knob-looks) and regular cues. |
+| `:variation/cycle` | Cycle full states, parameter rows, [knob looks](linked-knobs.md#knob-looks), recent states and regular cues. |
 | `:variation/record` | Hold while pressing Cycle to append, or while pressing a saved pad (cue state or knob look) to overwrite. |
 | `:variation/ratio-mode` | Toggle Preferred and Free. |
-| `:variation/previous-page`, `:variation/next-page` | Move through extra parameter rows. |
+| `:variation/previous-page`, `:variation/next-page` | Move through extra parameter rows, or eight cues at a time in recent states. |
 
 The screen marks the captured pad positions and distinguishes generated
 choices from saved states. Choose a pad once the corresponding frame arrives.

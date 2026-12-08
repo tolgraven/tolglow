@@ -708,6 +708,9 @@
                   prepare-control-history
                   (cond-> (contains? (:extensions model) (peek timeline/window-path))
                     (update :extensions dissoc (peek timeline/window-path)))
+                  ;; The Studio write run in progress (#1436) is transient.
+                  (cond-> (contains? (:extensions model) variations/recent-edit-key)
+                    (update :extensions dissoc variations/recent-edit-key))
                   save-auto)
         model ((if validate? validate-model normalize-model) model)]
     ;; A sampled temporary value may already be in the captured frame or

@@ -8,6 +8,10 @@
 
 (def bank-capacity 8)
 
+(def recent-capacity
+  "Auto-saved states kept per cue, newest first (#1436)."
+  8)
+
 (defn- exact-components [value]
   (cond (ratio? value) [(numerator value) (denominator value)]
         (integer? value) [value 1]))
@@ -294,3 +298,27 @@
   (check-slot! slot)
   (when-let [params (get (checked-bank bank) slot)]
     {:kind :saved :slot slot :params (exact-state schemas params)}))
+
+(defn remember-recent
+  "Put a complete authored state at the front of a cue's newest-first ring of
+  auto-saved states (#1436). A default state is not remembered. An equal older
+  entry moves to the front instead of appearing twice. With :replace-head?
+  the state replaces the newest entry, so one continuing edit stays one entry."
+  [recent schemas params & {:keys [replace-head?]}]
+  (let [recent (if (nil? recent) [] recent)
+        state (exact-state schemas params)]
+    (when-not (and (vector? recent) (every? map? recent))
+      (throw (ex-info "Recent cue states must be a vector of parameter maps" {})))
+    (if (= state (resolved-params schemas {}))
+      recent
+      (let [older (cond->> recent replace-head? (drop 1))]
+        (into [state] (comp (remove #{state}) (take (dec recent-capacity))) older)))))
+
+(defn recall-recent
+  "Return {:kind :recent :slot :params}, or nil for an empty zero-based slot.
+  Revalidate the state against the cue's current schema before returning."
+  [recent schemas slot]
+  (when-not (and (integer? slot) (<= 0 slot) (< slot recent-capacity))
+    (throw (ex-info "Recent state slot must be 0–7" {:slot slot})))
+  (when-let [params (get recent slot)]
+    {:kind :recent :slot slot :params (exact-state schemas params)}))
