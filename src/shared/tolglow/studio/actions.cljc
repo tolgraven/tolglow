@@ -285,6 +285,7 @@
    :push/step-editor {:title "Push: step editor" :source :push}
    :push/macro-draft {:title "Push: macro draft" :source :push}
    :push/studio {:title "Push: Studio" :source :push}
+   :push/user {:title "Push: User pads" :source :push}
    ;; Vim-style keys (#1424): Normal edits, Control plays the show.
    :vim/normal {:title "Normal" :source :studio}
    :vim/control {:title "Control" :source :studio}})

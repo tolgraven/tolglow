@@ -100,7 +100,7 @@
 (defn mode
   "The Push mode of tolglow.studio.actions/modes this session is in."
   [state]
-  (cond (get-in state [::studio/studio :open?]) :push/studio
+  (cond (get-in state [::studio/studio :open?]) (if (= :user (get-in state [::studio/studio :page])) :push/user :push/studio)
         (get-in state [::steps/steps :open?]) :push/step-editor
         (get-in state [::macro-draft/draft :open?]) :push/macro-draft
         (cue-grid/open? (::push/grid state)) :push/cue-grid
@@ -161,18 +161,29 @@
                            (when-let [rgb (get palette value)] (when (some pos? rgb) [id (hex rgb)])))))))
              (get state button-leds-key))))))
 
+(def ^:private user-pads-cache
+  "[stored actions] of the last stored bindings read: they change only when
+  the show's settings do, and feedback reads them every frame."
+  (atom [::none nil]))
+
 (defn user-pad-actions
-  "The User page's pad actions for model (#1447): {:id :category} per pad
-  from the show's stored Push 3 bindings of :pad-1 (top left) to :pad-64,
-  nil where a pad has none."
+  "The User page's pad actions for model (#1447): {:id :target :title
+  :category} per pad from the show's stored Push 3 bindings of :pad-1 (top
+  left) to :pad-64, in their :push/user row (else their row for every
+  mode), nil where a pad has none."
   [model]
-  (let [stored (get-in model (conj action-bindings/settings-path :push-3))]
-    (mapv (fn [i]
-            (when-let [target (some-> (get stored (keyword (str "pad-" (inc i)))) (actions/device-target :push/live))]
-              (let [id (if (vector? target) (first target) target)]
-                (when-let [action (actions/by-id id)]
-                  {:id id :title (:title action) :category (:category action)}))))
-          (range 64))))
+  (let [stored (get-in model (conj action-bindings/settings-path :push-3))
+        [cached actions] @user-pads-cache]
+    (if (identical? cached stored)
+      actions
+      (let [actions (mapv (fn [i]
+                            (when-let [target (some-> (get stored (keyword (str "pad-" (inc i)))) (actions/device-target :push/user))]
+                              (let [id (if (vector? target) (first target) target)]
+                                (when-let [action (actions/by-id id)]
+                                  {:id id :target target :title (:title action) :category (:category action)}))))
+                          (range 64))]
+        (reset! user-pads-cache [stored actions])
+        actions))))
 
 (defn bindable-buttons
   "The buttons of a Push 3 session's state that a stored binding takes:
@@ -196,6 +207,7 @@
                      {:push/step-editor (:button step-editor)
                       :push/macro-draft (:button macro-editor)
                       :push/studio (:button studio-mode)
+                      :push/user (:user-button studio-mode)
                       :push/cue-grid select}))))
 
 ;; ---------------------------------------------------------------------------
@@ -938,7 +950,7 @@
                      (or (nil? (:report studio-mode)) (fn? (:report studio-mode)))
                      (or (nil? (:refusal studio-mode)) (fn? (:refusal studio-mode)))
                      (seq (:pads layout)) (#{:poly-aftertouch :mono-aftertouch} expression-mode))
-        (throw (ex-info (str "A Push 3 Studio mode needs a captured, unbound :button (and up to 8 :view-buttons) "
+        (throw (ex-info (str "A Push 3 Studio mode needs a captured, unbound :button (and an optional :user-button and up to 8 :view-buttons) "
                              "no other part owns, and captured pads in an aftertouch mode")
                         {:push-3/error :invalid-studio-mode :studio-mode studio-mode})))
       studio-mode)))

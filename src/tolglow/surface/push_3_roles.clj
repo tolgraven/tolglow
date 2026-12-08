@@ -362,5 +362,7 @@
        (if (or (contains? options :studio-mode) (nil? browse))
          options
          (or (when (= 8 (count views)) (attempt options :studio-mode (with-user {:button browse :view-buttons views})))
+             (when (= 8 (count views)) (attempt options :studio-mode {:button browse :view-buttons views}))
              (attempt options :studio-mode (with-user {:button browse}))
+             (attempt options :studio-mode {:button browse})
              options))))))

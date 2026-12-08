@@ -35,8 +35,9 @@
             [tolglow.surface.push :as push]))
 
 (def option-keys
-  "The keys of :studio-mode: :button opens and closes it, and the optional
-  :view-buttons switch views. The show adds :report, a fn returning the
+  "The keys of :studio-mode: :button opens and closes it, the optional
+  :view-buttons switch views, and the optional :user-button (Push 3 only)
+  opens the User page. The show adds :report, a fn returning the
   claiming tab's report, and :refusal, a fn returning the last intent the
   tab refused, {:seq :action :message}, or nil."
   #{:button :view-buttons :report :refusal :user-button})
@@ -121,12 +122,20 @@
   ([xy] (pad-action nil xy))
   ([report xy] (get (shown-actions report) (pad-index xy))))
 
+(defn- user-runnable?
+  "Whether a User page pad's {:id :target} can run on a Push with modes."
+  [modes {:keys [id target]}]
+  (let [action (actions/by-id id)]
+    (and action (actions/allowed? action :push)
+         (or (not (:command action))
+             (and (not (:error (actions/device-command (or target id) :push))) (mode-reachable? modes id))))))
+
 (defn- page-actions
-  "The pads' actions on the open page: the User page's from user-actions,
-  else Studio's."
+  "The pads' actions on the open page: the User page's from user-actions
+  (those this Push can run; nil for the rest), else Studio's."
   [studio user-actions model report modes]
   (if (and (= :user (:page studio)) user-actions)
-    (user-actions model)
+    (mapv #(when (and % (user-runnable? modes %)) %) (user-actions model))
     (shown-actions report modes)))
 
 (defn display-overlay
@@ -142,19 +151,23 @@
               :views (mapv (fn [id] {:id id :label (some-> (get titles id) (clojure.string/replace #"^Go to " ""))
                                     :current? (= id current)})
                            view-actions)
-              :actions (mapv (fn [{:keys [id title category available?]}]
-                               {:id id :title (or title (:title (actions/by-id id)) (name id))
-                                :color (get category-colors category) :available? (not (false? available?))})
+              :actions (mapv (fn [{:keys [id title category available?] :as action}]
+                               ;; An empty User page pad keeps its slot, so labels stay over their pads.
+                               (if (nil? action)
+                                 {:available? false}
+                                 {:id id :title (or title (:title (actions/by-id id)) (name id))
+                                  :color (get category-colors category) :available? (not (false? available?))}))
                              (take 8 shown))}
        (some? refused) (assoc :refused refused)))))
 
 (defn- run-command
-  "The command a Push press of action id sends: its owner command, or a
-  Studio intent."
-  [id session-id]
-  (let [action (actions/by-id id)]
+  "The command a Push press of target (an action id, or [id args]) sends:
+  its owner command, or a Studio intent."
+  [target session-id]
+  (let [id (if (vector? target) (first target) target)
+        action (actions/by-id id)]
     (if (:command action)
-      (let [command (actions/device-command id :push)]
+      (let [command (actions/device-command target :push)]
         (when-not (:error command)
           ;; A Push overlay pad switches this Push only.
           (cond-> command (and session-id (= :push/mode-set (:op command))) (assoc :session-id session-id))))
@@ -224,7 +237,7 @@
             action (when press? (get shown (pad-index control-id)))
             command (cond learn? {:op :controllers/learned :device-kind :push-3
                                   :control (keyword (str "pad-" (inc (pad-index control-id))))}
-                          (and action (:available? action true)) (run-command (:id action) session-id))]
+                          (and action (:available? action true)) (run-command (or (:target action) (:id action)) session-id))]
         {:state (assoc-in state [::studio :takeover] takeover)
          :commands (if command (push/fence model [command]) [])})
 
@@ -274,9 +287,9 @@
         view (or (:display base) (get-in current [:controls :last-display]) (:last-display current))
         drawn (:drawn studio)
         decorated (when (and open? view)
-                    (assoc view :pad-overlay (cond-> (display-overlay report (if user? (filterv some? shown) shown)
-                                                                      (get-in studio [:flash :message]))
-                                               user? (assoc :title "User" :views []))))
+                    (assoc view :pad-overlay (cond-> (display-overlay report shown (get-in studio [:flash :message]))
+                                               user? (assoc :title "User" :page :user :views []
+                                                            :count (count (filter some? shown))))))
         display (cond decorated (when (or (:display base) (not= decorated drawn)) decorated)
                       drawn view)]
     (cond-> (-> base

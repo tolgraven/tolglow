@@ -243,7 +243,7 @@
         (tick!)
         (is (= :accepted (:status (deref reply 1000 ::missing)))))
       (apply input! "p3" (press 59)) (tick!)
-      (is (= :push/studio (mode)) "User opens the pad page")
+      (is (= :push/user (mode)) "User opens the pad page")
       (tap-pad)
       (is (playing? runtime) "The bound pad runs its action")
       (testing "while learning, a User page pad is learned instead"
@@ -254,9 +254,16 @@
                (select-keys (get-in (show/snapshot runtime) [:status :controller-learn :learned]) [:device-kind :control])))
         (is (not (playing? runtime)) "Learning runs nothing"))
       (testing "Browse switches to Studio's page; User again closes"
+        (show/controller-learn! runtime {:on? false})
         (apply input! "p3" (press 111)) (tick!)
         (is (= :push/studio (mode)))
         (apply input! "p3" (press 59)) (tick!)
+        (is (= :push/user (mode)))
         (apply input! "p3" (press 59)) (tick!)
         (is (= :push/live (mode))))
+      (testing "the registry's mode actions reach the User page, and leave it for Studio's"
+        (is (= :accepted (:status (show/push-mode-set! runtime {:mode :push/user}))))
+        (is (= :push/user (mode)))
+        (is (= :accepted (:status (show/push-mode-set! runtime {:mode :push/studio}))))
+        (is (= :push/studio (mode))))
       (finally (show/stop! runtime)))))
