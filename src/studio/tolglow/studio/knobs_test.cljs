@@ -328,7 +328,10 @@
                                                    :error-path [:ui :knob-candidates :error] :on-failure [:x]}]))))))
 
 (deftest bounded-number-destinations-get-knob-steps
-  (testing "plain numbers: 21 even steps, 5% apart"
+  (testing "plain numbers: a round step, about 20 of them, both bounds kept"
+    (is (= 0.025 (second (knobs/bounded-steps {:type :number :bounds [0 0.45]}))))
+    (is (= 0.45 (peek (knobs/bounded-steps {:type :number :bounds [0 0.45]}))))
+    (is (= [0.3 0.5 1] (take 3 (knobs/bounded-steps {:type :number :bounds [0.3 10]}))))
     (let [steps (knobs/bounded-steps {:type :number :bounds [0 1]})]
       (is (= 21 (count steps)))
       (is (= [0 0.05 0.1] (take 3 steps)))

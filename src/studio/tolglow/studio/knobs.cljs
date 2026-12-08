@@ -43,7 +43,8 @@
   "Knob steps for a bounded number destination, or nil when it has no finite
   bounds (it keeps a text box then). Beat periods take the musical beat steps
   inside the bounds; integers every whole number (17 even steps past 32);
-  other numbers 21 even steps, 5% apart."
+  other numbers a round step (1, 2, 2.5 or 5 times a power of ten) giving
+  about 20 steps, plus both bounds: 0.05 for 0..1, 0.025 for 0..0.45."
   [schema]
   (let [type (type-of schema)
         [lo hi] (:bounds schema)]
@@ -54,7 +55,13 @@
           (vec (sort (distinct (concat [lo] (filter #(< lo % hi) (get knob/musical-steps "beats")) [hi]))))
           (= :integer type)
           (if (<= (- hi lo) 32) (vec (range lo (inc hi))) (vec (distinct (map js/Math.round (even 17)))))
-          :else (even 21))))))
+          :else
+          (let [raw (/ (- hi lo) 20)
+                magnitude (js/Math.pow 10 (js/Math.floor (js/Math.log10 raw)))
+                step (some #(when (>= (* % magnitude) (* raw (- 1 1e-9))) (* % magnitude)) [1 2 2.5 5 10])
+                first-k (js/Math.ceil (- (/ lo step) 1e-9))
+                inner (take-while #(< % (- hi 1e-9)) (map #(tidy (* % step)) (iterate inc first-k)))]
+            (vec (distinct (concat [lo] (filter #(> % (+ lo 1e-9)) inner) [hi])))))))))
 
 (defn- bounded-knob
   "A knob for a bounded number (Joen on #1493: bounded number boxes become
