@@ -379,7 +379,11 @@ this screen to the built-in responsive layout without deleting saved layouts.
 **Added panels.** **+ Parameter tile** adds a tile showing one cue parameter,
 picked from a menu (running cues first) on the tile or in its edit frame.
 **+ Visualization** adds one panel that plots the running effects' numeric,
-vector and colour parameters. Added panels have **Remove** in their frame. A
+vector and colour parameters. **+ Push** adds one panel that mirrors each
+connected Push 3: its display, scene and function buttons in the colours
+their LEDs show now (`[:status :push-buttons]`, #1439), with the Push's mode
+in the display strip. Clicking a button opens the palette to pick the action
+it runs, as the Push's Learn button does. Added panels have **Remove** in their frame. A
 tile binds to a cue ID and a parameter name, not to an instance, so it follows
 the cue's latest launch, says when the cue is not running and survives
 reloads. Tiles write through the same `:studio/param-set` command and shared
