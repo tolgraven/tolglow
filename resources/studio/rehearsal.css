@@ -1,16 +1,16 @@
 /* Auto plan editor (#217) and agent rehearsal (#670): src/studio/tolglow/studio/{auto_plan,rehearsal}.cljs */
 .auto-plan-sections{list-style:none;margin:.8572rem 0;padding:0;display:grid;gap:.7143rem}
 .auto-plan-section{border:var(--line-width-hair) solid var(--line);border-radius:.6429rem;padding:.8572rem .8572rem .2858rem;background:var(--raised);min-width:0}
-.auto-plan-section>label{display:flex;flex-direction:column;gap:var(--space-xs);font-size:.7143rem;color:#aebba6;margin-bottom:.8572rem}
+.auto-plan-section>label{display:flex;flex-direction:column;gap:var(--space-xs);font-size:var(--font-xxs);color:#aebba6;margin-bottom:.8572rem}
 .auto-plan-duration{display:flex;gap:.4286rem}.auto-plan-duration{min-width:0}.auto-plan-duration input{flex:1 1 2.8572rem;min-width:2.8572rem}.auto-plan-duration select{flex:none;width:auto!important;max-width:5.5715rem;padding-right:.1429rem}
 .auto-plan-toggles{display:flex;flex-wrap:wrap;align-items:center;gap:.2858rem 1.1429rem;margin-bottom:.5715rem}
 .auto-plan-palette{display:flex;flex-wrap:wrap;align-items:center;gap:.5715rem;margin:.4286rem 0 var(--space-m)}
 .auto-plan-colour{display:flex;align-items:center;gap:.4286rem}
 .auto-plan-colour input[type=color]{width:3.1429rem;height:2.5715rem}.auto-plan-colour input[type=number]{width:4.5715rem}
-.rehearsal-panel h3{font-size:var(--font-m);margin:1.2858rem 0 .4286rem}.rehearsal-panel h4{font-size:.8572rem;font-weight:500;margin:var(--space-m) 0 .4286rem}
-.rehearsal-moods{list-style:none;margin:0;padding:0;font-size:.7858rem;line-height:1.8;color:var(--text)}
+.rehearsal-panel h3{font-size:var(--font-m);margin:1.2858rem 0 .4286rem}.rehearsal-panel h4{font-size:var(--font-s);font-weight:500;margin:var(--space-m) 0 .4286rem}
+.rehearsal-moods{list-style:none;margin:0;padding:0;font-size:var(--font-xs);line-height:1.8;color:var(--text)}
 .rehearsal-table-wrap{overflow-x:auto;max-width:100%}
-.rehearsal-table{border-collapse:collapse;font-size:.7143rem;font-variant-numeric:tabular-nums;width:100%;min-width:30rem}
+.rehearsal-table{border-collapse:collapse;font-size:var(--font-xxs);font-variant-numeric:tabular-nums;width:100%;min-width:30rem}
 .rehearsal-table th,.rehearsal-table td{text-align:left;padding:.3572rem .5715rem .3572rem 0;border-bottom:var(--line-width-hair) solid var(--line);white-space:nowrap}
 .rehearsal-table th{color:var(--muted);font-weight:500}
 .rehearsal-report pre{max-height:25.7143rem;overflow:auto;font:.7143rem/1.6 ui-monospace,monospace;white-space:pre-wrap;color:var(--muted)}

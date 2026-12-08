@@ -2,8 +2,8 @@
    as the Perform grid's gap, and never set their own outer margins: before
    this sheet the gap between panels was 0, 12, 14, 15, 16, 20, 22 or 24px
    depending on which feature sheet added a margin. Loaded after the
-   feature sheets so it wins over their margins at equal specificity; it
-   never sets display. */
+   feature sheets so it wins over their margins at equal specificity. It
+   never sets display on panels or Perform columns. */
 /* --panel-inset matches .panel-top's own side padding, so a body and its
    header line up (styles.css narrows both below 73.75rem). */
 :root {
@@ -70,4 +70,46 @@
    baseline up over the card's top border. */
 :is(.agent-goals-panel, .agent-credential)>.panel-top {
   align-items: center;
+}
+
+/* Perform's Automation panel: a closed fold holding the setup panels. */
+.automation-panel>summary {
+  align-items: baseline;
+  cursor: pointer;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3xs) var(--space-s);
+  justify-content: flex-start;
+  min-block-size: var(--control-h);
+  padding: var(--space-m) var(--panel-inset);
+}
+
+.automation-panel>summary:focus-visible {
+  outline: var(--line-width) solid var(--accent);
+  outline-offset: calc(-1 * var(--line-width));
+}
+
+.automation-panel__title {
+  font-size: var(--font-l);
+  font-weight: 500;
+}
+
+.automation-panel__meta {
+  color: var(--fg-4);
+  font-size: var(--font-xs);
+}
+
+.automation-panel__body {
+  display: flex;
+  flex-direction: column;
+}
+
+/* The panels inside are sections of this one card, not cards in a card:
+   a hairline between them instead of a second border and radius. */
+.automation-panel__body>.panel {
+  background: transparent;
+  border: 0;
+  border-block-start: var(--line-width-hair) solid var(--line-color);
+  border-radius: 0;
+  margin-block: 0;
 }

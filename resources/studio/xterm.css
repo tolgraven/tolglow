@@ -231,7 +231,7 @@
 /* Arrows */
 .xterm .xterm-scrollable-element > .scrollbar > .scra {
 	cursor: pointer;
-	font-size: .7858rem !important;
+	font-size: var(--font-xs) !important;
 }
 
 .xterm .xterm-scrollable-element > .visible {

@@ -354,8 +354,7 @@
                                                :on-click #(set-form! :expanded? (not (:expanded? s)))}
       [:span.section-label "PARAMETER MOTION"]
       [:span.small.muted (str (count (get-in show [:modulation :controllers])) " running · "
-                             (if (false? playing?) "Transport paused" "Musical clock") " · "
-                             (if (:expanded? s) "−" "+"))]]
+                             (if (false? playing?) "Transport paused" "Musical clock"))]]
      (when (:expanded? s)
        [:div#modulation-panel-body.modulation-body
       [:h2 "Let selected parameters evolve"]

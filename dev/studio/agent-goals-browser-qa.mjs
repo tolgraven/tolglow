@@ -43,6 +43,9 @@ try {
   await page.goto(origin + '/perform');
   const live = page.getByRole('button', {name: /^Live/});
   if (await live.isVisible()) await live.click();
+  // Setup panels live in Perform's closed Automation fold (#1449).
+  const automation = page.locator('details.automation-panel');
+  if (!(await automation.evaluate(d => d.open))) await automation.locator(':scope > summary').click();
   const panel = page.getByRole('region', {name: 'Agent goals'});
   await panel.waitFor();
   await panel.scrollIntoViewIfNeeded();

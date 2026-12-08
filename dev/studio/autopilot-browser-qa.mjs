@@ -21,6 +21,9 @@ try {
   await page.goto(origin);
   const live = page.getByRole('button', {name: /^Live ·/});
   if (await live.isVisible()) await live.tap();
+  // Setup panels live in Perform's closed Automation fold (#1449).
+  const automation = page.locator('details.automation-panel');
+  if (!(await automation.evaluate(d => d.open))) await automation.locator(':scope > summary').tap();
   const pilot = page.getByRole('region', {name: 'Energy autopilot', exact: true});
   const hdr = page.getByRole('region', {name: 'HDR emission', exact: true});
   function box(root, name) { return root.getByRole('combobox', {name, exact: true}); }

@@ -945,8 +945,14 @@
               [db-slice/view board-paths performance/board parameter-control]
               [effect-group-mixer/panel] [knobs/panel] [db-slice/view knob-presets-paths knob-presets/panel] ; knob looks (#547)
               [db-slice/view knob-candidates-paths knob-candidates/panel]
-              [db-slice/view agent-goals/paths agent-goals/view]
-              [autopilot/panel] [lighting-scenes/panel] [lighting-policy/panel] [autopilot/hdr-panel]]
+              ;; Setup that nobody changes mid-show folds into one closed
+              ;; panel, so the live surfaces are not buried (Joen, #1449).
+              [:details.panel.automation-panel
+               [:summary [:span.automation-panel__title "Automation"]
+                [:span.automation-panel__meta "Agent goals, autopilot, group lighting, budgets, HDR"]]
+               [:div.automation-panel__body
+                [db-slice/view agent-goals/paths agent-goals/view]
+                [autopilot/panel] [lighting-scenes/panel] [lighting-policy/panel] [autopilot/hdr-panel]]]]
        :room [:div.performance-room [room-panel as]]
        :tools [:div.performance-tools [db-slice/view auto-paths auto-panel] [db-slice/view auto-plan-paths auto-plan/panel]
                 [db-slice/view rehearsal/paths rehearsal/panel] [db-slice/view response-paths response-panel]
@@ -1200,21 +1206,26 @@
         (when (seq (:pixel-layouts rig))
           [:p.small.muted "Use Pixel layouts above to edit strips, grids and individual pixels."])
         [:div#fixture-list.fixture-list
+         ;; Column titles for the table layout (rig-table.css); each field
+         ;; keeps its own label for assistive tech and the card layout.
+         [:div.fixture-list__head {:aria-hidden true}
+          (for [title ["Fixture" "X · m" "Y · m" "Z · m" "Universe" "Address"]] ^{:key title} [:span title])]
          (for [[index fixture] (map-indexed vector (:fixtures rig)) :when (nil? (:pixel-layout-id fixture))]
            ^{:key (:id fixture)} [:div.fixture-card
             [:div.fixture-card-head
              [:input {:aria-label (str "Fixture " (inc index) " name") :value (or (:name fixture) (:id fixture))
                       :on-change #(input! [:studio/rig-set [:fixtures index :name] (input-value %)])}]
-             [:span.fixture-id (:id fixture)]
-             [:button.icon-button {:data-icon "x" :aria-label (str "Remove fixture " (display-name fixture))
-                                    :on-click #(send! [:studio/rig-remove index])}]]
+             [:span.fixture-id (:id fixture)]]
             [:div.fixture-fields
              (for [[title key] [["X · m" 0] ["Y · m" 1] ["Z · m" 2] ["Universe" :universe] ["Address" :address]]]
-               ^{:key key} [:label title
-                            [numeric/number-input {:type "number" :step (if (number? key) 0.1 1) :min (when (keyword? key) 1) :max (when (= key :address) 512)
+               ^{:key key} [:label [:span.fixture-field-title title]
+                            [numeric/number-input {:aria-label (str (display-name fixture) " " title) :type "number" :step (if (number? key) 0.1 1) :min (when (keyword? key) 1) :max (when (= key :address) 512)
                                      :value (if (number? key) (get-in fixture [:position key] 0) (get fixture key))
                                      :on-change #(when-let [n (number-value %)]
-                                                   (input! [:studio/rig-set (if (number? key) [:fixtures index :position key] [:fixtures index key]) n]))}]])]])]]]
+                                                   (input! [:studio/rig-set (if (number? key) [:fixtures index :position key] [:fixtures index key]) n]))}]])]
+            ;; After the fields so Tab reaches it last, matching both layouts.
+            [:button.icon-button.fixture-remove {:data-icon "x" :aria-label (str "Remove fixture " (display-name fixture))
+                                                 :on-click #(send! [:studio/rig-remove index])}]])]]]
       [:section.panel.rig-help [:div.panel-top [:span.section-label "A SHARED SPACE"]]
        [:div.form-body [:div.rig-diagram {:aria-hidden true} [:span.rig-axis-y "Y ↑"] [:div.rig-cube "✧" [:span "✧"] "✧" [:span "✧"]] [:span.rig-axis-x "X →"] [:span.rig-axis-z "↙ Z"]]
         [:h2 "One rig, every view."] [:p "Saving updates the runtime fixture layout and the same live preview used while performing."]

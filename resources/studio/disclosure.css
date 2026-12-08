@@ -1,0 +1,85 @@
+/* One disclosure marker for every <details> (#1449). Before this sheet
+   Studio drew four: the browser's triangle, a right-hand chevron, a "+"/"−"
+   pair and hand-rolled border chevrons. Now every summary gets the Lucide
+   chevron on its leading edge, turned down when open. Summaries drawn as
+   buttons or with their own data-icon keep their look. */
+details>summary {
+  cursor: pointer;
+  list-style: none;
+}
+
+details>summary::-webkit-details-marker {
+  display: none;
+}
+
+details>summary:not(.button, [data-icon])::before {
+  --icon: url("/studio/icons/lucide/chevron-right.svg");
+  -webkit-mask: var(--icon) center / contain no-repeat;
+  align-self: center;
+  background-color: currentColor;
+  block-size: 1.1em;
+  content: "";
+  display: inline-block;
+  flex: none;
+  inline-size: 1.1em;
+  margin-inline-end: .35em;
+  mask: var(--icon) center / contain no-repeat;
+  opacity: .7;
+  transition: rotate var(--duration) var(--ease-out);
+  vertical-align: -.2em;
+}
+
+details[open]>summary:not(.button, [data-icon])::before {
+  rotate: 90deg;
+}
+
+/* Button disclosures (aria-expanded) get the same chevron. */
+.modulation-disclosure::before {
+  --icon: url("/studio/icons/lucide/chevron-right.svg");
+  -webkit-mask: var(--icon) center / contain no-repeat;
+  background-color: currentColor;
+  block-size: 1.1em;
+  content: "";
+  flex: none;
+  inline-size: 1.1em;
+  mask: var(--icon) center / contain no-repeat;
+  opacity: .7;
+  transition: rotate var(--duration) var(--ease-out);
+}
+
+.modulation-disclosure[aria-expanded=true]::before {
+  rotate: 90deg;
+}
+
+.modulation-disclosure {
+  justify-content: flex-start;
+}
+
+.modulation-disclosure>.small {
+  margin-inline-start: auto;
+}
+
+#view-perform .modulation-disclosure {
+  block-size: auto;
+  gap: .8572rem;
+  min-block-size: 3.1429rem;
+  padding: .7143rem .9286rem;
+}
+
+/* Folds whose summary spread title and state across the row: keep the
+   chevron and title together and push the state to the far end. */
+:is(.auto-panel, .application-agent-command, .application-agent-reasoning)>summary {
+  justify-content: flex-start;
+}
+
+:is(.auto-panel, .application-agent-command, .application-agent-reasoning)>summary>:last-child:not(:first-child) {
+  margin-inline-start: auto;
+}
+
+/* Flex summaries already space their items with gap. `details>` keeps
+   this level with the rule above so it wins by order. */
+details>summary:is(.auto-panel>*, .automation-panel>*, .application-agent-command>*,
+    .application-agent-reasoning>*, .personality-panel *, .stem-panel>*,
+    .chat-tool *, .effect-group-mixer-summary)::before {
+  margin-inline-end: 0;
+}
