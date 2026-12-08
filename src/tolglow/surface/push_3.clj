@@ -53,6 +53,7 @@
             [tolglow.studio.actions :as actions]
             [tolglow.surface.action-bindings :as action-bindings]
             [tolglow.surface.preference-confirm :as preference-confirm]
+            [tolglow.surface.push-3-animations :as animations]
             [tolglow.surface.cue-grid :as cue-grid]
             [tolglow.surface.descriptor :as descriptor]
             [tolglow.surface.push :as push]
@@ -98,12 +99,13 @@
   LEDs ::period-sent, the step overlay its ::steps/steps and the macro draft
   its ::macro-draft/draft, the Studio mode its ::studio/studio, and the
   velocity button ::velocity-held and its LED ::velocity-sent."
-  [::push/grid ::sent ::overlay-sent ::push/capture ::push/vector ::vector-sent ::vector-shown ::period-sent
+  (into [::push/grid ::sent ::overlay-sent ::push/capture ::push/vector ::vector-sent ::vector-shown ::period-sent
    ::steps/steps ::macro-draft/draft ::studio/studio ::velocity-held ::velocity-sent action-bindings/held-key
    ::roles/sent ::roles/asked ::roles/palette-written ::roles/taps ::roles/recording ::roles/record-result ::roles/blinking ::button-leds
    ::live-pads/sent ::live-pads/written ::auto-page/auto
    ::preference-confirm/pressed ::preference-confirm/confirm ::preference-confirm/below ::preference-confirm/view-below ::preference-confirm/drawn
-   ::preference-confirm/flashed ::preference-confirm/sent-value ::spread/spread])
+   ::preference-confirm/flashed ::preference-confirm/sent-value ::spread/spread]
+        animations/state-keys))
 
 (defn mode
   "The Push mode of tolglow.studio.actions/modes this session is in."
@@ -151,7 +153,8 @@
   colour each captured button shows now, as its LED was last sent, for
   Studio's mirror (#1439). Dark buttons are left out; a blinking role
   button reads as its lit colour, so the mirror doesn't change on every
-  blink; the backlight slot reads as its written colour."
+  blink; the backlight slot reads as its written colour, an animated
+  button as its animation's brightest keyframe colour."
   [{:keys [layout pad-leds]}]
   (let [palette (merge (:palette default-leds) (:palette pad-leds))
         by-cc (into {} (keep (fn [[id address]]
@@ -167,7 +170,8 @@
                        (when-let [value (if (contains? (::roles/blinking state) id) lit (when (pos? last) last))]
                          (if (= value roles/backlight-slot)
                            [id backlight]
-                           (when-let [rgb (get palette value)] (when (some pos? rgb) [id (hex rgb)])))))))
+                           (when-let [rgb (or (get (::animations/steady state) value) (get palette value))]
+                             (when (some pos? rgb) [id (hex rgb)])))))))
              (get state button-leds-key))))))
 
 (def ^:private user-pads-cache
@@ -1149,7 +1153,7 @@
         afterglow-options (cond-> (-> (dissoc options :vector-encoders :staged-cue-launch :history-button :timeline-zoom-encoder
                                              :period-button :period-buttons :step-editor :macro-editor :studio-mode :action-bindings
                                              :velocity-button :button-roles :factory-buttons? :save-status action-bindings/learning-key
-                                             :auto-page :spread-mode)
+                                             :auto-page :spread-mode :button-animations :animation-css)
                                       (assoc :effect-selection-reserved-buttons
                                              (cond-> (into reserved (keys action-bindings))
                                                velocity-button (conj velocity-button)
@@ -1235,7 +1239,8 @@
       spread-mode
       (spread/with-spread-mode (assoc spread-mode :layout (:layout options) :leds (merge default-leds (:pad-leds options))
                                       :pad-message pad-message :button-message button-message
-                                      :shared-buttons (set (:page-buttons spread-mode))
+                                      :shared-buttons (into (set (:page-buttons spread-mode)) (keys period-buttons))
+                                      :period-buttons period-buttons
                                       :shift? #(boolean (staging-shift? options (:controls % %)))
                                       :launch-receipt (:launch-receipt options)
                                       :inner-live? #(let [controls (:controls % %)]
@@ -1247,7 +1252,8 @@
                                                     step-editor (conj [::steps/steps :sent])
                                                     macro-editor (conj [::macro-draft/draft :sent])
                                                     studio-mode (conj [::studio/studio :sent])
-                                                    auto-page (conj [::auto-page/auto :sent] [::auto-page/auto :drawn]))))
+                                                    auto-page (conj [::auto-page/auto :sent] [::auto-page/auto :drawn])
+                                                    period-buttons (conj ::period-sent))))
       history-button
       (history/with-navigation (partial history-event options history-button)
                                (partial button-message default-leds (get-in options [:layout :buttons history-button]))
@@ -1297,6 +1303,8 @@
                              :mode mode
                              :button (fn [{:keys [type control-id pressed?]}]
                                        (when (= :button type) [control-id (boolean pressed?)]))})
+          ;; CSS-animated buttons, in exact colours through palette slots (#1441).
+          (animations/wrap (select-keys options [:layout :button-animations :animation-css :pad-leds :cue-grid]))
           ;; A like/dislike/keep press shows what it counted for and flashes its button (#838).
           (preference-confirm/wrap {:button (fn [{:keys [type control-id pressed?]}] (when (and (= :button type) pressed?) control-id))
                                     :address #(let [a (get-in options [:layout :buttons %])] (if (int? a) {:controller a} a))

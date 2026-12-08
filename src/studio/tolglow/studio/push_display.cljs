@@ -117,6 +117,8 @@
                                 ;; Spread mode (#1433): the launched cue's parameter rows and run length.
                                 (#{:param-spread "param-spread"} (:layout overlay))
                                 (assoc (select-keys overlay [:layout :title :color :page :pages :duration :duration-pad :unit])
+                                       :steps (when-let [steps (:steps overlay)]
+                                                (assoc (select-keys steps [:gated? :length]) :pattern (vec (take 8 (:pattern steps)))))
                                        :rows (mapv #(select-keys % [:row :name :value :color :pad :bar?]) (take 6 (:rows overlay))))
                                 ;; The auto page (#1437): filter, type, page and the visible cues by pad.
                                 (#{:auto-page "auto-page"} (:layout overlay))
@@ -735,12 +737,19 @@
    (for [x (range 8)]
      ^{:key x} [:i {:class (cond (= x pad) "lit" (and bar? pad (< x pad)) "on")}])])
 
+(defn- step-ticks
+  "Eight ticks for the step row: lit where the cue plays."
+  [pattern]
+  [:span.push-spread-pads {:aria-hidden "true"}
+   (for [[x on?] (map-indexed vector pattern)]
+     ^{:key x} [:i {:class (when on? "on")}])])
+
 (defn- param-spread-overlay
   "Spread mode (#1433): the cue just launched and what each pad row sets,
   laid out as the pads are (top row first, down the left column, then the
   right): its parameters, the run length on row 3 and the step row kept
   for later. Each row's ticks mirror its lit pads."
-  [{:keys [title color page pages rows duration duration-pad unit]}]
+  [{:keys [title color page pages rows duration duration-pad unit steps]}]
   (let [by-row (into {} (map (juxt :row identity)) rows)]
     [:section.push-targets.push-param-spread
      {:aria-label (str "Spread: " title) :style (when color {"--push-accent" (widgets/color-css color)})}
@@ -754,7 +763,9 @@
          (cond
           (= 2 y) [:li.push-spread-length [:span (if (= "beats" unit) "Length · beats" "Length")]
                    [spread-pads duration-pad false] [:strong duration]]
-          (= 1 y) [:li.empty [:span "Steps"]]
+          (= 1 y) [:li {:class (when-not (:gated? steps) "push-spread-ungated")}
+                   [:span (str "Steps · " (:length steps))] [step-ticks (:pattern steps)]
+                   [:strong (if (:gated? steps) (str (count (filter true? (:pattern steps))) "/8") "All")]]
           name [:li [:span name] [spread-pads pad bar?]
                 [:strong (when swatch [:i.push-spread-swatch {:style {"--cell-color" (widgets/color-css swatch)}}]) value]]
           :else [:li.empty [:span "—"]])

@@ -625,12 +625,15 @@
 (deftest param-spread-lists-rows-in-pad-order-with-the-run-length
   (let [view {:pad-overlay {:layout :param-spread :title "Wash" :color [1 0.5 0] :page 1 :pages 2
                             :duration "6 bars" :duration-pad 3 :unit "bars" :ignored true
+                            :steps {:pattern [true false true true true true true true] :gated? true :length "1/8" :x 1}
                             :rows [{:row 7 :name "Level" :value "0.50" :pad 4 :bar? true :extra 1} {:row 6 :name "count" :value "2"}]}}
         shown (display/normalize-view view)
         html (renderToStaticMarkup (r/as-element [display/display shown]))]
-    (is (= #{:layout :title :color :page :pages :duration :duration-pad :unit :rows} (set (keys (:pad-overlay shown)))))
+    (is (= #{:layout :title :color :page :pages :duration :duration-pad :unit :rows :steps} (set (keys (:pad-overlay shown)))))
+    (is (str/includes? html "Steps · 1/8"))
+    (is (str/includes? html "7/8"))
     (is (= 2 (count (re-seq #"class=\"lit\"" html))) "Level's and the length's lit pads")
-    (is (= 4 (count (re-seq #"class=\"on\"" html))) "Level's bar up to its pad")
+    (is (= 11 (count (re-seq #"class=\"on\"" html))) "Level's bar up to its pad and the seven playing steps")
     (is (= [{:row 7 :name "Level" :value "0.50" :pad 4 :bar? true} {:row 6 :name "count" :value "2"}] (get-in shown [:pad-overlay :rows])))
     (is (str/includes? html "Wash"))
     (is (str/includes? html "6 bars"))

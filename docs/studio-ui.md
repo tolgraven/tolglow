@@ -860,6 +860,28 @@ moves a role to another button, or turns one off with `false`, and
 capture with at least one pad or encoder. More roles follow the
 plan in #1447.
 
+`:button-animations {id "css animation"}` runs a CSS animation on a button
+([#1441](https://github.com/tolgraven/tolglow/issues/1441)), for example
+`{:lock "tolglow-blink 1bar steps(2) infinite"}`. `:animation-css` adds
+`@keyframes` to the built-in `tolglow-blink`, `tolglow-pulse` and
+`tolglow-breathe`. Durations and delays may be in beats or bars (`2beats`,
+`1bar`) and then follow the transport. Each animated button gets a palette
+slot (100-120) whose exact colour is rewritten at most every 40 ms. The
+Studio mirror shows the brightest keyframe colour, steady. A show can store
+animations for every Push 3 in the `:controllers` settings scope,
+`{:button-animations {:push-3 {:lock "..."}} :animation-css "@keyframes ..."}`;
+connected sessions with any Tolglow part (factory buttons count) pick them
+up live, and a session's own
+`:button-animations` win per button. The parser and
+sampler (`tolglow.surface.css-animation`) match Chromium's computed colours;
+`dev/studio/css-animation-fixture.mjs` regenerates the comparison.
+
+```clojure
+(show/connect-device! runtime :push-3
+  {:button-animations {:note "glow 2beats ease-in-out infinite alternate"}
+   :animation-css "@keyframes glow { from { color: #000 } to { color: #ff8800 } }"})
+```
+
 #### Push Studio mode
 
 On Push 3 (and Push 2, below), `:studio-mode {:button id}` adds a mode, `:push/studio`, in which
