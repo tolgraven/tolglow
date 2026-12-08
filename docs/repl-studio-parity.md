@@ -2007,7 +2007,7 @@ all, with the failing part named (`move 0: …`). The command ID is
 `<session>/<decision id>`, so a repeated delivery gets its first receipt and
 the same ID with other parts is refused as `:command-id-conflict`. The host
 refuses first, without reaching the owner, a session lacking the `:control`
-scope, an untimed event without `:immediate`, a millisecond duration and a
+scope, an untimed launch or ramp without `:immediate`, a millisecond duration and a
 stale basis (`agent-wire/check-basis` against the request record).
 
 ```clojure
@@ -2038,6 +2038,48 @@ in a request (`{:ms ..}`, `:interval-ms`, `:duration-ms`) is refused.
 (decision/decide! runtime {:id "d3" :configure [{:kind :budget :request {:limit 0.6}}]
                            :events [{:op :cue/launch :id "lift" :cue-id :wash :at {:bar 4}}]}
                   {:session "chat-1" :scopes #{:control :configure}})
+```
+
+A decision can author looks as data with the `:author-data` scope: `:author
+[{:kind :effect :definition ..} {:kind :cue :cue ..}]`, at most 4. Each is
+published as `publish_effect` or `put_cue` would publish it, and they go
+first, because a definition is checked on the compile worker before it
+commits. The rest of the decision is submitted only once every one is
+accepted, so its post can launch what it authored. A refused definition
+refuses the decision with `:path [:author i]` under `:details`. Definitions
+published before a refusal stay, launched by nothing. The receipt lists them
+under `:authored`. A repeated delivery publishes nothing again. Generator code
+(a non-`dsl` tier) is refused here.
+
+The same decision in its documented form, `tolglow-agent-act/1` (`post`
+groups of events, `cancel` selectors, `move`, `configure`, `author`), is the
+chat agent's `decide` tool and `show/agent-decide!` in the REPL. Both resolve
+textual and observed IDs as the other tools do, check `basis.obs` against the
+session's observations (any later commit but the decision's own
+publications refuses it as stale), and lower with `agent-decision/lower-act`:
+a group ID labels its events (an event in a group brings no label of its
+own), `cancel {group}` cancels that label, `{mine true}` this
+session's own events, and `configure` takes `configuration` with `at` or
+`at_line`. What has no owner message yet is refused by name, never dropped:
+group `intent`, `rank`, `guard`, `until`, `check` and `on_failure`, and cancel
+by `intent` or position, are `:needs-scheduler-extension` (#645);
+`look-views`, `audition`, `transient` and `atomic false` are
+`:unsupported-part`. `inspect [{what id offset limit}]` (fixtures, effect,
+cue, instance, schedule, lighting; at most 4) changes nothing: the receipt
+carries the views under `:inspect`, read from the same projections as
+`inspect_show`, `inspect_schedule` and `inspect_lighting` after the rest of
+the decision applied (`show/decision-inspection`). A decision that only
+inspects never reaches the owner. The tool
+holds `agent-decision/chat-scopes` (what its other tools already allow, not
+generator code). A launch or a ramp needs `at`, `in` or `grid` without the
+`:immediate` scope; only a set or an end may apply `now`. The tool names a
+decision without an `id` by its run and tool call, so a redelivered call gets
+its first receipt. An owner that has not answered within the timeout gives
+`:pending` (the decision is still queued), not a refusal.
+
+```clojure
+(show/agent-decide! runtime {:id "d4" :post [{:group "lift" :events [{:op "cue/launch" :cue-id "wash" :grid {:bars 1}}]}]}
+                    {:session "repl"})
 ```
 
 A master or blackout write (`master/set`, `blackout/set`, a ramp on the
@@ -2365,7 +2407,7 @@ anything else is reported as open (#883).
 
 ## Inspect a saved cue on another rig
 
-In **Rig & space → Fixture translation preview**, choose the source show's export,
+In **Rig & space → Other rigs → Fixture translation preview**, choose the source show's export,
 select a cue and assign each source head to an installed pixel layout. **Inspect
 assignments** shows the destination universes and occupied DMX addresses. The
 inspector follows the effect version pinned by the source cue. If a target head
@@ -2460,7 +2502,7 @@ fixtures and shows without a preference use the built-in order. An absent throw,
 unreachable aim, or native layer that rewrites the aim point falls through
 to the next valid candidate.
 
-In **Rig & space → Fixture fallback order**, choose **Zoom** or **Aim**, then
+In **Rig & space → Other rigs → Fixture fallback order**, choose **Zoom** or **Aim**, then
 select the source and target fixture types. The selectors list published types,
 patched types and types in saved preferences. Use **Up** and **Down** to
 reorder the candidates and **Save order**
@@ -3049,7 +3091,7 @@ Gaps:
 
 [Live routing](live-routing.md#play-a-cue-page-from-one-drum-rack-track) · [Issue #228](https://github.com/tolgraven/tolglow/issues/228)
 
-Video strip mapping uses one message from both surfaces. In Studio, **Rig & space → Video strips** sends `:video-mapping` edits through `POST /api/video-mapping`. The REPL sends the same edits with `show/video-action! runtime :edit`, using the geometry helpers in `tolglow.video.mapping`. Both read source status and sampled strip colours from the snapshot's `:video` key. A REPL edit redraws the open editor through the state stream. The rectangle gesture and the numeric placement knobs send `{:op :put-strip}` with points the shared `mapping/rect-strip` and `mapping/place-strip` compute, which the REPL calls directly. A fixture group is a strip with `:targets`, edited in the same message. Studio's **Undo** and **Redo** send `{:op :undo :expected-entry id}` and `{:op :redo …}` with the step id they show; the REPL sends the same edits (`:expected-entry` optional), and both see the counts, labels and ids in `[:video :history]`. An undo is refused when another step is newest or when the unit changed outside the history. A knob turn carries a `:coalesce` token, so it is one undo step; a REPL edit without one is always its own step. Studio has no control for a video cue's `:placement` parameters beyond the ordinary parameter controls on its card. [Video on LED strips](video-strips.md) · [Issue #672](https://github.com/tolgraven/tolglow/issues/672)
+Video strip mapping uses one message from both surfaces. In Studio, **Rig & space → Video and space → Video strips** sends `:video-mapping` edits through `POST /api/video-mapping`. The REPL sends the same edits with `show/video-action! runtime :edit`, using the geometry helpers in `tolglow.video.mapping`. Both read source status and sampled strip colours from the snapshot's `:video` key. A REPL edit redraws the open editor through the state stream. The rectangle gesture and the numeric placement knobs send `{:op :put-strip}` with points the shared `mapping/rect-strip` and `mapping/place-strip` compute, which the REPL calls directly. A fixture group is a strip with `:targets`, edited in the same message. Studio's **Undo** and **Redo** send `{:op :undo :expected-entry id}` and `{:op :redo …}` with the step id they show; the REPL sends the same edits (`:expected-entry` optional), and both see the counts, labels and ids in `[:video :history]`. An undo is refused when another step is newest or when the unit changed outside the history. A knob turn carries a `:coalesce` token, so it is one undo step; a REPL edit without one is always its own step. Studio has no control for a video cue's `:placement` parameters beyond the ordinary parameter controls on its card. [Video on LED strips](video-strips.md) · [Issue #672](https://github.com/tolgraven/tolglow/issues/672)
 
-Shader cues use the definition command and the video actions from both surfaces. In Studio, **Rig & space → Shader cues** launches and stops through the ordinary cue commands. It auditions GLSL through `POST /api/video/shader/audition` and saves the next version through `POST /api/video/shader/save`. The REPL calls `show/video-action! runtime :audition` and `:save-glsl` with the same `{:effect-id :glsl}` payload, and `:shaders` for the producer status Studio shows. Both see compile logs and the last-working fallback in that status. The projector page has no REPL counterpart beyond `:frame`, which returns the latched frame it draws. **Uniforms, size and rate** on a card saves the next version through `POST /api/video/shader/edit`, and its **Undo version** and **Redo version** use `/api/video/shader/undo` and `/redo`. The REPL calls `:save-shader`, `:undo-shader` and `:redo-shader` with the same payloads. Both see the per-effect counts in `[:video :history :shaders]`. The card's live controls are the running instance's parameters and send `param/set`, as `show/submit!` does from the REPL, with the operator history's undo. Remaining gap: Studio has no viewport editor; set `:viewport` from the REPL with `:save-shader`. [Shader cues](shader-cues.md) · [Issue #673](https://github.com/tolgraven/tolglow/issues/673)
-Video surfaces use the same message. **Rig & space → Video surfaces** sends `{:op :put-surface}`, `{:op :delete-surface}` and `{:op :surface-cue}` through `POST /api/video-mapping`; the REPL sends them with `show/video-action! runtime :edit`. Both read the heads in contact and each running surface's evaluated pose from the snapshot's `:video :surfaces`, and a REPL edit redraws the editor and the Room. A spawned surface cue's crop, position, rotation, scale, wave and contact parameters use the ordinary parameter controls on its card. The rig editor's **Move surface** tool drags a surface's centre, its raise handle and its turn handle in the Room. A drag is drawn locally and commits once, as `{:op :patch-surface :id :changes {:position … :rotation-deg …}}`, so it is one undo step that `{:op :undo}` from either side reverts. The REPL sends the same patch, or a whole `:put-surface`. Remaining gap: the handles move and turn a surface but do not resize it, pitch or roll it; those stay numeric. [Video on 3D surfaces](video-surfaces.md) · [Issue #674](https://github.com/tolgraven/tolglow/issues/674)
+Shader cues use the definition command and the video actions from both surfaces. In Studio, **Rig & space → Video and space → Shader cues** launches and stops through the ordinary cue commands. It auditions GLSL through `POST /api/video/shader/audition` and saves the next version through `POST /api/video/shader/save`. The REPL calls `show/video-action! runtime :audition` and `:save-glsl` with the same `{:effect-id :glsl}` payload, and `:shaders` for the producer status Studio shows. Both see compile logs and the last-working fallback in that status. The projector page has no REPL counterpart beyond `:frame`, which returns the latched frame it draws. **Uniforms, size and rate** on a card saves the next version through `POST /api/video/shader/edit`, and its **Undo version** and **Redo version** use `/api/video/shader/undo` and `/redo`. The REPL calls `:save-shader`, `:undo-shader` and `:redo-shader` with the same payloads. Both see the per-effect counts in `[:video :history :shaders]`. The card's live controls are the running instance's parameters and send `param/set`, as `show/submit!` does from the REPL, with the operator history's undo. Remaining gap: Studio has no viewport editor; set `:viewport` from the REPL with `:save-shader`. [Shader cues](shader-cues.md) · [Issue #673](https://github.com/tolgraven/tolglow/issues/673)
+Video surfaces use the same message. **Rig & space → Video and space → Video surfaces** sends `{:op :put-surface}`, `{:op :delete-surface}` and `{:op :surface-cue}` through `POST /api/video-mapping`; the REPL sends them with `show/video-action! runtime :edit`. Both read the heads in contact and each running surface's evaluated pose from the snapshot's `:video :surfaces`, and a REPL edit redraws the editor and the Room. A spawned surface cue's crop, position, rotation, scale, wave and contact parameters use the ordinary parameter controls on its card. The rig editor's **Move surface** tool drags a surface's centre, its raise handle and its turn handle in the Room. A drag is drawn locally and commits once, as `{:op :patch-surface :id :changes {:position … :rotation-deg …}}`, so it is one undo step that `{:op :undo}` from either side reverts. The REPL sends the same patch, or a whole `:put-surface`. Remaining gap: the handles move and turn a surface but do not resize it, pitch or roll it; those stay numeric. [Video on 3D surfaces](video-surfaces.md) · [Issue #674](https://github.com/tolgraven/tolglow/issues/674)

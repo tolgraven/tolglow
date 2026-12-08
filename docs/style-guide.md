@@ -512,10 +512,21 @@ variant to the primitive.
   - A row's line is one clipped line. A sentence the operator must be able
     to read in full (a failure, a status with a name in it) goes in the
     body; the line names the state in a word or two.
-  - Converted so far: Connections and Perform below the board (Mix,
-    Autonomy, Output, Tools). A converted panel keeps its feature sheet;
-    its old card class goes on `:body-class`, and the view's sheet
-    (`perform-rows.css`) removes the card's margin, padding and heading.
+  - Converted so far: Connections, Perform below the board (Mix,
+    Autonomy, Output, Tools) and Rig & space below the 3D editor. A
+    converted panel keeps its feature sheet; its old card class goes on
+    `:body-class`, and the view's sheet (`perform-rows.css`,
+    `rig-rows.css`) removes the card's margin, padding and heading.
+    When the feature sheet lays the card out itself (`display: grid`, a
+    gap, rules hanging off its id), keep that class or id on a wrapper
+    inside the body instead: a row body is a block that the row shows,
+    hides and scrolls, so its `display` and `overflow` are the row's.
+  - A group with no rows says so in one `p.row-group__empty` line that
+    names how to add the first one.
+  - A row can be one item of a list (a fixture, a truss): its id carries
+    the item's id (`rig/fixture/<id>`), its line the facts you scan the
+    list for (address span, position), its body the item's fields. What
+    adds an item is the group's `:action`, at the end of the group heading.
   - Browser checks that drive controls inside rows pin every row first:
     `localStorage.setItem('tolglow.rows-open', '{"*":true}')` in an init
     script (`dev/studio/rows-qa.mjs` covers the closed behaviour itself).

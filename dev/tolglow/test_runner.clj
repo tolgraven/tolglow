@@ -98,6 +98,9 @@
     tolglow.surface.push-studio-test
     tolglow.surface.push-3-roles-test
     tolglow.surface.push-3-live-pads-test
+    tolglow.surface.push-auto-page-test
+    tolglow.surface.preference-confirm-test
+    tolglow.surface.push-spread-test
     tolglow.surface.vector-encoders-test tolglow.surface.push-vector-encoders-test tolglow.surface.push-staging-test tolglow.param-nudge-test
     tolglow.timeline-test tolglow.surface.push-timeline-zoom-test
     tolglow.preview.airplay-test
@@ -105,6 +108,8 @@
     tolglow.showcase-test tolglow.showcase-cues-test tolglow.venues.gig-2023-test tolglow.legacy-show-test
     tolglow.legacy-show-dimmer-test
     tolglow.legacy-show-effects-test
+    tolglow.output-opacity-test
+    tolglow.cue-variables-test
     tolglow.legacy-show-chases-test
     tolglow.legacy-show-colors-test
     tolglow.video-editing-test tolglow.video-strips-test tolglow.studio.video-strips-host-test

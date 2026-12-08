@@ -10,6 +10,8 @@ fs.mkdirSync(artifacts,{recursive:true});
 const browser=await chromium.launch({executablePath:process.env.STUDIO_CHROMIUM || '/usr/bin/chromium',headless:true,args:['--no-sandbox','--disable-dev-shm-usage']});
 const report={checks:[],errors:[],screenshots:[]};
 const page=await browser.newPage({viewport:{width:1440,height:1000}});
+// RDM is a row on Rig: pin every row so its controls are in the page.
+await page.addInitScript(()=>localStorage.setItem('tolglow.rows-open','{"*":true}'));
 page.on('pageerror',e=>report.errors.push(e.message));
 let statusFetches = 0;
 page.on('request', request => {

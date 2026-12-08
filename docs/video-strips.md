@@ -59,7 +59,7 @@ The show reads every source once per lighting frame. All video cues in that fram
 
 ## Studio
 
-**Rig & space → Video strips** lists the sources with their status (live, stale, frozen while the transport is stopped, or unavailable with the reason). **Add test grid** adds the calibration grid. **Find Syphon sources** asks the native helper which servers are publishing. **Use** selects one.
+**Rig & space → Video and space → Video strips** lists the sources with their status (live, stale, frozen while the transport is stopped, or unavailable with the reason). **Add test grid** adds the calibration grid. **Find Syphon sources** asks the native helper which servers are publishing. **Use** selects one.
 
 **Map strips on this source** creates a mapping. The editor shows the latched frame, refreshed up to four times a second. Over it, each strip is drawn as the footprints the sampler reads, filled with the colours it sampled. A white dot marks the first pixel. Click a strip to select it. Drag its line to move it, or drag an end handle to change direction and length. The strip editor rotates by 15°, shortens or lengthens about the centre, and removes the strip. **Add a strip** places an unmapped pixel layout across the frame.
 

@@ -123,7 +123,7 @@ No real projector or foreground window was used.
 
 ## Studio
 
-**Rig & space → Shader cues** lists every effect with a `:shader` block. Each card has:
+**Rig & space → Video and space → Shader cues** lists every effect with a `:shader` block. Each card has:
 
 - a live preview, refreshed up to eight times a second from the latched frame;
 - the feed id, version and kind;

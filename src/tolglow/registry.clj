@@ -255,6 +255,29 @@
 
 (def definition-categories categories/definition-categories)
 
+(def ^:private runtime-variables
+  #{:audience :audio :audio-return-voices :runtime :sensors :spatial :surface-aim :sync})
+
+(def ^:private runtime-variable-namespaces #{"audio" "fog" "lighting" "sensor" "sensors" "sync" "spatial"})
+
+(defn reserved-variable?
+  "Show variables written by the runtime (analysis, sensors, faults, lighting)."
+  [k]
+  (boolean (or (not (keyword? k)) (runtime-variables k) (contains? runtime-variable-namespaces (namespace k)))))
+
+(defn- cue-variable-errors
+  "Errors for a cue's `:variables` (#1523, tolglow.cue-variables)."
+  [variables]
+  (when (some? variables)
+    (if-not (and (map? variables) (<= (count variables) 64))
+      [{:path [:variables] :message "Cue variables must be a map of up to 64 show variables to values"}]
+      (for [[variable value] variables
+            :when (not (and (or (keyword? variable)
+                                (and (vector? variable) (<= 1 (count variable) 8) (every? keyword? variable)))
+                            (not (reserved-variable? (if (vector? variable) (first variable) variable)))
+                            (some? value) (data? value)))]
+        {:path [:variables variable] :message "A cue variable needs a keyword or keyword path the runtime does not own, and portable data"}))))
+
 (defn- validate-outputs [outputs]
   (if-not (and (or (map? outputs) (vector? outputs)) (seq outputs))
     [(error [:outputs] "Effect needs a nonempty output map or vector")]
@@ -273,7 +296,16 @@
                         (not (and (vector? targets) (every? identifier? targets))))
                [(error [:outputs i :targets] "Targets must be a vector of fixture/head IDs")])
              (when-not (data? value)
-               [(error [:outputs i :value] "Expression must be portable data")]))))
+               [(error [:outputs i :value] "Expression must be portable data")])
+             (when (contains? output :opacity)
+               (cond
+                 (not (data? (:opacity output)))
+                 [(error [:outputs i :opacity] "Opacity must be a portable expression")]
+                 (#{:aim :direction} attribute)
+                 [(error [:outputs i :opacity] "Geometry outputs write at full opacity")]))
+             (when (and (contains? output :premultiplied?)
+                        (not (and (boolean? (:premultiplied? output)) (contains? output :opacity))))
+               [(error [:outputs i :premultiplied?] "Premultiplied values need a boolean and an :opacity")]))))
           (map-indexed vector (output-entries outputs))))))
 
 (defn- validate-layer [layer]
@@ -316,7 +348,9 @@
            :when (contains? definition key)]
        (error [key] "This definition feature is unavailable for a reactive effect"))
      (when-not (every? (comp supported :attribute) (output-entries (:outputs definition)))
-       [(error [:outputs] "Reactive effects need supported native outputs")]))))
+       [(error [:outputs] "Reactive effects need supported native outputs")])
+     (when (some #(and (map? %) (contains? % :opacity)) (output-entries (:outputs definition)))
+       [(error [:outputs] "Reactive effects write at full opacity")]))))
 
 (defn validate-definition
   "Validate authored data. DSL operator validation occurs during compile-effect.
@@ -394,7 +428,16 @@
              [(error [:saved-params] "Saved cue parameter values must be a map")])
            (when (and (some? priority) (not (finite-number? priority))) [(error [:priority] "Priority must be finite")])
            (when (contains? definition :reload-policy)
-             (state-migration/reload-policy-errors (:reload-policy definition))))
+             (state-migration/reload-policy-errors (:reload-policy definition)))
+           (when (contains? definition :variables) (cue-variable-errors (:variables definition)))
+           ;; Legacy Afterglow effect keys: a launch ends running cues launched
+           ;; with its :effect-key or one of its :end-keys.
+           (when-not (or (nil? (:effect-key definition)) (keyword? (:effect-key definition)))
+             [(error [:effect-key] "Effect key must be a keyword")])
+           (when-not (or (nil? (:end-keys definition))
+                         (and (coll? (:end-keys definition)) (not (map? (:end-keys definition)))
+                              (every? keyword? (:end-keys definition))))
+             [(error [:end-keys] "End keys must be a collection of keywords")]))
           :fixtures
           (let [channels (:channels definition)]
             (concat

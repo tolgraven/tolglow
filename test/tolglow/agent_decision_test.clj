@@ -3,6 +3,7 @@
   order or not at all, a repeated delivery returns the first receipt, and
   scope, millisecond and stale-basis refusals happen before the owner."
   (:require [afterglow.control.model :as control]
+            [clojure.data.json :as json]
             [clojure.test :refer [deftest is testing]]
             [tolglow.agent-decision :as decision]
             [tolglow.agent-observation :as observation]
@@ -118,10 +119,10 @@
     (try
       (is (= #{:out-of-scope} (codes (decide-at! rt 10 {:id "s1" :events [(set-mood "a" 4 1)]} {:session "s" :scopes #{}}))))
       (is (= #{:out-of-scope}
-             (codes (decide-at! rt 20 {:id "s2" :events [{:op :variable/set :id "now" :variable :mood :value 1}]}
+             (codes (decide-at! rt 20 {:id "s2" :events [{:op :cue/launch :id "now" :cue-id :wash}]}
                                 {:session "s" :scopes control})))
-          "an untimed event needs the immediate scope")
-      (is (= :accepted (:status (decide-at! rt 30 {:id "s3" :events [{:op :variable/set :id "now" :variable :mood :value 1}]}
+          "an untimed launch needs the immediate scope")
+      (is (= :accepted (:status (decide-at! rt 30 {:id "s3" :events [{:op :cue/launch :id "now" :cue-id :wash}]}
                                             {:session "s" :scopes #{:control :immediate}}))))
       (is (= #{:milliseconds}
              (codes (decide-at! rt 40 {:id "s4" :events [{:op :param/ramp :id "r" :at {:bar 4} :cue-id :wash :param :level
@@ -221,4 +222,187 @@
                                                                                                     :record record})]
           (is (= :accepted (:status ack)) (pr-str ack))
           (is (= 0.5 (get-in (budget rt) [:global :limit])))))
+      (finally (show/stop! rt)))))
+
+(def ^:private drift
+  {:id "agent/drift" :version 1 :name "Drift"
+   :params {:level {:type :number :default 0.4 :bounds [0.0 1.0]}}
+   :outputs {:dimmer {:op :param :key :level}}})
+
+(deftest author-parts-publish-before-the-rest
+  (let [rt (runtime)
+        author #{:control :author-data}
+        registry #(get-in @(:state rt) [:model :registry])]
+    (try
+      (testing "an effect and its cue publish, then the post launches the cue"
+        (let [ack (decide-at! rt 10 {:id "a1" :author [{:kind :effect :definition drift}
+                                                      {:kind :cue :cue {:id "agent/drift" :effect-id "agent/drift" :version 1}}]
+                                     :events [{:op :cue/launch :id "drift-in" :cue-id "agent/drift" :at {:bar 4}}]}
+                              {:session "s" :scopes author})]
+          (is (= :accepted (:status ack)) (pr-str ack))
+          (is (= 2 (count (:authored ack))))
+          (is (get-in (registry) [:effects "agent/drift"]))
+          (is (get-in (registry) [:cues "agent/drift"]))
+          (is (some #{"drift-in"} (upcoming rt)))))
+      (testing "a repeated decision publishes nothing again"
+        (let [version (get-in (registry) [:effects "agent/drift" :version])
+              again (decide-at! rt 20 {:id "a1" :author [{:kind :effect :definition drift}
+                                                         {:kind :cue :cue {:id "agent/drift" :effect-id "agent/drift" :version 1}}]
+                                       :events [{:op :cue/launch :id "drift-in" :cue-id "agent/drift" :at {:bar 4}}]}
+                                {:session "s" :scopes author})]
+          (is (= :accepted (:status again)))
+          (is (= [:effect :cue] (mapv :kind (:authored again))) "a repeat still lists what it published")
+          (is (= version (get-in (registry) [:effects "agent/drift" :version])))))
+      (testing "the same decision ID with a changed definition is a conflict, not the old receipt"
+        (let [changed (decide-at! rt 25 {:id "a1" :author [{:kind :effect :definition (assoc-in drift [:params :level :default] 0.8)}
+                                                           {:kind :cue :cue {:id "agent/drift" :effect-id "agent/drift" :version 1}}]
+                                         :events [{:op :cue/launch :id "drift-in" :cue-id "agent/drift" :at {:bar 4}}]}
+                                  {:session "s" :scopes author})]
+          (is (= :command-id-conflict (:code changed)))))
+      (testing "with a basis, the decision's own publications do not make it stale"
+        (let [model (:model @(:state rt))
+              record (wire/request-record "req-a" (wire/request-basis model {:adapter :agent :session-id "s"} "o-a"))
+              ack (decide-at! rt 27 {:id "a7" :author [{:kind :effect :definition (assoc drift :id "agent/glow")}
+                                                      {:kind :cue :cue {:id "agent/glow" :effect-id "agent/glow" :version 1}}]
+                                     :events [{:op :cue/launch :id "glow-in" :cue-id "agent/glow" :at {:bar 6}}]}
+                              {:session "s" :scopes author :record record})]
+          (is (= :accepted (:status ack)) (pr-str ack))))
+      (testing "a refused definition refuses the decision with its path and posts nothing"
+        (let [ack (decide-at! rt 30 {:id "a2" :author [{:kind :effect :definition (assoc drift :id "agent/bad" :outputs {:dimmer {:op :no-such-op}})}]
+                                     :events [{:op :cue/launch :id "bad-in" :cue-id "agent/drift" :at {:bar 5}}]}
+                              {:session "s" :scopes author})]
+          (is (= :rejected (:status ack)) (pr-str ack))
+          (is (= [:author 0] (get-in ack [:details :path])))
+          (is (not (some #{"bad-in"} (upcoming rt))))))
+      (testing "host checks: the author-data scope, code tiers, malformed parts"
+        (let [codes #(set (map :code (:errors %)))]
+          (is (= #{:out-of-scope} (codes (decide-at! rt 40 {:id "a3" :author [{:kind :effect :definition drift}]}
+                                                     {:session "s" :scopes control}))))
+          (is (= #{:out-of-scope} (codes (decide-at! rt 50 {:id "a4" :author [{:kind :effect :tier :code :definition drift}]}
+                                                     {:session "s" :scopes author}))))
+          (is (= #{:invalid-author} (codes (decide-at! rt 60 {:id "a5" :author [{:kind :shader :definition drift}]}
+                                                       {:session "s" :scopes author}))))
+          (is (= #{:invalid-author} (codes (decide-at! rt 70 {:id "a6" :author [{:kind :cue :cue {}}]}
+                                                       {:session "s" :scopes author}))))))
+      (finally (show/stop! rt)))))
+
+(defn- ticking [rt time-ms f]
+  (let [result (future (f))]
+    (loop [n 0]
+      (when (and (not (realized? result)) (< n 400))
+        (show/tick! rt (+ time-ms n)) (Thread/sleep 2) (recur (inc n))))
+    (deref result 4000 ::timeout)))
+
+(defn- example [file]
+  (json/read-str (slurp (str "docs/research/native-agent/examples/" file)) :key-fn keyword))
+
+(deftest act-decisions-lower-to-the-parts-decide-takes
+  (testing "what lowers to nothing today is refused by name, not dropped"
+    (let [codes (fn [file] (set (map (juxt :path :code) (:errors (decision/lower-act (example file))))))]
+      (is (= #{[[:author 0 :audition] :unsupported-part] [[:post 0 :intent] :needs-scheduler-extension]}
+             (codes "action.author-effect.json")))
+      (is (contains? (codes "action.plan-phrase.json") [[:cancel 0 :intent] :needs-scheduler-extension]))
+      (is (contains? (codes "action.plan-phrase.json") [[:post 0 :guard] :needs-scheduler-extension]))))
+  (testing "parts map one to one"
+    (is (= {:decision {:id "d1" :note "n"
+                       :events [{:op "variable/set" :variable "mood" :value 1 :label "g"}
+                                {:op "param/set" :label "mine" :value 1}]
+                       :cancel [{:event-ids ["a"]} {:label "g2"} {:mine? true}]
+                       :move [{:event-id "b" :grid {:bars 1}}]
+                       :configure [{:kind :auto :request {:enabled? true} :at "next-bar"}]}
+            :errors []}
+           (decision/lower-act {:schema "tolglow-agent-act/1" :id :d1 :note "n"
+                                :post [{:group "g" :events [{:op "variable/set" :variable "mood" :value 1 :now true}]}
+                                       {:events [{:op "param/set" :label "mine" :value 1}]}]
+                                :cancel [{:ids ["a"]} {:group "g2"} {:mine true}]
+                                :move [{:id "b" :grid {:bars 1}}]
+                                :configure [{:kind "auto" :configuration {:enabled? true} :at_line "next-bar"}]})))))
+
+(deftest act-lowering-refuses-what-it-cannot-carry-faithfully
+  (let [codes #(set (map (juxt :path :code) (:errors (decision/lower-act %))))]
+    (is (= #{[[:post 0 :events 0 :label] :invalid-decision]}
+           (codes {:post [{:group "g" :events [{:op "param/set" :label "own" :value 1}]}]}))
+        "a grouped event's own label would escape cancel by group")
+    (is (= #{[[:cancel 0] :invalid-decision]} (codes {:cancel [{:group "g" :label "l"}]})))
+    (is (= #{[[:cancel 0 :ids] :invalid-decision]} (codes {:cancel [{:ids "lift-1"}]})))
+    (testing "string keys reach the host checks as keywords"
+      (let [{:keys [decision]} (decision/lower-act {"post" [{"events" [{"op" "cue/launch" "cue-id" "wash" "at" {"ms" 500}}]}]})]
+        (is (= #{:milliseconds}
+               (set (map :code (decision/refusals nil (assoc decision :id "x") {:scopes #{:control}})))))))
+    (testing "only sets and ends skip timing without the immediate scope"
+      (is (= [[:events 0]] (map :path (decision/refusals nil {:id "x" :events [{:op :macro/run :macro-id :strobe}]} {:scopes #{:control}}))))
+      (is (empty? (decision/refusals nil {:id "x" :events [{:op "instance/end" :select {:ids ["2:1"]}}]} {:scopes #{:control}}))))))
+
+(deftest inspect-parts-read-without-changing-anything
+  (let [rt (runtime)]
+    (try
+      (let [revision (:revision (:model @(:state rt)))
+            asks {:inspect [{:what "cue" :id "wash"} {:what "fixtures" :limit 1} {:what "schedule"}]}
+            ack (ticking rt 10 #(show/dispatch-tool! rt "decide" asks {:run-id "r" :conversation-id "c" :command-id "r/1"}))]
+        (is (= :accepted (:status ack)) (pr-str ack))
+        (is (= [:cue :fixtures :schedule] (mapv :what (:inspect ack))))
+        (is (= "wash" (name (get-in ack [:inspect 0 :view :id]))))
+        (is (= {:total 1 :offset 0} (select-keys (get-in ack [:inspect 1 :view]) [:total :offset])))
+        (is (= revision (:revision (:model @(:state rt)))) "inspecting commits nothing"))
+      (testing "views are read after the decision's other parts apply"
+        (let [ack (ticking rt 100 #(show/agent-decide! rt {:id "post-and-look"
+                                                           :post [{:events [{:op "variable/set" :id "m1" :variable "mood" :value 1 :at {:bar 8}}]}]
+                                                           :inspect [{:what "schedule"}]}
+                                                       {:session "repl"}))]
+          (is (= :accepted (:status ack)) (pr-str ack))
+          (is (re-find #"m1" (pr-str (get-in ack [:inspect 0 :view]))))))
+      (testing "a view that cannot be read answers with its error, after the decision committed"
+        (let [ack (ticking rt 300 #(show/agent-decide! rt {:id "post-then-bad-look"
+                                                           :post [{:events [{:op "variable/set" :id "m2" :variable "mood" :value 2 :at {:bar 9}}]}]
+                                                           :inspect [{:what "lighting" :id "no-such-group"} {:what "fixtures" :offset nil}]}
+                                                       {:session "repl"}))]
+          (is (= :accepted (:status ack)) (pr-str ack))
+          (is (string? (get-in ack [:inspect 0 :error])))
+          (is (= 1 (get-in ack [:inspect 1 :view :total])))))
+      (testing "a malformed part is refused, not thrown"
+        (is (= [[:inspect 0] :invalid-decision]
+               ((juxt (comp :path first :errors) :code) (decision/decide-act! rt {:inspect ["cue"]} {:session "s"})))))
+      (testing "look-views and an unknown ID are named"
+        (is (= [[:inspect 0] :unsupported-part]
+               ((juxt (comp :path first :errors) :code) (decision/decide-act! rt {:inspect [{:what "look-views"}]} {:session "s"}))))
+        (is (re-find #"No cue" (str (get-in (show/agent-decide! rt {:inspect [{:what "cue" :id "nope"}]} {:session "s"})
+                                            [:inspect 0 :error])))))
+      (finally (show/stop! rt)))))
+
+(deftest act-decisions-apply-through-the-repl-and-the-decide-tool
+  (let [rt (runtime)]
+    (try
+      (testing "the author example, without audition and intents, publishes and launches on the real owner"
+        (let [act (-> (example "action.author-effect.json")
+                      (assoc :id "violet")
+                      (dissoc :basis)
+                      (update-in [:author 0] dissoc :audition)
+                      (update-in [:post 0] dissoc :intent))
+              ack (ticking rt 10 #(show/agent-decide! rt act {:session "repl"}))]
+          (is (= :accepted (:status ack)) (pr-str ack))
+          (is (= [:effect :cue] (mapv :kind (:authored ack))))
+          (is (= ["violet-in"] (mapv name (:event-ids ack))))))
+      (testing "sets apply now without the immediate scope; launches do not"
+        (let [act {:id "now-1" :post [{:events [{:op "variable/set" :variable "mood" :value 2 :now true}]}]}
+              ack (ticking rt 200 #(show/agent-decide! rt act {:session "repl" :scopes #{:control}}))
+              launch (ticking rt 400 #(show/agent-decide! rt {:id "now-2" :post [{:events [{:op "cue/launch" :cue-id "wash" :now true}]}]}
+                                                          {:session "repl" :scopes #{:control}}))]
+          (is (= :accepted (:status ack)) (pr-str ack))
+          (is (= [:rejected :out-of-scope [:events 0]] ((juxt :status :code (comp :path first :errors)) launch)))))
+      (testing "the decide tool resolves textual IDs, and a redelivered call returns its first receipt"
+        (let [args {:post [{:group "lift" :events [{:op "cue/launch" :cue-id "wash" :id "lift-1" :at {:bar 12}}]}]}
+              meta {:run-id "run-1" :conversation-id "chat-9" :tool-call-id "call_0" :command-id "run-1/call_0"}
+              ack (ticking rt 600 #(show/dispatch-tool! rt "decide" args meta))
+              again (ticking rt 800 #(show/dispatch-tool! rt "decide" args meta))
+              mine (ticking rt 1000 #(show/dispatch-tool! rt "decide" {:id "drop-mine" :cancel [{:mine true}]}
+                                                          (assoc meta :tool-call-id "call_1" :command-id "run-1/call_1")))
+              ;; Providers reuse call_0 in the next turn; the run keeps the decisions apart.
+              next-turn (ticking rt 1200 #(show/dispatch-tool! rt "decide" {:post [{:events [{:op "cue/launch" :cue-id "wash" :id "lift-2" :at {:bar 14}}]}]}
+                                                               (assoc meta :run-id "run-2" :command-id "run-2/call_0")))]
+          (is (= :accepted (:status ack)) (pr-str ack))
+          (is (= (:event-ids ack) (:event-ids again)))
+          (is (= ["lift-1"] (mapv name (:event-ids again))))
+          (is (= :accepted (:status mine)) (pr-str mine))
+          (is (= ["lift-1"] (mapv name (:cancelled mine))) "mine reaches this conversation's own events")
+          (is (= ["lift-2"] (mapv name (:event-ids next-turn))) (pr-str next-turn))))
       (finally (show/stop! rt)))))

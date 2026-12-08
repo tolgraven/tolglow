@@ -55,6 +55,8 @@
                :touched-parameters (vec (take 8 (:touched-parameters view)))
                :personality (personality (:personality view))
                :saved-show-catalog (saved-show-catalog (:saved-show-catalog view))
+               ;; A controller's own confirmation (#838), e.g. what a like counted for.
+               :notice (when (string? (get-in view [:notice :text])) (select-keys (:notice view) [:text :tone]))
                :pad-overlay (when-let [overlay (:pad-overlay view)]
                               (cond
                                 ;; A Push 2 cue grid (#706) names its mode and page; the encoders
@@ -112,6 +114,17 @@
                                 (assoc (select-keys overlay [:layout :title :page :pages])
                                        :columns (mapv #(select-keys % [:cue-id :name :swatch :running? :count])
                                                       (take 8 (:columns overlay))))
+                                ;; Spread mode (#1433): the launched cue's parameter rows and run length.
+                                (#{:param-spread "param-spread"} (:layout overlay))
+                                (assoc (select-keys overlay [:layout :title :color :page :pages :duration :duration-pad :unit])
+                                       :steps (when-let [steps (:steps overlay)]
+                                                (assoc (select-keys steps [:gated? :length]) :pattern (vec (take 8 (:pattern steps)))))
+                                       :rows (mapv #(select-keys % [:row :name :value :color :pad :bar?]) (take 6 (:rows overlay))))
+                                ;; The auto page (#1437): filter, type, page and the visible cues by pad.
+                                (#{:auto-page "auto-page"} (:layout overlay))
+                                (assoc (select-keys overlay [:layout :title :type :page :pages :count :empty :type-buttons?])
+                                       :filters (mapv #(select-keys % [:label :current?]) (take 6 (:filters overlay)))
+                                       :cells (mapv #(select-keys % [:name :color :running?]) (take 64 (:cells overlay))))
                                 ;; Knob looks (#547): the top pad row's eight saved knob positions.
                                 (#{:knob-presets "knob-presets"} (:layout overlay))
                                 (assoc (select-keys overlay [:layout :title])
@@ -694,6 +707,70 @@
                    :style (when color {"--cell-color" (widgets/color-css color)})}
          [:span (or title "—")]])]]))
 
+(defn- auto-page-overlay
+  "The Push auto page (#1437): the filter and type buttons' labels under
+  the buttons above the screen, then the cues by pad, top row first, each
+  marked in its colour and filled while it runs, and a pager on the right."
+  [{:keys [title type page pages count filters cells type-buttons?] empty-text :empty}]
+  [:section.push-auto-page {:aria-label (str "Auto page: " title ", " type)}
+   [:div.push-auto-buttons
+    (for [i (range 6) :let [{:keys [label current?]} (get filters i)]]
+      ^{:key i} [:span {:class (cond current? "current" (nil? label) "empty")} label])
+    (when type-buttons?
+      [:span.push-auto-type [:b "◀"] [:span type] [:b "▶"]])]
+   (if (zero? count)
+     [:p.push-auto-empty (or empty-text "No cues.")]
+     [:ol.push-auto-cells
+      (for [[i {:keys [name color running?]}] (map-indexed vector cells)]
+        ^{:key i} [:li {:class (when running? "running") :aria-current (when running? "true")
+                        :style {"--cell-color" (widgets/color-css color)}}
+                   [:span name]])])
+   (when (> pages 1)
+     [:div.push-auto-pager {:role "img" :aria-label (str "Page " page " of " pages)}
+      (for [p (range 1 (inc pages))] ^{:key p} [:i {:class (when (= p page) "current")}])])])
+
+(defn- spread-pads
+  "Eight ticks, one per pad across the row: the lit pad, and for numbers
+  the bar up to it, as the pads show it."
+  [pad bar?]
+  [:span.push-spread-pads {:aria-hidden "true"}
+   (for [x (range 8)]
+     ^{:key x} [:i {:class (cond (= x pad) "lit" (and bar? pad (< x pad)) "on")}])])
+
+(defn- step-ticks
+  "Eight ticks for the step row: lit where the cue plays."
+  [pattern]
+  [:span.push-spread-pads {:aria-hidden "true"}
+   (for [[x on?] (map-indexed vector pattern)]
+     ^{:key x} [:i {:class (when on? "on")}])])
+
+(defn- param-spread-overlay
+  "Spread mode (#1433): the cue just launched and what each pad row sets,
+  laid out as the pads are (top row first, down the left column, then the
+  right): its parameters, the run length on row 3 and the step row kept
+  for later. Each row's ticks mirror its lit pads."
+  [{:keys [title color page pages rows duration duration-pad unit steps]}]
+  (let [by-row (into {} (map (juxt :row identity)) rows)]
+    [:section.push-targets.push-param-spread
+     {:aria-label (str "Spread: " title) :style (when color {"--push-accent" (widgets/color-css color)})}
+     [:div.push-targets-heading
+      [:strong (str "Spread · " title)]
+      [:small (str "Press across a row to set it · lit length again clears"
+                   (when (< 1 (or pages 1)) (str " · page " page "/" pages)))]]
+     [:ol.push-spread-rows
+      (for [y (range 7 -1 -1) :let [{:keys [name value pad bar?] swatch :color} (get by-row y)]]
+        (with-meta
+         (cond
+          (= 2 y) [:li.push-spread-length [:span (if (= "beats" unit) "Length · beats" "Length")]
+                   [spread-pads duration-pad false] [:strong duration]]
+          (= 1 y) [:li {:class (when-not (:gated? steps) "push-spread-ungated")}
+                   [:span (str "Steps · " (:length steps))] [step-ticks (:pattern steps)]
+                   [:strong (if (:gated? steps) (str (count (filter true? (:pattern steps))) "/8") "All")]]
+          name [:li [:span name] [spread-pads pad bar?]
+                [:strong (when swatch [:i.push-spread-swatch {:style {"--cell-color" (widgets/color-css swatch)}}]) value]]
+          :else [:li.empty [:span "—"]])
+         {:key y}))]]))
+
 (defn- step-editor-overlay
   "The Push step editor (#554): which sequence and page the pads show, and
   the step a plain tap picked."
@@ -757,6 +834,8 @@
        (#{:macro-draft "macro-draft"} (get-in view [:pad-overlay :layout])) [macro-draft-overlay (:pad-overlay view)]
        (#{:studio "studio"} (get-in view [:pad-overlay :layout])) [studio-overlay (:pad-overlay view)]
        (#{:step-editor "step-editor"} (get-in view [:pad-overlay :layout])) [step-editor-overlay (:pad-overlay view)]
+       (#{:auto-page "auto-page"} (get-in view [:pad-overlay :layout])) [auto-page-overlay (:pad-overlay view)]
+       (#{:param-spread "param-spread"} (get-in view [:pad-overlay :layout])) [param-spread-overlay (:pad-overlay view)]
        (and (:pad-overlay view) (not (#{:cue-grid "cue-grid"} (get-in view [:pad-overlay :layout]))))
        [variation-overlay (:pad-overlay view)]
        (get-in view [:target-picker :open?]) [target-choices (:target-picker view)]
@@ -773,7 +852,9 @@
                                     color (widgets/color-css (:color cell))
                                     text (or (:name cell) (get (:labels view) index) "—")]]
            ^{:key index} [:div.push-cell {:style {"--cell-color" color} :class (when (:active? cell) "active")}
-                         [:i] [:span text]])]])]))
+                         [:i] [:span text]])]])
+     (when-let [{:keys [text tone]} (:notice view)]
+       [:output.push-notice {:class (name (or tone :neutral)) :role "status"} [:span text]])]))
 
 (defn- checkpoint-time [milliseconds]
   (when (and (widgets/finite? milliseconds) (<= 0 milliseconds 8640000000000000))

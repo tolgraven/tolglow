@@ -46,6 +46,7 @@
             [tolglow.studio.interop :as interop]
             [tolglow.studio.clock :as clock]
             [tolglow.studio.rig-editor :as rig-editor]
+            [tolglow.studio.rig-translation :as rig-translation]
             [tolglow.studio.spatial :as spatial]
             [tolglow.studio.spatial-preview :as spatial-preview]
             [tolglow.studio.video-strips :as video-strips]
@@ -71,7 +72,9 @@
             [tolglow.studio.timeline :as timeline]
             [tolglow.studio.workspace :as workspace]
             [tolglow.studio.auto-plan :as auto-plan]
-            [tolglow.studio.rehearsal :as rehearsal]))
+            [tolglow.studio.rehearsal :as rehearsal]
+            [tolglow.studio.translation-review :as translation-review]
+            [tolglow.studio.zoom-preferences :as zoom-preferences]))
 
 (defn- send! [event] (rf/dispatch event))
 
@@ -1126,8 +1129,7 @@
                             (.preventDefault event)
                             (let [step (if (.-shiftKey event) 1 0.1)]
                               (input! [:studio/rig-nudge kind index (* step dx) (* step dz)]))))})]
-    [:section.panel.rig-plan-panel
-     [:div.panel-top [:span.section-label "ROOM PLAN"] [:span.small.muted "TOP VIEW · METRES"]]
+    [:div.rig-plan-panel
      [:div.rig-plan-wrap
       [:svg#rig-plan {:view-box (str (- (/ width 2)) " " (- (/ depth 2)) " " width " " depth)
                       :preserve-aspect-ratio "none" :style {:aspect-ratio (str width " / " depth)}
@@ -1161,34 +1163,109 @@
      [:p#rig-plan-help.small.muted "Drag fixtures and trusses to position them. Arrow keys move 0.1 m; Shift moves 1 m. Height stays unchanged. Save rig to apply."]
      (when (> (count (:fixtures rig)) 128) [:p.small.muted "The plan shows up to 128 fixtures. Use the 3D editor to inspect pixel layouts."])]))
 
-(defn- truss-editor [rig]
-  [:section.panel.truss-editor
-   [:div.panel-top [:span.section-label "TRUSSES"] [button "add-truss" "Add truss" [:studio/truss-add] "text-button"]]
-   [:div.form-body
-    (if (seq (:trusses rig))
-      (for [[index truss] (map-indexed vector (:trusses rig))]
-        ^{:key (:id truss)} [:div.fixture-card.truss-card
-         [:div.fixture-card-head
-          [:input {:aria-label (str "Truss " (inc index) " name") :value (or (:name truss) (label (:id truss)))
-                   :on-change #(input! [:studio/rig-set [:trusses index :name] (input-value %)])}]
-          [:button.icon-button {:data-icon "x" :aria-label (str "Remove truss " (display-name truss))
-                                :on-click #(send! [:studio/truss-remove index])}]]
-         [:div.fixture-fields
-          (for [[title path value] [["X · m" [:position 0] (get-in truss [:position 0] 0)]
-                                   ["Height · m" [:position 1] (get-in truss [:position 1] 3)]
-                                   ["Z · m" [:position 2] (get-in truss [:position 2] 0)]
-                                   ["Length · m" [:length] (:length truss 4)]
-                                   ["Angle · °" [:rotation-deg 1] (get-in truss [:rotation-deg 1] 0)]]]
-            ^{:key path} [:label title
-                          [numeric/number-input {:type "number" :step 0.1 :min (when (= path [:length]) 0.1) :value value
-                                         :on-change #(when-let [n (number-value %)]
-                                                       (input! [:studio/truss-set index path n]))}]])]])
-      [:p.small.muted "Add a truss, set its height and length, then place it in the plan."])]] )
+(defn- metres [n] (str (js/Number (.toFixed (js/Number (or n 0)) 2))))
+
+(defn- address-range
+  "A fixture's DMX span as \"001–012\": its start address and its footprint,
+  declared or the highest offset its channel map uses. Nil while unpatched."
+  [{:keys [address channels footprint]}]
+  (when (number? address)
+    (let [pad #(.padStart (str %) 3 "0")
+          footprint (or footprint
+                        (reduce max 1 (filter number? (mapcat fixture-library/channel-offsets (vals channels)))))]
+      (if (< 1 footprint) (str (pad address) "–" (pad (+ address footprint -1))) (pad address)))))
+
+(defn- fixture-row [index fixture]
+  ;; Lazy: a big rig keeps only the open fixtures' fields in the page.
+  [row/row {:id (str "rig/fixture/" (:id fixture)) :title (display-name fixture) :status :active :lazy? true
+            :values [;; A fixture patched from the library names its type.
+                     ["" (some-> (:fixture-type-id fixture) (#(if (keyword? %) (name %) (str %))) (str/split #"/") last label)]
+                     [(str "U" (:universe fixture)) (address-range fixture)]
+                     ["" (str (str/join ", " (map metres (:position fixture [0 0 0]))) " m")]]}
+   [:div.fixture-card
+    [:div.fixture-card-head
+     [:label [:span.fixture-field-title "Name"]
+      [:input {:aria-label (str "Fixture " (inc index) " name") :value (or (:name fixture) (:id fixture))
+               :on-change #(input! [:studio/rig-set [:fixtures index :name] (input-value %)])}]]
+     [:span.fixture-id (:id fixture)]]
+    [:div.fixture-fields
+     (for [[title key] [["X · m" 0] ["Y · m" 1] ["Z · m" 2] ["Universe" :universe] ["Address" :address]]]
+       ^{:key key} [:label [:span.fixture-field-title title]
+                    [numeric/number-input {:aria-label (str (display-name fixture) " " title) :type "number" :step (if (number? key) 0.1 1) :min (when (keyword? key) 1) :max (when (= key :address) 512)
+                             :value (if (number? key) (get-in fixture [:position key] 0) (get fixture key))
+                             :on-change #(when-let [n (number-value %)]
+                                           (input! [:studio/rig-set (if (number? key) [:fixtures index :position key] [:fixtures index key]) n]))}]])]
+    ;; After the fields so Tab reaches it last.
+    [:button.text-button.fixture-remove {:data-icon "x" :aria-label (str "Remove fixture " (display-name fixture))
+                                         :on-click #(send! [:studio/rig-remove index])}
+     "Remove"]]])
+
+(defn- truss-row [index truss]
+  [row/row {:id (str "rig/truss/" (:id truss)) :title (display-name truss) :status :info :lazy? true
+            :values [["" (str (metres (:length truss 4)) " m at " (metres (get-in truss [:position 1] 3)) " m")]]}
+   [:div.fixture-card.truss-card
+    [:div.fixture-card-head
+     [:label [:span.fixture-field-title "Name"]
+      [:input {:aria-label (str "Truss " (inc index) " name") :value (or (:name truss) (label (:id truss)))
+               :on-change #(input! [:studio/rig-set [:trusses index :name] (input-value %)])}]]]
+    [:div.fixture-fields
+     (for [[title path value] [["X · m" [:position 0] (get-in truss [:position 0] 0)]
+                              ["Height · m" [:position 1] (get-in truss [:position 1] 3)]
+                              ["Z · m" [:position 2] (get-in truss [:position 2] 0)]
+                              ["Length · m" [:length] (:length truss 4)]
+                              ["Angle · °" [:rotation-deg 1] (get-in truss [:rotation-deg 1] 0)]]]
+       ^{:key path} [:label [:span.fixture-field-title title]
+                     [numeric/number-input {:type "number" :step 0.1 :min (when (= path [:length]) 0.1) :value value
+                                    :on-change #(when-let [n (number-value %)]
+                                                  (input! [:studio/truss-set index path n]))}]])]
+    [:button.text-button.fixture-remove {:data-icon "x" :aria-label (str "Remove truss " (display-name truss))
+                                         :on-click #(send! [:studio/truss-remove index])}
+     "Remove"]]])
+
+(defn- room-size-row [rig]
+  [row/row {:id "rig/room-size" :title "Size" :status :info
+            :values [["" (str (str/join " × " (map #(metres (get-in rig [:room %] 1)) [:width :height :depth])) " m")]]}
+   [:div.form-row.room-dimensions
+    (for [[dimension title] [[:width "Width · m"] [:height "Height · m"] [:depth "Depth · m"]]]
+      ^{:key dimension} [:label title [numeric/number-input {:id (str "room-" (name dimension)) :type "number" :min 1 :max 1000 :step 0.1
+                                              :value (get-in rig [:room dimension] 1)
+                                              :on-change #(when-let [n (number-value %)] (input! [:studio/rig-set [:room dimension] n]))}]])]
+   [:p.small.muted "X runs left to right, Y is height, Z is depth, in metres. DMX addresses start at 1; the show rejects overlapping addresses when the rig is saved."]])
+
+(defn- atmosphere-row [rig]
+  (let [measurement (get-in rig [:room :measured-fog])
+        ventilation (get-in rig [:room :air-changes-per-hour]) half-life (get-in rig [:room :fog-half-life-s])]
+    [row/row {:id "rig/atmosphere" :title "Atmosphere" :status (if measurement :success :info)
+              :values (if measurement
+                        [["half-life" (when (js/Number.isFinite (:clearance-half-life-s measurement))
+                                        (str (js/Number (.toPrecision (:clearance-half-life-s measurement) 3)) " s"))]
+                         ["" "measured"]]
+                        [["" (str (or ventilation 0) " air changes/h")] ["half-life" (str (or half-life 180) " s")]])}
+     (when measurement [fog-fields/measured-clearance measurement])
+     [:fieldset.form-row.room-dimensions {:disabled (some? measurement)}
+      [:legend (if measurement "Configured fallback" "Room atmosphere")]
+      (for [[field title default minimum maximum]
+            [[:air-changes-per-hour "Ventilation (air changes/h)" 0 0 3600]
+             [:fog-half-life-s "Fog deposition half-life (s)" 180 0 nil]]]
+        ^{:key field}
+        [:label {:for (name field)} title
+         [numeric/number-input {:id (name field) :type "number" :step "any"
+                        :min minimum :max maximum :placeholder (str default)
+                        :value (get-in rig [:room field] "")
+                        :on-change (fn [e]
+                                     (let [raw (input-value e)]
+                                       (if (empty? raw) (input! [:studio/rig-atmosphere field nil])
+                                         (when-let [n (number-value e)] (input! [:studio/rig-atmosphere field n])))))}]])]]))
 
 (defn- rig-view [db]
-  (let [rig (get-in db [:ui :rig-draft])]
-    [:section#view-rig.view {:hidden (not= :rig (get-in db [:ui :view]))}
-     [heading "Rig & space"
+  (let [rig (get-in db [:ui :rig-draft])
+        shown? (= :rig (get-in db [:ui :view]))
+        fixtures (keep-indexed (fn [index fixture] (when (nil? (:pixel-layout-id fixture)) [index fixture])) (:fixtures rig))
+        pixel-count (- (count (:fixtures rig)) (count fixtures))]
+    [:section#view-rig.view {:hidden (not shown?)}
+     [:div.view-heading
+      [:h1 "Rig & space"]
+      [row/view-filter {:placeholder "Filter fixtures, trusses and panels…"}]
       [button "save-rig" "Save rig" [:studio/rig-save] "button primary"]]
      ;; A rig edit the show holds while it compiles the new rig (#811).
      (when-let [{:keys [programs programs-ready patch-ready?]} (get-in db [:show :status :rig-edit-pending])]
@@ -1196,67 +1273,36 @@
         (str "Applying the rig edit: compiling " (if patch-ready? "programs" "the patch and programs")
              ", " programs-ready " of " programs " ready.")])
      [rig-editor/panel db]
-     (when (= :rig (get-in db [:ui :view])) [spatial/panel])
-     (when (= :rig (get-in db [:ui :view])) [video-strips/panel])
-     (when (= :rig (get-in db [:ui :view])) [shader-cues/panel])
-     (when (= :rig (get-in db [:ui :view])) [video-surfaces/panel])
-     [:details.rig-plan-alternative [:summary "Top-down placement alternative"] [rig-plan rig]]
-     [:div.rig-layout
-      [:section.panel [:div.panel-top [:span.section-label "ROOM & FIXTURES"] [button "add-fixture" "Add RGBW head" [:studio/rig-add] "text-button"]]
-       [:div.form-body
-        [:div.form-row.room-dimensions
-         (for [[dimension title] [[:width "Width · m"] [:height "Height · m"] [:depth "Depth · m"]]]
-           ^{:key dimension} [:label title [numeric/number-input {:id (str "room-" (name dimension)) :type "number" :min 1 :max 1000 :step 0.1
-                                                   :value (get-in rig [:room dimension] 1)
-                                                   :on-change #(when-let [n (number-value %)] (input! [:studio/rig-set [:room dimension] n]))}]])]
-        (when-let [measurement (get-in rig [:room :measured-fog])]
-          [fog-fields/measured-clearance measurement])
-        [:fieldset.form-row.room-dimensions {:disabled (some? (get-in rig [:room :measured-fog]))}
-         [:legend (if (get-in rig [:room :measured-fog]) "Configured fallback" "Room atmosphere")]
-         (for [[field title default minimum maximum]
-               [[:air-changes-per-hour "Ventilation (air changes/h)" 0 0 3600]
-                [:fog-half-life-s "Fog deposition half-life (s)" 180 0 nil]]]
-           ^{:key field}
-           [:label {:for (name field)} title
-            [numeric/number-input {:id (name field) :type "number" :step "any"
-                           :min minimum :max maximum :placeholder (str default)
-                           :value (get-in rig [:room field] "")
-                           :on-change (fn [e]
-                                        (let [raw (input-value e)]
-                                          (if (empty? raw) (input! [:studio/rig-atmosphere field nil])
-                                            (when-let [n (number-value e)] (input! [:studio/rig-atmosphere field n])))))}]])]
-        (when (seq (:pixel-layouts rig))
-          [:p.small.muted "Use Pixel layouts above to edit strips, grids and individual pixels."])
-        [:div#fixture-list.fixture-list
-         ;; Column titles for the table layout (rig-table.css); each field
-         ;; keeps its own label for assistive tech and the card layout.
-         [:div.fixture-list__head {:aria-hidden true}
-          (for [title ["Fixture" "X · m" "Y · m" "Z · m" "Universe" "Address"]] ^{:key title} [:span title])]
-         (for [[index fixture] (map-indexed vector (:fixtures rig)) :when (nil? (:pixel-layout-id fixture))]
-           ^{:key (:id fixture)} [:div.fixture-card
-            [:div.fixture-card-head
-             [:input {:aria-label (str "Fixture " (inc index) " name") :value (or (:name fixture) (:id fixture))
-                      :on-change #(input! [:studio/rig-set [:fixtures index :name] (input-value %)])}]
-             [:span.fixture-id (:id fixture)]]
-            [:div.fixture-fields
-             (for [[title key] [["X · m" 0] ["Y · m" 1] ["Z · m" 2] ["Universe" :universe] ["Address" :address]]]
-               ^{:key key} [:label [:span.fixture-field-title title]
-                            [numeric/number-input {:aria-label (str (display-name fixture) " " title) :type "number" :step (if (number? key) 0.1 1) :min (when (keyword? key) 1) :max (when (= key :address) 512)
-                                     :value (if (number? key) (get-in fixture [:position key] 0) (get fixture key))
-                                     :on-change #(when-let [n (number-value %)]
-                                                   (input! [:studio/rig-set (if (number? key) [:fixtures index :position key] [:fixtures index key]) n]))}]])]
-            ;; After the fields so Tab reaches it last, matching both layouts.
-            [:button.icon-button.fixture-remove {:data-icon "x" :aria-label (str "Remove fixture " (display-name fixture))
-                                                 :on-click #(send! [:studio/rig-remove index])}]])]]]
-      [:section.panel.rig-help [:div.panel-top [:span.section-label "A SHARED SPACE"]]
-       [:div.form-body [:div.rig-diagram {:aria-hidden true} [:span.rig-axis-y "Y ↑"] [:div.rig-cube "✧" [:span "✧"] "✧" [:span "✧"]] [:span.rig-axis-x "X →"] [:span.rig-axis-z "↙ Z"]]
-        [:h2 "One rig, every view."] [:p "Saving updates the runtime fixture layout and the same live preview used while performing."]
-        [:p.muted "X runs left to right, Y is height, Z is depth. Positions use metres. DMX addresses start at 1. Overlapping addresses are rejected by the server."]
-        [:p.muted.small "Existing fixture channel maps are preserved when you edit positions."]
-        [button "rig-to-perform" "Open live preview" [:studio/set-view :perform]]]]]
-     [truss-editor rig]
-     [fixture-library/panel db]
-     [rdm/panel]]))
+     [row/columns
+      [(into [row/group {:id "rig/fixtures" :title "Fixtures"
+                         :meta (str (count fixtures) " in the rig"
+                                    (when (pos? pixel-count) (str " · " pixel-count " pixels, edited in Pixel layouts above")))
+                         :action [button "add-fixture" "Add RGBW head" [:studio/rig-add] "text-button"]}]
+             (if (seq fixtures)
+               (for [[index fixture] fixtures] ^{:key (:id fixture)} [fixture-row index fixture])
+               [[:p.row-group__empty "No fixtures yet. Add a head here, or bring one in from the fixture library."]]))
+       (into [row/group {:id "rig/room" :title "Room" :action [button "add-truss" "Add truss" [:studio/truss-add] "text-button"]}
+              [room-size-row rig]
+              [atmosphere-row rig]]
+             (concat
+              (for [[index truss] (map-indexed vector (:trusses rig))] ^{:key (:id truss)} [truss-row index truss])
+              [^{:key "plan"} [row/row {:id "rig/plan" :title "Floor plan" :status :faint :lazy? true
+                                        :values [["" (str (count fixtures) (if (= 1 (count fixtures)) " fixture · " " fixtures · ")
+                                                          (count (:trusses rig)) (if (= 1 (count (:trusses rig))) " truss" " trusses") ", top view")]]}
+                               [rig-plan rig]]]))]
+      [[row/group {:id "rig/library" :title "Add and manage fixtures"}
+        [fixture-library/panel db]
+        [rdm/panel]]
+       (when shown?
+         [row/group {:id "rig/space" :title "Video and space"}
+          [spatial/panel]
+          [video-strips/panel]
+          [shader-cues/panel]
+          [video-surfaces/panel]])
+       [row/group {:id "rig/translation" :title "Other rigs" :meta "how this show maps onto different fixtures"}
+        [zoom-preferences/panel]
+        [rig-translation/panel]
+        [translation-review/panel]]]]]))
 
 (defn- visual-builder [db]
   (let [builder (get-in db [:ui :builder])

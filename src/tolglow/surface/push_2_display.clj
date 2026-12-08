@@ -172,17 +172,41 @@
       image
       (finally (.dispose graphics)))))
 
+(def ^:private notice-colors
+  {:liked (Color. 159 212 154) :disliked (Color. 239 138 128) :neutral (Color. 201 214 209)})
+
+(defn draw-notice!
+  "A controller's confirmation strip (#838) along the bottom edge, over
+  whatever was drawn: {:text :tone} (:liked, :disliked or :neutral)."
+  [^BufferedImage image {:keys [text tone]}]
+  (let [graphics (.createGraphics image)
+        width (.getWidth image) height (.getHeight image)
+        strip 30]
+    (try
+      (.setRenderingHint graphics RenderingHints/KEY_TEXT_ANTIALIASING RenderingHints/VALUE_TEXT_ANTIALIAS_ON)
+      (.setColor graphics ^Color (notice-colors (some-> tone keyword) (:neutral notice-colors)))
+      (.fillRect graphics 0 (- height strip) width strip)
+      (.setColor graphics (Color. 15 23 24))
+      (.setFont graphics (Font. "SansSerif" Font/BOLD 16))
+      (.drawString graphics (clip (str text) 100) 14 (- height 10))
+      image
+      (finally (.dispose graphics)))))
+
 (defn renderer
   "A Wayang :renderer! for the waveform matrix, knobs and vector panels.
-  Other views use fallback (Afterglow's transports/render-view! by default)."
+  Other views use fallback (Afterglow's transports/render-view! by default).
+  A view's :notice (#838) is drawn over any of them."
   ([] (renderer transports/render-view!))
   ([fallback]
    (fn [^BufferedImage image view]
-     (if (= :waveform-period (get-in view [:pad-overlay :layout]))
-       (draw-period-picker! image (:pad-overlay view))
-       (if-let [panel (or (recent-states-panel view) (knob-panel view) (vector-panel view))]
-         (transports/draw-effect-selection! (draw-panel! image panel) view)
-         (fallback image view))))))
+     (let [drawn (if (= :waveform-period (get-in view [:pad-overlay :layout]))
+                   (draw-period-picker! image (:pad-overlay view))
+                   (if-let [panel (or (recent-states-panel view) (knob-panel view) (vector-panel view))]
+                     (transports/draw-effect-selection! (draw-panel! image panel) view)
+                     (fallback image view)))]
+       (if (string? (get-in view [:notice :text]))
+         (draw-notice! image (:notice view))
+         drawn)))))
 
 (defn render-view!
   "Draw a view into image with renderer's choice."

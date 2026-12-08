@@ -68,6 +68,8 @@ try {
   await roomShot(page, 'room-globe-seam');
 
   // Rig & space: the surface editor lists contacts and edits the shape.
+  // Rig's panels are rows (ui/row): pinned open, their controls are reachable.
+  await page.addInitScript(() => localStorage.setItem('tolglow.rows-open', '{"*":true}'));
   await page.goto(origin + '/rig');
   await page.addStyleTag({ content: '.topbar{position:static !important}' });
   const panel = page.getByRole('region', { name: 'Video surfaces' });

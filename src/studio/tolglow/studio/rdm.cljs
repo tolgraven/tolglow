@@ -1,6 +1,7 @@
 (ns tolglow.studio.rdm
   "RDM fixture management through guarded re-frame actions and owned host jobs."
-  (:require [clojure.string :as str] [re-frame.core :as rf]
+  (:require [tolglow.studio.ui.row :as row]
+            [clojure.string :as str] [re-frame.core :as rf]
             [tolglow.studio.state-socket]
             [tolglow.studio.show-window :as show-window]
             [tolglow.studio.events]
@@ -188,11 +189,11 @@
         missing-uid? (and enabled? (= :art-net (:transport s)) (str/blank? (:controller-uid s)))
         disabled? (or discovery-disabled? missing-uid?)
         {:keys [uids status-text]} (:inventory s)]
-    [:section.panel.rdm-panel {:aria-label "RDM fixture management"}
-       [:div.panel-top [:span.section-label "RIG · RDM FIXTURES"]
-        [:span.rdm-badge (cond enabled? "SESSION ENABLED" snapshot "OFFLINE" :else "CONNECTING")]]
-       [:div.rdm-intro [:h2 "Fixture management"]
-        [:p "Choose a gateway to discover devices or send commands. Saved observations are available offline."]]
+    [row/row {:id "rig/rdm" :title "RDM fixture management" :body-class "rdm-panel"
+              :status (cond (:error s) :error enabled? :active :else :faint)
+              :values [["linked" (str (count (filter some? (map :uid (vals (:bindings snapshot))))) " of " (count (:fixtures snapshot)))]
+                       ["" (cond enabled? "session enabled" snapshot "offline" :else "connecting")]]}
+       [:p.small.muted "Choose a gateway to discover devices or send commands. Saved observations are available offline."]
        [connection-form s enabled?]
        (when missing-uid? [:p.rdm-notice "Discovery is enabled. Disable RDM and add a controller UID to send GET or SET."])
        (when (:error s) [:p.rdm-error {:role "alert"} (:error s)])

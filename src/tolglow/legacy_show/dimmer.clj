@@ -52,6 +52,20 @@
   [group]
   (if group (str/capitalize (name group)) "All"))
 
+(defn effect-key
+  "The legacy Afterglow effect key of `group`'s cues built with `suffix`:
+  `tolglow.cue/group-parts` keyed a cue `<group>-<suffix>`, or `suffix` alone
+  for all fixtures. Launching a cue ended the running cue with the same key."
+  [group suffix]
+  (keyword (if group (str (name group) "-" suffix) suffix)))
+
+(def dimmer-suffix
+  "`cue/auto` keyed its cues by `(str fx-fn)`, the printed dimmer-effect
+  function (`afterglow.effects.dimmer$dimmer_effect@<hash>`), so every
+  oscillator row of a column shared one key. The import names it without the
+  object hash."
+  "dimmer-effect")
+
 (def ^:private velocity-axes
   "A legacy velocity variable: pad velocity sets it at launch (Strike, or the
   `:velocity` flag where no expressive mapping is set) and pad pressure moves
@@ -181,7 +195,7 @@
          [(if patched?
             (cell [x 0] (strobe group suffix)
                   {:name (str (group-label group) " Strobe") :color :mediumpurple2 :tags [:strobe]
-                   :priority 11000 :launch-mode :held}
+                   :priority 11000 :launch-mode :held :effect-key (effect-key group "strobe")}
                   legacy)
             (skip [x 0] legacy (unpatched group)))]))
      (for [[i [type color]] (map-indexed vector param-types)
@@ -190,7 +204,7 @@
        (if patched?
          (cell at (dimmer type group suffix)
                (cond-> {:name (str (group-label group) " " (str/capitalize type)) :color color
-                        :tags [:intensity] :priority 10}
+                        :tags [:intensity] :priority 10 :effect-key (effect-key group dimmer-suffix)}
                  (= "held" type) (assoc :launch-mode :held))
                legacy
                (if cue-suffix {:cue-suffix cue-suffix} {}))
@@ -208,7 +222,8 @@
                         [(skip [7 0] "tolglow.page/main-dimmer :strobe-color cue (blank effect, colour variable)"
                                (str "A blank cue whose colour variable edited the shared :strobe-color show "
                                     "variable, which only tinted the strobe pads (the legacy strobe never lit "
-                                    "it). A cue cannot write a show variable or tint other pads yet."))]
+                                    "it). Cue :variables set fixed values, not a knob, and nothing reads "
+                                    ":strobe-color, so the pad stays out."))]
                         (if globals?
                           (column 7 nil suffix {:strobe? false :source "tolglow.cue/param-column"
                                                 :cue-suffix (when (some nil? groups) "-2")})

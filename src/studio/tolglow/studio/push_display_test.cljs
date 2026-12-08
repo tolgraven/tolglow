@@ -597,3 +597,45 @@
     (is (str/includes? resting ">Resting</span>"))
     (is (str/includes? resting "resting: live signal is low"))
     (is (not (str/includes? plain "Stand-in")))))
+
+(deftest the-auto-page-names-cues-where-their-pads-sit
+  (let [view {:pad-overlay {:layout "auto-page" :title "Toggles" :type "Every type" :page 1 :pages 2 :count 70
+                            :type-buttons? true :ignored "x"
+                            :filters (map #(hash-map :label % :current? (= % "Toggles") :x 1) ["All" "One-shots" "Toggles" "Held" "Active" "Recent" "Extra"])
+                            :cells (map #(hash-map :name (str "Cue " %) :color "#ff0000" :running? (= % 2)) (range 70))}}
+        shown (:pad-overlay (display/normalize-view view))
+        html (renderToStaticMarkup (r/as-element [display/display (display/normalize-view view)]))]
+    (is (= 6 (count (:filters shown))) "Six filter buttons at most")
+    (is (= 64 (count (:cells shown))) "One page of pads at most")
+    (is (nil? (:ignored shown)))
+    (is (str/includes? html "class=\"current\">Toggles"))
+    (is (str/includes? html "aria-current=\"true\""))
+    (is (str/includes? html "Page 1 of 2"))
+    (is (str/includes? (renderToStaticMarkup (r/as-element [display/display (display/normalize-view (assoc-in view [:pad-overlay :count] 0))]))
+                       "No cues.")
+        "Nothing matching without a sentence from the show still says so")))
+
+(deftest a-controller-notice-sits-over-the-view
+  (let [view {:cue {:name "Ember"} :notice {:text "Liked the agent's cue/launch at bar 4." :tone "liked" :x 1}}
+        html (renderToStaticMarkup (r/as-element [display/display (display/normalize-view view)]))]
+    (is (= {:text "Liked the agent's cue/launch at bar 4." :tone "liked"} (:notice (display/normalize-view view))))
+    (is (str/includes? html "class=\"push-notice liked\""))
+    (is (nil? (:notice (display/normalize-view {:notice {:tone "liked"}}))) "No text, no strip")))
+
+(deftest param-spread-lists-rows-in-pad-order-with-the-run-length
+  (let [view {:pad-overlay {:layout :param-spread :title "Wash" :color [1 0.5 0] :page 1 :pages 2
+                            :duration "6 bars" :duration-pad 3 :unit "bars" :ignored true
+                            :steps {:pattern [true false true true true true true true] :gated? true :length "1/8" :x 1}
+                            :rows [{:row 7 :name "Level" :value "0.50" :pad 4 :bar? true :extra 1} {:row 6 :name "count" :value "2"}]}}
+        shown (display/normalize-view view)
+        html (renderToStaticMarkup (r/as-element [display/display shown]))]
+    (is (= #{:layout :title :color :page :pages :duration :duration-pad :unit :rows :steps} (set (keys (:pad-overlay shown)))))
+    (is (str/includes? html "Steps · 1/8"))
+    (is (str/includes? html "7/8"))
+    (is (= 2 (count (re-seq #"class=\"lit\"" html))) "Level's and the length's lit pads")
+    (is (= 11 (count (re-seq #"class=\"on\"" html))) "Level's bar up to its pad and the seven playing steps")
+    (is (= [{:row 7 :name "Level" :value "0.50" :pad 4 :bar? true} {:row 6 :name "count" :value "2"}] (get-in shown [:pad-overlay :rows])))
+    (is (str/includes? html "Wash"))
+    (is (str/includes? html "6 bars"))
+    (is (str/includes? html "page 1/2"))
+    (is (< (str/index-of html "Level") (str/index-of html "count")) "Top pad row first")))

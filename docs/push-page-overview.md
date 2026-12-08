@@ -166,6 +166,49 @@ becomes stale when its instance, authored parameters or saved bank changes.
 Refresh the preview before applying a stale selection. This workflow was
 developed against the Push 2 source-derived protocol.
 
+## Spread a cue as you launch it
+
+On Push 3, **Fixed Length** (CC 90) turns on spread mode (#1433). A tap
+turns it on or off; held longer than 300 ms it stays on only while held.
+While it is on, launch a cue from its pad as usual: once the launch is
+accepted, the pads show that launch. Push rows count from the bottom:
+
+- Rows 7 to 3 and row 0 hold one parameter each, in the effect's parameter
+  order, six per page. Page Left and Right page them. Pad x sets a number to
+  x/7 of its bounds, an enum or a boolean to bin x, and a colour to hue x/8.
+  Each press is one `:param/set`, so Undo takes it back. Unbounded numbers,
+  vectors, ranges and gradients are left out.
+- Row 2 sets how long the launch runs from now: 1, 2, 4, 6, 8, 12, 16 or 32
+  bars, or beats while Shift is held. Pressing the lit pad again clears it
+  and the launch runs on.
+- Row 1 is the launch's step pattern: eight steps, each an eighth note
+  unless a period button (the note values printed on the right, when the
+  session has `:period-buttons`) picks another length while the overlay is
+  open. A lit pad plays that step, a dark one mutes it through opacity, and
+  the white pad is the step playing now. Steps run on the beat grid, so
+  they line up with bars. Lighting every step again removes the gate. A
+  shorter authored pattern shows repeated across the eight pads, and a
+  longer one shows its first eight steps. While the overlay is open the
+  period buttons set the step length, not a touched LFO's period.
+
+The display names the cue and each row's parameter and value, with ticks
+that mirror the lit pads. The pad that launched the cue keeps its release,
+so held cues still end when let go. The overlay closes when spread mode
+ends, when the launch stops, or when another overlay or mode takes the pads.
+The cue keeps running as set. `:spread-mode {:button id :page-buttons [prev
+next]}` on the connection picks other buttons, and `:spread-mode false`
+turns the default off.
+
+The run length is a show command any adapter can send:
+`{:op :instance/set-duration :instance-id id :duration {:bars 6}}` releases
+the launch six bars from now, on its own clock and meter; `:duration nil`
+clears it. Beats, bars and phrases are accepted.
+
+The step pattern is Afterglow's step gate:
+`{:op :instance/steps-set :instance-id id :steps {:pattern [true false true true] :step {:beats 1/2}}}`
+mutes the launch on the dark steps, `:steps nil` removes it, and a cue or
+launch can carry `:system {:steps ...}` from the start.
+
 ## Edit a running LFO period
 
 Hold the encoder for a numeric parameter with an attached LFO. Press its

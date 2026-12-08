@@ -367,6 +367,24 @@ looks without knobs) are absent. See
 [the style guide](style-guide.md) for the row pattern. Checked by
 `bin/studio-qa rows`.
 
+### Rig & space below the editor
+
+**Rig & space** keeps the 3D editor on top. Everything else on the page is
+rows in two columns, with a filter (`/`) and **Save rig** in the heading:
+
+| Group | Rows |
+|---|---|
+| Fixtures | One row per fixture: universe and address span, position. Its body edits the name, position, universe and address, and removes it. **Add RGBW head** is in the group heading |
+| Room | Size, Atmosphere, one row per truss, Floor plan (drag fixtures and trusses in a top view). **Add truss** is in the group heading |
+| Add and manage fixtures | Fixture library, RDM fixture management |
+| Video and space | Spatial controls (with its enable switch), Video strips, Shader cues, Video surfaces |
+| Other rigs | Fixture fallback order, Fixture translation preview, Translation review |
+
+Pixel layout fixtures are edited with the editor's Pixel layouts tool and
+are counted in the Fixtures heading, not listed. Fixture and truss rows, the
+Floor plan and the three Other rigs rows mount their fields only while the
+row is open or under the pointer, so the filter matches them by their line. Checked by `bin/studio-qa rows`.
+
 ### Arranging the Perform panels
 
 **Edit layout** in the Perform heading enters an explicit layout edit mode for
@@ -816,6 +834,7 @@ Some buttons have a fixed role out of the box:
 | Stop Clip (CC 29) | End every running launch; each releases as authored | orange while anything runs |
 | Session (CC 51) | Open the cue grid in Select (Duplicate, CC 88: Reorder; Page Left/Right: page) | the grid's button LEDs |
 | Pads (Live mode) | Launch the cue on the show's page at the Push's origin; each pad shows its cue's colour exactly (its own palette slot), dim while idle and full while it runs, dark where the page is empty. Every overlay (cue grid, step editor, Studio, User page, period picker) paints the pads itself; closing it brings the cue colours back | the cue's colour |
+| Sets (CC 80) | Open the auto page: every cue that matches a filter, laid out from the top left by type and name. Upper display buttons 1-6 pick All, One-shots, Toggles, Held, Active or Recent; 7 and 8 step one type at a time (colour, intensity, movement, beam shape, strobe, atmosphere, modulation); Page Left/Right page by 64. A pad launches exactly as on the cue's home page (it goes to the same pad handling on a virtual page). Another mode's button switches to that mode; Sets again closes it. `:auto-page false` turns it off | lit while open |
 | Clip (CC 113) | Open the step editor over the cue grid, on the most recently started composition: hold Mute (CC 60) and tap to mute steps, hold Delete (CC 118) to delete, hold Duplicate to copy, Page Left/Right to page. Session or Clip closes it; closed, those buttons keep their grid and Solo/Mute jobs. `:step-editor false` on the session turns it off | lit while open |
 | Browse (CC 111) | Open the Push Studio mode; the upper display row switches views | lit while open |
 | User (CC 59) | Open the User page: each pad runs the action stored for it (`:pad-1`, top left, to `:pad-64`), lit in its category colour. With Learn armed, a pad pressed there opens the palette to bind it. Each track knob runs one action per direction (`:knob-N-right`, `:knob-N-left`), one per short turn, and an unbound knob keeps its parameter; with Learn armed, a turned knob is learned by direction and the palette then asks for the other direction. Browse switches to the Studio page; User again closes | lit while the User page is open |

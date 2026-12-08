@@ -51,6 +51,7 @@
             [tolglow.surface.push-staging :as push-staging]
             [tolglow.surface.x-touch :as x-touch]
             [tolglow.effects.variable-blocks :as variable-blocks]
+            [tolglow.cue-variables :as cue-variables]
             [tolglow.effects.prefabs :as prefabs]
             [tolglow.effects.material-design :as material-design]
             [tolglow.effects.variable-edit :as variable-edit]
@@ -104,6 +105,7 @@
             [tolglow.spatial.targets :as targets]
             [tolglow.authoring.output-patch :as output-patch]
             [tolglow.authoring.variation-control :as variations]
+            [tolglow.instance-duration :as instance-duration]
             [tolglow.waveforms :as waveforms]
             [tolglow.automation.policy :as policy]
             [tolglow.automation.suggestion :as suggestion]
@@ -590,7 +592,7 @@
   "All show variables from one committed frame, for headless callers and the REPL."
   [runtime]
   (let [{:keys [model variable-observation]} @(:state runtime)]
-    (:variables (variable-blocks/resolved model variable-observation))))
+    (cue-variables/resolve-variables model (:variables (variable-blocks/resolved model variable-observation)))))
 
 (defn parameter-sample
   "The latest committed frame's resolved parameters: its identity and each
@@ -1473,6 +1475,9 @@
                    ;; Operator reactions to agent decisions (#838).
                    (preference/operations operation)
                    (control/apply-domain-command model envelope preference/apply-operation)
+                   ;; A launch's run length, set after it started (#1433).
+                   (instance-duration/operations operation)
+                   (control/apply-domain-command model envelope instance-duration/apply-operation)
                    :else (spatial/apply-command model envelope authority)))
          ;; A gesture takes over a ramped parameter from the ramp's current frame
          ;; value. Its begin writes nothing, so without this the parameter would
@@ -2565,7 +2570,9 @@
               (throw (ex-info "A shader edit names another effect" {:code :shader/history-moved})))
             (video-history/check-shader-edit! model edit definition))
           (let [publication (cond-> {:op :registry/publish :kind kind :definition definition}
-                              (requester payload) (assoc :source (requester payload)))
+                              (requester payload) (assoc :source (requester payload))
+                              ;; An agent decision's author part (#853) is recorded under its own ID.
+                              (:decision-part-id payload) (assoc :command-id (:decision-part-id payload)))
                 result (update (binding [spatial/*checked* checked]
                                  (command model publication time-ms))
                                :ack merge {:kind kind :id (:id definition) :version (:version definition)})
@@ -5144,6 +5151,9 @@
                       variables (assoc :resolved-variables variable-inputs)
                       (seq (:variables ramp-frame))
                       (update :resolved-variables #(merge (or % (:variables model)) (:variables ramp-frame)))
+                      ;; Running cues' :variables cover the stored values (#1523).
+                      (cue-variables/active? model)
+                      (update :resolved-variables #(cue-variables/resolve-variables model (or % (:variables model))))
                       ;; Modulated layer priority is resolved once here and
                       ;; orders only this frame; the model keeps its own tiers.
                       (seq (:priority-overrides parameter-samples))
@@ -5586,7 +5596,7 @@
     :gesture/begin :gesture/sample :gesture/end :gesture/cancel
     :holds/clear :holds/release-session
     :history/set-vector :history/undo :history/redo :history/select
-    :instance/end :instance/remove :instance/set-priority :instance/move-after :instances/shuffle
+    :instance/end :instance/remove :instance/set-priority :instance/move-after :instances/shuffle :instance/set-duration :instance/steps-set
     :instance/pause :instance/resume :instance/opacity-set :instance/gain-set :instance/opacity-toggle
     :instance/envelope-set
     :group/apply :effect-selection/configure :effect-selection/toggle
@@ -6859,6 +6869,7 @@
           "cancel_scheduled" [:command (merge envelope (select-keys arguments [:event-ids :label :destination])
                                               (when (:mine? arguments) {:posted-by (select-keys (:source envelope) [:adapter :session-id])})
                                               {:op :schedule/cancel})]
+          "decide" [:decide arguments]
           "inspect_schedule" [:inspect-schedule nil]
           "inspect_connections" [:inspect-connections nil]
           "configure_connections" [:configure-connections arguments]
@@ -6883,6 +6894,23 @@
       :inspect-schedule (agent-inspection runtime state #(subscribers/compact-view model))
       :inspect-connections (agent-inspection runtime state #(inspect-connections runtime model))
       :configure-connections (configure-connections! runtime payload envelope)
+      ;; agent-decision requires this namespace, so it is resolved at call time.
+      ;; A decision without an id is named by its tool call, so a redelivered
+      ;; call returns its first receipt.
+      ;; The default ID comes from the run-scoped command ID, since providers
+      ;; reuse tool-call IDs across turns. A basis holds from resolution on.
+      :decide ((requiring-resolve 'tolglow.agent-decision/decide-act!)
+               runtime payload
+               (cond-> {:session (get-in envelope [:source :session-id])
+                        :scopes @(requiring-resolve 'tolglow.agent-decision/chat-scopes)
+                        :expected-epoch (:expected-epoch envelope)
+                        :timeout-ms 5000
+                        :decision-id (some-> (or (:command-id metadata) (:tool-call-id metadata)) str
+                                             (str/replace #"[^A-Za-z0-9_.:-]" "_")
+                                             (as-> id (if (> (count id) 64)
+                                                        (str (subs id 0 47) "-" (format "%016x" (hash id)))
+                                                        id)))}
+                 (get-in payload [:basis :obs]) (assoc :expected-revision (:revision model))))
       :inspect-lighting (agent-inspection runtime state
                           (fn [] (venue-tools/inspect state payload #(measure-sources runtime state %))))
       :preview-look (let [{:keys [cue-id params offsets] :or {offsets []}} payload]
@@ -6931,11 +6959,21 @@
     (if (seq problems)
       {:status :rejected :code :invalid-look-preview :message (:message (first problems)) :errors problems}
       (let [observation (:observation metadata)
-            {:keys [value errors]} (if observation
+            {:keys [value errors]} (cond
+                                     ;; A decision names its own basis (basis.obs), observed by this
+                                     ;; conversation; a basis the host requires stands in when it names none.
+                                     (= "decide" tool)
+                                     (agent-observation/resolve-decision
+                                      model (cond-> arguments
+                                              (and (:basis observation) (not (get-in arguments [:basis :obs])))
+                                              (assoc-in [:basis :obs] (:basis observation)))
+                                      {:store (:agent-observations runtime)
+                                       :session (or (:session observation) (:conversation-id metadata) (:run-id metadata))})
+                                     observation
                                      (agent-observation/resolve-tool model tool arguments
                                                                      (assoc (select-keys observation [:session :basis])
                                                                             :store (:agent-observations runtime)))
-                                     (agent-observation/resolve-tool model tool arguments))]
+                                     :else (agent-observation/resolve-tool model tool arguments))]
         (if (seq errors)
           (unresolved-refusal errors)
           ;; The owner must use the epoch that supplied the references even if the
@@ -6961,6 +6999,74 @@
                                    (if (= "set_lighting_scene" tool) arguments (data/normalize-json arguments))
                                    (assoc (select-keys options [:session :basis])
                                           :store (:agent-observations runtime)))))
+
+(defn decision-inspection
+  "The read-only views a decision's :inspect parts ask for (#853), from the
+  same projections as inspect_show, inspect_schedule and inspect_lighting:
+  each part {:what :id :offset :limit} gives {:what :id :view}, or {:what :id
+  :error} when the ID names nothing or the view cannot be read. :fixtures
+  pages the rig (limit at most 64, default 16) and :lighting pages as
+  inspect_lighting does. Views are read live, each time this is called.
+  Changes nothing."
+  [runtime parts]
+  (let [state @(:state runtime)
+        model (:model state)
+        snapshot (delay (agent-inspection runtime state #(agent-snapshot runtime state)))
+        same? (fn [id x] (or (= id x) (and (some? x) (= (if (keyword? id) (name id) (str id)) (if (keyword? x) (name x) (str x))))))
+        by-id (fn [k id] (some #(when (same? id (:id %)) %) (get @snapshot k)))]
+    (mapv (fn [{:keys [what id offset limit]}]
+            (let [what (keyword what)
+                  offset (or offset 0)
+                  limit (or limit (if (= :lighting what) 24 16))
+                  ;; A part that cannot be read answers with its error: the
+                  ;; decision it rides on may already have committed.
+                  [view failure]
+                  (try
+                    [(case what
+                         :cue (by-id :cues id)
+                         :effect (by-id :effects id)
+                         :instance (some #(when (or (same? id (:instance-id %)) (same? id (:id %))) %) (:instances @snapshot))
+                         :fixtures (let [fixtures (cond->> (get-in @snapshot [:rig :fixtures])
+                                                    (some? id) (filter #(same? id (:id %))))]
+                                     (when (or (nil? id) (seq fixtures))
+                                       {:total (count fixtures) :offset offset
+                                        :fixtures (vec (take (min 64 limit) (drop offset fixtures)))}))
+                         :schedule (agent-inspection runtime state #(subscribers/compact-view model))
+                         :lighting (agent-inspection runtime state
+                                     (fn [] (venue-tools/inspect state (cond-> {:offset offset :limit (min 64 limit)}
+                                                                         (some? id) (assoc :group-id id))
+                                                                 #(measure-sources runtime state %)))))
+                     nil]
+                    (catch clojure.lang.ExceptionInfo error [nil (ex-message error)]))]
+              (cond-> {:what what}
+                (some? id) (assoc :id id)
+                (some? view) (assoc :view view)
+                (nil? view) (assoc :error (or failure (str "No " (name what) " " (pr-str id)))))))
+          parts)))
+
+(defn agent-decide!
+  "Apply one agent decision from the REPL as the decide tool does (#853):
+  act is a `tolglow-agent-act/1` decision (post, cancel, move, configure,
+  author), its IDs resolved as tool calls resolve theirs, then lowered and
+  applied all or nothing by tolglow.agent-decision. opts: :session
+  (required, the agent session the decision speaks for), :scopes (default
+  agent-decision/chat-scopes), :timeout-ms. A decision needs an :id; the same
+  id again returns the first receipt.
+
+    (show/agent-decide! runtime {:id \"d1\" :post [{:events [{:op \"cue/launch\" :cue-id \"wash\" :grid {:bars 1}}]}]}
+                        {:session \"repl\"})"
+  [runtime act {:keys [session] :as opts}]
+  (let [model (:model @(:state runtime))
+        {:keys [value errors]} (agent-observation/resolve-decision
+                                model (data/normalize-json act)
+                                {:store (:agent-observations runtime) :session session})]
+    (if (seq errors)
+      (unresolved-refusal errors)
+      ((requiring-resolve 'tolglow.agent-decision/decide-act!)
+       runtime value (cond-> (merge {:scopes @(requiring-resolve 'tolglow.agent-decision/chat-scopes)}
+                                    (select-keys opts [:session :scopes :timeout-ms]))
+                       ;; A basis holds from resolution on, as for the decide tool.
+                       (get-in value [:basis :obs]) (assoc :expected-revision (:revision model)))))))
 
 (defn start-chat!
   "Start a chat on this show. The initial snapshot and tool calls are bound to
@@ -7685,10 +7791,19 @@
                       (= :push-3 kind)
                       (push-3-roles/with-default-modes {:cue-grid push-3-surface/validate-options!
                                                         :step-editor push-3-surface/validate-step-editor!
-                                                        :studio-mode push-3-surface/validate-studio-mode!}
+                                                        :studio-mode push-3-surface/validate-studio-mode!
+                                                        :auto-page push-3-surface/validate-auto-page!
+                                                        :spread-mode push-3-surface/validate-spread-mode!}
                                                        (get-in (:model @(:state runtime)) (conj action-bindings/settings-path :push-3))))
             ;; :step-editor false keeps the default step editor off (#1447).
-            options (cond-> options (false? (:step-editor options)) (dissoc :step-editor))
+            options (cond-> options
+                      (false? (:step-editor options)) (dissoc :step-editor)
+                      (false? (:auto-page options)) (dissoc :auto-page)
+                      (false? (:spread-mode options)) (dissoc :spread-mode))
+            _ (when (and (some? (:spread-mode options)) (not= :push-3 kind))
+                (throw (ex-info "Spread mode is available on Push 3 only" {:kind kind :code :invalid-spread-mode})))
+            _ (when (and (some? (:auto-page options)) (not= :push-3 kind))
+                (throw (ex-info "The auto page is available on Push 3 only" {:kind kind :code :invalid-auto-page})))
             ;; The Push 3 Select/Reorder pad grid (#545), validated before any port opens.
             push-3-grid? (and (= :push-3 kind) (some? (:cue-grid options)))
             _ (when push-3-grid? (push-3-surface/validate-options! options))
@@ -7713,6 +7828,8 @@
                 (throw (ex-info "The macro editor is available on Push 3 only" {:kind kind :code :invalid-macro-editor})))
             _ (when (= :push-3 kind) (push-3-surface/validate-macro-editor! options))
             _ (when (= :push-3 kind) (push-3-surface/validate-studio-mode! options))
+            _ (when (= :push-3 kind) (push-3-surface/validate-auto-page! options))
+            _ (when (= :push-3 kind) (push-3-surface/validate-spread-mode! options))
             _ (when push-2-surface? (push-2-surface/validate-options! options))
             _ (when (and (= :push-3 kind) (some? (:capture-button options)))
                 (push-3-surface/validate-capture! options))
@@ -7721,7 +7838,7 @@
                                      (some? (:vector-encoders options)) (some? (:staged-cue-launch options))
                                      (some? (:period-buttons options)) (some? (:step-editor options))
                                      (some? (:macro-editor options)) (some? (:studio-mode options))
-                                     (some? (:action-bindings options))
+                                     (some? (:auto-page options)) (some? (:spread-mode options)) (some? (:action-bindings options))
                                      ;; Bindings the show stores for Push 3 (#1326).
                                      (seq (get-in (:model @(:state runtime)) (conj action-bindings/settings-path :push-3)))
                                      (some? (:velocity-button options))

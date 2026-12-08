@@ -51,8 +51,9 @@ try {
   const page = await browser.newPage({viewport: {width: 1440, height: 1000}, deviceScaleFactor: 2});
   await page.goto(origin + '/rig');
   await page.addStyleTag({content: '.topbar{position:static !important}'});
-  const panel = page.locator('details.translation-review');
-  await panel.locator('summary').click();
+  // Rig → Other rigs → Translation review is a lazy row (ui/row).
+  const panel = page.locator('#row-rig-translation-review');
+  await panel.locator('.row__head').click();
   const before = await sample();
   assert.ok(before.count > ready.count, 'the live show keeps sending packets');
 
@@ -144,8 +145,8 @@ try {
   const phone = await browser.newPage({viewport: {width: 390, height: 844}, deviceScaleFactor: 2});
   await phone.goto(origin + '/rig');
   await phone.addStyleTag({content: '.topbar{position:static !important}'});
-  const small = phone.locator('details.translation-review');
-  await small.locator('summary').click();
+  const small = phone.locator('#row-rig-translation-review');
+  await small.locator('.row__head').click();
   await small.getByRole('button', {name: 'Plan onto movers pars', exact: true}).click();
   await small.locator('.translation-review-results').waitFor({timeout: 30000});
   await small.scrollIntoViewIfNeeded();

@@ -30,21 +30,21 @@
 }
 
 /* Rig room atmosphere: a quiet group outline instead of the browser's
-   groove border, and room before the fixture list. */
-.rig-layout fieldset.room-dimensions {
+   groove border. */
+#view-rig fieldset.room-dimensions {
   border: var(--line-width-hair) solid var(--line-color);
   border-radius: var(--radius);
   margin: var(--space-m) 0;
   padding: var(--space-xs) var(--space-m) var(--space-m);
 }
 
-.rig-layout fieldset.room-dimensions>legend {
+#view-rig fieldset.room-dimensions>legend {
   color: var(--fg-2);
   font-size: var(--font-s);
   padding-inline: var(--space-xxs);
 }
 
-.rig-layout fieldset.room-dimensions>label {
+#view-rig fieldset.room-dimensions>label {
   margin-block-end: 0;
 }
 

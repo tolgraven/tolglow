@@ -11,7 +11,8 @@
   `beats`/`cycles` pair sets the period in beats (`bars`/`cycles` in bars).
   Aim points take legacy coordinates: Z is measured from the main truss and
   moved by `rig/stage-shift` into the rig's centred room."
-  (:require [tolglow.effects :as fx]
+  (:require [clojure.string :as str]
+            [tolglow.effects :as fx]
             [tolglow.legacy-show.colors :as colors]
             [tolglow.legacy-show.ir :as ir :refer [p]]
             [tolglow.legacy-show.rig :as rig]))
@@ -276,31 +277,31 @@
   "Cells of `tolglow.page/movement` (page [4 1] of the legacy grid)."
   (let [prio (fn [n m] (assoc m :priority n))]
     [(cell [0 0] (sweep :saw :moving-mini)
-           {:name "Sweep (saw)" :color :red :tags [:intensity]}
+           {:name "Sweep (saw)" :color :red :tags [:intensity] :effect-key :moving-mini-sweep}
            "tolglow.cue/sweep-column :moving-mini, \"sawtooth\"")
      (cell [0 1] (sweep :triangle :moving-mini)
-           {:name "Sweep (triangle)" :color :red :tags [:intensity]}
+           {:name "Sweep (triangle)" :color :red :tags [:intensity] :effect-key :moving-mini-sweep}
            "tolglow.cue/sweep-column :moving-mini, \"triangle\"")
      (cell [0 2] (sweep :random :moving-mini)
-           {:name "Sweep (random)" :color :red :tags [:intensity]}
+           {:name "Sweep (random)" :color :red :tags [:intensity] :effect-key :moving-mini-sweep}
            "tolglow.cue/sweep-column :moving-mini, \"random\"")
-     (cell [1 2] moving-cross {:name "Moving Cross" :color :red :tags [:intensity]}
+     (cell [1 2] moving-cross {:name "Moving Cross" :color :red :tags [:intensity] :effect-key :moving-dimmers}
            "tolglow.page/movement :moving-dimmers chase")
-     (cell [3 1] aim-fan {:name "Aim fan" :color :blue :tags [:movement]}
+     (cell [3 1] aim-fan {:name "Aim fan" :color :blue :tags [:movement] :effect-key :movement :end-keys #{:move-moving}}
            "tolglow.fx/aim-fan via :movement cue")
-     (cell [3 2] twirl {:name "Twirl" :color :green :tags [:movement]}
+     (cell [3 2] twirl {:name "Twirl" :color :green :tags [:movement] :effect-key :movement :end-keys #{:move-moving}}
            "tolglow.fx/twirl via :movement cue")
-     (cell [3 3] can-can {:name "Can-can" :color :yellow :tags [:movement]}
+     (cell [3 3] can-can {:name "Can-can" :color :yellow :tags [:movement] :effect-key :move-all :end-keys #{:movement}}
            "tolglow.fx/can-can, :move-all cue")
-     (cell [4 3] can-can {:name "Can-can 2" :color :yellow :tags [:movement]}
+     (cell [4 3] can-can {:name "Can-can 2" :color :yellow :tags [:movement] :effect-key :move-all :end-keys #{:movement}}
            "tolglow.fx/can-can, second :move-all cue" {:cue-suffix "-2"})
-     (cell [3 4] circle-chain (prio 4 {:name "Moving Circles" :color :green :tags [:movement]})
+     (cell [3 4] circle-chain (prio 4 {:name "Moving Circles" :color :green :tags [:movement] :effect-key :moving-circles})
            "tolglow.fx/circle-chain, ceiling")
-     (cell [3 5] crossover (prio 5 {:name "Crossover" :color :cyan :tags [:movement]})
+     (cell [3 5] crossover (prio 5 {:name "Crossover" :color :cyan :tags [:movement] :effect-key :crossover})
            "tolglow.fx/crossover-chase")
-     (cell [4 0] can-can-direction {:name "Can Can" :color :white :tags [:movement]}
+     (cell [4 0] can-can-direction {:name "Can Can" :color :white :tags [:movement] :effect-key :movement}
            "tolglow.page/movement inline direction can-can")
-     (cell [4 1] can-can-pan-tilt {:name "P/T Can Can" :color :white :tags [:movement]}
+     (cell [4 1] can-can-pan-tilt {:name "P/T Can Can" :color :white :tags [:movement] :effect-key :movement}
            "tolglow.page/movement inline pan/tilt can-can")
      (skip [5 1] "afterglow function-cue :moving-speed :movement-speed"
            "The native runtime has no movement-speed attribute yet.")
@@ -345,14 +346,20 @@
 
 (defn pointing-variables
   "Show variables the group pointing cues read, at their legacy start values.
-  `:mirror-x`/`:mirror-y` are the group's flip (-1 mirrors); the legacy flip
-  cues set them, so here they start at an X flip."
+  `:mirror-x`/`:mirror-y` are the group's flip (-1 mirrors), unmirrored until
+  a flip cue (column 7) sets them while it runs, as the legacy transform
+  variable effect did."
   []
   {:legacy-pointing
    (into {} (for [[kind {:keys [vars]}] pointing-kinds]
               [kind (into {} (for [group [:a :b]]
                                [group (merge (zipmap vars (map (comp first pointing-vars) vars))
-                                             {:mirror-x -1.0 :mirror-y 1.0})]))]))})
+                                             {:mirror-x 1.0 :mirror-y 1.0})]))]))})
+
+(def flip-effect
+  "The group flip cues' effect: it writes nothing; the cue's :variables set the
+  group's mirror while it runs (#1523)."
+  (fx/effect :pointing-flip {:name "Pointing flip" :targets []} (fx/intensity 0.0)))
 
 (defn- mirrored
   "Values with the group's mirror applied, as the legacy transform did. Only
@@ -403,6 +410,13 @@
                                [(k v suffix) value]))}
            (pointing-output kind id values))))
 
+(defn- pointing-key
+  "The legacy effect key of a head's pointing pads: `cue/pointing` keyed
+  `<id>-<head>` and `cue/pointing-lfo` the lower-cased `<name-prefix>-<head>`,
+  the same keyword, so every pad in a head's column ended the others."
+  [kind head]
+  (keyword (str (name kind) "-" (name head))))
+
 (defn pointing-page
   "Cells of `tolglow.page/pointing` for `kind`: one column per legacy moving
   head, rows for the head alone (0), with group A (1, 2 flipped) and group B
@@ -423,17 +437,23 @@
           (cell at (pointing-effect kind legacy-name (when (not= :none id) id) flip?)
                 {:name (str (name legacy-name) (when (not= :none id) (str " " (.toUpperCase (name id))))
                             (when flip? " flip"))
-                 :color (tint color (if flip? {:s -0.35} {})) :tags [:movement] :priority 20}
+                 :color (tint color (if flip? {:s -0.35} {})) :tags [:movement] :priority 20
+                 :effect-key (pointing-key kind legacy-name)}
                 legacy)))
       (for [[column legacy-name] (map-indexed vector rig/legacy-moving-names)
             :let [at [column 7] legacy (str "tolglow.cue/pointing-lfo " legacy-name " " kind)]]
         (if (empty? (rig/resolve-name legacy-name))
           (skip at legacy (str (name legacy-name) " was not patched at the 2023 gig."))
           (cell at (pointing-lfo kind legacy-name)
-                {:name (str (name legacy-name) " LFO") :color :dodgerblue :tags [:movement] :priority 30}
+                {:name (str (name legacy-name) " LFO") :color :dodgerblue :tags [:movement] :priority 30
+                 :effect-key (pointing-key kind legacy-name)}
                 legacy)))
       (for [{:keys [id row]} (rest pointing-groups)
             [offset flip] [[0 "X"] [1 "XY"]]]
-        (skip [7 (+ row offset)] (str "tolglow.cue/pointing-transform group " (name id) " flip " flip)
-              (str "Sets a show variable. Set [:legacy-pointing " kind " " id
-                   " :mirror-x/:mirror-y] instead (Compose, show variable chains, or a knob).")))))))
+        (cell [7 (+ row offset)] flip-effect
+              {:name (str (str/upper-case (name id)) " flip " flip) :color :white :tags [:movement]
+               :effect-key (keyword (str (name kind) "-" (name id) "-transform"))
+               :variables {[:legacy-pointing kind id :mirror-x] -1.0
+                           [:legacy-pointing kind id :mirror-y] (if (= "XY" flip) -1.0 1.0)}}
+              (str "tolglow.cue/pointing-transform group " (name id) " flip " flip)
+              {:cue-suffix (str "-" (name kind) "-" (name id) "-" (str/lower-case flip))}))))))

@@ -14,6 +14,7 @@
             [tolglow.event-subscribers :as subscribers]
             [tolglow.knob-candidates :as knob-candidates]
             [tolglow.knob-presets :as knob-presets]
+            [tolglow.instance-duration :as instance-duration]
             [tolglow.knobs :as knobs]
             [tolglow.registry :as registry]
             [tolglow.show :as show]
@@ -276,7 +277,7 @@
   #{:blackout/set :master/set :transport/set :param/set :param/ramp :variable/set
     :gesture/begin :gesture/sample :gesture/end :gesture/cancel :history/undo :history/redo :history/select
     :holds/clear :holds/release-session
-    :instance/end :instance/remove :instance/set-priority :instance/move-after :instances/shuffle
+    :instance/end :instance/remove :instance/set-priority :instance/move-after :instances/shuffle :instance/set-duration :instance/steps-set
     :instance/pause :instance/resume :instance/opacity-set :instance/gain-set :instance/opacity-toggle
     :instance/envelope-set :group/apply :effect-selection/configure :effect-selection/toggle
     :effect-groups/configure :effect-groups/overlay-set :effect-groups/level-set :effect-groups/assign-instance
@@ -309,7 +310,7 @@
                        (set-in-defn "tolglow/effects/group_channels.clj" 'tolglow.effects.group-channels 'operation?)
                        variations/operations surface/operations subscribers/operations knobs/operations
                        audio-lfo/operations knob-candidates/operations knob-candidates/audition-operations
-                       knob-presets/operations scene-draft/operations])]
+                       knob-presets/operations scene-draft/operations instance-duration/operations])]
     (is (< 40 (count types)) "The message types were read from apply-message")
     (is (< 80 (count ops)) "The command ops were collected")
     (is (= types (set (keys classified-types))) "Classify each new message type here, and drop removed ones")

@@ -38,7 +38,9 @@
         effective (mapping/policy model device-id cue-id
                                   (mapping/profile-defaults (:defaults connected-profile) cue-id))
         schemas (:params effect {})
-        plan (mapping/plan schemas available (:params effective) (dissoc effective :params))
+        plan (mapping/plan schemas available (:params effective)
+                           (cond-> (dissoc effective :params)
+                             (seq (:param-order effect)) (assoc :param-order (:param-order effect))))
         values (or (:params instance)
                    (merge (into {} (map (fn [[id schema]] [id (:default schema)]) schemas))
                           (:params cue) (:saved-params cue)))

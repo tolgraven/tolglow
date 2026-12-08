@@ -43,7 +43,7 @@
 (defn- writes [effect heads default-heads transform-heads]
   (concat
    (for [output (registry/output-entries (:outputs effect))]
-     {:kind :output :entry (assoc (select-keys output [:attribute :value]) :blend (or (:blend output) :replace))
+     {:kind :output :entry (assoc (select-keys output [:attribute :value :opacity :premultiplied?]) :blend (or (:blend output) :replace))
       :heads (if-let [ids (:targets output)] (into #{} (filter heads) ids) default-heads)})
    (for [transform (get-in effect [:layer :transforms])]
      {:kind :transform :entry transform :heads transform-heads})

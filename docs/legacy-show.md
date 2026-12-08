@@ -139,8 +139,8 @@ Differences from the legacy cues:
   where `tolglow.param/color` reads `:base-color`, so the light was always a
   neutral grey of `:lightness`, and the shared `:strobe-color` show variable
   only tinted the strobe pads. The import keeps the grey. Pad `[7 0]`, a blank
-  cue whose colour variable edited `:strobe-color`, is skipped: a cue cannot
-  write a show variable or tint other pads yet.
+  cue whose colour knob edited `:strobe-color`, is skipped: cue `:variables`
+  set fixed values rather than a knob, and nothing here reads `:strobe-color`.
 - `main-dimmer` put an override `cue/dimmer` (priority 11000) on `[7 1]`, then
   `param-column` replaced it on the same pad, so it never reached the grid.
   `param-column` also passed `:args [:priority 11000]` in a form `cue/auto`
@@ -160,6 +160,12 @@ Differences from the legacy cues:
 - The global `:lfo-metro-mul`/`:lfo-metro-div` rate multipliers, the
   `:strobe-dimmers` show variable (always 255 here) and the oscillators' pad
   colour animation are not carried over.
+- Not a difference: legacy effect keys carry over as cue `:effect-key`, so
+  launching a pad ends the running pad with the same key, as before. Each strobe has its own (`:strobe`,
+  `:moving-strobe`, …). A column's seven oscillator rows share one key,
+  `<group>-dimmer-effect` (legacy `cue/auto` keyed by the printed
+  `dimmer-effect` function), and every all-fixture oscillator pad on both
+  pages shares `:dimmer-effect`.
 
 ## Movement page
 
@@ -196,8 +202,12 @@ Differences from the legacy cues:
   floor 1.5 m in front of itself, and the blank step is dark.
 - `circle-chain`: circle centres are hashed per step from `:seed`; the legacy
   ring buffer filled up over the first steps, the import starts full.
-- The `:movement`/`:move-moving` end keys (launching one cue ended the other)
-  are not carried over.
+- Legacy effect keys carry over as cue `:effect-key`/`:end-keys`: launching a
+  pad ends running pads with the same key. Aim fan, Twirl and both inline Can
+  Cans share `:movement`; the two `:move-all` can-cans end `:movement` cues,
+  but not the other way round (those listed `:move-moving`, which no pad here
+  uses), and end each other. The three sweeps share `:moving-mini-sweep`. A
+  pad already releasing is left to finish.
 
 `gather-orbit` is new, from Joen's description: the heads hold a spread line,
 join on one point, circle around each other, then spread back out and repeat.
@@ -219,11 +229,17 @@ and `[5 0]` raw pan/tilt. Columns 0–6 are the legacy moving heads in order
 | 3, 4 | `…-b`, `…-b-flip` | The same for group B. |
 | 7 | `<kind>-lfo-<head>` | Each pointing variable on its own sine, with `min`, `max`, `bars` and `phase` per variable. |
 
-The group variables start at the legacy start values, and the mirrors at an X
-flip. Column 7 rows 1–4 held the legacy flip cues, which set the group's
-transform show variable. A cue cannot write a show variable yet, so those pads
-are skipped; set the mirror variables from Compose, **Show variable chains**,
-or a knob. Raw pan/tilt cannot be mirrored, as in the legacy code.
+The group variables start at the legacy start values, and the mirrors
+unmirrored. Column 7 rows 1–4 are the group flip cues (`pointing-flip-<kind>-<group>-x`
+and `-xy`): while one runs, its cue `:variables` set the group's mirror
+(`:mirror-x` −1, and `:mirror-y` −1 for XY), as the legacy transform variable
+effect did; when it ends the mirror is back. A mirror variable set by hand
+while a flip runs keeps the hand-set value. Raw pan/tilt cannot be mirrored,
+as in the legacy code, so its flip pads change nothing.
+
+Every pad in a head's column, the LFO included, shares the legacy effect key
+`<kind>-<head>` (`:aim-moving-1`, `:pt-raw-moving-mini-2`, …), so launching
+one ends the head's other pointing pad on that page.
 
 ## Effects page
 
@@ -360,8 +376,9 @@ Differences from the legacy cues:
   sparkle never read, so it is `fx-sparkle-blue` on a second pad.
 - Random bloom positions and widths ignore `:min-change` (a new value at
   least that far from the last).
-- Pads sharing a legacy effect key (all sparkles, all confetti, both stripes)
-  ended each other on launch. That is not carried over.
+- Pads sharing a legacy effect key end each other on launch, as before: all
+  sparkles (`:sparkle`), all confetti (`:confetti`), both stripes (`:stripe`),
+  the pinstripes (`:pinstripe`) and the six whole-rig blooms (`:bloom`).
 
 ## Effects 2 page
 
@@ -405,18 +422,16 @@ an unlooped chase (Chase osc and rand) is blank outside its elements.
   dimmer goes to full, highest-takes-precedence, as `dimmer-effect` did.
 - **Colours.** Colour steps replace, as Afterglow colour effects did. Blank
   steps, and steps for the strips, the tube and `:moving-beam` (never a
-  fixture name, in the legacy config either), keep their place and timing but
-  leave the chase's colour targets black: a native colour write cannot pass
-  a fixture through to the cues beneath.
+  fixture name, in the legacy config either), keep their place and timing and
+  leave the chase's colour targets to the cues beneath, crossfading with the
+  step fade, as before.
 - **blanker-blacker** only darkens, so its colour output is a grey mask that a
   layer transform multiplies the colour beneath by: blank steps do pass
   through and black steps fade it to black. Its second step, a global dimmer
   at 0, was highest-takes-precedence and changed nothing; it is blank here.
 - **Shoot pads** launch as four-beat one-shots (`:launch-mode :one-shot`, the
-  effect's `:duration`), fading in over a beat. The legacy one-shot faded in
-  from the lighting beneath; a native envelope only scales the cue's own
-  colour, so here the look beneath drops out at launch and the shoot rises
-  from black (Shoot black has no fade). `tolglow.cue/one-shot` ran a
+  effect's `:duration`), crossfading in from the lighting beneath over a beat
+  (`:fade :mix`), as the legacy one-shot did. `tolglow.cue/one-shot` ran a
   fade-in, four beats and a fade-out as a chase; its fade-out was cut short
   when the chase ended, as the one-shot's release is here.
 
@@ -444,6 +459,9 @@ Differences from the legacy cues:
 - Sparkles drew per frame; here each head draws once per `fade-time` (at its
   own offset) with the chance of at least one legacy spark in that time,
   hashed from the head, the slot and `:seed`.
+- Pads sharing a legacy effect key end each other on launch, as before: the
+  three Chase Tests (`:chase`), the three colour chases (`:color-chase`) and
+  the six shoots (`:shoot`). The other chases keep their own keys.
 
 ## Colour pages
 
@@ -460,10 +478,11 @@ with `color/like`; the import takes the named colour. The `:cob`, `:strip` and
 `:tube` columns (page `[0 1]`) and `:moving-3`/`:moving-4` (page `[1 1]`) are
 skipped: never patched at the gig.
 
-Colour cues for one group shared a legacy effect key, so launching one ended
-the colour running in its column. Tolglow has no such exclusive group: the
-higher priority wins and the other cue keeps running beneath. Column 0 and
-row 0 all run at priority 0, so there the last launched colour wins.
+Colour cues for one group shared a legacy effect key, `<group>-color`
+(`:color` for all fixtures), and still do: launching one ends the colour
+running in its column. Colours in different columns run together, and the
+higher priority wins where groups overlap. Column 0 and row 0 all run at
+priority 0, so there the last launched colour wins.
 
 ## Modulator page
 
@@ -504,8 +523,8 @@ Each cue writes the channel's native attribute untargeted, so it reaches
 exactly the heads with that channel, and uses the main dimmer page's
 oscillators and variables (DMX bounds as unit levels). Like `fx/channel` it
 replaces what is beneath, at priority 10. The legacy rows of one channel
-shared an effect key (both `:white` columns too), so launching one ended the
-others; here they stack by launch order.
+shared an effect key (both `:white` columns too), and still do: launching one
+ends the others with the same key, `<channel>-channel`.
 
 Skipped: amber and UV (no gig fixture had them), fog and focus (likewise),
 movement speed (no native attribute), and the whole pixTol page (the strips

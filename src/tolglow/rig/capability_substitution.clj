@@ -74,8 +74,9 @@
 (defn- addressed? [target-id {:keys [targets]}]
   (or (nil? targets) (some #{target-id} targets)))
 
-(defn- constant-output? [{:keys [evaluate inputs frame-only?]}]
-  (and evaluate (empty? inputs) (not frame-only?)))
+(defn- constant-output? [{:keys [evaluate inputs frame-only? evaluate-opacity premultiplied?]}]
+  ;; A mixed write is not a constant look to replace at full strength (#1520).
+  (and evaluate (empty? inputs) (not frame-only?) (nil? evaluate-opacity) (not premultiplied?)))
 
 (defn- footprint-problem [effect outputs target-id throws]
   (let [aim (last (filter #(and (= :aim (:attribute %)) (addressed? target-id %)) outputs))]

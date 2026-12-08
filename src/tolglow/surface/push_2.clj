@@ -66,6 +66,7 @@
             [afterglow.control.devices.push-view :as push-view]
             [afterglow.control.views :as views]
             [tolglow.surface.action-bindings :as action-bindings]
+            [tolglow.surface.preference-confirm :as preference-confirm]
             [tolglow.surface.velocity-target :as velocity-target]
             [tolglow.surface.cue-grid :as cue-grid]
             [tolglow.surface.descriptor :as descriptor]
@@ -117,7 +118,9 @@
   the vector takeover ::push/vector, its button LEDs ::vector-sent and the
   display view it last decorated ::vector-shown."
   [::push/grid ::grid-sent ::knob-sent ::push/capture ::push/vector ::vector-sent ::vector-shown ::period-sent
-   ::velocity-held ::velocity-sent action-bindings/held-key ::studio/studio])
+   ::velocity-held ::velocity-sent action-bindings/held-key ::studio/studio
+   ::preference-confirm/pressed ::preference-confirm/confirm ::preference-confirm/below ::preference-confirm/view-below ::preference-confirm/drawn
+   ::preference-confirm/flashed ::preference-confirm/sent-value])
 
 (defn expression-device-id
   "The expressive mapping ID of a session: :mapping-id, else the session ID."
@@ -924,7 +927,14 @@
                              :mode mode
                              :button (fn [{:keys [type channel controller value]}]
                                        (when (and (= :control-change type) (= 0 channel))
-                                         [controller (pos? (or value 0))]))}))))
+                                         [controller (pos? (or value 0))]))})
+      ;; A like/dislike/keep press shows what it counted for and flashes its button (#838).
+      true
+      (preference-confirm/wrap {:button (fn [{:keys [type channel controller value]}]
+                                          (when (and (= :control-change type) (= 0 channel) (pos? (or value 0))) controller))
+                                :address (fn [cc] {:controller cc})
+                                :palette preference-confirm/push-palette
+                                :display? (some? (:display options))}))))
 
 (def grid-state push/grid-state)
 

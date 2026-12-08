@@ -28,6 +28,37 @@
   font-size: var(--font-xs);
 }
 
+/* What a group says while it has no rows. */
+.row-group__empty {
+  color: var(--muted);
+  font-size: var(--font-s);
+  margin: 0;
+  padding: var(--space-xs) var(--space-s);
+}
+
+/* The one thing a group can add ("Add truss"), at the end of its heading
+   without making the heading taller than a plain one. */
+.row-group__action {
+  margin-block: calc(-1 * var(--space-xs));
+  margin-inline-start: auto;
+}
+
+.row-group__action > :is(button, .button) {
+  font-size: var(--font-xs);
+  min-block-size: 0;
+  padding-block: var(--space-xxs);
+}
+
+@media (any-pointer: coarse) {
+  .row-group__action {
+    margin-block: 0;
+  }
+
+  .row-group__action > :is(button, .button) {
+    min-block-size: var(--control-h);
+  }
+}
+
 .row {
   --row-peek-delay: 250ms;
   border-block-end: var(--line-width-hair) solid var(--line-color);
