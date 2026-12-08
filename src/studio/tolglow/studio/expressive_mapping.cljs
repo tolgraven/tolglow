@@ -9,7 +9,7 @@
             [tolglow.studio.ui.status :as ui-status]))
 
 (def ^:private badge-tones
-  {"Automatic" :success "Manual" :info "Partial" :warning})
+  {"Automatic" :success "Fallback" :success "Manual" :info "Partial" :warning})
 
 (def device-kinds [["push-3" "Push 3 · MPE"] ["seaboard-m" "Seaboard M"] ["mpe" "Generic MPE"]])
 
@@ -245,7 +245,9 @@
   (let [preview (:preview s) policy (scoped-policy db) mode (parameter-mode policy param)
         mappings (filter #(= (wire-id param) (wire-id (:param %))) (:mappings preview))
         reasons (filter #(= (wire-id param) (wire-id (:param %))) (concat (:disabled-reasons preview) (:diagnostics preview)))
-        status (cond (and (seq mappings) (seq reasons)) "Partial" (seq reasons) "Off" (some #(= "explicit" (:origin %)) mappings) "Manual" (seq mappings) "Automatic" :else "Unmapped")
+        status (cond (and (seq mappings) (seq reasons)) "Partial" (seq reasons) "Off" (some #(= "explicit" (:origin %)) mappings) "Manual"
+                     (and (seq mappings) (every? #(= "fallback" (name (:origin % ""))) mappings)) "Fallback"
+                     (seq mappings) "Automatic" :else "Unmapped")
         values (bindings (get-in policy [:params param]))
         samples (keep #(get-in % [:values param]) (:samples preview))]
     [:article.expressive-param {:data-param (wire-id param)}
@@ -261,7 +263,10 @@
        [:div.expressive-assignment
         [:span (str/join " + " (map #(axis-label (:axis %)) mappings))]
         (when (every? number? samples) [widgets/sparkline samples])
-        [:span.small.muted (str/join " → " (map #(widgets/value-label schema %) [(first samples) (last samples)]))]])
+        [:span.small.muted (str/join " → " (map #(widgets/value-label schema %) [(first samples) (last samples)]))]
+        ;; #1431: a cue with no conventionally named parameter still gets expression.
+        (when (= "Fallback" status)
+          [:span.small.muted "No named match, so this free axis took the next number parameter. Turn it off to pass the axis on."])])
      (for [[i reason] (map-indexed vector reasons)] ^{:key i}
        [:p.expressive-reason (case (:code reason)
                               "policy-disabled" "Expression is disabled by this device or cue. Notes still launch and release cues."

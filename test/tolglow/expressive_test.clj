@@ -208,3 +208,21 @@
           (@receive [0x81 60 0])
           (is (= :releasing (get-in @(:state runtime) [:model :instances id :phase])))))
       (finally (session/close! device) (reset! (:devices runtime) {}) (show/stop! runtime)))))
+
+(deftest every-demo-cue-gets-expression-or-an-explicit-opt-out
+  ;; #1431: on Push 3 (all four axes) and Push 2 (strike and pressure), every
+  ;; demo cue maps at least one parameter, or its policy turns expression off.
+  (let [model (demo/model)
+        opted-out (assoc-in model [:settings :expressive :devices "push-main" :cues :flash] {:enabled? false})]
+    (doseq [[kind axes] [[:push-3 nil] [:mpe [:strike :pressure]]]
+            cue-id (keys (get-in model [:registry :cues]))
+            :let [request (cond-> {:device-id "push-main" :cue-id cue-id :device-kind kind} axes (assoc :axes axes))
+                  plan (expressive/preview model request)]]
+      (is (or (seq (:mappings plan)) (false? (get-in plan [:policy :enabled?])))
+          (str kind " " cue-id " has no expression: " (pr-str (select-keys plan [:schemas :diagnostics])))))
+    (let [plan (expressive/preview opted-out {:device-id "push-main" :cue-id :flash :device-kind :push-3})]
+      (is (empty? (:mappings plan)))
+      (is (false? (get-in plan [:policy :enabled?])) "the opt-out is explicit"))
+    (let [{:keys [mappings]} (expressive/preview model {:device-id "push-main" :cue-id :sweep :device-kind :push-3})]
+      (is (= [[:width :pressure :fallback]] (mapv (juxt :param :axis :origin) mappings))
+          "a cue without a conventional name falls back to its numeric parameter"))))
