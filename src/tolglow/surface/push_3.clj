@@ -1025,13 +1025,16 @@
       (or (seq roles-by-button) (seq idle))
       (roles/with-roles {:roles-by-button roles-by-button :idle idle :layout (:layout options)
                          :palette (:palette (merge default-leds (:pad-leds options)))
-                         :save-status (:save-status options)})
+                         :save-status (:save-status options)
+                         :learning? (get options action-bindings/learning-key)})
       ;; Outermost: a bound button runs its registry action and nothing else.
       ;; The show's stored bindings apply live, so the wrap is always there.
       true
       (action-bindings/wrap {:bindings (or action-bindings {})
                              :kind :push-3 :free? binding-free?
                              :learning? (get options action-bindings/learning-key)
+                             ;; Learn's own button ends learn instead of being learned (#1447).
+                             :learn-pass (into #{} (keep (fn [[id role]] (when (= :learn role) id))) roles-by-button)
                              :mode mode
                              :button (fn [{:keys [type control-id pressed?]}]
                                        (when (= :button type) [control-id (boolean pressed?)]))}))))

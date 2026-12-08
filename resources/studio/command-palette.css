@@ -4,6 +4,7 @@ dialog.command-palette{width:min(44.2858rem,calc(100vw - 2.2858rem));max-width:m
 .palette-search input{flex:1;min-width:0;border:0;background:none;color:var(--text);font-size:var(--font-l);padding:.4286rem .2858rem;outline:none}
 .palette-mode{border:var(--line-width-hair) solid var(--line);background:none;color:var(--muted);border-radius:.4286rem;font-size:var(--font-xxs);padding:.2858rem .5715rem;white-space:nowrap}
 .palette-mode[aria-pressed=true]{color:var(--accent);border-color:#536348;background:#2a3326}
+.palette-binding{border:var(--line-width-hair) solid #536348;color:var(--accent);background:#2a3326;border-radius:.4286rem;font-size:var(--font-xxs);padding:.2858rem .5715rem;white-space:nowrap}
 .palette-list{list-style:none;margin:0;padding:.4286rem;max-height:min(30rem,60vh);overflow:auto}
 .palette-list li{display:flex;align-items:center;gap:.7143rem;padding:.5715rem .7143rem;border-radius:.5rem;font-size:var(--font-s);cursor:pointer}
 .palette-list li.selected{background:#2a3326}

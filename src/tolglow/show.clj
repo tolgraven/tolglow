@@ -328,7 +328,7 @@
         held (into #{} (remove #(contains? admitted %)) (keys configs))]
     (cond-> video (seq held) (assoc :held-sources held))))
 
-(declare device-reconnect-view push-mode-view controller-session-view controller-learn-view controller-learning? controller-learned! studio-intent-view push-save! save-show!)
+(declare device-reconnect-view push-mode-view controller-session-view controller-learn-view controller-learning? controller-learned! controller-learn-toggle! studio-intent-view studio-claimant push-save! save-show!)
 
 (defn project-snapshot [runtime {:keys [model output status modulation-view parameter-samples] :as snapshot}]
   (let [sources (parameter-sources/source-index model (assoc parameter-samples :diagnostics (:diagnostics modulation-view)))
@@ -6945,12 +6945,24 @@
   controller-learn-ms, the next press of a free button on any connected Push
   or free control of a generic MIDI session
   runs nothing; it is published at [:status :controller-learn :learned] as
-  {:device-kind :control :session-id :at} for Studio to bind, and learn ends."
-  [runtime {:keys [on?]}]
+  {:device-kind :control :session-id :at} for Studio to bind, and learn ends.
+  With :pick? true (a Push's Learn button, #1447) the learned control also
+  carries :pick? and the Studio claimant's :tab-id, so that tab opens the
+  palette to pick its action."
+  [runtime {:keys [on? pick?]}]
   (let [now (now-ms runtime)]
     (swap! (:controller-learn runtime)
-           #(if (true? on?) (assoc (dissoc % :learned) :until (+ now controller-learn-ms) :started now) (dissoc % :until)))
+           #(if (true? on?)
+              (-> % (dissoc :learned) (assoc :until (+ now controller-learn-ms) :started now :pick? (true? pick?)))
+              (dissoc % :until :pick?)))
     {:status :accepted :learning? (true? on?)}))
+
+(defn- controller-learn-toggle!
+  "A Push's Learn button (#1447): end a pick it armed, else arm one (over a
+  learn a Studio row started, whose capture then just finds no press)."
+  [runtime]
+  (let [{:keys [pick?]} @(:controller-learn runtime)]
+    (controller-learn! runtime {:on? (not (and pick? (controller-learning? runtime nil))) :pick? true})))
 
 (defn- controller-learned! [runtime session-id {:keys [device-kind control time-ms]}]
   (let [learn (:controller-learn runtime)
@@ -6958,16 +6970,18 @@
     (swap! learn (fn [{:keys [until] :as current}]
                    (if (and until (< (or time-ms (now-ms runtime)) until))
                      (do (reset! result :accepted)
-                         (-> current (dissoc :until)
-                             (assoc :learned {:device-kind device-kind :control control :session-id session-id
-                                              :at (or time-ms (now-ms runtime))})))
+                         (-> current (dissoc :until :pick?)
+                             (assoc :learned (cond-> {:device-kind device-kind :control control :session-id session-id
+                                                      :at (or time-ms (now-ms runtime))}
+                                               (:pick? current) (assoc :pick? true :tab-id (studio-claimant runtime))))))
                      (do (reset! result :rejected) current))))
     {:status @result}))
 
 (defn- controller-learn-view [runtime now]
   (when-let [learn (some-> (:controller-learn runtime) deref not-empty)]
     (cond-> (select-keys learn [:learned])
-      (and (:until learn) (< now (:until learn))) (assoc :learning? true :until (:until learn)))))
+      (and (:until learn) (< now (:until learn))) (assoc :learning? true :until (:until learn))
+      (and (:until learn) (< now (:until learn)) (:pick? learn)) (assoc :pick? true))))
 
 (defn- controller-session-view
   "{session-id kind} for each connected session that learns and runs stored
@@ -7520,9 +7534,14 @@
                                                              record? (= :composition/record (:op command))
                                                              velocity-target? (= :expressive/velocity-target (:op command))
                                                              learned? (= :controllers/learned (:op command))
+                                                             learn-toggle? (= :controllers/learn-toggle (:op command))
                                                              reply (cond
                                                                      learned?
                                                                      (doto (promise) (deliver (controller-learned! runtime id command)))
+
+                                                                     learn-toggle?
+                                                                     ;; A Push's Learn button (#1447): the learned control opens Studio's palette.
+                                                                     (doto (promise) (deliver (controller-learn-toggle! runtime)))
 
                                                                      velocity-target?
                                                                      ;; Hold the velocity button and touch an encoder (#470).
