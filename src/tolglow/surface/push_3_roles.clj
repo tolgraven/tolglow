@@ -19,6 +19,10 @@
     session replaces or turns off a default; a button an action binding
     (#1326) or another part takes is not given its role.
 
+  Save (CC 82) saves the show again where it was last saved by hand,
+  through the show's {:op :show/save}; it shows green for save-flash-ms
+  when saved and red when refused (no save yet, or a write error).
+
   Role buttons light in their role colour, the palette entry nearest it
   (:pad-leds :palette); other buttons no part uses get the backlight, a
   dim blue written into palette slot backlight-slot at connect (#1439), so
@@ -96,13 +100,19 @@
                                    (sort-by key (:instances model))))
                  :on? #(boolean (some (fn [i] (not= :releasing (:phase i))) (vals (:instances %))))}
    :tap-tempo {:color [1 0.6 0] :off-color (mapv #(* 0.35 %) [1 0.6 0]) :tap? true}
+   :save {:color [0 1 0] :off-color (mapv #(* 0.35 %) [0 1 0]) :saved? true
+          :command (fn [_] {:op :show/save})}
    :transport {:color (:transport colors) :off-color (mapv #(* 0.35 %) (:transport colors))
                :command (fn [model] {:op :transport/set :transport {:playing? (not (get-in model [:transport :playing?]))}})
                :on? #(boolean (get-in % [:transport :playing?])) :path [:transport :playing?]}})
 
 (def default-roles
   "Factory button -> role."
-  {:lock :blackout :play :transport :stop-clip :release-all :tap-tempo :tap-tempo})
+  {:lock :blackout :play :transport :stop-clip :release-all :tap-tempo :tap-tempo :save :save})
+
+(def save-flash-ms
+  "How long Save shows its result: green when saved, red when refused."
+  1000)
 
 (def tap-window-ms
   "Taps further apart than this start a new count."
@@ -158,6 +168,7 @@
       (let [[taps bpm] (tap (get-in state [::taps control-id] []) (:time-ms envelope 0))]
         {:state (assoc-in state [::taps control-id] taps)
          :commands (if bpm (push/fence model [{:op :transport/set :transport {:bpm bpm}}]) [])})
+      (nil? (:path role)) {:state state :commands (if-let [c ((:command role) model)] (push/fence model [c]) [])}
       :else
       ;; A second press before the owner applied the first toggles from what the first asked for.
       (let [[asked asked-for] (get-in state [::asked control-id])
@@ -170,8 +181,10 @@
 
 (defn- role-value
   "The palette value role's button shows now."
-  [palette role model time]
-  (let [on? (if (:tap? role)
+  [palette role model time saved]
+  (let [{:keys [status at]} (when (:saved? role) saved)
+        result (when (and status at time (< (- time at) save-flash-ms)) status)
+        on? (if (:tap? role)
               ;; A pulse at the show's tempo, the first fifth of each beat.
               (let [bpm (get-in model [:transport :bpm])]
                 (and (number? bpm) (pos? bpm) (< (mod (/ (* (double (or time 0)) bpm) 60000.0) 1.0) 0.2)))
@@ -180,10 +193,12 @@
         dark? (and blink? (odd? (quot (long (or time 0)) blink-ms)))]
     (cond
       dark? 0
+      (= :accepted result) (push/nearest-palette-index palette (:color role))
+      result (push/nearest-palette-index palette (:danger colors))
       on? (push/nearest-palette-index palette (:color role))
       :else (push/nearest-palette-index palette (:off-color role (:color role))))))
 
-(defn- role-feedback [{:keys [roles-by-button idle layout palette]} underlying state model envelope]
+(defn- role-feedback [{:keys [roles-by-button idle layout palette save-status]} underlying state model envelope]
   (let [base (or (when underlying (underlying state model envelope)) {:state state})
         current (:state base state)
         sent (::sent state {})
@@ -199,7 +214,7 @@
                       (merge (into {} (map (fn [id] [id (message id idle-value)])) (concat idle bound))
                              (into {} (keep (fn [[id role]]
                                               (when-not (contains? stored id)
-                                                [id (message id (role-value palette (get roles role) model (:time-ms envelope)))])))
+                                                [id (message id (role-value palette (get roles role) model (:time-ms envelope) (when save-status (save-status))))])))
                                    roles-by-button)))
         ready? (and (:ready? current true) (nil? (:fault current)))
         messages (when ready? (mapv val (filter (fn [[id m]] (not= m (get sent id))) (sort-by key desired))))]
@@ -221,7 +236,8 @@
 
 (defn with-roles
   "Wrap a Push 3 profile with factory roles. options: :roles-by-button
-  (session-roles), :idle (buttons to backlight), :layout and :palette."
+  (session-roles), :idle (buttons to backlight), :layout, :palette and
+  :save-status (-> the show's last Push save {:status :at}, or nil)."
   [profile options]
   (let [{:keys [input feedback stop]} profile]
     (assoc profile

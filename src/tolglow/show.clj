@@ -328,7 +328,7 @@
         held (into #{} (remove #(contains? admitted %)) (keys configs))]
     (cond-> video (seq held) (assoc :held-sources held))))
 
-(declare device-reconnect-view push-mode-view controller-session-view controller-learn-view controller-learning? controller-learned! studio-intent-view)
+(declare device-reconnect-view push-mode-view controller-session-view controller-learn-view controller-learning? controller-learned! studio-intent-view push-save! save-show!)
 
 (defn project-snapshot [runtime {:keys [model output status modulation-view parameter-samples] :as snapshot}]
   (let [sources (parameter-sources/source-index model (assoc parameter-samples :diagnostics (:diagnostics modulation-view)))
@@ -1078,7 +1078,7 @@
       ;; Shared parameter-visualization frames (#625), started by the first view.
       :parameter-frames (delay (parameter-frames/create (merge {:snapshot! #(deref (:state @runtime-ref))}
                                                                (:parameter-frames options))))
-      :connections owned :midi-provider midi-provider :devices (atom {}) :device-reconnects (atom {}) :controller-learn (atom {}) :studio-link (atom {})
+      :connections owned :midi-provider midi-provider :devices (atom {}) :device-reconnects (atom {}) :controller-learn (atom {}) :studio-link (atom {}) :push-save (atom nil)
       ;; Studio reconnect of MIDI controller sessions (#928).
       :device-recipes (atom {}) :device-reconnect-state (atom {:connecting #{}})
       ;; Session IDs whose ports are opening, outside the device monitor (#1318).
@@ -6120,6 +6120,16 @@
                                    (catch Exception error {:status :rejected :message (.getMessage error)})))))
        reply)
 
+     (and (= :command type) (= :show/save (keyword (:op payload))))
+     ;; File IO, off the caller's thread (a Push press holds its session lock).
+     (let [reply (promise)]
+       (send-off push-mode-queue
+                 (fn [_] (deliver reply (try (if @(:running runtime)
+                                               (push-save! runtime payload)
+                                               {:status :rejected :code :stopped :message "Show stopped"})
+                                             (catch Exception error {:status :rejected :message (.getMessage error)})))))
+       reply)
+
      :else (enqueue-owner! runtime type payload authority options)))
 
 (defn- enqueue-owner! [runtime type payload authority {:keys [checkpoint-request staged-outcome? sidecar-directory timeline-restore?]}]
@@ -7082,6 +7092,31 @@
       (cond-> {:seq (:seq ack) :action (:action intent)}
         (:message ack) (assoc :message (:message ack))))))
 
+(defn push-save!
+  "Save the show again where it was last saved by hand (#1447), for the
+  Push 3 Save button ({:op :show/save}). Refused without such a save, and
+  from agents and the scheduler. The result, with :at, is kept for the
+  button's light (push-save-status)."
+  [runtime {:keys [source command-id]}]
+  (let [owner (some-> (:recovery runtime) deref)
+        show-id (:show-id (:model @(:state runtime)))
+        file (when owner (recovery/latest-file owner show-id :named))
+        result (cond
+                 (#{:agent :scheduler} (keyword (:adapter source)))
+                 {:status :rejected :code :human-only :message "Saving from a controller stays with people"}
+                 (nil? file)
+                 {:status :rejected :code :no-save-path :message "Save the show once from Studio; then Save saves it there again"}
+                 :else
+                 (try {:status :accepted :path (str (save-show! runtime (.getPath ^java.io.File file)))}
+                      (catch Exception error {:status :rejected :code :save-failed :message (.getMessage error)})))]
+    (reset! (:push-save runtime) (assoc (select-keys result [:status :code]) :at (now-ms runtime)))
+    (cond-> result command-id (assoc :command-id command-id))))
+
+(defn push-save-status
+  "The last Push save {:status :code :at}, or nil."
+  [runtime]
+  (some-> (:push-save runtime) deref))
+
 (defn push-mode-set!
   "Move connected Push sessions to a mode of tolglow.studio.actions/modes
   (#1326) by pressing their overlay buttons, as a player would: the open
@@ -7405,6 +7440,8 @@
                       ;; The Push Studio mode reads the claiming tab's report (#1415).
                       (and (#{:push-2 :push-3} kind) (map? (:studio-mode options)))
                       (update :studio-mode assoc :report #(studio-report runtime) :refusal #(studio-refusal runtime))
+                      ;; The factory Save button's light (#1447).
+                      (= :push-3 kind) (assoc :save-status #(push-save-status runtime))
                       (or push-2-surface? push-3-surface? (= :midi kind))
                       (assoc action-bindings/learning-key (fn [time-ms] (controller-learning? runtime time-ms)))
                       ;; Capture runs outside the session lock, after the press (#671).
@@ -7452,6 +7489,8 @@
                                                              deferred? (or period-edit? quantized?
                                                                            ;; Pressing this Push's own overlay buttons needs its lock (#1326).
                                                                            (= :push/mode-set (:op command))
+                                                                           ;; A Push save writes a file; never under the session lock (#1447).
+                                                                           (= :show/save (:op command))
                                                                            (and x-touch? gesture?
                                                                                 (or (= :gesture/sample (:op command))
                                                                                     (::x-touch/retried-begin? command))))
