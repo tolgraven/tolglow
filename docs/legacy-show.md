@@ -48,7 +48,9 @@ the import runs it: each builder family is restated as a portable effect
 
 - **Pages.** Each legacy 8×8 page is one Tolglow page, and each cue sits on its
   legacy pad. Legacy rows count from the bottom (the Push's pad order), Tolglow
-  rows from the top, so legacy `[x y]` is Tolglow `[x (- 7 y)]`.
+  rows from the top, so legacy `[x y]` is Tolglow `[x (- 7 y)]`. A page with no
+  cue on the gig rig (the pixTol channel page) is left out of the model; its
+  pads still appear in `cells` with their skip reasons.
 - **Parameters.** Cue variables keep their names, defaults and ranges. A
   `beats`/`cycles` pair (or `bars`/`cycles`) sets an oscillator's period;
   turning it changes the speed from the phase already reached. DMX levels

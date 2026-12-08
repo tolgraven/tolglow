@@ -75,7 +75,8 @@
 
 (defn model
   "The show model: the gig rig, every imported effect and cue, and one page
-  per legacy page."
+  per legacy page that has at least one cue (the pixTol channel page has
+  none on the gig rig)."
   []
   (let [base (control-model/new-show
               {:show-id :legacy-show :rig (gig/rig)
@@ -91,7 +92,7 @@
                             {:id id :name name
                              :cells (into {} (for [c cells :when (:effect c)]
                                                [(grid-cell (:at c)) (cue-id page c)]))}))
-                with-cues pages)
+                with-cues (filter #(some :effect (:cells %)) pages))
         (update :variables merge (movement/pointing-variables)))))
 
 (def config

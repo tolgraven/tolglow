@@ -33,7 +33,7 @@
   (let [pages (:pages @model)]
     (is (= #{:main-dimmer :main-dimmer-units :movement :pointing-aim :pointing-dir :pointing-pt
              :pointing-pt-raw :effects :effects-2 :color :color-units :channels-color
-             :channels-global :modulator :channels-pixtol}
+             :channels-global :modulator}
            (set (keys pages))))
     (is (= :aim-fan (get-in pages [:movement :cells [3 6]])) "Legacy [3 1], counted from the top")
     (is (= :gather-orbit (get-in pages [:movement :cells [7 7]])))
