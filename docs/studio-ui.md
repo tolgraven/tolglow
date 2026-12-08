@@ -792,6 +792,7 @@ Some buttons have a fixed role out of the box:
 | Stop Clip (CC 29) | End every running launch; each releases as authored | orange while anything runs |
 | Session (CC 51) | Open the cue grid in Select (Duplicate, CC 88: Reorder; Page Left/Right: page) | the grid's button LEDs |
 | Browse (CC 111) | Open the Push Studio mode; the upper display row switches views | lit while open |
+| User (CC 59) | Open the User page: each pad runs the action stored for it (`:pad-1`, top left, to `:pad-64`), lit in its category colour. With Learn armed, a pad pressed there opens the palette to bind it. Browse switches to the Studio page; User again closes | lit while the User page is open |
 
 The show reports the colour each Push 3 button shows at `[:status :push-buttons]`
 as `{session-id {button-id "#rrggbb"}}` (#1439), for a Studio mirror. Dark buttons
