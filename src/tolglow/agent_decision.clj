@@ -310,6 +310,34 @@
     {:decision (into {} (remove (fn [[k v]] (and (#{:events :cancel :move :configure :author :inspect} k) (empty? v)))) decision)
      :errors (vec errors)}))
 
+(defn record!
+  "List decision's outcome (result, a receipt) for Studio (#853), as
+  show/record-agent-decision! keeps it: who, what it did, and what became of
+  it. decide! and decide-act! call it for every outcome but an inspect-only
+  decision; show calls it for a decide tool call whose IDs did not resolve."
+  [runtime session decision result]
+  (let [session (if (keyword? session) (name session) (str session))
+        model (:model @(:state runtime))]
+    (show/record-agent-decision!
+     runtime
+     (cond-> {:command-id (str session "/" (:id decision)) :decision-id (:id decision) :session session
+              :parts (into {} (for [[k part] [[:author :author] [:configure :configure] [:cancel :cancel]
+                                              [:move :move] [:post :events]]
+                                    :let [n (count (when (sequential? (get decision part)) (get decision part)))]
+                                    :when (pos? n)]
+                                [k n]))
+              :status (:status result)
+              :epoch (:epoch model)
+              :at-beat (get-in model [:transport :beat])}
+       (string? (:note decision)) (assoc :note (subs (:note decision) 0 (min 280 (count (:note decision)))))
+       (:code result) (assoc :code (:code result))
+       (:message result) (assoc :message (:message result))
+       (seq (:event-ids result)) (assoc :event-ids (mapv str (:event-ids result)))
+       (seq (:authored result)) (assoc :authored (mapv #(select-keys % [:kind :id :version]) (:authored result)))
+       (seq (:configured result)) (assoc :configured (count (:configured result)))
+       (:path (first (:errors result))) (assoc :path (:path (first (:errors result))))
+       (get-in result [:details :path]) (assoc :path (get-in result [:details :path]))))))
+
 (defn decide!
   "Check decision for session and submit it as one :schedule/decide owner
   command. Returns the owner's receipt, or {:status :rejected :code ..
@@ -359,8 +387,10 @@
                   (seq (:move decision)) (assoc :move (vec (:move decision)))
                   (seq (:events decision)) (assoc :events (vec (:events decision))))
         cached (get-in model [:control :history command-id])
-        refused (when-not cached (refusals model decision opts))]
-    (cond
+        refused (when-not cached (refusals model decision opts))
+        result
+        (try
+        (cond
       ;; A repeated delivery: its basis has moved on because of the decision
       ;; itself, so answer from the owner's history before any host check.
       cached
@@ -417,7 +447,19 @@
                 reply (show/submit! runtime :command
                                     (cond-> command (or (:record opts) (:expected-revision opts)) (assoc :expected-revision revision)))
                 ack (wait reply)]
-            (cond-> ack (seq receipts) (assoc :authored receipts))))))))
+            (cond-> ack (seq receipts) (assoc :authored receipts))))))
+          (catch Exception error
+            (record! runtime session decision {:status :rejected :code :failed :message (ex-message error)})
+            (throw error)))]
+    ;; Studio lists each decision as its latest outcome: a repeat records
+    ;; only what changed (a queued decision the owner has since answered) or
+    ;; a conflict.
+    (when (or (not cached)
+              (= :command-id-conflict (:code result))
+              (let [prior (some #(when (= command-id (:command-id %)) %) (some-> (:agent-decisions runtime) deref))]
+                (and prior (not= (:status prior) (:status result)))))
+      (record! runtime session decision result))
+    result))
 
 (def chat-scopes
   "What a chat session's decide tool holds: what its other tools already
@@ -438,14 +480,19 @@
         acts? (some #(seq (get decision %)) [:author :configure :cancel :move :events])]
     (cond
       (seq errors)
-      {:status :rejected :code (:code (first errors)) :message (:message (first errors)) :errors errors}
+      (let [refused {:status :rejected :code (:code (first errors)) :message (:message (first errors)) :errors errors}]
+        (when (and (:session opts) (:id decision)) (record! runtime (:session opts) decision refused))
+        refused)
       ;; Only asks: nothing reaches the owner, so no scope beyond reading and
       ;; no ID record (an inspect-only decision's id means nothing). Views
       ;; are read live; a :pending decision carries none.
       (not acts?)
       (if (seq inspect)
         {:status :accepted :inspect (show/decision-inspection runtime inspect)}
-        {:status :rejected :code :invalid-decision :message "A decision needs an author, configure, cancel, move, post or inspect part"})
+        (let [refused {:status :rejected :code :invalid-decision
+                       :message "A decision needs an author, configure, cancel, move, post or inspect part"}]
+          (when (and (:session opts) (:id decision)) (record! runtime (:session opts) decision refused))
+          refused))
       :else
       (let [ack (decide! runtime (dissoc decision :inspect) (dissoc opts :decision-id))]
         ;; The views read the show as the decision left it.

@@ -2069,7 +2069,23 @@ cue, instance, schedule, lighting; at most 4) changes nothing: the receipt
 carries the views under `:inspect`, read from the same projections as
 `inspect_show`, `inspect_schedule` and `inspect_lighting` after the rest of
 the decision applied (`show/decision-inspection`). A decision that only
-inspects never reaches the owner. The tool
+inspects never reaches the owner.
+
+Studio's Perform view lists the latest 24 decisions, newest first, in the
+Autonomy group's "Agent decisions" row: the agent's note (or what the
+decision did), its parts, the session and the bar, and, opened, what became
+of it (applied, queued, or refused at a named part with the reason), the
+events it posted and the looks it published. The row's square is the latest
+outcome, amber while an earlier one in the list was refused. Every outcome is
+listed, host and lowering refusals and unresolved IDs included, except an
+inspect-only decision: `agent-decision/record!` keeps it with
+`show/record-agent-decision!` in the runtime (not the show; not saved), and
+the projection shows only the current show session's. A queued decision that
+is sent again after the owner answered shows the answer. The
+REPL reads the same list as `(:agent-decisions (show/snapshot runtime))`. An
+agent's `inspect_show` leaves it out: it has its own receipts, and another
+session's are not its business. The list is read only: what a decision posted
+is cancelled or moved through the schedule like any other event. The tool
 holds `agent-decision/chat-scopes` (what its other tools already allow, not
 generator code). A launch or a ramp needs `at`, `in` or `grid` without the
 `:immediate` scope; only a set or an end may apply `now`. The tool names a

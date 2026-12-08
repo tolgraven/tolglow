@@ -1,0 +1,112 @@
+/* Agent decisions row (#853). One hairline-separated line per decision,
+   newest first: status square, what the agent meant (its note, or what the
+   decision did), what it did, who decided and on which bar. A decision opens
+   in place to say what became of it. Read only. */
+.agent-decisions {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.agent-decision + .agent-decision {
+  border-block-start: var(--line-width-hair) solid var(--line-color);
+}
+
+.agent-decision__line {
+  align-items: center;
+  cursor: pointer;
+  display: grid;
+  gap: var(--space-s);
+  /* Chevron (disclosure.css), status, meaning, what it did, who, when. */
+  grid-template-columns: auto auto minmax(0, 1fr) auto auto auto;
+  min-block-size: 2.25rem;
+  padding-inline: var(--space-xs);
+  text-align: start;
+}
+
+@media (any-pointer: coarse) {
+  .agent-decision__line { min-block-size: var(--control-h); }
+}
+
+/* The grid spaces the chevron; disclosure.css's margin would double it. */
+details > summary.agent-decision__line::before {
+  margin-inline-end: 0;
+}
+
+.agent-decision__line:hover {
+  background-color: var(--bg-2);
+}
+
+.agent-decision__line:focus-visible {
+  outline: var(--line-width) solid var(--status-info);
+  outline-offset: calc(-1 * var(--line-width));
+}
+
+.agent-decision__what {
+  color: var(--fg-0);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-decision__parts,
+.agent-decision__when {
+  color: var(--fg-4);
+  font-size: var(--font-xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* The session, tagged as the row line tags an agent-configured row. */
+.agent-decision__who {
+  border: var(--line-width-hair) solid var(--status-info-line);
+  color: var(--status-info);
+  font-size: var(--font-xxs);
+  max-inline-size: 10rem;
+  overflow: hidden;
+  padding: 0 var(--space-xxs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-decision__body {
+  padding: 0 var(--space-xs) var(--space-s) calc(1.1em + .6rem + 2 * var(--space-s) + var(--space-xs));
+}
+
+.agent-decision__outcome {
+  margin: 0 0 var(--space-xs);
+}
+
+.agent-decision__outcome--error { color: var(--status-error); }
+
+.agent-decision__outcome--warning { color: var(--status-warning); }
+
+.agent-decision__facts {
+  color: var(--fg-2);
+  display: grid;
+  font-size: var(--font-xs);
+  gap: var(--space-xxs) var(--space-s);
+  grid-template-columns: max-content minmax(0, 1fr);
+  margin: 0;
+}
+
+.agent-decision__facts dt { color: var(--fg-4); }
+
+.agent-decision__facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.agent-decisions__empty {
+  color: var(--fg-4);
+  margin: 0;
+}
+
+/* Phones keep the meaning and the status; what it did and the bar move into
+   the opened decision's facts. */
+@media (width <= 37.5rem) {
+  .agent-decision__line { grid-template-columns: auto auto minmax(0, 1fr) auto; }
+
+  .agent-decision__parts,
+  .agent-decision__when { display: none; }
+}
