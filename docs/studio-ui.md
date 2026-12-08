@@ -381,9 +381,9 @@ rows in two columns, with a filter (`/`) and **Save rig** in the heading:
 | Other rigs | Fixture fallback order, Fixture translation preview, Translation review |
 
 Pixel layout fixtures are edited with the editor's Pixel layouts tool and
-are counted in the Fixtures heading, not listed. The Floor plan and the
-three Other rigs rows mount their editors only while the row is open or
-under the pointer. Checked by `bin/studio-qa rows`.
+are counted in the Fixtures heading, not listed. Fixture and truss rows, the
+Floor plan and the three Other rigs rows mount their fields only while the
+row is open or under the pointer, so the filter matches them by their line. Checked by `bin/studio-qa rows`.
 
 ### Arranging the Perform panels
 

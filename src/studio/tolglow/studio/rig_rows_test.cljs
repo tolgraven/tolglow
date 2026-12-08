@@ -8,8 +8,10 @@
             [reagent.core :as r]
             [tolglow.studio.views :as views]))
 
-(defn- html [component]
-  (reset! rf-db/app-db {})
+(defn- html
+  "Static markup of `component`, with the rows named in `pinned` open."
+  [component & pinned]
+  (reset! rf-db/app-db {:ui {:rows (zipmap pinned (repeat true))}})
   (renderToStaticMarkup (r/as-element component)))
 
 (def ^:private head
@@ -23,7 +25,10 @@
   (is (= "007" (@#'views/address-range {:address 7})) "a fixture without a channel map still shows its start"))
 
 (deftest a-fixture-row-shows-patch-and-position-closed
-  (let [markup (html [@#'views/fixture-row 0 head])]
+  (let [closed (html [@#'views/fixture-row 0 head])
+        markup (html [@#'views/fixture-row 0 head] "rig/fixture/head-1")]
+    (is (str/includes? closed "-3.85, 3.5, -1.5 m"))
+    (is (not (str/includes? closed "aria-label=\"Beam 1 Address\"")) "a closed fixture keeps no fields in the page")
     (is (str/includes? markup "data-row=\"rig/fixture/head-1\""))
     (is (str/includes? markup "<span class=\"row__title\">Beam 1</span>"))
     (is (str/includes? markup "<span class=\"row__value-label\">U1</span>013–024"))
@@ -34,7 +39,7 @@
       (is (str/includes? markup "aria-label=\"Remove fixture Beam 1\"")))))
 
 (deftest a-truss-row-shows-length-and-height
-  (let [markup (html [@#'views/truss-row 0 {:id "back-truss" :position [0 4.15 -1.5] :length 9}])]
+  (let [markup (html [@#'views/truss-row 0 {:id "back-truss" :position [0 4.15 -1.5] :length 9}] "rig/truss/back-truss")]
     (is (str/includes? markup "<span class=\"row__title\">back truss</span>"))
     (is (str/includes? markup "9 m at 4.15 m"))
     (is (str/includes? markup "aria-label=\"Remove truss back truss\""))))

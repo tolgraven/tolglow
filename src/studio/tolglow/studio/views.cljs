@@ -1172,7 +1172,8 @@
     (if (< 1 footprint) (str (pad address) "–" (pad (+ address footprint -1))) (pad address))))
 
 (defn- fixture-row [index fixture]
-  [row/row {:id (str "rig/fixture/" (:id fixture)) :title (display-name fixture) :status :active
+  ;; Lazy: a big rig keeps only the open fixtures' fields in the page.
+  [row/row {:id (str "rig/fixture/" (:id fixture)) :title (display-name fixture) :status :active :lazy? true
             :values [[(str "U" (:universe fixture)) (address-range fixture)]
                      ["" (str (str/join ", " (map metres (:position fixture [0 0 0]))) " m")]]}
    [:div.fixture-card
@@ -1194,7 +1195,7 @@
      "Remove"]]])
 
 (defn- truss-row [index truss]
-  [row/row {:id (str "rig/truss/" (:id truss)) :title (display-name truss) :status :info
+  [row/row {:id (str "rig/truss/" (:id truss)) :title (display-name truss) :status :info :lazy? true
             :values [["" (str (metres (:length truss 4)) " m at " (metres (get-in truss [:position 1] 3)) " m")]]}
    [:div.fixture-card.truss-card
     [:div.fixture-card-head
