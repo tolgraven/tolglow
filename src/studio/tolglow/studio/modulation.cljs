@@ -1,6 +1,7 @@
 (ns tolglow.studio.modulation
   "Re-frame controls for the server's musical parameter modulation owner."
-  (:require [tolglow.studio.ui.knob :as knob]
+  (:require [tolglow.studio.ui.row :as row]
+            [tolglow.studio.ui.knob :as knob]
             [tolglow.studio.clock]
             [clojure.string :as str]
             [re-frame.core :as rf]
@@ -12,7 +13,7 @@
    :param-mode "all" :selected-params [] :ranges {} :mode "glide" :curve "smoothstep"
    :distribution "uniform" :seed "1" :max-change ""
    :cue-id "parameter-motion" :cue-name "Parameter motion"
-   :pending {} :errors {} :notice nil :widgets {} :generation 0 :expanded? false})
+   :pending {} :errors {} :notice nil :widgets {} :generation 0})
 
 (defn- wire [value] (events/wire-id value))
 
@@ -348,16 +349,13 @@
 (defn panel [_db]
   (let [{s :form :keys [show playing? manual-holds]} @(rf/subscribe [:modulation/state])
         busy? (boolean (get-in s [:pending :global]))]
-    [:section.panel.modulation-panel {:role "region" :aria-label "Musical parameter modulation"}
-     [:button.panel-top.modulation-disclosure {:type "button" :aria-expanded (:expanded? s)
-                                               :aria-controls "modulation-panel-body"
-                                               :on-click #(set-form! :expanded? (not (:expanded? s)))}
-      [:span.section-label "PARAMETER MOTION"]
-      [:span.small.muted (str (count (get-in show [:modulation :controllers])) " running · "
-                             (if (false? playing?) "Transport paused" "Musical clock"))]]
-     (when (:expanded? s)
+    ;; :lazy? keeps the form (a range row per numeric parameter of every
+    ;; running effect) out of the page until the row is looked at.
+    [row/row {:id "perform/motion" :title "Parameter motion" :body-class "modulation-panel" :lazy? true
+              :status (if (seq (get-in show [:modulation :controllers])) :active :faint)
+              :values [["running" (count (get-in show [:modulation :controllers]))]
+                       ["" (if (false? playing?) "Transport paused" "Musical clock")]]}
        [:div#modulation-panel-body.modulation-body
-      [:h2 "Let selected parameters evolve"]
       [:p.small.muted "Make a new seeded choice on each musical interval, or glide between choices. Your manual values remain available."]
       [status-message s :global]
       (when (:notice s) [:p.modulation-notice {:role "status"} (:notice s)])
@@ -395,7 +393,7 @@
            ^{:key (str instance-id "/" param)}
            [:div.modulation-hold-row [:span (str instance-id " · " param)]
             [:span.small.muted (if until-beat (str "Until beat " (display until-beat)) "Until resumed")]
-            [:button.button {:data-icon "play" :type "button" :on-click #(rf/dispatch [:modulation/resume instance-id param])} "Resume"]])])])]))
+            [:button.button {:data-icon "play" :type "button" :on-click #(rf/dispatch [:modulation/resume instance-id param])} "Resume"]])])]]))
 
 (defn parameter-widget [instance-id parameter schema _value]
   (when instance-id

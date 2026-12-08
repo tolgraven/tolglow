@@ -53,16 +53,18 @@ try {
   await page.goto(origin);
   const live = page.getByRole('button', { name: /^Live ·/ });
   if (await live.isVisible()) await live.click();
-  const panel = page.getByRole('region', { name: 'Track feel', exact: true });
+  // Track feel is a row (ui/row): its line shows the active feel, its body the picker.
+  const panel = page.locator('#row-perform-track-feel');
+  const head = panel.locator('.row__head');
   await panel.waitFor();
-  await panel.getByText('No track feel').waitFor();
+  await panel.locator('.personality-current.empty').waitFor();
   const choices = panel.getByRole('group', { name: 'Personality' });
 
-  // Closed, the panel is one row; the summary opens it from the keyboard.
+  // Closed, the panel is one row; its head pins it open from the keyboard.
   const closed = await panel.boundingBox();
-  assert.ok(closed.height <= 96, `the closed panel stays compact, got ${closed.height}px`);
+  assert.ok(closed.height <= 48, `the closed row stays one line, got ${closed.height}px`);
   assert.equal(await choices.isVisible(), false);
-  await panel.locator('summary').focus();
+  await head.focus();
   await page.keyboard.press('Enter');
   await choices.waitFor();
   assert.equal(await choices.getByRole('button').count(), initial.personalities.library.length);
@@ -99,14 +101,14 @@ try {
     await image.decode();
     return { src: image.src, width: image.getBoundingClientRect().width };
   });
-  assert.equal(shown.width, 48);
+  assert.equal(shown.width, 16, 'the row line shows the icon at text size');
   assert.equal(decodeURIComponent(shown.src.split(',')[1]), state.active.icon);
   assert.equal(await panel.locator('.personality-swatches i').count(), state.active.palette.length);
   await page.screenshot({ path: join(output, 'picker-desktop.png') });
-  await panel.locator('summary').click();
+  await head.click();
   await choices.waitFor({ state: 'hidden' });
   await panel.screenshot({ path: join(output, 'picker-closed.png') });
-  await panel.locator('summary').click();
+  await head.click();
   await choices.waitFor();
 
   // The running REPL reads the selection Studio made.
@@ -172,7 +174,8 @@ try {
   await panel.scrollIntoViewIfNeeded();
   const layout = await panel.evaluate(element => {
     const box = element.getBoundingClientRect();
-    const targets = [...element.querySelectorAll('button, select, input')].map(control => control.getBoundingClientRect());
+    // The row's own line follows the pointer type, not the width (rows-qa checks it on touch).
+    const targets = [...element.querySelectorAll('.row__body :is(button, select, input)')].map(control => control.getBoundingClientRect());
     return { left: box.left, right: box.right, viewport: document.documentElement.clientWidth,
              scroll: document.documentElement.scrollWidth,
              smallest: Math.min(...targets.map(target => target.height)),
@@ -188,7 +191,7 @@ try {
   const blended = state.active;
   state = await operate(() => panel.getByRole('button', { name: 'Clear feel' }).click());
   assert.equal(state.active, null);
-  await panel.getByText('No track feel').waitFor();
+  await panel.locator('.personality-current.empty').waitFor();
   assert.deepEqual(problems, []);
   console.log('Personality picker checks passed against', origin);
 

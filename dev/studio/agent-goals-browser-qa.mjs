@@ -40,12 +40,11 @@ try {
   const page = context.pages()[0] || await context.newPage();
   page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
   page.on('pageerror', e => errors.push(String(e)));
+  // Perform's panels are rows (ui/row): pinned open, their controls are reachable.
+  await page.addInitScript(() => localStorage.setItem('tolglow.rows-open', '{"*":true}'));
   await page.goto(origin + '/perform');
   const live = page.getByRole('button', {name: /^Live/});
   if (await live.isVisible()) await live.click();
-  // Setup panels live in Perform's closed Automation fold (#1449).
-  const automation = page.locator('details.automation-panel');
-  if (!(await automation.evaluate(d => d.open))) await automation.locator(':scope > summary').click();
   const panel = page.getByRole('region', {name: 'Agent goals'});
   await panel.waitFor();
   await panel.scrollIntoViewIfNeeded();

@@ -343,6 +343,30 @@ redocking (session stopped, no further uploads). That is not evidence for
 physical displays, hot-plugging, a really hidden or minimised window, Safari,
 the packaged Mac app, a LAN receiver or real AirPlay receivers.
 
+### Perform below the board
+
+Under **In the mix** and **Multi-params**, the Live panel is a sheet of rows
+in three groups, and the Tools panel a fourth:
+
+| Group | Rows |
+|---|---|
+| Mix | Track feel, Group mixer, Knob looks |
+| Autonomy | Section patterns, Let it wander, Plan the wandering, Energy autopilot, Agent goals |
+| Output | Group lighting, Lighting controls, HDR emission |
+| Tools | Parameter motion, Shape the response, Signal recording, Rehearse with the agent |
+
+A row is one line: its state, name and live values (the active feel, the
+autopilot's measured brightness and target, the budget in watts, how many
+envelopes run). Energy autopilot and HDR emission carry their enable switch
+on the line. Resting the pointer on a row peeks its controls without moving
+the page; selecting it keeps them open there. On touch, a tap opens it. The
+filter in the Perform heading (`/`) narrows the rows by any word in them,
+controls included; on a phone it is the search icon beside the section tabs.
+Rows a show does not have (Section patterns without a pattern policy, Knob
+looks without knobs) are absent. See
+[the style guide](style-guide.md) for the row pattern. Checked by
+`bin/studio-qa rows`.
+
 ### Arranging the Perform panels
 
 **Edit layout** in the Perform heading enters an explicit layout edit mode for
@@ -1554,7 +1578,7 @@ worker failure; resize/rotation; preview context loss and zero-density fog.
 
 ## Group lighting
 
-In **Perform → Live → Group lighting**, select a patch group or **All lights**,
+In **Perform → Output → Group lighting**, select a patch group or **All lights**,
 adjust **Light target**, and tap **Apply target**. For a subset, choose **Custom
 fixture group**, name it, and select the fixtures by name or ID. The fixture
 picker lists emitters from the live rig, and existing scene groups reappear

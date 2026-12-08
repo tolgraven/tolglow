@@ -8,7 +8,8 @@
   shown and kept on edit; they are authored from the REPL. Text follows the
   owner's rules (tolglow.agent-goal-text), so both count and refuse alike.
   See docs/repl-studio-parity.md."
-  (:require [clojure.string :as str]
+  (:require [tolglow.studio.ui.row :as row]
+            [clojure.string :as str]
             [re-frame.core :as rf]
             [tolglow.agent-goal-text :as goal-text]
             [tolglow.studio.agent-launch-budget :as launch-budget]
@@ -317,9 +318,12 @@
         busy? (or (some? pending) (not (get-in db [:connection :connected?])))
         full? (>= n (limit db))
         shown (some #(when (= expanded (wire (:id %))) %) items)]
-    [:section.agent-goals-panel.panel {:aria-label "Agent goals"}
-     [:div.panel-top [:strong "Goals"]
-      [:span.small.muted (str n " of " (limit db) " · read by the agent as data")]
+    [row/row {:id "perform/agent-goals" :title "Agent goals" :body-class "agent-goals-panel"
+              :status (cond error :error (pos? n) :active :else :faint)
+              :values [["" (str n " of " (limit db))] ["" (when-let [text (:text (first items))]
+                             (if (> (count text) 48) (str (subs text 0 47) "…") text))]]}
+     [:div.panel-top
+      [:span.small.muted "Read by the agent as data"]
       (when-not draft
         [:button.agent-goal-button {:data-icon "plus" :type "button" :disabled (or busy? full?)
                                     :title (when full? "Remove a goal before adding another")

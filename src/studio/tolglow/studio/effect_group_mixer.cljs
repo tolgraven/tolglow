@@ -1,6 +1,7 @@
 (ns tolglow.studio.effect-group-mixer
   "A mixer for the committed effect channels in Studio’s show projection."
-  (:require [clojure.string :as str]
+  (:require [tolglow.studio.ui.row :as row]
+            [clojure.string :as str]
             [re-frame.core :as rf]
             [tolglow.studio.projection :as projection]
             [tolglow.studio.surfaces :as surfaces]))
@@ -242,7 +243,8 @@
            [loose-members "No overlay match" (filter (comp nil? :overlay-group) instances)]])])]))
 
 (defn panel []
-  [:section.panel.effect-group-mixer {:aria-label "Effect group mixer"}
-   [:details
-    [:summary.effect-group-mixer-summary "Group mixer"]
-    [mixer-body]]])
+  (let [{:keys [manual active-overlay]} (:mixer @(rf/subscribe [:effect-group-mixer/panel]))]
+    [row/row {:id "perform/group-mixer" :title "Group mixer" :body-class "effect-group-mixer"
+              :status (if (or (seq manual) active-overlay) :active :faint)
+              :values [["groups" (count manual)] ["overlay" (some-> active-overlay name)]]}
+     [mixer-body]]))

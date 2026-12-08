@@ -7,7 +7,8 @@
   confirmation unless this session loaded it. The review is the headless
   seeded replay of the same passage, seed and agent options. The panel polls
   the status once a second while it is open. See docs/rehearsal.md."
-  (:require [clojure.string :as str]
+  (:require [tolglow.studio.ui.row :as row]
+            [clojure.string :as str]
             [re-frame.core :as rf]
             [reagent.core :as r]
             [tolglow.studio.events :as events]
@@ -60,12 +61,13 @@
 (rf/reg-event-db ::edit
   (fn [db [_ k value]] (-> db (assoc-in (conj ui-path :form k) value) (update-in ui-path dissoc :error))))
 
-(rf/reg-event-db ::toggle
-  (fn [db [_ open?]] (assoc-in db (conj ui-path :open?) open?)))
+(def row-id "perform/rehearsal")
 
+;; The status is read while the row is pinned open (the timer), and once
+;; when the pointer comes to a closed row, so a peek shows the current state.
 (rf/reg-event-fx ::poll
-  (fn [{:keys [db]} _]
-    (when (get-in db (conj ui-path :open?))
+  (fn [{:keys [db]} [_ peek?]]
+    (when (not= (boolean peek?) (row/pinned? db row-id false))
       {:studio/http {:path "/api/rehearsal" :on-success [::status] :on-failure [::poll-failed]}})))
 
 (rf/reg-event-db ::status
@@ -270,21 +272,25 @@
      (when (or (:review status) (:review-status status)) [review-block status])]))
 
 (defn panel
-  "Perform → Tools: rehearse with the agent. Polls /api/rehearsal while open."
+  "Perform → Tools: rehearse with the agent. Polls /api/rehearsal while the
+  row is pinned open."
   [_db]
   (let [timer (atom nil)]
     (r/create-class
      {:display-name "rehearsal-panel"
-      :component-did-mount (fn [] (reset! timer (js/setInterval #(rf/dispatch [::poll]) poll-ms)))
+      ;; The pin is remembered across sessions and Perform stays mounted
+      ;; behind the other views, so the timer asks only while the row is on
+      ;; screen (a hidden view's elements have no offset parent).
+      :component-did-mount (fn [] (reset! timer (js/setInterval
+                                                 #(when (some-> (js/document.getElementById (row/dom-id row-id)) .-offsetParent)
+                                                    (rf/dispatch [::poll]))
+                                                 poll-ms)))
       :component-will-unmount (fn [] (some-> @timer js/clearInterval) (reset! timer nil))
       :reagent-render
       (fn [db]
-        [:details.panel.auto-panel.rehearsal-panel
-         {:open (boolean (get-in db (conj ui-path :open?)))
-          :on-toggle (fn [e] (let [open? (.. e -target -open)]
-                               (when (not= open? (boolean (get-in db (conj ui-path :open?))))
-                                 (rf/dispatch [::toggle open?])
-                                 (when open? (rf/dispatch [::poll])))))}
-         [:summary [:span.section-label "REHEARSE WITH THE AGENT"]
-          [:span#rehearsal-summary.muted.small (status-line (get-in db [:rehearsal :status]))]]
-         (when (get-in db (conj ui-path :open?)) [body db])])})))
+        (let [state (keyword (wire (get-in db [:rehearsal :status :status] :idle)))]
+          [row/row {:id row-id :title "Rehearse with the agent" :body-class "auto-panel rehearsal-panel"
+                    :status (cond (= :failed state) :error (#{:arming :armed :playing :stopping} state) :active :else :faint)
+                    :values [["" [:span#rehearsal-summary (status-line (get-in db [:rehearsal :status]))]]]
+                    :on-peek #(rf/dispatch [::poll true])}
+           [body db]]))})))

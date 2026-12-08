@@ -77,7 +77,7 @@
 (deftest the-panel-shows-the-saved-plan
   (let [html (renderToStaticMarkup (r/as-element [plan/panel {:show {:auto {:config saved :enabled? false} :cues [{:id "spot"}]}
                                                               :connection {:connected? true}}]))]
-    (is (str/includes? html "PLAN THE WANDERING"))
+    (is (str/includes? html "Plan the wandering"))
     (is (str/includes? html "2 sections · 2 colours"))
     (is (str/includes? html "data-section-id=\"quiet\""))
     (is (str/includes? html "Start auto plays it"))

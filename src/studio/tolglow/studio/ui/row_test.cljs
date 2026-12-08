@@ -23,6 +23,14 @@
     (is (false? (row/open-state nil {} "a" nil)))
     (is (true? (row/open-state nil {} "a" true)))))
 
+(deftest an-event-reads-the-pin-from-the-db
+  (is (false? (row/pinned? {} "a" false)))
+  (is (true? (row/pinned? {} "a" true)) "the row's default")
+  (is (true? (row/pinned? {:ui {:rows {"a" true}}} "a" false)) "this session's pin")
+  (is (true? (row/pinned? {:ui {:rows-stored {"a" true}}} "a" false)) "the pin this browser stored")
+  (is (true? (row/pinned? {:ui {:rows-stored {"*" true}}} "a" false)) "the stored default for every row")
+  (is (false? (row/pinned? {:ui {:rows {"a" false} :rows-stored {"*" true}}} "a" true)) "the session's choice wins"))
+
 (deftest stored-pins-survive-bad-text
   (is (= {"connections/midi" true "*" false} (row/parse-stored "{\"connections/midi\":true,\"*\":false}")))
   (is (= {} (row/parse-stored nil)))

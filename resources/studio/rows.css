@@ -187,6 +187,11 @@
   text-overflow: ellipsis;
 }
 
+/* A value that is a component may have nothing to show. */
+.row__value:empty {
+  display: none;
+}
+
 .row__value-label {
   color: var(--fg-4);
   margin-inline-end: .35em;

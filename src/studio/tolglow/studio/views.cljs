@@ -26,6 +26,7 @@
             [tolglow.studio.ui.glass :as glass]
             [tolglow.studio.ui.icons :as icons]
             [tolglow.studio.ui.knob :as knob]
+            [tolglow.studio.ui.row :as row]
             [tolglow.studio.material-designer :as materials]
             [tolglow.studio.connections :as connections]
             [tolglow.studio.run-signals :as run-signals]
@@ -775,8 +776,10 @@
   (let [form (get-in db [:ui :auto-form])
         {:keys [enabled? target]} (events/auto-activity db)
         percent (js/Math.round (* 100 target))]
-    [:details.panel.auto-panel
-     [:summary [:span.section-label "LET IT WANDER"] [:span#auto-status.muted.small (if (get-in db [:show :auto :enabled?]) "Auto mode · on" "Auto mode · off")]]
+    [row/row {:id "perform/wander" :title "Let it wander" :body-class "auto-panel"
+              :status (if (get-in db [:show :auto :enabled?]) :active :faint)
+              :values [["" [:span#auto-status (if (get-in db [:show :auto :enabled?]) "Auto mode · on" "Auto mode · off")]]
+                       ["" (when (get-in db [:show :auto :enabled?]) (not-empty (events/auto-summary db)))]]}
      [:div.form-body [:p.small.muted "Let the show choose cues at an interval. Movement cues are paired with light when the rig needs it."]
       [:div.form-row
        [duration-control "auto-interval" "Every" (:interval-value form 8) (:interval-unit form "beats")
@@ -837,8 +840,9 @@
 (defn- response-panel [db]
   (let [form (get-in db [:ui :response-form])
         responses (get-in db [:server-projection :view :responses])]
-    [:details.panel.auto-panel.response-panel
-     [:summary [:span.section-label "SHAPE THE RESPONSE"] [:span.muted.small (str (count responses) " envelopes")]]
+    [row/row {:id "perform/response" :title "Shape the response" :body-class "auto-panel response-panel"
+              :status (if (seq responses) :active :faint)
+              :values [["envelopes" (count responses)]]}
      [:div.form-body
       [:p.small.muted "Fade numeric parameters across the show or the selected effect. Original knob values stay intact."]
       [:div.form-row
@@ -887,14 +891,13 @@
 
 (defn- section-pattern-panel []
   (when-let [{:keys [override? pending? connected?]} @(rf/subscribe [::section-patterns])]
-    [:section.panel {:aria-label "Section patterns"}
-     [:div.panel-top
-      [:div [:span.section-label "SECTION PATTERNS"]
-       [:span.small.muted {:role "status"} (if override? "Override active" "Override off")]]
-      [:button.button {:type "button" :disabled (or pending? (not connected?))
-                       :aria-label (if override? "Resume automatic patterns" "Suspend automatic patterns")
-                       :on-click #(send! [:studio/section-pattern-override (not override?)])}
-       (cond pending? "Applying…" override? "Resume" :else "Suspend")]]]))
+    [row/row {:id "perform/section-patterns" :title "Section patterns"
+              :status (if override? :warning :active)
+              :values [["" [:span {:role "status"} (if override? "Override active" "Override off")]]]
+              :control [:button.button {:type "button" :disabled (or pending? (not connected?))
+                                        :aria-label (if override? "Resume automatic patterns" "Suspend automatic patterns")
+                                        :on-click #(send! [:studio/section-pattern-override (not override?)])}
+                        (cond pending? "Applying…" override? "Resume" :else "Suspend")]}]))
 
 (def ^:private perform-paths
   ;; Perform's heading, layout and panel windows.
@@ -944,33 +947,35 @@
        (for [[id title] [["cues" "Cues"] ["live" (str "Live · " count-active)] ["room" "Room"]]]
          ^{:key id} [:button {:type "button" :aria-pressed (= id section)
                               :on-click #(set-ui! [:performance-section] id)} title])]
+      [row/view-filter {:placeholder "Filter panels and settings…"}]
       [panel-layout/toolbar db]]
      [timeline/panel]
-     [run-signals/panel (= :perform (get-in db [:ui :view]))]
      [panel-layout/arrangement db
       {:class (when (and (not custom?) (get-in db [:ui :preview-expanded?])) "preview-expanded")}
       ;; Each panel subscribes to its own slice of app-db, so it re-renders
       ;; only when what it shows changes.
       {:cues [:div.performance-launch [db-slice/view-as as cue-grid-paths cue-grid]
                                     [db-slice/view cue-staging-paths cue-staging/panel parameter-control]] ; staged cues (#477)
-       :live [:div.performance-live [section-pattern-panel] [personality/panel]
+       ;; Below the board everything is a row (ui/row): one line with its
+       ;; live values, the controls in a peek on hover and pinned on click.
+       :live [:div.performance-live
               [db-slice/view board-paths performance/board parameter-control]
-              [effect-group-mixer/panel]
               [knobs/panel {:actions [db-slice/view knob-candidates-paths knob-candidates/actions]
                             :draft [db-slice/view knob-candidates-paths knob-candidates/draft]}]
-              [db-slice/view knob-presets-paths knob-presets/panel] ; knob looks (#547)
-              ;; Setup that nobody changes mid-show folds into one closed
-              ;; panel, so the live surfaces are not buried (Joen, #1449).
-              [:details.panel.automation-panel
-               [:summary [:span.automation-panel__title "Automation"]
-                [:span.automation-panel__meta "Agent goals, autopilot, group lighting, budgets, HDR"]]
-               [:div.automation-panel__body
-                [db-slice/view agent-goals/paths agent-goals/view]
-                [autopilot/panel] [lighting-scenes/panel] [lighting-policy/panel] [autopilot/hdr-panel]]]]
+              [row/group {:id "perform/mix" :title "Mix"}
+               [personality/panel] [effect-group-mixer/panel]
+               [db-slice/view knob-presets-paths knob-presets/panel]] ; knob looks (#547)
+              [row/group {:id "perform/autonomy" :title "Autonomy" :meta "what drives the show besides you"}
+               [section-pattern-panel] [db-slice/view auto-paths auto-panel] [db-slice/view auto-plan-paths auto-plan/panel]
+               [autopilot/panel] [db-slice/view agent-goals/paths agent-goals/view]]
+              [row/group {:id "perform/output" :title "Output"}
+               [lighting-scenes/panel] [lighting-policy/panel] [autopilot/hdr-panel]]]
        :room [:div.performance-room [room-panel as]]
-       :tools [:div.performance-tools [db-slice/view auto-paths auto-panel] [db-slice/view auto-plan-paths auto-plan/panel]
-                [db-slice/view rehearsal/paths rehearsal/panel] [db-slice/view response-paths response-panel]
-                [modulation/panel nil]]}
+       :tools [:div.performance-tools
+               [row/group {:id "perform/tools" :title "Tools"}
+                [modulation/panel nil] [db-slice/view response-paths response-panel]
+                [run-signals/panel (= :perform (get-in db [:ui :view]))]
+                [db-slice/view rehearsal/paths rehearsal/panel]]]}
       ;; Added tiles of a saved layout still read the whole db.
       {:render (fn [entry tier] [with-db panel-tiles/render parameter-control entry tier])
        :chrome (fn [entry] [with-db panel-tiles/chrome entry])}]]))

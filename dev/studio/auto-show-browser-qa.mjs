@@ -31,9 +31,10 @@ async function openPanel(page) {
   await page.goto(origin + '/perform');
   const tools = page.getByRole('button', {name: /^Tools/});
   if (await tools.count() && await tools.first().isVisible()) await tools.first().click();
-  const panel = page.locator('details.auto-panel').filter({has: page.locator('#auto-start')});
+  const panel = page.locator('#row-perform-wander');
   await panel.waitFor();
-  if (!(await panel.evaluate(el => el.open))) await panel.locator('summary').click();
+  if (await panel.getAttribute('data-open') === null) await panel.locator('.row__head').click();
+  await panel.locator('#auto-start').waitFor();
   return panel;
 }
 
