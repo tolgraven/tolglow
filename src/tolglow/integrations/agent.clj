@@ -221,8 +221,8 @@
                       "inspect [{what fixtures|effect|cue|instance|schedule|lighting, id, offset, limit}] returns those views under inspect, read after the rest applied; a decision may only inspect. "
                       "A post group's id and intent tags go on its events, and cancel takes group and intent. "
                       "A group's until {bar|beat|phrase} cancels its members still pending there (reason expired); on_failure cancel-rest cancels its pending members once one is rejected, missed or cancelled (reason group-failed). "
-                      "A group's guard [{var, op lt|lte|gt|gte|eq|ne, value}] (show variables such as audio/energy) is checked on the frame each member would fire; a failing member is cancelled (reason guard, with the predicate and observed value). "
-                      "Group rank, optional, check continuous, other guard kinds (no_event, since, section, budget, human_idle, for_bars), cancel by position, and look-views are refused by name for now. "
+                      "A group's guard [{var, op lt|lte|gt|gte|eq|ne, value} | {no_event audio/section-change, since post}] (show variables such as audio/energy; no section change since the post) is checked on the frame each member would fire; a failing member is cancelled (reason guard, with the predicate and observed value). "
+                      "Group rank, optional, check continuous, other guard kinds (section, budget, human_idle, for_bars, other no_event types), cancel by position, and look-views are refused by name for now. "
                       "id names the decision: sending the same id again returns the first receipt and applies nothing twice; "
                       "the same id with different parts is refused. basis {obs} refuses the decision if that observation no longer holds.")
     :parameters {:type "object"

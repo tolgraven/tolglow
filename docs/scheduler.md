@@ -528,9 +528,11 @@ A `:guard` is one to four predicates `{:var :audio/energy :op :gt :value 0.5}`
 variables. The scheduler checks it on the frame that would fire the event,
 after that frame's commands; a failing event records `:cancelled` with reason
 `:guard`, the failing `:predicate` index and the `:observed` value (a missing
-variable fails all but `:ne`). Guards are checked when due only. Section,
-event-since-post, budget and human-idle predicates, and continuous checking,
-are not in the scheduler yet. Moves still go by event ID.
+variable fails all but `:ne`). `{:no-event :audio/section-change}` fails once
+the analyser has confirmed a section change since the event was posted (read
+from `[:variables :audio :sections]`). Guards are checked when due only.
+Section-label, budget and human-idle predicates, other event types, and
+continuous checking are not in the scheduler yet. Moves still go by event ID.
 
 An event ID is text. A keyword or a JSON string gives the same ID. If you omit
 it, the ID is `"<command-id>/<index>"`. An ID cannot be reused while its event

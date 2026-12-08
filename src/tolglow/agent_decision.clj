@@ -204,14 +204,31 @@
                r (if-not (map? p)
                    [{:path [:post i :guard j] :code :invalid-decision :message "A guard predicate is a map"}]
                    (concat
-                    (for [k [:no_event :since :budget :section :human_idle :for_bars] :when (some? (field p k))]
+                    (let [t (field p :no_event)]
+                      (cond
+                        (nil? t) nil
+                        (not (or (string? t) (keyword? t)))
+                        [{:path [:post i :guard j :no_event] :code :invalid-decision :message "no_event names an event type"}]
+                        (not (contains? #{"audio/section-change" :audio/section-change} t))
+                        [{:path [:post i :guard j :no_event] :code :needs-scheduler-extension
+                          :message "no_event watches only audio/section-change so far (#645)"}]
+                        (some #(some? (field p %)) [:var :op :value])
+                        [{:path [:post i :guard j] :code :invalid-decision
+                          :message "A predicate is either no_event or var, op and value; give two predicates"}]))
+                    (cond
+                      (nil? (field p :since)) nil
+                      (nil? (field p :no_event))
+                      [{:path [:post i :guard j :since] :code :invalid-decision :message "since goes with no_event"}]
+                      (not (contains? #{"post" :post} (field p :since)))
+                      [{:path [:post i :guard j :since] :code :invalid-decision :message "since is post"}])
+                    (for [k [:budget :section :human_idle :for_bars] :when (some? (field p k))]
                       {:path [:post i :guard j k] :code :needs-scheduler-extension
                        :message (str (name k) " guards wait on owner state the scheduler does not keep yet (#645); var guards work")})
                     (for [k (keys p)
                           :when (not (#{:var :op :value :no_event :since :budget :section :human_idle :for_bars} k))]
                       {:path [:post i :guard j k] :code :invalid-decision :message (str (name k) " is not a guard field")})
                     (when-not (and (some? (field p :var)) (some? (field p :op)) (contains? p :value))
-                      (when-not (some #(some? (field p %)) [:no_event :since :budget :section :human_idle])
+                      (when-not (some #(some? (field p %)) [:no_event :budget :section :human_idle])
                         [{:path [:post i :guard j] :code :invalid-decision :message "A var guard is {var, op, value}"}]))))]
            r)))
      (let [until (field g :until)]
@@ -239,7 +256,11 @@
   [group intent on-failure until guard e]
   (if (map? e)
     (cond-> (dissoc e :now)
-      (and (sequential? guard) (seq guard)) (assoc :guard (mapv #(if (map? %) (select-keys % [:var :op :value]) %) guard))
+      (and (sequential? guard) (seq guard))
+      (assoc :guard (mapv #(cond (not (map? %)) %
+                                 (some? (:no_event %)) {:no-event (:no_event %)}
+                                 :else (select-keys % [:var :op :value]))
+                          guard))
       (present? group) (assoc :group group)
       (contains? #{"cancel-rest" :cancel-rest} on-failure) (assoc :on-failure :cancel-rest)
       (map? until) (assoc :until until)
@@ -258,7 +279,7 @@
   {kind configuration at|at_line} becomes {:kind :request :at}, author
   passes through. What lowers to nothing today is refused by name rather than
   dropped: rank, optional, check continuous, guards other than var
-  comparisons, and cancel by position, wait on #645 (:needs-scheduler-extension); look-views, audition,
+  comparisons and no_event audio/section-change, and cancel by position, wait on #645 (:needs-scheduler-extension); look-views, audition,
   transient definitions and atomic false are :unsupported-part. inspect
   {what id offset limit} passes as :inspect, for decide-act! to answer. Returns
   {:decision .. :errors [{:path :code :message}]}, paths in the act form."
