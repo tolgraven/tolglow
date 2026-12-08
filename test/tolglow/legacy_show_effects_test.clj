@@ -221,7 +221,9 @@
          (zipmap [:can-can :can-can-2] (repeat [:move-all #{:movement}]))
          (zipmap [:can-can-direction :can-can-pan-tilt] (repeat [:movement nil]))
          {:circle-chain [:moving-circles nil] :crossover [:crossover nil] :moving-cross [:moving-dimmers nil]
-          :fx-bloom-moving-mini [:moving-mini-bloom nil]}
+          :fx-bloom-moving-mini [:moving-mini-bloom nil]
+          :fx-bloom-mod [:bloom-tol nil] :fx-bloom-stripe-2 [:bloom-stripe-2 nil]
+          :fx-bloom-keyhole [:bloom-keyhole nil] :fx-bloom-reverse [:bloom-reverse-tol nil]}
          (zipmap [:fx-bloom-black :fx-bloom-halo-mods :fx-bloom-held-halo :fx-bloom-keyhole-held
                   :fx-bloom-keyhole-mods :fx-bloom-random-halo] (repeat [:bloom nil]))
          (zipmap [:fx-confetti :fx-confetti-2 :fx-confetti-3 :fx-confetti-4] (repeat [:confetti nil]))
@@ -229,9 +231,70 @@
          (zipmap [:fx-sparkle-blue :fx-sparkle-blue-2 :fx-sparkle-purple :fx-sparkle-red] (repeat [:sparkle nil]))
          (zipmap [:fx-stripe-pan :fx-stripe-tilt] (repeat [:stripe nil]))
          (zipmap [:sweep-random-moving-mini :sweep-saw-moving-mini :sweep-triangle-moving-mini]
-                 (repeat [:moving-mini-sweep nil]))))
+                 (repeat [:moving-mini-sweep nil]))
+         ;; Main dimmer pages: cue/strobe keyed <group>-strobe; cue/auto keyed every
+         ;; oscillator row of a column by its group and the dimmer-effect function.
+         (into {} (for [[group suffix] [[nil ""] [:moving ""] [:moving-mini ""] [:wash ""]
+                                        [:moving-1 "-units"] [:moving-2 "-units"] [:moving-mini-1 "-units"]
+                                        [:moving-mini-2 "-units"] [:moving-mini-3 "-units"]]
+                        :let [g (if group (name group) "all")
+                              k #(keyword (if group (str (name group) "-" %) %))]
+                        [id k] (cons [(str "dimmer-strobe-" g suffix) (k "strobe")]
+                                     (for [t ["held" "level" "random" "sawtooth" "triangle" "sine" "square"]]
+                                       [(str "dimmer-" t "-" g suffix) (k "dimmer-effect")]))]
+                    [(keyword id) [k nil]]))
+         (into {} (for [suffix ["-2" "-units"]
+                        t ["held" "level" "random" "sawtooth" "triangle" "sine" "square"]]
+                    [(keyword (str "dimmer-" t "-all" suffix)) [:dimmer-effect nil]]))
+         ;; Pointing pages: cue/pointing and cue/pointing-lfo both keyed <kind>-<head>.
+         (into {} (for [kind ["aim" "dir" "pt" "pt-raw"]
+                        head ["moving-1" "moving-2" "moving-mini-1" "moving-mini-2" "moving-mini-3" "moving-mini-4"]
+                        id (cons (str kind "-lfo-" head)
+                                 (for [row ["" "-a" "-a-flip" "-b" "-b-flip"]] (str kind "-" head row)))]
+                    [(keyword id) [(keyword (str kind "-" head)) nil]]))
+         ;; Effects 2.
+         (zipmap [:chase-test-1 :chase-test-2 :chase-test-3] (repeat [:chase nil]))
+         (zipmap [:chase-color :chase-color-pad :chase-color-gap] (repeat [:color-chase nil]))
+         (zipmap [:chase-shoot-orange :chase-shoot-blue-htp :chase-shoot-blue :chase-shoot-black
+                  :chase-shoot-sparkle :chase-shoot-bloom] (repeat [:shoot nil]))
+         {:chase-random [:chase-random nil] :chase-osc [:chase-osc nil] :chase-blanker-blacker [:chase-fade nil]}
+         ;; Colour pages: cue/color keyed <group>-color.
+         (into {} (for [[group suffix] [[nil ""] [:moving ""] [:moving-mini ""] [:wash ""]
+                                        [:moving-1 "-units"] [:moving-2 "-units"] [:moving-mini-1 "-units"]
+                                        [:moving-mini-2 "-units"] [:moving-mini-3 "-units"] [:moving-mini-4 "-units"]]
+                        color ["royalblue" "purple" "orange" "red" "forestgreen" "pink" "white" "black"]]
+                    [(keyword (str "color-" (if group (name group) "all") "-" color suffix))
+                     [(keyword (if group (str (name group) "-color") "color")) nil]]))
+         ;; Modulator page.
+         {:modulator-saturation-saw [:transform-saturation-saw nil]
+          :modulator-saturation-square [:transform-saturation-square nil]
+          :modulator-hsl [:transform-hsl nil] :modulator-hue-sine [:transform-hue nil]}
+         ;; Channel pages: cue/auto keyed every row by its channel and tolglow.fx/channel.
+         (into {} (for [[page channel] [[:color :red] [:color :green] [:color :blue] [:color :white]
+                                        [:global :pan] [:global :tilt] [:global :white] [:global :strobe]]
+                        t ["held" "level" "random" "sawtooth" "triangle" "sine" "square"]]
+                    [(keyword (str "channel-" (name page) "-" (name channel) "-" t))
+                     [(keyword (str (name channel) "-channel")) nil]]))))
 
 (defn- phases [snapshot] (into {} (map (juxt :cue-id :phase)) (:instances snapshot)))
+
+(deftest legacy-keys-anchored-to-the-legacy-builders
+  ;; Literal keys read off tolglow.cue: auto keys by group + printed fx fn, not
+  ;; param (cue.clj group-parts in auto); pointing and pointing-lfo both key
+  ;; <kind>-<head>; channel-control keys by channel; color by group.
+  (is (= {:dimmer-sine-moving-mini-1-units :moving-mini-1-dimmer-effect
+          :pt-raw-lfo-moving-mini-4 :pt-raw-moving-mini-4 :pt-raw-moving-mini-4-a :pt-raw-moving-mini-4
+          :aim-moving-1-a-flip :aim-moving-1
+          :channel-color-white-square :white-channel :channel-global-white-sine :white-channel
+          :color-moving-red :moving-color :color-moving-black :moving-color :color-all-royalblue :color}
+         (into {} (for [id [:dimmer-sine-moving-mini-1-units :pt-raw-lfo-moving-mini-4 :pt-raw-moving-mini-4-a
+                            :aim-moving-1-a-flip :channel-color-white-square :channel-global-white-sine
+                            :color-moving-red :color-moving-black :color-all-royalblue]]
+                    [id (:effect-key (cue id))]))))
+  (testing "a head's pointing LFO ends its aim pad"
+    (let [phases (phases (first (run [:pt-raw-moving-mini-4-a :pt-raw-lfo-moving-mini-4] [100])))]
+      (is (not= :running (phases :pt-raw-moving-mini-4-a)))
+      (is (= :running (phases :pt-raw-lfo-moving-mini-4))))))
 
 (deftest pads-sharing-a-legacy-effect-key-end-each-other
   (is (= legacy-keys
@@ -243,4 +306,12 @@
   (testing "a can-can ends aim fan, but twirl does not end a can-can"
     (let [phases (phases (first (run [:aim-fan :can-can :twirl] [100])))]
       (is (not= :running (phases :aim-fan)))
-      (is (= [:running :running] (map phases [:can-can :twirl]))))))
+      (is (= [:running :running] (map phases [:can-can :twirl])))))
+  (testing "a dimmer column's rows share a key; another column keeps running"
+    (let [phases (phases (first (run [:dimmer-sine-moving :dimmer-square-moving :dimmer-sine-wash] [100])))]
+      (is (not= :running (phases :dimmer-sine-moving)))
+      (is (= [:running :running] (map phases [:dimmer-square-moving :dimmer-sine-wash])))))
+  (testing "both :white channel columns share a key"
+    (let [phases (phases (first (run [:channel-color-white-sine :channel-global-white-level] [100])))]
+      (is (not= :running (phases :channel-color-white-sine)))
+      (is (= :running (phases :channel-global-white-level))))))
