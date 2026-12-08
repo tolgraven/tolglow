@@ -75,8 +75,22 @@
 (defn- compile-output [schemas bind-pure prepared? reactive-inputs i output]
   (if (video/video-output? (:value output))
     (do (when reactive-inputs (fail! [:outputs i :value] "Reactive outputs read only declared signal values and constants"))
+        (when (contains? output :opacity) (fail! [:outputs i :opacity] "A video output's opacity comes from its mapping"))
         (video/compile-output output #(prepare-expression %1 schemas reactive-inputs %2) [:outputs i :value]))
     (compile-ordinary-output schemas bind-pure prepared? reactive-inputs i output)))
+
+(defn- compile-opacity
+  "An output's per-head :opacity (#1520): a number expression in [0,1] the
+  step evaluates per head. It reads the same inputs as values do."
+  [schemas prepared? reactive-inputs i opacity]
+  (let [path [:outputs i :opacity]
+        expression (if prepared? opacity (prepare-expression opacity schemas reactive-inputs path))
+        errors (ir/validate-expression expression)]
+    (when (seq errors)
+      (throw (ex-info "Invalid effect expression"
+                      {:errors (mapv #(update % :path (fn [p] (into path p))) errors)})))
+    (when-not (= :number (ir/expression-type expression)) (fail! path "Opacity needs number values"))
+    (ir/compile-expression expression)))
 
 (defn- compile-ordinary-output [schemas bind-pure prepared? reactive-inputs i output]
   (let [path [:outputs i :value]
@@ -103,9 +117,11 @@
           inputs (if tween? [[:elapsed-beats] [:elapsed-ms] [:meter]] (ir/input-paths expression))]
       (when (and reactive-inputs (some #(not= :params (first %)) inputs))
         (fail! path "Reactive outputs read only declared signal values and constants"))
-      (assoc output :blend (:blend output :replace) :frame-only? tween? :expression expression
-             :inputs inputs
-             :evaluate (if bind-pure (bind-pure {:pure? true :inputs inputs} calculate) calculate)))))
+      (cond-> (assoc output :blend (:blend output :replace) :frame-only? tween? :expression expression
+                     :inputs inputs
+                     :evaluate (if bind-pure (bind-pure {:pure? true :inputs inputs} calculate) calculate))
+        (contains? output :opacity) (assoc :evaluate-opacity
+                                           (compile-opacity schemas prepared? reactive-inputs i (:opacity output)))))))
 
 (defn hdr-attribute? [attribute]
   (or (= attribute :color) (= attribute :dimmer) (contains? registry/emitter-attributes attribute)))
@@ -145,7 +161,8 @@
         defaults (registry/resolve-params schemas {})
         entries (registry/output-entries (:outputs definition))
         reactive-inputs (get-in definition [:reactive :inputs])
-        block-outputs? (some (comp blocks/needs-plan? :value) entries)
+        block-outputs? (some #(or (blocks/needs-plan? (:value %))
+                                  (and (contains? % :opacity) (blocks/needs-plan? (:opacity %)))) entries)
         _ (when (and reactive-inputs block-outputs?)
             (fail! [:outputs] "Reactive outputs read only declared signal values and constants"))
         block-plan (when (or (contains? definition :blocks)
@@ -166,10 +183,14 @@
                           (every? (into registry/emitter-attributes [:dimmer :color :strobe :fog])
                                   envelope-attributes))))
       (fail! [:envelope :attributes] "Envelope targets must be intensity/color attributes"))
+    (when-not (contains? #{nil :gain :mix} (:fade envelope-spec))
+      (fail! [:envelope :fade] "Envelope fade must be :gain or :mix"))
     {:schemas schemas :defaults defaults :gradients (let [sampled (gradient/sampled-keys definition)]
                   (filterv #(contains? sampled (:key %)) (gradient/gradients schemas)))
      :outputs outputs :block-plan block-plan :selected selected
-     :envelope-fn envelope-fn :envelope-attributes envelope-attributes :shader shader-plan})))
+     :envelope-fn envelope-fn :envelope-attributes envelope-attributes
+     ;; :fade :mix (#1521) crossfades over the cues beneath instead of scaling.
+     :envelope-mix? (= :mix (:fade envelope-spec)) :shader shader-plan})))
 
 (defn- validate-frame-fixtures! [fixtures]
   (when-not (and (vector? fixtures) (every? #(and (map? %) (some? (:id %))) fixtures))
@@ -193,7 +214,10 @@
     (and (seq outputs) (every? (comp keyframe-values/continuous :attribute) outputs)
          (not (shader/shader? definition))
          (not (blocks/accumulates? definition))
-         (not-any? (comp video/video-output? :value) outputs))))
+         (not-any? (comp video/video-output? :value) outputs)
+         ;; Forecast samples interpolate values, not per-head opacity (#1520).
+         (not-any? #(contains? % :opacity) outputs)
+         (not= :mix (get-in definition [:envelope :fade])))))
 
 (defn- compile-reactive-effect [definition outputs rig]
   (let [{:keys [inputs transition]} (:reactive definition)
@@ -228,7 +252,7 @@
   ([definition bind-pure] (compile-effect definition bind-pure nil))
   ([definition bind-pure match-plan] (compile-effect definition bind-pure match-plan nil))
   ([definition bind-pure match-plan rig]
-  (let [{:keys [schemas defaults gradients outputs selected block-plan envelope-fn envelope-attributes]
+  (let [{:keys [schemas defaults gradients outputs selected block-plan envelope-fn envelope-attributes envelope-mix?]
          shader-plan :shader}
         (compile-plan definition bind-pure)
         fixture-index (when block-plan (blocks/fixture-index rig))
@@ -284,32 +308,59 @@
                     (mapcat
                      (fn [fixture]
                        (let [rows (keep-indexed
-                          (fn [i {:keys [attribute blend targets evaluate frame-only? sampled-value video]}]
+                          (fn [i {:keys [attribute blend targets evaluate evaluate-opacity premultiplied? frame-only? sampled-value video]}]
                             (when (and (or (nil? targets) (some #{(:id fixture)} targets))
                                        (capability/capable? fixture attribute)
                                        ;; A video output writes only the targets its mapping sampled.
                                        (or (nil? video) (contains? (:values sampled-value) (:id fixture))))
-                              (let [value (try
-                                            (cond
+                              (let [head-env (assoc env :fixture fixture :position (:position fixture [0 0 0])
+                                                    :surface-uv (:surface-uv fixture))
+                                    evaluated (fn [key f]
+                                                (try (f head-env)
+                                                     (catch clojure.lang.ExceptionInfo cause
+                                                       (throw (ex-info "Effect evaluation failed"
+                                                                       {:definition-id (:id definition) :fixture-id (:id fixture)
+                                                                        :errors [{:path (into [:outputs i key] (:path (ex-data cause)))
+                                                                                  :message (.getMessage cause)}]} cause)))))
+                                    ;; An authored opacity (#1520) of 0 leaves the head to the cues beneath.
+                                    enveloped? (and envelope-fn (some #{attribute} envelope-attributes))
+                                    authored-opacity (when evaluate-opacity
+                                                       (let [o (evaluated :opacity evaluate-opacity)]
+                                                         (when-not (and (registry/finite-number? o) (<= 0 o 1))
+                                                           (fail! [:outputs i :opacity] "Computed opacity must be finite and within [0,1]"))
+                                                         o))
+                                    ;; :premultiplied? values already carry the opacity.
+                                    premultiplied-by (when (and premultiplied? authored-opacity) (double authored-opacity))
+                                    ;; Curves may overshoot; a mix opacity stays within [0,1].
+                                    mix-level (when (and enveloped? envelope-mix?)
+                                                (max 0.0 (min 1.0 (double (:value envelope-result)))))
+                                    authored-opacity (if mix-level
+                                                       (* (double (or authored-opacity 1.0)) mix-level)
+                                                       authored-opacity)]
+                               (when-not (and authored-opacity (zero? authored-opacity))
+                                (let [value (cond
                                               frame-only? sampled-value
                                               video (get (:values sampled-value) (:id fixture))
-                                              :else
-                                                (evaluate (assoc env :fixture fixture :position (:position fixture [0 0 0])
-                                                                 :surface-uv (:surface-uv fixture))))
-                                            (catch clojure.lang.ExceptionInfo cause
-                                              (throw (ex-info "Effect evaluation failed"
-                                                              {:definition-id (:id definition) :fixture-id (:id fixture)
-                                                               :errors [{:path (into [:outputs i :value] (:path (ex-data cause)))
-                                                                         :message (.getMessage cause)}]} cause))))
-                                    value (if (and envelope-fn (some #{attribute} envelope-attributes))
-                                            (if (vector? value) (mapv #(* (:value envelope-result) %) value)
-                                                (* (:value envelope-result) value)) value)]
-                                (when-not (normalized-output? attribute value (:hdr? frame))
-                                  (fail! [:outputs i :value] "Computed fixture output must be finite and within [0,1]"))
-                                (let [opacity (when video (get (:opacity sampled-value) (:id fixture)))]
-                                  ;; A surface's contact feather writes with partial opacity (#674).
-                                  (cond-> {:target-id (:id fixture) :attribute attribute :value value :blend blend}
-                                    opacity (assoc :opacity opacity)))))) outputs)]
+                                              :else (evaluated :value evaluate))
+                                      value (if premultiplied-by
+                                              (let [un (fn [x] (cond-> (/ x premultiplied-by)
+                                                                 (not (and (:hdr? frame) (hdr-attribute? attribute))) (min 1.0)))]
+                                                (if (vector? value) (mapv un value) (un value)))
+                                              value)
+                                      value (if (and enveloped? (not envelope-mix?))
+                                              (if (vector? value) (mapv #(* (:value envelope-result) %) value)
+                                                  (* (:value envelope-result) value)) value)]
+                                  (when-not (normalized-output? attribute value (:hdr? frame))
+                                    (fail! [:outputs i :value] "Computed fixture output must be finite and within [0,1]"))
+                                  (let [opacity (if video
+                                                  ;; A surface's contact feather writes with partial opacity (#674).
+                                                  ;; A :fade :mix envelope scales it too (#1521).
+                                                  (let [o (* (double (get (:opacity sampled-value) (:id fixture) 1.0))
+                                                             (double (or mix-level 1.0)))]
+                                                    (when (< o 1.0) o))
+                                                  (when (and authored-opacity (< authored-opacity 1)) (double authored-opacity)))]
+                                    (cond-> {:target-id (:id fixture) :attribute attribute :value value :blend blend}
+                                      opacity (assoc :opacity opacity)))))))) outputs)]
                            (if targets
                              (matching/match-rows (get targets (:id fixture)) (get params matching/target-param) rows)
                              rows))))

@@ -224,7 +224,7 @@
                        (conj {:attribute :color :value (:dimmer-tint plan) :blend :replace
                               :target-id (:id (first (:rig plan)))}))
         opacity (* (get-in inst [:system :opacity] 1.0) (system/gain inst clock))
-        weighted (if (== opacity 1.0) preview-rows (mapv #(assoc % :opacity opacity) preview-rows))
+        weighted (if (== opacity 1.0) preview-rows (mapv #(update % :opacity (fnil * 1.0) opacity) preview-rows))
         gain (get-in inst [:system :gain] 1.0)
         block (cond-> {:kind :assignments :assignments weighted :source {:instance-id (:id inst) :cue-id (:cue-id inst)}}
                 (not (== gain 1.0)) (assoc :emission-gain gain))

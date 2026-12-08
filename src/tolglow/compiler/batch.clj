@@ -321,6 +321,7 @@
                    (not enabled?) (conj :disabled)
                    (some :frame-only? outputs) (conj :tween)
                    (some :video outputs) (conj :video)
+                   (or (some :evaluate-opacity outputs) (:envelope-mix? plan)) (conj :opacity)
                    (:shader plan) (conj :shader))]
      (if (seq reasons)
        (when-not look?

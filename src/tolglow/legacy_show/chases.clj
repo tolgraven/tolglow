@@ -12,9 +12,9 @@
   The rendering follows the legacy assigners where the native layers can:
   dimmer writes are highest-takes-precedence (`:max`), as Afterglow's
   `dimmer-effect` was, and colour writes replace. A legacy blank step, or a
-  step for a group the gig never patched, left fixtures to the cues beneath;
-  a native colour write cannot pass a fixture through, so on those steps the
-  chase's colour targets go black. blanker-blacker only ever darkens, so it
+  step for a group the gig never patched, left fixtures to the cues beneath,
+  and so does each colour output here: its per-head opacity is the weight of
+  the steps that colour the fixture. blanker-blacker only ever darkens, so it
   multiplies the colour beneath instead and does pass its blank steps through."
   (:require [tolglow.effects :as fx]
             [tolglow.legacy-show.colors :as colors]
@@ -57,9 +57,12 @@
 (defn looped
   "Weight function for a `:loop` chase of `n` elements at index `v`."
   [v n]
-  (fn [k]
+  ;; Neighbouring weights always sum to 1, so coverage may use the blank complement.
+  (with-meta
+   (fn [k]
     (let [w (ir/wrap (fx/subtract v (double k)) n)]
-      (ir/maximum (ir/select w 0.0) (ir/select w (double n))))))
+      (ir/maximum (ir/select w 0.0) (ir/select w (double n)))))
+   {::unit-sum true}))
 
 (defn unlooped
   "Weight function for a chase without `:beyond`: outside its elements it is
@@ -174,7 +177,19 @@
      (for [[[attribute ts] entries] (sort-by (comp str first) groups)
            :let [targets (vec (sort (map (comp second first) entries)))]]
        (case attribute
-         :color (fx/color (weighted-sum weight ts) {:targets targets})
+         ;; A blank step leaves a fixture to the cues beneath (#1520): the
+         ;; steps that colour it set how much the chase covers what is beneath.
+         :color (let [coloured (set (map first ts))
+                      blanks (remove coloured (range (count elements)))]
+                  (if (empty? blanks)
+                    (fx/color (weighted-sum weight ts) {:targets targets})
+                    ;; Sum whichever side has fewer steps (big chases near the node
+                    ;; limit); the blank complement needs weights that sum to 1.
+                    (let [coverage (fx/clamp (if (and (::unit-sum (meta weight)) (< (count blanks) (count coloured)))
+                                               (fx/subtract 1.0 (apply fx/add (map weight blanks)))
+                                               (apply fx/add (map weight coloured))))]
+                      (fx/color (weighted-sum weight ts)
+                                {:targets targets :opacity coverage :premultiplied? true}))))
          :dimmer (fx/intensity (weighted-sum weight ts) {:targets targets :blend :max})))
      (when-let [beams (seq (filter lit shuttered))]
        [(fx/output :shutter (/ 12.0 255.0) {:targets (vec beams)})]))))
@@ -289,11 +304,8 @@
 
 (def ^:private shoot-envelope
   "`tolglow.cue/one-shot` crossfaded from the lighting beneath into its
-  effect over about a beat and ended it after four. A native envelope can
-  only scale the cue's own colour, so the shoot fades in from black: the
-  look beneath drops out at launch. A colour crossfade needs an opacity
-  envelope, which the runtime does not have yet."
-  {:attack {:beats 1} :release {:beats 1/4} :attributes [:color]})
+  effect over about a beat and ended it after four: `:fade :mix` (#1521)."
+  {:attack {:beats 1} :release {:beats 1/4} :attributes [:color] :fade :mix})
 
 (defn- shoot [id name options & layers]
   (apply fx/effect id (merge {:name name :targets all-fixtures :duration {:beats 4} :envelope shoot-envelope}
