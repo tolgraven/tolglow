@@ -39,7 +39,7 @@
   2,048-pixel/64-head corpus of `tolglow.bench-show`. Capture sink, two
   effect workers. No network output or devices.
 
-    bin/repl run tolglow.bench-reload-takeover [rounds] [showcase|mixed ...] [inline|background ...] [bursts] [unprepared] [lookahead] [steps]
+    bin/repl run tolglow.bench-reload-takeover [rounds] [showcase|mixed ...] [inline|background ...] [bursts] [unprepared] [lookahead] [steps] [engine-steps]
     bin/repl run tolglow.bench-reload-takeover [rounds] capture [selector-bursts]
     bin/repl run tolglow.bench-reload-takeover [rounds] alternate [selector-bursts]
 
@@ -47,7 +47,8 @@
   which admission resolves, instead of explicit targets.
   `lookahead` admits each burst over the 4 cycles before its beat (#918) and
   reports the costliest of those cycles as :pre-beat-frame; `steps` times the
-  admission steps.
+  admission steps and `engine-steps` the Afterglow engine's steps on the owner
+  thread (both under :admission-steps-ms).
     lein with-profile +dev run -m tolglow.bench-reload-takeover 20
 
   Stage timings come from wrapping `engine/advance`, `engine/reject-output`,
@@ -157,20 +158,38 @@
     afterglow.control.model/apply-command afterglow.control.model/launch-instance
     afterglow.control.quantization/settle afterglow.control.quantization/tick])
 
+(def ^:dynamic *engine-steps*
+  "With the `engine-steps` argument, the inclusive wall time of each Afterglow
+  engine step on the owner thread, per frame: where a beat frame's first
+  frame of new instances goes (#918)."
+  false)
+
+(def ^:private engine-steps
+  '[afterglow.runtime.engine/advance* afterglow.runtime.engine/activate-waiting
+    afterglow.runtime.engine/frame-inputs afterglow.runtime.engine/validate-render-inputs!
+    afterglow.runtime.engine/validate-instance! afterglow.runtime.engine/reload-instance
+    afterglow.runtime.engine/instance-lifecycle afterglow.runtime.engine/prepare-instance
+    afterglow.runtime.engine/render-definition afterglow.runtime.engine/native-layer
+    afterglow.runtime.engine/descriptor afterglow.runtime.engine/prepare-isolated
+    afterglow.runtime.engine/compile-isolated afterglow.runtime.engine/migrate-prepared
+    afterglow.runtime.engine/evaluate-isolated afterglow.runtime.engine/attempt
+    afterglow.runtime.engine/settle afterglow.runtime.engine/assemble
+    afterglow.runtime.engine/release-if-expired afterglow.runtime.engine/with-opacity])
+
 (defn- step-redefs
-  "Timed redefinitions of `admission-steps` that count only inside grid
-  admission. Times are inclusive; a nested call of the same step counts twice."
-  [add! admitting]
+  "Timed redefinitions of `syms` that count only while `active?` holds.
+  Times are inclusive; a nested call of the same step counts twice."
+  [add! syms active?]
   (into {}
         (keep (fn [sym]
                 (when-let [v (resolve sym)]
                   (let [f @v k (keyword "step" (str sym))]
                     [v (fn [& args]
-                         (if @admitting
+                         (if (active?)
                            (let [start (System/nanoTime)]
                              (try (apply f args) (finally (add! k (/ (- (System/nanoTime) start) 1e6)))))
                            (apply f args)))]))))
-        admission-steps))
+        syms))
 
 (defn- stage-recorder
   "Wrap the runtime's compiler and record engine, renderer-rejection,
@@ -194,7 +213,11 @@
     {:rt rt
      :frame frame
      :redefs (merge
-              (when *steps* (step-redefs add! admitting))
+              (when *steps* (step-redefs add! admission-steps #(deref admitting)))
+              ;; Owner thread only: effect workers would race the frame's volatile.
+              (when *engine-steps*
+                (let [owner (Thread/currentThread)]
+                  (step-redefs add! engine-steps #(identical? owner (Thread/currentThread)))))
               {#'cue-timing/advance (let [advance cue-timing/advance
                                          cpu-bean (java.lang.management.ManagementFactory/getThreadMXBean)]
                                      (fn [& args]
@@ -442,7 +465,7 @@
                                      :grid-admission-cpu-ms (bench/distribution (keep #(get-in % [:grid-admission :cpu-ms]) observations)))
       (stage :sampling) (assoc :sampling-ms (stage :sampling))
       (stage :reject-output) (assoc :reject-output-ms (stage :reject-output))
-      *steps* (assoc :admission-steps-ms
+      (or *steps* *engine-steps*) (assoc :admission-steps-ms
                      (into (sorted-map)
                            (keep (fn [k] (when-let [d (stage k)] [k (select-keys d [:p50 :p95 :mean])])))
                            (distinct (mapcat #(filter (fn [k] (= "step" (namespace k))) (keys %)) observations))))
@@ -761,6 +784,7 @@
                                   :heap-bytes (.maxMemory (Runtime/getRuntime))
                                   :load-average (load-average)}})
     (binding [*steps* (boolean (some #{:steps} words))
+              *engine-steps* (boolean (some #{:engine-steps} words))
               *lookahead* (if (some #{:lookahead} words) 4 0)]
     (cond
       capture? (pprint/pprint (capture-report rounds selector?))
