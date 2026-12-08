@@ -63,20 +63,6 @@
                 inner (take-while #(< % (- hi 1e-9)) (map #(tidy (* % step)) (iterate inc first-k)))]
             (vec (distinct (concat [lo] (filter #(> % (+ lo 1e-9)) inner) [hi])))))))))
 
-(defn- bounded-knob
-  "A knob for a bounded number (Joen on #1493: bounded number boxes become
-  knobs); its centre still takes a typed value, Enter sets it. on-change gets
-  [number text]."
-  [schema {:keys [label entry-label value on-change disabled?]}]
-  (let [[lo hi] (:bounds schema)
-        beats? (beat-schema? schema)]
-    [knob/<step-knob> {:class "knob-bounded" :steps (bounded-steps schema) :min lo :max hi
-                       :fine (cond beats? 0.125 (= :integer (type-of schema)) 1 :else (tidy (/ (- hi lo) 100)))
-                       :unit (when beats? "beats") :decimal? (not beats?)
-                       :label label :entry-label entry-label :value value :on-change on-change :disabled? disabled?}]))
-
-(def ^:private window-schema {:type :number :bounds [0 1]})
-
 (defn value-text
   "Readable text for a link endpoint or value of any destination type."
   [x]
@@ -142,6 +128,23 @@
                                        (when (and (js/isFinite n) (pos? d)) (/ n d)))
       (re-matches #"-?(\d+\.?\d*|\.\d+)" text) (js/parseFloat text)
       :else nil)))
+
+(defn- bounded-knob
+  "A knob for a bounded number (Joen on #1493: bounded number boxes become
+  knobs); its centre still takes a typed value, Enter sets it. on-change gets
+  [number text]."
+  [schema {:keys [label entry-label value on-change disabled?]}]
+  (let [[lo hi] (:bounds schema)
+        beats? (beat-schema? schema)]
+    [knob/<step-knob> {:class "knob-bounded" :steps (bounded-steps schema) :min lo :max hi
+                       :fine (cond beats? 0.125 (= :integer (type-of schema)) 1 :else (tidy (/ (- hi lo) 100)))
+                       :unit (when beats? "beats") :decimal? (not beats?)
+                       :label label :entry-label entry-label :disabled? disabled?
+                       ;; Form fields hold text; a negative \"-1\" is a number only to parse-number.
+                       :value (if (string? value) (parse-number value) value)
+                       :on-change on-change}]))
+
+(def ^:private window-schema {:type :number :bounds [0 1]})
 
 (defn- parse-components
   "Numbers separated by spaces or commas, n of them when n is given, or nil."
@@ -580,17 +583,32 @@
     (cond-> db
       (and (= k knob-id) (or (nil? link-id) (= l link-id))) (update-in ui-path dissoc :envelope-editor))))
 
+;; Knob edits waiting on their debounce or the readout's blur, by
+;; [knob-id link-id index] → {:timer :send!}. Unlinking or removing drops
+;; them: :knob/link upserts, so a late edit would re-add the link.
+(defonce ^:private pending-sends (atom {}))
+
+(defn- drop-pending! [knob-id link-id]
+  (doseq [[[k l :as row] {:keys [timer]}] @pending-sends
+          :when (and (= k knob-id) (or (nil? link-id) (= l link-id)))]
+    (some-> timer js/clearTimeout)
+    (swap! pending-sends dissoc row)))
+
+(rf/reg-fx ::drop-pending (fn [[knob-id link-id]] (drop-pending! knob-id link-id)))
+
 (rf/reg-event-fx ::unlink
   (fn [{:keys [db]} [_ knob-id link-id]]
-    (send (-> db
+    (update (send (-> db
               (update-in (into ui-path [:open-links (events/wire-id knob-id)]) dissoc (events/wire-id link-id))
               (forget-envelope knob-id link-id))
-          :knob/unlink {:knob-id knob-id :link-id link-id})))
+                  :knob/unlink {:knob-id knob-id :link-id link-id})
+            :fx conj [::drop-pending [knob-id link-id]])))
 
 (rf/reg-event-fx ::remove
   (fn [{:keys [db]} [_ knob-id]]
-    (send (-> db (update-in (conj ui-path :open-links) dissoc (events/wire-id knob-id)) (forget-envelope knob-id nil))
-          :knob/remove {:knob-id knob-id})))
+    (update (send (-> db (update-in (conj ui-path :open-links) dissoc (events/wire-id knob-id)) (forget-envelope knob-id nil))
+                  :knob/remove {:knob-id knob-id})
+            :fx conj [::drop-pending [knob-id nil]])))
 
 ;; The summary closes an open envelope editor with the pin, so it never sits
 ;; expanded but inert.
@@ -620,27 +638,42 @@
                     (rf/dispatch [::edit-link knob-id link-id [:range index] n])))
       :on-key-down #(when (= "Enter" (.-key %)) (.blur (.-target %)))}]))
 
+(defn- entry-focused? []
+  (some-> js/document .-activeElement .-classList (.contains "step-knob__entry")))
+
 (defn- range-knob
   "A kept link's endpoint as a knob. Turns collapse into one edit 250 ms after
-  the last; the turned value shows until the show's value moves off the one
-  it replaced (or 3 s pass, so a refused edit snaps back)."
+  the last; a typed value is sent on Enter or leaving the readout, like the
+  old box, never mid-typing. The pending value shows until the show reports
+  it (or 3 s pass, so a refused edit snaps back). Leaving the page flushes
+  a pending edit; unlinking drops it."
   [knob-id link-id link index]
-  (r/with-let [pending (r/atom nil) timer (atom nil)]
+  (r/with-let [pending (r/atom nil)
+               row [knob-id link-id index]
+               flush! (fn []
+                        (when-let [{:keys [timer send!]} (get @pending-sends row)]
+                          (some-> timer js/clearTimeout)
+                          (swap! pending-sends dissoc row)
+                          (send!)))]
     (let [value (get-in link [:range index])
-          {:keys [n base]} @pending
-          shown (if (and (some? n) (= base value)) n value)
+          n @pending
+          _ (when (and (some? n) (= n value)) (reset! pending nil))
           title (str (:label link) (if (zero? index) " from" " to"))]
-      [bounded-knob (:schema link)
-       {:label (str title " knob") :entry-label title :value shown
-        :on-change (fn [next _]
-                     (reset! pending {:n next :base value})
-                     (some-> @timer js/clearTimeout)
-                     (reset! timer (js/setTimeout
-                                    (fn []
-                                      (rf/dispatch [::edit-link knob-id link-id [:range index] next])
-                                      (reset! timer (js/setTimeout #(reset! pending nil) 3000)))
-                                    250)))}])
-    (finally (some-> @timer js/clearTimeout))))
+      [:span.knob-bounded-slot
+       {:on-blur (fn [^js event]
+                   (when (.. event -target -classList (contains "step-knob__entry")) (flush!)))}
+       [bounded-knob (:schema link)
+        {:label (str title " knob") :entry-label title :value (if (some? n) n value)
+         :on-change (fn [next _]
+                      (let [next (tidy next)
+                            send! (fn []
+                                    (rf/dispatch [::edit-link knob-id link-id [:range index] next])
+                                    (js/setTimeout #(when (= next @pending) (reset! pending nil)) 3000))]
+                        (reset! pending next)
+                        (some-> (get-in @pending-sends [row :timer]) js/clearTimeout)
+                        (swap! pending-sends assoc row
+                               {:send! send! :timer (when-not (entry-focused?) (js/setTimeout flush! 250))})))}]])
+    (finally (flush!))))
 
 (defn- range-input [knob-id link-id link index]
   (if (bounded-steps (:schema link))
@@ -731,7 +764,11 @@
                              [:span.knob-link-status.small (str/join " · " (remove str/blank? [now status]))]))}
      [:div.knob-link-controls
       (if numeric?
-        [:<> [range-input knob-id link-id link 0] [:span.small.muted "→"] [range-input knob-id link-id link 1]]
+        ;; Keyed by destination: a reused link id for another destination
+        ;; starts a fresh knob rather than inheriting a pending edit.
+        (let [k (pr-str (:destination link))]
+          [:<> ^{:key (str k 0)} [range-input knob-id link-id link 0] [:span.small.muted "→"]
+           ^{:key (str k 1)} [range-input knob-id link-id link 1]])
         [:span.small.muted (str (value-text (first (:range link))) " → " (value-text (second (:range link))))])
       (when-let [text (envelope-text typed-link)]
         [:span.knob-envelope-summary.small.muted {:title "Time the smoothed knob takes to cross the whole range, rising and falling"} text])
@@ -755,7 +792,7 @@
 (defn- endpoint-input
   "From or To for the chosen destination's type: a value list for a choice,
   off/on for a switch, a knob for a bounded number, text for other numbers,
-  colours and vectors. on-change takes an input event; put! takes the text."
+  colours and vectors. on-change takes an input event; put! takes the knob's [number text]."
   [schema label value on-change put!]
   (case (when-not (bounded-steps schema) (type-of schema))
     :enum [:select {:aria-label label :value value :on-change on-change}
@@ -763,7 +800,7 @@
     :boolean [:select {:aria-label label :value value :on-change on-change}
               [:option {:value "false"} "Off"] [:option {:value "true"} "On"]]
     nil (if (bounded-steps schema)
-          [bounded-knob schema {:label (str label " knob") :entry-label label :value value :on-change #(put! %2)}]
+          [bounded-knob schema {:label (str label " knob") :entry-label label :value value :on-change put!}]
           [:input {:type "text" :inputMode "decimal" :aria-label label :value value :on-change on-change}])
     [:input {:type "text" :inputMode (if (#{:color :vector} (type-of schema)) "text" "decimal") :aria-label label
              :value value :on-change on-change
@@ -780,7 +817,11 @@
         form (or form (when choice (default-form choice)) (default-form {}))
         steps (if choice (step-choices schema) quantize-choices)
         edit! (fn [field] #(rf/dispatch [::edit [:forms form-key :form field] (input-value %)]))
-        put! (fn [field] #(rf/dispatch [::edit [:forms form-key :form field] %]))]
+        ;; A knob's [number text]: keep the typed text (\"1/3\" stays exact)
+        ;; only when it parses back to the number, else the number itself.
+        put! (fn [field] (fn [n text]
+                           (rf/dispatch [::edit [:forms form-key :form field]
+                                         (if (= n (parse-number text)) text (str (tidy n)))])))]
     [:details.knob-add-link
      [:summary summary]
      [:div.knob-add-grid
@@ -808,9 +849,9 @@
                          (for [[value title] steps] ^{:key value} [:option {:value value} title])]])
       [envelope-fields form nil (accelerate-offered? schema form) false edit!]
       [:label "Knob start" [bounded-knob window-schema {:label "Knob start knob" :entry-label "Knob start"
-                                                        :value (:input-low form) :on-change #((put! :input-low) %2)}]]
+                                                        :value (:input-low form) :on-change (put! :input-low)}]]
       [:label "Knob end" [bounded-knob window-schema {:label "Knob end knob" :entry-label "Knob end"
-                                                      :value (:input-high form) :on-change #((put! :input-high) %2)}]]]
+                                                      :value (:input-high form) :on-change (put! :input-high)}]]]
      [:button.button {:data-icon "link" :type "button" :disabled (or (not connected?) (str/blank? (str choice-key)))
                       :on-click #(do (when-not (get-in db (into ui-path [:forms form-key :form]))
                                        (rf/dispatch-sync [::edit [:forms form-key :form] form]))

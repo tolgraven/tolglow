@@ -15,6 +15,15 @@ async function state(page) {
   return response.json();
 }
 
+async function eventually(check, message, timeout = 8000) {
+  const end = Date.now() + timeout;
+  while (Date.now() < end) {
+    if (await check()) return;
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  throw new Error(`timed out: ${message}`);
+}
+
 const resolved = (page, label) => page.getByLabel(`${label} resolved value`, {exact: true});
 
 async function addLink(page, card, destination, fields) {
@@ -77,6 +86,21 @@ async function browserPhase(page, browser) {
   const pending = await card.locator('li.knob-link[data-link-id="link-1"] .knob-link-status').textContent();
   assert.match(pending, /differs from the knob/);
   await card.getByLabel('Look knob').fill('0.5');
+  await page.waitForFunction(() =>
+    document.querySelector('[aria-label="sweep · width resolved value"]')?.textContent === '0.225');
+
+  // A kept endpoint is a knob; its centre takes a typed value, sent on Enter
+  // and never mid-typing (Joen on #1493).
+  const toEntry = sweepRow.getByLabel('sweep · width to', {exact: true});
+  const sweepTo = async () => (await state(page)).knobs.knobs[0].links.find(link => link.id === 'link-1').range[1];
+  await toEntry.fill('0.4');
+  await new Promise(resolve => setTimeout(resolve, 600));
+  assert.equal(await sweepTo(), 0.45, 'a typed value waits for Enter');
+  await toEntry.press('Enter');
+  await eventually(async () => (await sweepTo()) === 0.4, 'Enter sends the typed endpoint');
+  await toEntry.fill('0.45');
+  await toEntry.press('Enter');
+  await eventually(async () => (await sweepTo()) === 0.45, 'the endpoint is restored');
   await page.waitForFunction(() =>
     document.querySelector('[aria-label="sweep · width resolved value"]')?.textContent === '0.225');
 
