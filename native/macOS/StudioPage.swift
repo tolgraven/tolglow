@@ -11,7 +11,7 @@ import WebKit
 /// engine. So New Tab, Close Tab and tab cycling are menu items that ask the
 /// page, and the page reports its active view and tab count for the title.
 @MainActor
-final class StudioPage: NSObject, ObservableObject, WKScriptMessageHandler {
+final class StudioPage: NSObject, ObservableObject, WKScriptMessageHandler, TerminalPageBridge {
     static let messageName = "tolglowStudioWindow"
 
     /// What the page reported: its active view's label and how many tabs it has.
@@ -20,6 +20,8 @@ final class StudioPage: NSObject, ObservableObject, WKScriptMessageHandler {
     weak var view: WKWebView?
     private var folderPath: String?
     private var origin: URL?
+    /// The window's native Ghostty pane, shown when the page's Terminal asks.
+    weak var terminal: NativeTerminal?
 
     /// Install the binding before the page's first script runs. `runtimeId`
     /// is the show this window started; Studio sends it with every command and
@@ -31,7 +33,7 @@ final class StudioPage: NSObject, ObservableObject, WKScriptMessageHandler {
     func configure(_ configuration: WKWebViewConfiguration, origin: URL, runtimeId: String, show: String, folder: URL) {
         self.origin = origin
         folderPath = folder.standardizedFileURL.path
-        var binding: [String: Any] = ["runtimeId": runtimeId, "show": show]
+        var binding: [String: Any] = ["runtimeId": runtimeId, "show": show, "nativeTerminal": NativeTerminal.available]
         if let folderPath {
             if let tabs = FolderStore.tabs.value(for: folderPath) { binding["tabs"] = tabs }
             if let layouts = FolderStore.layouts.value(for: folderPath) { binding["layouts"] = layouts }
@@ -56,6 +58,8 @@ final class StudioPage: NSObject, ObservableObject, WKScriptMessageHandler {
             viewLabel = body["label"] as? String
             tabCount = body["count"] as? Int ?? 0
             if let folderPath, let tabs = body["tabs"] as? String { FolderStore.tabs.save(tabs, for: folderPath) }
+        case "native-terminal":
+            if let sessionId = body["sessionId"] as? String { terminal?.show(sessionId: sessionId) }
         case "room-view":
             if let roomView = body["room-view"] as? String { MachineStore.roomView.save(roomView) }
         case "layouts":
@@ -87,6 +91,10 @@ final class StudioPage: NSObject, ObservableObject, WKScriptMessageHandler {
     func send(_ action: String) {
         view?.evaluateJavaScript(
             "window.dispatchEvent(new CustomEvent('tolglow-view-tabs', {detail: {action: '\(action)'}}))")
+    }
+
+    func evaluate(_ script: String) {
+        view?.evaluateJavaScript(script)
     }
 
     func detach() {

@@ -123,3 +123,15 @@
     (is (nil? (transition {:terminals {key {:status "closed" :session-id "s1"}}} [:terminal/auto-open key "w" "r"]))
         "An ended or detached session waits for Open shell")
     (is (nil? (transition {} [:terminal/auto-open key nil "r"])) "No workspace, no shell")))
+
+(deftest the-native-pane-owns-the-size-while-it-shows-the-session
+  (let [shown (transition base [:terminal/native "owned-pty" true])
+        db (:db shown)]
+    (is (true? (get-in db [:terminals key :native?])))
+    (is (nil? (:fx shown)) "Opening the native pane does not refit the web view")
+    (is (nil? (transition db [:terminal/resize key 30 100])) "The web view no longer resizes the PTY")
+    (is (nil? (transition base [:terminal/native "someone-else" true])) "Another session's pane changes nothing")
+    (let [hidden (transition db [:terminal/native "owned-pty" false])]
+      (is (false? (get-in hidden [:db :terminals key :native?])))
+      (is (= [[:terminal/fit key]] (:fx hidden)) "The web view fits and takes the size back")
+      (is (some? (:studio/http (transition (:db hidden) [:terminal/resize key 30 100])))))))

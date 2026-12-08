@@ -10,6 +10,7 @@
             ["@xterm/addon-fit" :as xterm-fit]
             ["ghostty-web" :as ghostty]
             [tolglow.studio.events :as events]
+            [tolglow.studio.show-window :as show-window]
             [tolglow.studio.ui.glass :as glass]
             [tolglow.studio.ui.inputs :as inputs]
             [tolglow.studio.output-reader :as output]))
@@ -250,10 +251,42 @@
 (rf/reg-event-fx :terminal/resize
   (fn [{:keys [db]} [_ key rows cols]]
     (let [s (state db key)]
-      (when (and (= "running" (:status s)) (<= 2 rows 200) (<= 10 cols 400)
+      ;; While the Mac app's native pane shows this session, that pane owns its size.
+      (when (and (= "running" (:status s)) (not (:native? s)) (<= 2 rows 200) (<= 10 cols 400)
                  (not= [rows cols] (:dimensions s)))
         {:db (assoc-in db [:terminals key :dimensions] [rows cols])
          :studio/http (request db key :resize {:rows rows :cols cols})}))))
+(defn native-pane?
+  "Does the Mac app hosting this page offer a native Ghostty pane (#1335)?"
+  []
+  (true? (some-> (aget js/window "tolglowStudioWindow") (aget "nativeTerminal"))))
+
+(rf/reg-fx :terminal/show-native (fn [session-id] (show-window/post! {:type "native-terminal" :sessionId session-id})))
+
+(rf/reg-event-fx :terminal/open-native
+  ;; The native pane is another view of this same JVM session, not a new shell.
+  (fn [{:keys [db]} [_ key]]
+    (let [s (state db key)]
+      (when (and (native-pane?) (= "running" (:status s)) (:session-id s))
+        {:terminal/show-native (:session-id s)}))))
+
+(rf/reg-event-fx :terminal/native
+  ;; The app reports when its pane starts or stops showing a session. When it
+  ;; stops, this view takes the size back on its next fit.
+  (fn [{:keys [db]} [_ session-id open?]]
+    (let [keys (for [[key s] (:terminals db) :when (and session-id (= session-id (:session-id s)))] key)]
+      (when (seq keys)
+        {:db (reduce (fn [db key] (update-in db [:terminals key] #(-> % (assoc :native? (boolean open?)) (dissoc :dimensions)))) db keys)
+         :fx (when-not open? (mapv (fn [key] [:terminal/fit key]) keys))}))))
+
+;; The listener lives as long as the page: the app's window owns both.
+(defonce ^:private native-listener
+  (when (native-pane?)
+    (.addEventListener js/window "tolglow-native-terminal"
+                       (fn [^js event]
+                         (let [^js detail (.-detail event)]
+                           (rf/dispatch [:terminal/native (aget detail "sessionId") (true? (aget detail "open"))]))))))
+
 (rf/reg-event-fx :terminal/close
   (fn [{:keys [db]} [_ key]]
     (let [s (state db key)]
@@ -375,7 +408,7 @@
   [s]
   (let [tmux (tmux? s)]
     (case (:status s)
-      "running" (if tmux "attached" "running")
+      "running" (cond (:native? s) "in the native pane" tmux "attached" :else "running")
       "opening" (if tmux "attaching" "starting")
       "closing" (if tmux "detaching" "ending")
       (cond (some? (:exit-code s)) "exited"
@@ -451,6 +484,11 @@
       [:button.button {:data-icon "octagon-x" :type "button" :disabled (not= "running" (:status s))
                        :title "Send an interrupt (^C) to the program in the terminal"
                        :on-click #(rf/dispatch [:terminal/input key "\u0003"])} "Send Ctrl-C"]]
+     (when (and (native-pane?) (= "running" (:status s)))
+       [:button.button {:data-icon "panel-bottom" :type "button" :aria-keyshortcuts "Control+`"
+                        :title "Show this shell in the app's native Ghostty pane"
+                        :on-click #(rf/dispatch [:terminal/open-native key])}
+        "Native pane"])
      (if (#{"running" "closing"} (:status s))
        [:button.button {:data-icon (if (tmux? s) "square-arrow-out-up-right" "square") :type "button" :disabled (= "closing" (:status s))
                         :aria-keyshortcuts (when (tmux? s) "Control+P Control+Q")
