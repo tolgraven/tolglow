@@ -222,7 +222,8 @@
                         [(skip [7 0] "tolglow.page/main-dimmer :strobe-color cue (blank effect, colour variable)"
                                (str "A blank cue whose colour variable edited the shared :strobe-color show "
                                     "variable, which only tinted the strobe pads (the legacy strobe never lit "
-                                    "it). A cue cannot write a show variable or tint other pads yet."))]
+                                    "it). Cue :variables set fixed values, not a knob, and nothing reads "
+                                    ":strobe-color, so the pad stays out."))]
                         (if globals?
                           (column 7 nil suffix {:strobe? false :source "tolglow.cue/param-column"
                                                 :cue-suffix (when (some nil? groups) "-2")})

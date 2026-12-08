@@ -252,6 +252,10 @@
                         id (cons (str kind "-lfo-" head)
                                  (for [row ["" "-a" "-a-flip" "-b" "-b-flip"]] (str kind "-" head row)))]
                     [(keyword id) [(keyword (str kind "-" head)) nil]]))
+         ;; Group flip cues: cue/pointing-transform keyed <kind>-<group>-transform.
+         (into {} (for [kind ["aim" "dir" "pt" "pt-raw"] group ["a" "b"] flip ["x" "xy"]]
+                    [(keyword (str "pointing-flip-" kind "-" group "-" flip))
+                     [(keyword (str kind "-" group "-transform")) nil]]))
          ;; Effects 2.
          (zipmap [:chase-test-1 :chase-test-2 :chase-test-3] (repeat [:chase nil]))
          (zipmap [:chase-color :chase-color-pad :chase-color-gap] (repeat [:color-chase nil]))
