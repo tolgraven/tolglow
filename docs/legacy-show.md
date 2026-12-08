@@ -160,8 +160,8 @@ Differences from the legacy cues:
 - The global `:lfo-metro-mul`/`:lfo-metro-div` rate multipliers, the
   `:strobe-dimmers` show variable (always 255 here) and the oscillators' pad
   colour animation are not carried over.
-- Legacy effect keys carry over as cue `:effect-key`: launching a pad ends the
-  running pad with the same key. Each strobe has its own (`:strobe`,
+- Not a difference: legacy effect keys carry over as cue `:effect-key`, so
+  launching a pad ends the running pad with the same key, as before. Each strobe has its own (`:strobe`,
   `:moving-strobe`, …). A column's seven oscillator rows share one key,
   `<group>-dimmer-effect` (legacy `cue/auto` keyed by the printed
   `dimmer-effect` function), and every all-fixture oscillator pad on both

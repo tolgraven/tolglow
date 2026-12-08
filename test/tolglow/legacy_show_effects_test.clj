@@ -278,6 +278,24 @@
 
 (defn- phases [snapshot] (into {} (map (juxt :cue-id :phase)) (:instances snapshot)))
 
+(deftest legacy-keys-anchored-to-the-legacy-builders
+  ;; Literal keys read off tolglow.cue: auto keys by group + printed fx fn, not
+  ;; param (cue.clj group-parts in auto); pointing and pointing-lfo both key
+  ;; <kind>-<head>; channel-control keys by channel; color by group.
+  (is (= {:dimmer-sine-moving-mini-1-units :moving-mini-1-dimmer-effect
+          :pt-raw-lfo-moving-mini-4 :pt-raw-moving-mini-4 :pt-raw-moving-mini-4-a :pt-raw-moving-mini-4
+          :aim-moving-1-a-flip :aim-moving-1
+          :channel-color-white-square :white-channel :channel-global-white-sine :white-channel
+          :color-moving-red :moving-color :color-moving-black :moving-color :color-all-royalblue :color}
+         (into {} (for [id [:dimmer-sine-moving-mini-1-units :pt-raw-lfo-moving-mini-4 :pt-raw-moving-mini-4-a
+                            :aim-moving-1-a-flip :channel-color-white-square :channel-global-white-sine
+                            :color-moving-red :color-moving-black :color-all-royalblue]]
+                    [id (:effect-key (cue id))]))))
+  (testing "a head's pointing LFO ends its aim pad"
+    (let [phases (phases (first (run [:pt-raw-moving-mini-4-a :pt-raw-lfo-moving-mini-4] [100])))]
+      (is (not= :running (phases :pt-raw-moving-mini-4-a)))
+      (is (= :running (phases :pt-raw-lfo-moving-mini-4))))))
+
 (deftest pads-sharing-a-legacy-effect-key-end-each-other
   (is (= legacy-keys
          (into {} (for [[id c] (:cues (:registry @model)) :when (or (:effect-key c) (:end-keys c))]
