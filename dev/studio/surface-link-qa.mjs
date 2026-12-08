@@ -12,9 +12,11 @@ await mkdir(directory, {recursive: true});
 
 async function openMixer(page) {
   await page.goto(origin + '/perform');
-  const mixer = page.getByRole('region', {name: 'Effect group mixer'});
+  const row = page.locator('#row-perform-group-mixer');
+  await row.waitFor();
+  if (await row.getAttribute('data-open') === null) await row.locator('.row__head').click();
+  const mixer = page.getByRole('region', {name: 'Group mixer', exact: true});
   await mixer.waitFor();
-  await mixer.locator('details').evaluate(element => { element.open = true; });
   const surfaces = mixer.getByRole('region', {name: 'Control surfaces'});
   await surfaces.waitFor();
   return {mixer, surfaces};

@@ -7,7 +7,8 @@
   saved plan is unchanged. While auto runs the plan installs now or on the
   chosen line; while it is off it is stored for Start auto. See
   docs/auto-show.md."
-  (:require [clojure.string :as str]
+  (:require [tolglow.studio.ui.row :as row]
+            [clojure.string :as str]
             [re-frame.core :as rf]
             [tolglow.studio.events :as events]
             [tolglow.studio.ui.knob :as knob]))
@@ -259,11 +260,11 @@
         running? (get-in db [:show :auto :enabled?])
         dirty? (some? (get-in db (conj ui-path :draft)))
         cue-options (sort (map (comp wire :id) (get-in db [:show :cues])))]
-    [:details.panel.auto-panel.auto-plan-panel
-     [:summary [:span.section-label "PLAN THE WANDERING"]
-      [:span#auto-plan-status.muted.small
-       (str (count (:sections (saved-config db))) " sections · " (count (get-in (saved-config db) [:randomize :palette])) " colours"
-            (when dirty? " · edited"))]]
+    [row/row {:id "perform/wander-plan" :title "Plan the wandering" :body-class "auto-panel auto-plan-panel"
+              :status (cond dirty? :warning (seq (:sections (saved-config db))) :active :else :faint)
+              :values [["" [:span#auto-plan-status
+                            (str (count (:sections (saved-config db))) " sections · " (count (get-in (saved-config db) [:randomize :palette])) " colours"
+                                 (when dirty? " · edited"))]]]}
      [:div.form-body
       [:p.small.muted "Sections take turns by weight on the bar or phrase grid. Their settings override the plan's while they play. Colours are chosen whole from the palette."]
       [:datalist#auto-plan-cues (for [c cue-options] ^{:key c} [:option {:value c}])]

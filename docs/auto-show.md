@@ -19,7 +19,7 @@ From the REPL, with a running show `runtime`:
 @(show/submit! runtime :auto {:enabled? false})
 ```
 
-In Studio, open **Perform → Tools → Let it wander**. **Every**, **Cues per
+In Studio, open **Perform → Autonomy → Let it wander**. **Every**, **Cues per
 step**, **Choose from** (current page or every page), **Launch as** and **Cue
 duration** fill the same fields. **Start auto** and **Stop auto** send the same
 `:auto` request through `POST /api/auto`. An agent uses the `configure_auto`
@@ -264,7 +264,7 @@ brings the palette back. The REPL can send `:keep-plan? true` too.
 
 ### Authoring a plan (#217)
 
-**Perform → Tools → Plan the wandering** edits the plan itself: sections
+**Perform → Autonomy → Plan the wandering** edits the plan itself: sections
 (name, weight, length in beats, bars or phrases, transition, repeat limit,
 cues, category filters, lit limit, darkness and an optional own palette), the
 plan's palette, category filters and lit limit. **Save plan** sends one

@@ -38,10 +38,19 @@ async function setKnob(page, name, value) {
   await slider.fill(String(value));
 }
 
-async function studioPhase(page) {
-  await page.goto(origin + '/perform');
+// Knob looks is a Perform row (ui/row): pinned open, its slots are reachable.
+async function openLooks(page) {
+  const row = page.locator('#row-perform-knob-looks');
+  await row.waitFor();
+  if (await row.getAttribute('data-open') === null) await row.locator('.row__head').click();
   const strip = page.getByRole('region', {name: 'Knob looks'});
   await strip.waitFor();
+  return strip;
+}
+
+async function studioPhase(page) {
+  await page.goto(origin + '/perform');
+  const strip = await openLooks(page);
   assert.equal(await strip.locator('li.knob-look[data-state="empty"]').count(), 8);
   await strip.getByRole('button', {name: 'Save Look 1', exact: true}).click();
   await until(page, show => slotStates(show)[0] === 'selected', 'look 1 saved');
@@ -78,7 +87,7 @@ async function studioPhase(page) {
   try {
     const touch = await tablet.newPage();
     await touch.goto(origin + '/perform');
-    const touchStrip = touch.getByRole('region', {name: 'Knob looks'});
+    const touchStrip = await openLooks(touch);
     await touchStrip.locator('li.knob-look').first().waitFor();
     const small = await touchStrip.evaluate(root => [...root.querySelectorAll('button')]
       .filter(element => element.offsetParent)
@@ -91,7 +100,7 @@ async function studioPhase(page) {
 
 async function replPhase(page) {
   await page.goto(origin + '/perform');
-  const strip = page.getByRole('region', {name: 'Knob looks'});
+  const strip = await openLooks(page);
   await look(strip, 2).and(page.locator('[data-state="selected"]')).waitFor();
   const summary = await look(strip, 2).locator('.knob-look-summary').textContent();
   assert.equal(summary, 'Look 0.800 · Glow 0.900');

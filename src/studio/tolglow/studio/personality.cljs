@@ -1,7 +1,8 @@
 (ns tolglow.studio.personality
   "Pick the show's active track-feel personality. The show draws every icon;
   this namespace displays that SVG and sends the same operation the REPL does."
-  (:require [clojure.string :as str]
+  (:require [tolglow.studio.ui.row :as row]
+            [clojure.string :as str]
             [re-frame.core :as rf]
             [tolglow.studio.events :as events]
             [tolglow.studio.projection :as projection]))
@@ -104,20 +105,15 @@
    (for [[index entry] (map-indexed vector palette)]
      ^{:key index} [:i {:style {:background (paint-css entry)}}])])
 
-(defn- current [active]
+(defn- current
+  "The active feel on the row's line: its icon, name and palette."
+  [active]
   (if active
-    [:div.personality-current
-     [icon {:svg (:icon active) :size 48 :label ""}]
-     [:div
-      [:span.section-label "TRACK FEEL"]
-      [:strong (:name active)]
-      [swatches (:palette active)]]]
-    [:div.personality-current.empty
-     [:span.personality-none {:aria-hidden true}]
-     [:div
-      [:span.section-label "TRACK FEEL"]
-      [:strong "No track feel"]
-      [:span.small.muted "Effects keep their authored shapes."]]]))
+    [:span.personality-current
+     [icon {:svg (:icon active) :size 16 :label ""}]
+     [:strong (:name active)]
+     [swatches (:palette active)]]
+    [:span.personality-current.empty "none"]))
 
 (defn- blend-controls [active library state disabled?]
   (let [base (base-id active)
@@ -146,13 +142,14 @@
         disabled? (boolean (or (:pending state) (not @(rf/subscribe [::online?]))))
         single (when (= 1 (count (:mix active))) (:id (first (:mix active))))]
     (when (seq library)
-      [:section.personality-panel.panel {:aria-label "Track feel"}
-       [:details
-        [:summary [current active]]
-        (when active
-          [:p.small.muted.personality-detail
-           (str (form-summary (:forms active)) " · seed " (:seed active)
-                (when (false? (:current? active)) " · edited since it was selected"))])
+      [row/row {:id "perform/track-feel" :title "Track feel" :body-class "personality-panel"
+                :status (if active :active :faint)
+                :values [["" [current active]]]}
+       [:p.small.muted.personality-detail
+        (if active
+          (str (form-summary (:forms active)) " · seed " (:seed active)
+               (when (false? (:current? active)) " · edited since it was selected"))
+          "Effects keep their authored shapes.")]
         [:div.personality-choices {:role "group" :aria-label "Personality"}
          (for [{:keys [id name] :as entry} library
                :let [selected? (= id single)]]
@@ -169,5 +166,5 @@
           "Reshuffle shapes"]
          [:button.button {:data-icon "eraser" :type "button" :disabled (or disabled? (nil? active))
                           :on-click #(rf/dispatch [::send {:op :clear}])}
-          "Clear feel"]]]
+          "Clear feel"]]
        (when (:error state) [:p.performance-error {:role "alert"} (:error state)])])))

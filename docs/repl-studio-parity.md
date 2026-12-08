@@ -640,7 +640,7 @@ Use `true` in the same command to suspend patterns from the REPL.
 
 ## Choose the track feel
 
-In **Perform**, open **Track feel** above **In the mix**. On a narrow screen,
+In **Perform**, open the **Track feel** row under **Mix**. On a narrow screen,
 first select **Live**. Pick a personality by its icon, mix a second one in with
 **Blend with** and **Share**, draw new shapes with **Reshuffle shapes**, or
 return to the authored looks with **Clear feel**. The closed row always shows
@@ -1438,7 +1438,7 @@ Studio, Push and the REPL read `:knob-presets` in the show snapshot and send
 ;; => (:selected :empty :empty :empty :empty :empty :empty :empty)
 ```
 
-In Studio, **Perform → Live → Knob looks** (below Multi-params) lists the same eight slots.
+In Studio, **Perform → Mix → Knob looks** (below Multi-params) lists the same eight slots.
 **Save**, **Recall**, **Overwrite** and **Clear** send those commands with the
 shown slot as `:expected`. A REPL save or recall changes the strip on the next
 snapshot, and a Studio recall moves the knobs the REPL reads. Saving into a
@@ -1819,7 +1819,7 @@ decision, then hand one look to yourself:
 @(show/submit! runtime :command {:op :param/set :instance-id "<auto instance>" :param :level :value 0.4})
 ```
 
-In Studio, **Perform → Tools → Let it wander** shows **Keep the section plan
+In Studio, **Perform → Autonomy → Let it wander** shows **Keep the section plan
 (red, purple, quiet, strobe)** for a plan started at the REPL and a status line
 such as **Section quiet · Moving in darkness**. Ticking **Vary marked
 parameters within their ranges** and pressing **Start auto** sends
@@ -1858,7 +1858,7 @@ agent paths through the real owner), Studio's event tests and
 `tolglow.qa.auto-show-browser` in headless Chrome.
 
 **Authoring the plan (#217).** Both surfaces send the same `:auto-plan` edit
-(`POST /api/auto/plan` from **Perform → Tools → Plan the wandering**,
+(`POST /api/auto/plan` from **Perform → Autonomy → Plan the wandering**,
 `show/submit! runtime :auto-plan {:plan …}` at the REPL) and read the same
 `[:auto :config]` projection:
 
@@ -2044,7 +2044,7 @@ From the REPL, review both modes, or play one in real time on a running show:
 
 In Studio, during `play!` (or `tolglow.qa.rehearsal room <port> …`) the show
 is an ordinary running show: the Room renders its committed frames, **Perform →
-Tools → Let it wander** reads the agent's mood as the running auto config and
+Autonomy → Let it wander** reads the agent's mood as the running auto config and
 section, and the schedule lists the posted anchors and the chorus build. A
 Studio action meanwhile (Stop auto, a cue launch) goes through the same owner;
 the agent's next section line reconfigures auto again. A refusal reads the

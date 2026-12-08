@@ -1,21 +1,6 @@
 .effect-group-mixer { min-width: 0; }
 .effect-group-mixer-body { padding: 0 var(--space-m) var(--space-m); }
 
-.effect-group-mixer-summary {
-  display: flex;
-  align-items: center;
-  gap: .5715rem;
-  min-height: 3.1429rem;
-  padding: 0 var(--space-m);
-  cursor: pointer;
-  font-size: var(--font-m);
-  font-weight: 600;
-}
-
-.effect-group-mixer-summary::-webkit-details-marker { display: none; }
-.effect-group-mixer-summary:focus-visible { outline: var(--line-width) solid var(--accent); outline-offset: -.2143rem; }
-.effect-group-mixer-summary:hover { color: var(--accent); }
-
 
 .effect-group-mixer-heading {
   display: flex;
@@ -130,7 +115,6 @@
 
 @media (max-width: 37.5rem) {
   .effect-group-mixer-body { padding: 0 .8572rem .8572rem; }
-  .effect-group-mixer-summary { padding-inline: .8572rem; }
   .effect-group-mixer-heading select, .effect-group-mixer-volume { min-height: 3.1429rem; }
   .effect-group-mixer-disclosure { min-height: 3.1429rem; }
   .effect-group-mixer-channel, .effect-group-mixer-instance {

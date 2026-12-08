@@ -18,14 +18,14 @@ try {
   const page = await browser.newPage({viewport: {width: 820, height: 1000}, hasTouch: true});
   const problems = [];
   page.on('pageerror', e => problems.push(e.message));
+  // Perform's panels are rows (ui/row): pinned open, their controls are reachable.
+  await page.addInitScript(() => localStorage.setItem('tolglow.rows-open', '{"*":true}'));
   await page.goto(origin);
   const live = page.getByRole('button', {name: /^Live ·/});
   if (await live.isVisible()) await live.tap();
-  // Setup panels live in Perform's closed Automation fold (#1449).
-  const automation = page.locator('details.automation-panel');
-  if (!(await automation.evaluate(d => d.open))) await automation.locator(':scope > summary').tap();
-  const pilot = page.getByRole('region', {name: 'Energy autopilot', exact: true});
-  const hdr = page.getByRole('region', {name: 'HDR emission', exact: true});
+  // Each is a row: the enable switch sits on its line, the settings in its body.
+  const pilot = page.locator('#row-perform-autopilot');
+  const hdr = page.locator('#row-perform-hdr');
   function box(root, name) { return root.getByRole('combobox', {name, exact: true}); }
   async function write(control) {
     const [response] = await Promise.all([page.waitForResponse(r => r.url().endsWith('/api/settings') && r.request().method() === 'POST'), control.click()]);

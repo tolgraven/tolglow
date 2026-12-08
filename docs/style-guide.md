@@ -498,6 +498,17 @@ variant to the primitive.
     it. It matches every word against a row's whole text, closed body
     included, and hides rows and empty groups; it never changes what is
     pinned.
+  - On a view with its own sticky heading and phone tabs (Perform), the
+    filter folds to its icon beside the tabs on a phone and takes a line
+    only while it has focus or a query (`perform-rows.css`).
+  - A body that reads something only while it is looked at takes
+    `:on-peek` (pointer enters the row) and asks `row/pinned?` in its
+    events (Rehearse polls its status that way). Other bodies stay
+    mounted while closed, so a peek has something to show.
+  - Converted so far: Connections and Perform below the board (Mix,
+    Autonomy, Output, Tools). A converted panel keeps its feature sheet;
+    its old card class goes on `:body-class`, and the view's sheet
+    (`perform-rows.css`) removes the card's margin, padding and heading.
   - Browser checks that drive controls inside rows pin every row first:
     `localStorage.setItem('tolglow.rows-open', '{"*":true}')` in an init
     script (`dev/studio/rows-qa.mjs` covers the closed behaviour itself).

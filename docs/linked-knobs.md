@@ -533,7 +533,7 @@ removed knob.
 (get-in (show/snapshot runtime) [:knob-presets :slots 0 :state]) ;; => :selected
 ```
 
-**Studio.** Under **Perform → Live → Multi-params**, **Knob looks** shows the eight
+**Studio.** Under **Perform → Mix** (below Multi-params), the **Knob looks** row shows the eight
 slots with each stored knob position. An empty slot offers **Save**; a saved
 one **Recall**, **Overwrite** and **Clear**. The selected look is outlined, and
 outlined in blue once its knobs have moved. A refusal shows its reason.

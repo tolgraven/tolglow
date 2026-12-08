@@ -68,6 +68,12 @@
         (contains? stored-map "*") (get stored-map "*")
         :else (boolean default)))
 
+(defn pinned?
+  "Whether row `id` shows pinned in `db`, for an event that only does its
+  work while the row is open."
+  [db id default]
+  (open-state (get-in db [:ui :rows id]) (get-in db [:ui :rows-stored]) id default))
+
 ;; ---------------------------------------------------------------------------
 ;; Row
 
@@ -97,9 +103,11 @@
     :agent?   true when the agent owns this row's settings (blue tag)
     :body-class  extra class on the body, for a feature's form styles
     :open?    pinned open until the operator says otherwise
+    :on-peek  called when the pointer enters the row, for a body that reads
+              something only while it is looked at
   `body` is what the peek and the pinned row show. A row without a body has
   no chevron and nothing to pin."
-  [{:keys [id title status swatch control agent? open? body-class] :as opts} & body]
+  [{:keys [id title status swatch control agent? open? body-class on-peek] :as opts} & body]
   (let [body? (boolean (some some? body))
         open (and body? (open-state @(rf/subscribe [:row/session id]) @(rf/subscribe [:row/stored]) id open?))
         pin! #(when-not open (rf/dispatch [:row/pin id true]))
@@ -108,6 +116,7 @@
     [:div.row {:id element :data-row id :data-open (when open "") :class (when body? "row--has-body")
                ;; Closing a row under the pointer must not peek it straight
                ;; back: it stays shut until the pointer has left.
+               :on-mouse-enter (when on-peek (fn [_] (on-peek)))
                :on-mouse-leave #(.removeAttribute (.-currentTarget %) "data-shut")}
      [:div.row__line
       [:button.row__head {:type "button" :aria-expanded (when body? open) :aria-controls (when body? body-id)

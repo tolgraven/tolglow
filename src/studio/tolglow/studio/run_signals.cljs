@@ -1,6 +1,7 @@
 (ns tolglow.studio.run-signals
   "Arming and inspecting the next run's selected signals from Perform."
-  (:require [re-frame.core :as rf]
+  (:require [tolglow.studio.ui.row :as row]
+            [re-frame.core :as rf]
             [reagent.core :as r]
             [tolglow.studio.events :as events]
             [tolglow.studio.numeric-display :as numeric]
@@ -187,7 +188,7 @@
     (finally (r/dispose! feed))))
 
 (defn panel [performing?]
-  (r/with-let [open? (r/atom false) inspect? (r/atom false) cue-choice (r/atom nil)
+  (r/with-let [inspect? (r/atom false) cue-choice (r/atom nil)
                source-choice (r/atom (into #{} (map first) sources))]
     (let [{:keys [capture cues session connected? requests errors stream-error] :as model} @(rf/subscribe [::panel])
           {:keys [phase id]} capture
@@ -195,15 +196,12 @@
           blocking? (#{:arm :finish :cancel} (get-in requests [:capture :op]))
           action? (and connected? (not blocking?))
           cue (or (some #(when (= @cue-choice (events/wire-id (:id %))) %) cues) (first cues))]
-      [:section.run-signal-panel {:aria-label "Signal recording"}
+      [row/row {:id "perform/signal-recording" :title "Signal recording" :body-class "run-signal-panel"
+                :status (cond (or (:capture errors) stream-error) :error active? :active :else :faint)
+                :values [["" (when-let [label (capture-label capture (= session (:session-id capture)))]
+                               [:span {:role "status"} label])]]}
        (when performing? [capture-feed])
-       [:div.run-signal-header
-        [:button {:data-icon "activity" :type "button" :aria-expanded @open?
-                  :on-click #(swap! open? not)} "Signal recording"]
-        (when-let [label (capture-label capture (= session (:session-id capture)))]
-          [:p.small {:role "status"} label])]
-       (when @open?
-         [:div.run-signal-body
+       [:div.run-signal-body
           (when (or (:capture errors) stream-error) [:p.small {:role "alert"} (or (:capture errors) stream-error)])
           (when-not active?
             [:<>
@@ -235,4 +233,4 @@
              (fn [in-view?]
                [:<>
                 (when (and performing? in-view?) [recordings-feed])
-                [inspector model connected?]])])])])))
+                [inspector model connected?]])])]])))

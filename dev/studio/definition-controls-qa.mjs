@@ -134,11 +134,14 @@ try {
   // A Perform checkbox: the auto-launch form's visual activity box.
   await page.goto(origin + '/perform');
   await page.locator('#auto-status').waitFor({state: 'attached'});
-  await page.locator('details.auto-panel:has(#auto-status)').evaluate(details => { details.open = true; });
+  // Perform's panels are rows (ui/row): pin the two this check reaches into.
+  for (const id of ['wander', 'motion']) {
+    const row = page.locator(`#row-perform-${id}`);
+    if (await row.getAttribute('data-open') === null) await row.locator('.row__head').click();
+  }
   await toggle('Choose cues by visual activity', page.getByLabel('Choose cues by visual activity'));
 
   // A Parameter motion target: a local form edit (:modulation/toggle).
-  await page.locator('.modulation-disclosure').click();
   await page.locator('#modulation-scope').waitFor({timeout: 10000});
   const targets = page.locator('[aria-label="Modulation targets"] input[type=checkbox]');
   for (const scope of ['effects', 'categories', 'cues', 'instances']) {

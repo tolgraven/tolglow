@@ -1,6 +1,7 @@
 (ns tolglow.studio.lighting-scenes
   "Live performance controls for groups of light-emitting fixtures."
-  (:require [clojure.string :as str]
+  (:require [tolglow.studio.ui.row :as row]
+            [clojure.string :as str]
             [re-frame.core :as rf]
             [tolglow.studio.checkbox :as checkbox]
             [tolglow.studio.events :as events]
@@ -183,9 +184,11 @@
         disabled? (or (:pending state) (not @(rf/subscribe [::online?])))
         invalid? (or disabled? (nil? id) (empty? ids) occupied? (:missing-role? option))
         status (:status scene)]
-    [:section.scene-controls.panel {:aria-label "Fixture group lighting"}
-     [:header [:h2 "Group lighting"]
-      (when (pos? group-count) [:span.small.muted (str group-count " active")])]
+    [row/row {:id "perform/group-lighting" :title "Group lighting" :body-class "scene-controls"
+              :status (cond (#{:limited :over-target :unlit} status) :warning (pos? group-count) :active :else :faint)
+              :values [["active" (when (pos? group-count) group-count)]
+                       ["" (when scene (str (or (percent-text (:actual scene)) "unavailable") " of " (percent-text (:target scene))))]
+                       ["" (when scene (get status-label status "Awaiting measurement"))]]}
      [:div.scene-fields
       [:label "Fixture group"
        [:select {:value (or group-key "") :disabled (boolean (:pending state)) :aria-label "Lighting fixture group"

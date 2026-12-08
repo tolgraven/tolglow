@@ -25,9 +25,9 @@ async function openPanel(page, marker) {
   await page.goto(origin + '/perform');
   const tools = page.getByRole('button', {name: /^Tools/});
   if (await tools.count() && await tools.first().isVisible()) await tools.first().click();
-  const panel = page.locator('details.auto-panel').filter({has: page.locator(marker)});
+  const panel = page.locator('.row').filter({has: page.locator(marker)});
   await panel.waitFor({state: 'attached'});
-  if (!(await panel.evaluate(el => el.open))) await panel.locator('summary').click();
+  if (await panel.getAttribute('data-open') === null) await panel.locator('.row__head').click();
   return panel;
 }
 
@@ -35,9 +35,9 @@ async function planPhase(page) {
   const panel = await page.goto(origin + '/perform').then(async () => {
     const tools = page.getByRole('button', {name: /^Tools/});
     if (await tools.count() && await tools.first().isVisible()) await tools.first().click();
-    const p = page.locator('details.auto-plan-panel');
+    const p = page.locator('#row-perform-wander-plan');
     await p.waitFor();
-    await p.locator('summary').click();
+    if (await p.getAttribute('data-open') === null) await p.locator('.row__head').click();
     return p;
   });
   // REPL -> Studio: the saved plan's two sections and palette are listed.

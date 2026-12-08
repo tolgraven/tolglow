@@ -127,7 +127,7 @@ undelivered. The rehearsal must recreate the recorded instance IDs. `:signal-rep
 
 ## Record the next launch in Studio
 
-In **Perform**, open **Signal recording**, choose a cue and select the kinds
+In **Perform → Tools**, open the **Signal recording** row, choose a cue and select the kinds
 of signals to keep. Press **Arm next launch**, then launch that cue from its
 usual pad in the same window. Other cue launches leave the selection armed.
 With launch quantization enabled, the panel shows when the cue is queued.

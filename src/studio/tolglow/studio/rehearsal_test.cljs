@@ -59,9 +59,8 @@
   (is (= "Finished · club · seed 670 · bar 48 beat 1.20 of 48 (transport stopped)" (rehearsal/status-line status)))
   (is (= "Nothing armed" (rehearsal/status-line nil)))
   (is (= "Arming · club · seed 670" (rehearsal/status-line {:status "arming" :choice {:mode "club" :seed 670}})))
-  (let [html (renderToStaticMarkup (r/as-element [rehearsal/panel {:rehearsal {:status status} :connection {:connected? true}
-                                                                   :ui {:rehearsal {:open? true}}}]))]
-    (is (str/includes? html "REHEARSE WITH THE AGENT"))
+  (let [html (renderToStaticMarkup (r/as-element [rehearsal/panel {:rehearsal {:status status} :connection {:connected? true}}]))]
+    (is (str/includes? html "Rehearse with the agent"))
     (is (str/includes? html "What the agent will set"))
     (is (str/includes? html "spot, sweep · every 1 bars · timed · at most 1 lit · darkness"))
     (is (str/includes? html "agent timed out") "the review's outcome")
@@ -77,8 +76,7 @@
 
 
 (deftest a-failed-arm-and-unsaved-edits-show-in-the-panel
-  (let [render (fn [status] (renderToStaticMarkup (r/as-element [rehearsal/panel {:rehearsal {:status status} :connection {:connected? true}
-                                                                                :ui {:rehearsal {:open? true}}}])))
+  (let [render (fn [status] (renderToStaticMarkup (r/as-element [rehearsal/panel {:rehearsal {:status status} :connection {:connected? true}}])))
         failed (render {:status "failed" :failure "The show stopped while the rehearsal was arming" :choice {:mode "club" :seed 670}})
         edited (render {:status "stopped" :loaded? true :edited? true :choice {:mode "club" :seed 670}
                         :before-rehearsal {:path "/tmp/b.transit" :show-id "gig-2023"}})

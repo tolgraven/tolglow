@@ -21,13 +21,12 @@ try {
   const page = await browser.newPage({ viewport: { width: 820, height: 1000 }, hasTouch: true });
   const problems = [];
   page.on('pageerror', error => problems.push(error.message));
+  // Perform's panels are rows (ui/row): pinned open, their controls are reachable.
+  await page.addInitScript(() => localStorage.setItem('tolglow.rows-open', '{"*":true}'));
   await page.goto(origin);
   const live = page.getByRole('button', { name: /^Live ·/ });
   if (await live.isVisible()) await live.tap();
-  // Setup panels live in Perform's closed Automation fold (#1449).
-  const automation = page.locator('details.automation-panel');
-  if (!(await automation.evaluate(d => d.open))) await automation.locator(':scope > summary').tap();
-  const panel = page.getByRole('region', { name: 'Fixture group lighting' });
+  const panel = page.getByRole('region', { name: 'Group lighting', exact: true });
   const choices = panel.getByRole('combobox', { name: 'Lighting fixture group' });
   await choices.selectOption('custom');
   await panel.getByLabel('Group name').fill('Browser wash');
@@ -70,7 +69,7 @@ try {
   await comparison.getByRole('columnheader', { name: 'Rig scale' }).waitFor();
   await comparison.getByRole('rowheader').first().waitFor();
 
-  const controls = page.getByRole('region', { name: 'Lighting policies', exact: true });
+  const controls = page.getByRole('region', { name: 'Lighting controls', exact: true });
   const budget = controls.getByRole('region', { name: 'Light output budget', exact: true });
   const response = controls.getByRole('region', { name: 'Output response envelope', exact: true });
   const activity = controls.getByRole('region', { name: 'Visual activity', exact: true });
@@ -167,8 +166,7 @@ try {
   assert.equal(manual.target, 0.43);
   assert.ok(!manual['target-var']);
   assert.deepEqual(await submit('Release group'), []);
-  const auto = page.locator('details').filter({ has: page.locator('#auto-start') });
-  await auto.locator('summary').tap();
+  const auto = page.locator('#row-perform-wander');
   await auto.getByLabel('Choose cues by visual activity').tap();
   const activityTarget = auto.getByRole('slider', { name: 'Target visual activity' });
   await activityTarget.focus();
