@@ -1069,12 +1069,22 @@ within the old ramp's span (`:handover-decay`). Studio draws a bar's curve
 clipped to a tenth beyond its box, so a large swing is cut off on the bar
 while the output follows it; that is a tracked display gap.
 
-**Tracked gaps.** Studio lists and cancels scheduled work, but you cannot author
-an event, ramp or reschedule there. Use the REPL, an agent or a reactive
-action. Authoring and dragging on the timeline is not built. Push does not
-display the schedule yet. Close these gaps when an operator can post and move an
-event from Studio and see it in the REPL projection, and when Push shows the
-same upcoming list.
+**Drag onto the timeline.** Drag a cue pad onto the Timeline ahead of now and
+Studio posts one `:schedule/post` with `{:op :cue/launch :cue-id id :at {:beat
+b} :launch …}`, the same event `(show/post-events! runtime [{:op :cue/launch
+:cue-id :ember :at {:beat 160} :launch {:mode :one-shot :duration {:bars 4}}}])`
+posts. It appears in `(:upcoming (show/schedule runtime))` with the cue name as
+its label. Dragging a pending event along the lanes submits `:schedule/move` by
+event ID, the command behind `(show/submit! runtime {:op :schedule/move
+:event-id id :at {:bar 72}})`; dragging it off the lanes or pressing Delete
+cancels it. An event posted or moved from the REPL moves on the open timeline.
+Studio refuses a drop behind now; the owner refuses a position that has passed
+by the time the command arrives, and Studio shows that refusal.
+
+**Tracked gaps.** Studio cannot author a ramp, parameter set or other non-cue
+event on the timeline. Use the REPL, an agent or a reactive action. Push does
+not display the schedule yet. Close these gaps when an operator can post any
+scheduler action from Studio and Push shows the same upcoming list.
 
 ## Keep agents off a control you touched
 

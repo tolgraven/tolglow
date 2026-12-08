@@ -1,7 +1,8 @@
 (ns tolglow.studio.cue-pad-preview
   (:require [re-frame.core :as rf]
             [reagent.core :as r]
-            [tolglow.studio.state-socket :as socket]))
+            [tolglow.studio.state-socket :as socket]
+            [tolglow.studio.timeline-drop :as drop]))
 
 (defn- foreground?
   "Whether `doc`, the document the grid is in, is visible and has focus. A Cues
@@ -114,6 +115,8 @@
                             (reset! doc owner)
                             (listen! owner)
                             (refresh))))
+               guard (drop/touch-guard-ref)
+               grid-ref (fn [el] (follow el) (guard el))
                observer (row-observer visible)
                refs (mapv #(row-ref observer visible %) (range 8))]
     (let [shown (when (and mounted? page-id @focused) (seq (sort @visible)))
@@ -123,7 +126,7 @@
           colors (get-in result [:value :colors])
           faults (fault-lines result (get-in db [:show :cues]) (get-in db [:show :status :response-sample-faults]))]
       [:<>
-       [:div#cue-grid.cue-grid {:role "group" :aria-label "Eight-column cue grid" :ref follow
+       [:div#cue-grid.cue-grid {:role "group" :aria-label "Eight-column cue grid" :ref grid-ref
                                 :data-preview-faults (when (seq faults) (count faults))}
         (for [y (range rows)]
           ^{:key y}
