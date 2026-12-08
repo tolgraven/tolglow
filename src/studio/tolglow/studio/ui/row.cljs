@@ -107,7 +107,7 @@
     :control  hiccup for the one inline control (a toggle, a fader)
     :agent?   true when the agent owns this row's settings (blue tag)
     :agent    the label of the agent session that set this row up, e.g.
-              "agent s-12": the tag names it and the body says what it means
+              agent s-12: the tag names it and the body says what it means
     :body-class  extra class on the body, for a feature's form styles
     :open?    pinned open until the operator says otherwise
     :on-peek  called when the pointer enters the row, for a body that reads
