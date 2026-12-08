@@ -70,6 +70,21 @@
                           {:label (or (some-> (get (:parameters view) slot) :name str) "") :dim? true}))
                       (range 8))})))
 
+(defn recent-states-panel
+  "The recent cue states overlay (#1436), or nil: one column per cue above
+  its pad column, named in the cue's colour with a full colour bar, dimmed
+  while the cue is stopped."
+  [view]
+  (let [{:keys [layout page pages columns]} (:pad-overlay view)]
+    (when (= :recent-states layout)
+      {:title (cond-> "Recent states" (< 1 (or pages 1)) (str "  " (inc (or page 0)) "/" pages)
+                (empty? columns) (str "  · edit a running cue to save its state"))
+       :columns (mapv (fn [{:keys [name count swatch running?]}]
+                        (let [rgb (hex-rgb swatch)]
+                          {:label (str name) :text (if (pos? (or count 0)) (str count " saved") "—")
+                           :rgb (if running? rgb (mapv #(quot % 3) rgb)) :dim? (not running?) :value 1.0}))
+                      (take 8 columns))})))
+
 (defn- draw-panel! [^BufferedImage image {:keys [title columns]}]
   (let [graphics (.createGraphics image)
         width (.getWidth image) height (.getHeight image)
@@ -165,7 +180,7 @@
    (fn [^BufferedImage image view]
      (if (= :waveform-period (get-in view [:pad-overlay :layout]))
        (draw-period-picker! image (:pad-overlay view))
-       (if-let [panel (or (knob-panel view) (vector-panel view))]
+       (if-let [panel (or (recent-states-panel view) (knob-panel view) (vector-panel view))]
          (transports/draw-effect-selection! (draw-panel! image panel) view)
          (fallback image view))))))
 

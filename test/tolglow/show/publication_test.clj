@@ -289,7 +289,8 @@
   #{:registry/publish :cue/put :cue/save-params :cue/clear-saved-params :cue/delete :instance/retry
     :page/put :page/delete :show/restart :schedule/post :schedule/cancel :schedule/move :schedule/decide :instance/set-reload-policy :macro/run :macro/stop
     :cue-variation/append :cue-variation/apply :cue-variation/overwrite :cue-variation/ratio-mode
-    :cue-variation/ratio-set :scene-draft/apply :scene-draft/discard :scene-draft/stage
+    :cue-variation/ratio-set :cue-variation/recall-recent :cue-variation/pin-recent
+    :scene-draft/apply :scene-draft/discard :scene-draft/stage
     :knob-candidate/discard :knob-candidate/generate :knob-candidate/keep :knob-candidate/link
     :knob-candidate/reroll :knob-candidate/unlink :knob-candidate/audition})
 

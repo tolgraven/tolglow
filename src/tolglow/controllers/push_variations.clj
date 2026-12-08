@@ -1,12 +1,14 @@
 (ns tolglow.controllers.push-variations
-  "Push interaction for the common cue parameter variation projection, and the
+  "Push interaction for the common cue parameter variation projection, the
   knob-look layout (#547) whose top pad row saves and recalls linked-knob
-  positions through the shared tolglow.knob-presets commands."
+  positions through the shared tolglow.knob-presets commands, and the recent
+  states layout (#1436): one cue per column, its auto-saved states up the pads."
   (:require [tolglow.authoring.cue-variations :as ratios]
             [tolglow.authoring.variation-control :as variations]
             [tolglow.controllers.push-color :as color]
             [tolglow.controllers.push-xyz :as xyz]
-            [tolglow.knob-presets :as knob-presets]))
+            [tolglow.knob-presets :as knob-presets]
+            [tolglow.operator-owned :as operator-owned]))
 
 (def ^:private ratio-grid
   (for [[y values] [[7 [1/8 1/6 1/4 1/3 3/8 1/2 2/3 3/4]]
@@ -174,7 +176,8 @@
   presented slot contents as :expected. Returns nil for events it leaves to Push."
   [selection {:keys [action position]} {:keys [presented record?]}]
   (cond
-    (= :variation/cycle action) {:state (when record? selection)}
+    ;; Recent states (#1436) follow the knob looks.
+    (= :variation/cycle action) {:state (if record? selection {:layout :recent-states :page 0})}
     action {:state selection}
     ;; Other controls (encoders, transport) stay with Push.
     (nil? position) nil
@@ -188,6 +191,101 @@
                       record? {:op :knob-preset/capture :slot slot :overwrite? true :expected values}
                       :else {:op :knob-preset/recall :slot slot :expected values})])})))
 
+(def recent-columns
+  "Cues per recent-states page: one per pad column and display button."
+  8)
+
+(defn- hex-rgb [color]
+  (when (and (string? color) (re-matches #"#[0-9a-fA-F]{6}" color))
+    (mapv #(Integer/parseInt (subs color % (+ % 2)) 16) [1 3 5])))
+
+(defn- color-schema-key
+  "The cue's first colour parameter, from the running definition or the
+  published effect, so a state's pad can show the colour it restores."
+  [model {:keys [cue-id instance-id]}]
+  (let [schemas (or (get-in model [:instances instance-id :definition :params])
+                    (get-in model [:registry :effects (get-in model [:registry :cues cue-id :effect-id]) :params]))]
+    (some (fn [[k schema]] (when (= :color (:type schema)) k)) (sort-by key schemas))))
+
+(defn- state-rgb [color-key swatch params]
+  (let [value (get params color-key)]
+    (if (and (sequential? value) (= 3 (count value)) (every? number? value))
+      (mapv #(-> (double %) (max 0.0) (min 1.0) (* 255.0) Math/round int) value)
+      (or swatch [105 192 236]))))
+
+(defn- dim [rgb factor]
+  (mapv #(int (Math/round (* (double %) (double factor)))) rgb))
+
+(defn- recent-cell-rgb [{:keys [stale?]} slot running? base]
+  (cond stale? [100 20 55]
+        :else (dim base (* (if running? 1.0 0.3) (- 1.0 (* 0.08 slot))))))
+
+(defn- recent-key [model]
+  [(get-in model [:extensions variations/state-key])
+   (into [] (map (juxt :id :cue-id :phase :started-at-ms (comp :params :definition))) (vals (:instances model)))
+   (get-in model [:registry :cues])
+   (get-in model [:registry :effects])])
+
+(defn- recent-projection
+  "Eight cues per page from variations/recent-states. Column x is one cue, pad
+  y its slot y (bottom = newest), lit in the colour each state restores."
+  [selection model prior]
+  (let [key [selection (recent-key model)]]
+    (if (= key (:cache-key prior))
+      prior
+      (let [cues (variations/recent-states model)
+            pages (max 1 (quot (+ (dec recent-columns) (count cues)) recent-columns))
+            page (max 0 (min (dec pages) (:page selection 0)))
+            shown (into [] (take recent-columns) (drop (* page recent-columns) cues))
+            cells (into [] (for [[x {:keys [cue-id instance-id running? slots swatch] :as cue}] (map-indexed vector shown)
+                                 :let [color-key (color-schema-key model cue)
+                                       swatch (hex-rgb swatch)]
+                                 {:keys [slot params digest stale?] :as cell} slots]
+                             (cond-> {:position [x slot] :cue-id cue-id :slot slot :digest digest :params params
+                                      :running? running?
+                                      ;; A momentary blackout only launches held, from its own pad.
+                                      :launchable? (and (not running?)
+                                                        (not (operator-owned/momentary-blackout-cue?
+                                                              model (get-in model [:registry :cues cue-id]))))
+                                      :rgb (recent-cell-rgb cell slot running? (state-rgb color-key swatch params))}
+                               instance-id (assoc :instance-id instance-id)
+                               stale? (assoc :stale? true))))]
+        {:cache-key key
+         :view {:layout :recent-states :page page :pages pages :cells cells}
+         :display {:layout :recent-states :title "Recent states" :page page :pages pages
+                   :columns (mapv (fn [{:keys [cue-id name swatch running? slots]}]
+                                    (cond-> {:cue-id cue-id :name name :running? running? :count (count slots)}
+                                      swatch (assoc :swatch swatch)))
+                                  shown)
+                   :cells (mapv #(select-keys % [:position :slot :running? :stale?]) cells)}
+         :colors (into {} (map (juxt :position :rgb)) cells)}))))
+
+(defn- recent-input
+  "A running cue's pad restores its state (Record + pad pins it to the saved
+  bank); a stopped cue's pad launches the cue with that state in one command.
+  Page buttons move eight cues at a time; Cycle closes the overlay."
+  [selection {:keys [action position]} {:keys [presented record?]}]
+  (cond
+    (= :variation/cycle action) {:state (when record? selection)}
+    ;; Until the last page change is presented, a second press waits.
+    (#{:variation/previous-page :variation/next-page} action)
+    {:state (if presented
+              (update selection :page #(max 0 (min (dec (:pages presented 1))
+                                                   (+ (or % 0) (if (= :variation/previous-page action) -1 1)))))
+              selection)}
+    action {:state selection}
+    (nil? position) nil
+    :else
+    (let [{:keys [cue-id instance-id slot digest params stale? running? launchable?]}
+          (some #(when (= position (:position %)) %) (:cells presented))]
+      {:state selection
+       :commands (cond
+                   (or (nil? digest) stale?) []
+                   (and running? record?) [{:op :cue-variation/pin-recent :instance-id instance-id :slot slot :digest digest}]
+                   running? [{:op :cue-variation/recall-recent :instance-id instance-id :slot slot :digest digest}]
+                   (or record? (not launchable?)) []
+                   :else [{:op :cue/launch :cue-id cue-id :launch {:params params}}])})))
+
 (defn- admitted-choice [presented op fields]
   (merge (select-keys presented [:instance-id :basis :layout :seed :row-page]) fields {:op op}))
 
@@ -197,6 +295,9 @@
     (cond
       (= :knob-presets (:layout selection))
       (knob-preset-input selection {:action action :position position} context)
+
+      (= :recent-states (:layout selection))
+      (recent-input selection {:action action :position position} context)
 
       (= :variation/cycle action)
       (cond
@@ -240,8 +341,9 @@
     (input selection event model context)))
 
 (defn- overlay-projection [selection model prior]
-  (if (= :knob-presets (:layout selection))
-    (knob-preset-projection selection model prior)
+  (case (:layout selection)
+    :knob-presets (knob-preset-projection selection model prior)
+    :recent-states (recent-projection selection model prior)
     (projection selection model prior)))
 
 (def pad-overlay {:input push-2-input :project overlay-projection})

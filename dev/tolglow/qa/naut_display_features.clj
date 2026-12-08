@@ -276,12 +276,17 @@
       :enter! (fn [ctx] (button! ctx :up) {})
       :expect #(= :rows (get-in % [:pad-overlay :layout]))}
 
-     ;; Since #729 the cycle button opens knob looks after the rows; one more
-     ;; press closes the overlay.
+     ;; Since #729 the cycle button opens knob looks after the rows, and since
+     ;; #1436 the recent cue states after the knob looks; one more press closes.
      {:id :knob-looks :issues [547] :hold-ms short-hold
-      :about "#547 Knob looks overlay (Up after the rows): eight top-row slots; Up again closes it"
+      :about "#547 Knob looks overlay (Up after the rows): eight top-row slots"
       :enter! (fn [ctx] (button! ctx :up) {})
-      :expect #(= :knob-presets (get-in % [:pad-overlay :layout]))
+      :expect #(= :knob-presets (get-in % [:pad-overlay :layout]))}
+
+     {:id :recent-states :issues [1436] :hold-ms short-hold
+      :about "#1436 Recent cue states overlay (Up after knob looks): one cue per column; Up again closes it"
+      :enter! (fn [ctx] (button! ctx :up) {})
+      :expect #(= :recent-states (get-in % [:pad-overlay :layout]))
       :after! (fn [ctx _]
                 (let [start-ns (System/nanoTime)]
                   (button! ctx :up)
