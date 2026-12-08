@@ -70,3 +70,11 @@
   (is (nil? (events/agent-label nil)) "nothing marked, no tag")
   (is (= "Set up by agent s-12. What it launches can't raise your lighting limits."
          (row/agent-note "agent s-12"))))
+
+(deftest a-row-id-part-keeps-different-values-apart
+  (is (= "evening-drift-2" (row/id-part "evening-drift-2")) "letters, digits and - stay as they are")
+  (is (= "dot_2ex" (row/id-part "dot.x")))
+  (is (= 4 (count (distinct (map (comp row/dom-id #(str "compose/composition/" %) row/id-part)
+                                 ["dot.x" "dot/x" "dot-x" "dot_x"]))))
+      "values that differ only in punctuation are different elements")
+  (is (re-matches #"[A-Za-z0-9_-]+" (row/id-part "Blå timme / ✦")) "and any value is a plain id"))

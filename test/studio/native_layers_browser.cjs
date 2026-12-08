@@ -15,9 +15,12 @@ const { chromium } = require("playwright-core");
     const errors = [];
     page.on("pageerror", error => errors.push(error.message));
     await page.goto("/compose");
+    // A name of this run's own: the identifier follows the name, and a
+    // host that already has one gets a second composition, not an edit.
+    const name = `Layer test ${Date.now().toString(36)}`;
     await page.locator("#new-composition").tap();
-    await page.locator("#composition-name").fill("Layer test");
-    await page.locator("#composition-id").fill("layer-touch-test");
+    await page.locator("#row-compose-draft #composition-name:focus").waitFor();
+    await page.locator("#composition-name").fill(name);
     await page.locator("#composition-mode").selectOption("macro");
     await page.locator("#composition-opacity").fill("0.65");
     await page.locator("#slot-cue option").first().waitFor({state: "attached"});
@@ -32,19 +35,24 @@ const { chromium } = require("playwright-core");
     await select.selectOption("ratio");
     await slot.getByLabel("Denominator").fill("3");
     await slot.getByLabel("Move transform earlier, slot 2, transform 2").tap();
-    const saved = page.locator("#composition-library .list-card").filter({hasText: "Layer test"});
+    // Compose is rows (#1488): the saved composition is a row, named by its title.
+    const saved = page.locator('[data-row-group="compose/compositions"] .row')
+      .filter({has: page.locator(".row__title", {hasText: name})});
     await page.locator("#run-composition").tap();
-    await saved.getByText(/playing/).waitFor();
+    await saved.locator(".row__line").getByText("playing").waitFor();
     await page.reload();
-    await saved.getByRole("button", {name: "Open"}).tap();
+    await saved.waitFor();
+    if (!(await saved.evaluate(row => row.hasAttribute("data-open")))) await saved.locator(".row__head").tap();
+    await saved.getByRole("button", {name: "Edit"}).tap();
+    await saved.locator("#composition-name").waitFor();
     await slot.locator("summary").tap();
     assert.equal(await page.locator("#composition-opacity").inputValue(), "0.65");
     assert.equal(await slot.getByLabel("Include earlier members’ heads").isChecked(), true);
     assert.deepEqual(await slot.locator(".layer-transform-heading strong").allTextContents(),
       ["Set beat ratio", "Rotate hue by beat ratio"]);
     assert.equal(await slot.getByLabel("Denominator").inputValue(), "3");
-    await page.locator("#stop-composition").tap();
-    await saved.getByText(/playing/).waitFor({state: "hidden"});
+    await saved.locator(".row__control").getByRole("button", {name: `Stop ${name}`}).tap();
+    await saved.locator(".row__control").getByRole("button", {name: `Play ${name}`}).waitFor();
     assert.deepEqual(errors, []);
     console.log("Tablet touch passed compound editing, playback, reload, ordering and opacity.");
   } finally {

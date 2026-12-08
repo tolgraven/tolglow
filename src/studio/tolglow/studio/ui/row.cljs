@@ -91,6 +91,72 @@
 
 (defn dom-id [id] (str "row-" (str/replace (str id) #"[^A-Za-z0-9_-]+" "-")))
 
+(defn id-part
+  "A part of a row id that comes from data (a composition's identifier, a
+  variable's name), spelled so that different values never share a DOM id:
+  `dom-id` folds every other character to `-`, which would make `a.b`,
+  `a/b` and `a-b` one element id. Letters, digits and `-` stay; anything
+  else becomes `_` and its code in hex."
+  [value]
+  (str/replace (str value) #"[^A-Za-z0-9-]" #(str "_" (.toString (.charCodeAt % 0) 16))))
+
+(defn- bar-over
+  "The fixed or sticky ancestor of `el` (a top bar, a phone's tab bar), or
+  `el` itself."
+  [el]
+  (or (loop [node el]
+        (when (and node (not= node (.-body js/document)))
+          (if (#{"fixed" "sticky"} (.-position (js/getComputedStyle node))) node (recur (.-parentElement node)))))
+      el))
+
+(defn- uncover!
+  "Scrolling a row into view puts it at the window's edge, where the shell
+  keeps a bar. Whatever lies over the row's head is measured, not assumed:
+  the page scrolls by as much as that bar covers."
+  [row]
+  (let [head (or (.querySelector row ".row__head") row)
+        box (.getBoundingClientRect head)
+        over (.elementFromPoint js/document (+ (.-left box) (/ (.-width box) 2)) (+ (.-top box) (/ (.-height box) 2)))]
+    (when (and over (not (.contains row over)))
+      (let [cover (.getBoundingClientRect (bar-over over))]
+        (.scrollBy js/window 0 (if (<= (.-top cover) (.-top box))
+                                 (- (.-top box) (.-bottom cover))
+                                 (- (.-bottom box) (.-top cover))))))))
+
+(defn reveal!
+  "Bring row `id` into view after the next render and, when focus is not
+  already inside it, focus what `focus` selects there (the row's head
+  without one). For a row that something just opened from elsewhere: its
+  editor may have appeared below the fold, and the button that asked for
+  it may be gone, which leaves focus on the page."
+  [id focus]
+  (r/after-render
+    (fn []
+      (when-let [el (.getElementById js/document (dom-id id))]
+        (.scrollIntoView el #js {:block "nearest"})
+        (uncover! el)
+        (when-not (.contains el (.-activeElement js/document))
+          (some-> (or (when focus (.querySelector el focus)) (.querySelector el ".row__head"))
+                  (.focus #js {:preventScroll true})))))))
+
+(rf/reg-fx :row/reveal (fn [[id focus]] (reveal! id focus)))
+
+(defn hold
+  "Renders nothing. Each time `held?` turns true it pins row `id` open and
+  reveals it (`reveal!` with `focus`). For a row that holds a shared editor
+  only some of the time: the editor can arrive because of this session
+  (Edit, a first save) or another (a chain saved elsewhere), and it must
+  never arrive in a closed row. The operator can still close the row."
+  [_ _ _]
+  (let [open! (fn [id focus] (rf/dispatch [:row/pin id true]) (reveal! id focus))]
+    (r/create-class
+      {:display-name "row-hold"
+       :component-did-mount (fn [this] (let [[_ id held? focus] (r/argv this)] (when held? (open! id focus))))
+       :component-did-update (fn [this [_ _ was?]]
+                               (let [[_ id held? focus] (r/argv this)]
+                                 (when (and held? (not was?)) (open! id focus))))
+       :reagent-render (fn [_ _ _] nil)})))
+
 (defn agent-note
   "What an agent-configured row means for the operator (#901, #1517)."
   [agent]
@@ -188,6 +254,23 @@
   (let [text (str/lower-case (str text))]
     (every? #(str/includes? text %) (remove str/blank? (str/split (str/lower-case (str query)) #"\s+")))))
 
+(defn row-text
+  "What the filter reads of a row: its text, without the choices of its
+  pickers that are not chosen. A picker lists every cue or every device;
+  a row should match by what it is set to, not by what it could be."
+  [row]
+  (let [skipped (.querySelectorAll row "option:not(:checked)")]
+    (if (zero? (.-length skipped))
+      (.-textContent row)
+      (let [walker (.createTreeWalker js/document row 4)] ; NodeFilter.SHOW_TEXT
+        (loop [out (array)]
+          (if-let [node (.nextNode walker)]
+            (let [parent (.-parentElement node)]
+              (when-not (and (= "OPTION" (.-tagName parent)) (not (.-selected parent)))
+                (.push out (.-data node)))
+              (recur out))
+            (.join out "")))))))
+
 (defn- root-of
   "The view a filter box sits in; other views stay mounted beside it."
   [node]
@@ -201,7 +284,7 @@
         rows (array-seq (.querySelectorAll root ".row"))
         shown (volatile! 0)]
     (doseq [row rows]
-      (let [hit? (matches? query (.-textContent row))]
+      (let [hit? (or blank? (matches? query (row-text row)))]
         (when hit? (vswap! shown inc))
         (if hit? (.removeAttribute row "data-filtered") (.setAttribute row "data-filtered" ""))))
     (doseq [g (array-seq (.querySelectorAll root ".row-group"))]

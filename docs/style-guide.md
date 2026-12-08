@@ -547,7 +547,8 @@ variant to the primitive.
     `/` focuses it (the registered `:studio/filter` action), Escape clears
     it. It matches every word against a row's whole text, closed body
     included, and hides rows and empty groups; it never changes what is
-    pinned.
+    pinned. A picker counts by what it is set to, not by its other
+    choices.
   - On a view with its own sticky heading and phone tabs (Perform), the
     filter folds to its icon beside the tabs on a phone and takes a line
     only while it has focus or a query (`perform-rows.css`).
@@ -563,10 +564,11 @@ variant to the primitive.
     to read in full (a failure, a status with a name in it) goes in the
     body; the line names the state in a word or two.
   - Converted so far: Connections, Perform below the board (Mix,
-    Autonomy, Output, Tools) and Rig & space below the 3D editor. A
-    converted panel keeps its feature sheet; its old card class goes on
-    `:body-class`, and the view's sheet (`perform-rows.css`,
-    `rig-rows.css`) removes the card's margin, padding and heading.
+    Autonomy, Output, Tools), Rig & space below the 3D editor and
+    Compose. A converted panel keeps its feature sheet; its old card
+    class goes on `:body-class`, and the view's sheet (`perform-rows.css`,
+    `rig-rows.css`, `compose-rows.css`) removes the card's margin, padding
+    and heading.
     When the feature sheet lays the card out itself (`display: grid`, a
     gap, rules hanging off its id), keep that class or id on a wrapper
     inside the body instead: a row body is a block that the row shows,
@@ -577,6 +579,25 @@ variant to the primitive.
     the item's id (`rig/fixture/<id>`), its line the facts you scan the
     list for (address span, position), its body the item's fields. What
     adds an item is the group's `:action`, at the end of the group heading.
+  - When items share one editor (Compose has one draft composition, one
+    chain being edited), the editor sits inside the row of the item it
+    edits and the other rows show what they hold, read only, with one
+    **Edit** button. Such a row's body starts with
+    `[row/hold id editing?]`: each time the editor arrives it pins the row
+    and brings it into view, whoever caused that (Edit, a first save that
+    gives a new item its row, another session's save). Don't pin from the
+    events instead; an editor must never sit in a closed row. A draft that
+    has no item yet gets a row of its own (`compose/draft`), open by
+    default; the event that starts one reveals it
+    (`:row/reveal [id "selector to focus"]`). What a change did goes in a
+    `p.row-group__note` after the group's rows when the change can remove
+    the row it was made in.
+  - A row id built from data spells that part with `row/id-part`
+    (`compose/composition/<id-part>`), so identifiers that differ only in
+    punctuation stay different elements.
+  - A peek stays flat (no height) until its delay has run. An unseen peek
+    under the page's last row otherwise makes the page longer, and
+    scrolling into that stretch moves the row from under the pointer.
   - Browser checks that drive controls inside rows pin every row first:
     `localStorage.setItem('tolglow.rows-open', '{"*":true}')` in an init
     script (`dev/studio/rows-qa.mjs` covers the closed behaviour itself).

@@ -210,6 +210,7 @@ try {
 
   // The Compose layer editor offers both colour filters with editable settings.
   await page.goto(origin + '/compose');
+  await page.locator('#new-composition').click();   // the editor lives in the draft's row
   await page.locator('#slot-cue option[value=moon]').waitFor({state: 'attached'});
   await page.locator('#slot-cue').selectOption('moon');
   await page.locator('#add-slot').click();

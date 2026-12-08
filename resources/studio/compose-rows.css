@@ -1,0 +1,138 @@
+/* Compose as rows (ground-up redesign, #1488 step 5): one row per saved
+   macro or sequence and one per show variable chain, on the shared sheet
+   (rows.css). The draft editor sits inside the row it edits; the other
+   rows show what they hold, read only. authoring-layout.css and
+   variable-blocks.css keep styling the forms inside. */
+
+/* The editor's step lines want 50rem to stay on one line each, so the two
+   groups stack until both fit: from the widest breakpoint the editor's
+   column is that wide beside the chains, which need less. */
+#view-compose > .row-columns {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@media (width >= 87.5rem) {
+  #view-compose > .row-columns {
+    grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr);
+  }
+}
+
+/* A macro's slots have no duration, so they fit one line from 38rem of
+   editor (a portrait tablet's row); authoring-layout.css takes over at
+   50rem, and keeps the phone's stacked slot below 37.5rem of window. */
+@media (width > 37.5rem) {
+  @container (38rem <= width < 50rem) {
+    #view-compose .composition-slot.macro-slot {
+      grid-template-columns: 1.4286rem minmax(5.7143rem, 1fr) minmax(15.5rem, 1.2fr) auto;
+    }
+
+    #view-compose .macro-slot .slot-title {
+      grid-column: 2;
+      grid-row: 1;
+    }
+
+    #view-compose .macro-slot .slot-actions {
+      grid-column: -2;
+      grid-row: 1;
+    }
+
+    #view-compose .macro-slot .slot-editors {
+      gap: .5715rem;
+      grid-column: 3;
+      grid-row: 1;
+    }
+
+    #view-compose .macro-slot .slot-editors:has(details[open]) {
+      grid-column: 2 / -1;
+      grid-row: 2;
+    }
+  }
+}
+
+/* A phone's group heading has room for the title and what it adds. */
+@media (width < 37.5rem) {
+  #view-compose .row-group__meta {
+    display: none;
+  }
+}
+
+/* A sequence adds a cue or an empty step: a picker and two buttons, which
+   take a second line where one is too short (a phone). */
+#view-compose .slots-heading .add-slot {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  max-inline-size: 100%;
+}
+
+/* What a saved composition holds: its cues in order, one line each. */
+.compose-steps {
+  counter-reset: compose-step;
+  display: grid;
+  font-size: var(--font-s);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.compose-steps > li {
+  align-items: baseline;
+  border-block-end: var(--line-width-hair) solid var(--line-color);
+  counter-increment: compose-step;
+  display: grid;
+  gap: var(--space-s);
+  grid-template-columns: 1.5rem minmax(0, 1fr) auto;
+  padding-block: var(--space-xxs);
+}
+
+.compose-steps > li::before {
+  color: var(--fg-4);
+  content: counter(compose-step);
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+
+.compose-step__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.compose-step__length {
+  color: var(--fg-4);
+  font-variant-numeric: tabular-nums;
+}
+
+/* An empty or muted step keeps its time and launches nothing. */
+.compose-step--silent .compose-step__name {
+  color: var(--fg-4);
+}
+
+#view-compose .compose-summary > .button-row {
+  margin-block-start: var(--space-s);
+}
+
+/* The identifier the composition saves under: a reading, at the end of
+   the editor's actions. */
+.composition-identifier {
+  align-self: center;
+  color: var(--fg-4);
+  font-size: var(--font-xs);
+  margin-inline-start: auto;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+/* A saved chain's peek: one sentence, its live trace, Edit. */
+.variable-chain-stages {
+  font-size: var(--font-s);
+  margin: 0;
+}
+
+.variable-chain-summary {
+  display: grid;
+  gap: var(--space-s);
+}
+
+.variable-chain-summary > .button-row {
+  display: flex;
+}

@@ -1020,16 +1020,6 @@
         [button nil "Reset to cue defaults" [:studio/slot-params-reset index] "text-button"]]
        [:p.small.muted "This cue has no adjustable parameters."])]))
 
-(defn- composition-catalog [items]
-  (when (seq items)
-    [:div#composition-library.compose-catalog {:role "group" :aria-label "Saved compositions"}
-     (for [item items]
-       ^{:key (:id item)}
-       [:div.list-card {:data-composition-id (:id item)}
-        [:div [:strong (display-name item)]
-         [:p (str (label (:mode item)) " · " (count (:slots item)) " slots" (when (:running? item) " · playing"))]]
-        [button nil "Open" [:studio/composition-open item]]])]))
-
 (defn empty-slot?
   "Sequence steps authored with :kind :empty occupy time without a cue."
   [slot]
@@ -1042,9 +1032,10 @@
 
 (defn- composition-settings [composition macro?]
   [:div.compose-settings
+   ;; The identifier follows the name until the first save (events
+   ;; :studio/composition-name); the editor's foot shows it.
    [:label "Name" [:input#composition-name {:value (:name composition "") :max-length 80
-                                            :on-change #(set-ui! [:composition :name] (input-value %))}]]
-   [:label "Identifier" [:input#composition-id {:value (:id composition "") :on-change #(set-ui! [:composition :id] (input-value %))}]]
+                                            :on-change #(input! [:studio/composition-name (input-value %)])}]]
    [:label "Behavior" [:select#composition-mode {:value (:mode composition "sequence") :on-change #(set-ui! [:composition :mode] (input-value %))}
                        [:option {:value "sequence"} "Step sequence"] (let [blocked? (sequence-only-steps? (:slots composition))]
                          [:option {:value "macro" :disabled blocked?
@@ -1091,36 +1082,122 @@
      (when-not (empty-slot? slot)
        [:div.slot-editors [slot-parameter-editor db index slot] [layers/slot-controls index slot]])]))
 
-(defn- composition-view [db]
+(defn- composition-editor
+  "The editor of the draft composition, inside the row it belongs to. One
+  draft exists at a time, so one row shows this."
+  [db]
   (let [show (:show db) composition (get-in db [:ui :composition]) slots (:slots composition [])
         selected-cue (or (get-in db [:ui :slot-cue]) (:id (first (:cues show))))
         macro? (= "macro" (:mode composition))]
-    [:section#view-compose.view {:hidden (not= :compose (get-in db [:ui :view]))}
-     [heading "Macros & sequences"]
-     [:div.compose-layout
-      [:section.panel.composition-editor
-       [:div.panel-top [:span.section-label "Composition"]
-        [:span.panel-actions
-         [button "capture-macro" "Capture running" [:studio/capture-macro] "text-button"]
-         [button "new-composition" "New" [:studio/composition-new] "text-button"]]]
-       [composition-catalog (:compositions show)]
-       [:div.form-body
-        [composition-settings composition macro?]
-        [:div.slots-heading
-         [:h2 (if macro? "Cue slots" "Steps")] [:span.count (count slots)]
-         [:div.form-row.add-slot
-          [:select#slot-cue {:aria-label "Cue to add" :value (or selected-cue "") :on-change #(set-ui! [:slot-cue] (input-value %))}
-           (for [cue (:cues show)] ^{:key (:id cue)} [:option {:value (:id cue)} (display-name cue)])]
-          [button "add-slot" "Add cue" [:studio/composition-add]]
-          (when-not macro? [button "add-empty-step" "Add empty step" [:studio/composition-add-empty] "text-button"])]]
-        [:ol#composition-slots.composition-slots
-         (if (seq slots)
-           (for [[index slot] (map-indexed vector slots)]
-             ^{:key (str index "/" (:cue-id slot))} [composition-slot db index slot macro? (= index (dec (count slots)))])
-           [:li.empty-state "Choose a cue to add the first slot."])]
-        [:div.button-row [button "save-composition" "Save composition" [:studio/composition-save false] "button primary"]
-         [button "run-composition" "Save & play" [:studio/composition-save true]] [button "stop-composition" "Stop" [:studio/composition-stop]]]]]
-      (when (= :compose (get-in db [:ui :view])) [variable-blocks/panel])]]))
+    [:div.composition-editor
+     [composition-settings composition macro?]
+     [:div.slots-heading
+      [:h3 (if macro? "Cue slots" "Steps")] [:span.count (count slots)]
+      [:div.form-row.add-slot
+       [:select#slot-cue {:aria-label "Cue to add" :value (or selected-cue "") :on-change #(set-ui! [:slot-cue] (input-value %))}
+        (for [cue (:cues show)] ^{:key (:id cue)} [:option {:value (:id cue)} (display-name cue)])]
+       [button "add-slot" "Add cue" [:studio/composition-add]]
+       (when-not macro? [button "add-empty-step" "Add empty step" [:studio/composition-add-empty] "text-button"])]]
+     [:ol#composition-slots.composition-slots
+      (if (seq slots)
+        (for [[index slot] (map-indexed vector slots)]
+          ^{:key (str index "/" (:cue-id slot))} [composition-slot db index slot macro? (= index (dec (count slots)))])
+        [:li.empty-state "Choose a cue to add the first slot."])]
+     [:div.button-row
+      [button "save-composition" "Save composition" [:studio/composition-save false] "button primary"]
+      [button "run-composition" "Save & play" [:studio/composition-save true]]
+      ;; The identifier follows the name until the first save, then stays.
+      [:span.composition-identifier
+       (if (some? (get-in db [:ui :composition-saved-id])) "Saved as " "Will save as ")
+       [:code#composition-id (events/composition-save-id db)]]]]))
+
+(defn slot-length
+  "A step's duration as text: \"2 bars\", \"1 beat\", \"250 ms\"."
+  [slot]
+  (let [[value unit] (slot-duration slot)]
+    (str value " " (if (and (= 1 value) (not= "ms" unit)) (subs unit 0 (dec (count unit))) unit))))
+
+(defn- composition-summary
+  "What a saved composition holds, read only: the peek of its row. Editing
+  loads it into the draft, which replaces this with the editor."
+  [cues item]
+  (let [macro? (= "macro" (some-> (:mode item) name))]
+    [:div.compose-summary
+     [:ol.compose-steps
+      (for [[index slot] (map-indexed vector (:slots item))]
+        ^{:key index}
+        [:li {:class (when (or (empty-slot? slot) (:muted? slot)) "compose-step--silent")}
+         [:span.compose-step__name (slot-title cues slot)]
+         (when-not macro? [:span.compose-step__length (slot-length slot)])])]
+     [:div.button-row [button nil "Edit" [:studio/composition-open item]]]]))
+
+(defn composition-kind
+  "One word for how a saved composition plays: a macro launches its cues
+  together; a sequence is named by how it repeats."
+  [item]
+  (if (= "macro" (some-> (:mode item) name))
+    "macro"
+    (get {"loop" "loop" "ping-pong" "back and forth" "random" "random order"} (some-> (:loop item) name) "sequence")))
+
+(defn- composition-row
+  "The row of a saved composition. `twin?` says another composition has the
+  same name, so the row also shows its identifier."
+  [db item editing? twin?]
+  (let [id (:id item) running? (boolean (:running? item))
+        macro? (= "macro" (some-> (:mode item) name))
+        n (count (:slots item))]
+    [row/row {:id (events/composition-row id) :title (display-name item)
+              :status (if running? :running :faint)
+              :values [["" (composition-kind item)]
+                       ["" (str n (if macro? " cue" " step") (when (not= 1 n) "s"))]
+                       ["" (cond running? "playing" editing? "editing")]
+                       ["" (when twin? (events/wire-id id))]]
+              :control [:button.button {:type "button" :data-icon (if running? "square" "play")
+                                        :data-composition-id id
+                                        :aria-label (str (if running? "Stop " "Play ") (display-name item))
+                                        :on-click #(send! (if running? [:studio/composition-stop id] [:studio/composition-run id]))}
+                        (if running? "Stop" "Play")]}
+     ;; The editor can arrive here from a save or an Edit; never in a closed row.
+     [row/hold (events/composition-row id) editing?]
+     (if editing? [composition-editor db] [composition-summary (get-in db [:show :cues]) item])]))
+
+(defn- composition-view [db]
+  (let [show (:show db) draft (get-in db [:ui :composition])
+        editing (events/composition-editing db)
+        compose? (= :compose (get-in db [:ui :view]))
+        ;; By name, as the operator reads them; the identifier settles ties.
+        compositions (sort-by (juxt (comp str/lower-case str display-name) (comp events/wire-id :id)) (:compositions show))
+        named (frequencies (map display-name compositions))]
+    [:section#view-compose.view {:hidden (not compose?)}
+     [:div.view-heading
+      [:h1 "Compose"]
+      [row/view-filter {:placeholder "Filter compositions, cues and variables…"}]]
+     [row/columns
+      [(into [row/group {:id "compose/compositions" :title "Macros & sequences"
+                         :meta "cues played together, or one after another"
+                         :action [:<>
+                                  [button "capture-macro" "Capture running" [:studio/capture-macro] "text-button"]
+                                  [button "new-composition" "New" [:studio/composition-new] "text-button"]]}]
+             (concat
+               (for [item compositions]
+                 ^{:key (events/composition-row (:id item))}
+                 [composition-row db item (= (:id item) (:id editing)) (< 1 (named (display-name item)))])
+               ;; A composition that has not been saved has no row of its own
+               ;; yet. The draft Studio starts with shows only once it holds
+               ;; something, or while there is nothing else to open.
+               (when (and (not editing)
+                          (or (seq (:slots draft)) (get-in db [:ui :composition-started?])
+                              ;; Only once the show has arrived: while it loads, no compositions
+                              ;; is not yet known, and the row would flash.
+                              (and (or (some? (:compositions show)) (some? (:cues show))) (empty? (:compositions show)))))
+                 [^{:key events/composition-draft-row}
+                  [row/row {:id events/composition-draft-row :title (or (not-empty (:name draft)) "New composition")
+                            :status :info :open? true
+                            :values [["" "not saved"]
+                                     ["" (let [n (count (:slots draft))] (str n " step" (when (not= 1 n) "s")))]]}
+                   [composition-editor db]]])))]
+      ;; The chains read the block library only while Compose is in front.
+      [(when compose? [variable-blocks/panel])]]]))
 
 (defn- plan-point [svg event width depth]
   (let [rect (.getBoundingClientRect svg)]
@@ -1568,7 +1645,8 @@
 (defn- folder-notice [db] [checkpoints/folder-notice (checkpoints/notice-props db)])
 
 (def ^:private composition-paths
-  [[:ui :view] [:ui :composition] [:ui :slot-cue] [:show :cues] [:show :effects] [:show :compositions]])
+  [[:ui :view] [:ui :composition] [:ui :composition-saved-id] [:ui :composition-started?] [:ui :slot-cue] [:show :cues] [:show :effects]
+   [:show :compositions]])
 
 (def ^:private rig-paths
   ;; The rig editor's Room reads the show's spatial settings, which the rig

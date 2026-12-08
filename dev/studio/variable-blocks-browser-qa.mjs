@@ -21,8 +21,9 @@ async function operator(viewport) {
     if (frame.includes('queries')) leases.push(frame.includes('runtime/block-trace'));
   }));
   await page.goto(origin+'/compose');
-  const panel = page.getByRole('region', {name:'Show variable chains'});
-  await panel.getByRole('button',{name:'Edit variable chains'}).tap();
+  // Chains are a group of rows in Compose: Add chain opens the row that finds a variable.
+  const panel = page.getByRole('region', {name:'Variable chains'});
+  await panel.getByRole('button',{name:'Add chain'}).tap();
   await panel.getByLabel('Find live variables').fill('density');
   await panel.getByRole('button',{name:'Search sources'}).tap();
   await panel.getByLabel('Live sources').selectOption({label:'weather / density'});
@@ -93,8 +94,9 @@ try {
   await waitForLease(leases,false);
   await panel.locator('.block-trace-viewport').scrollIntoViewIfNeeded();
   await waitForLease(leases,true);
-  await panel.getByRole('button',{name:'Close editor'}).tap();
-  await page.waitForFunction(() => !document.querySelector('.variable-block-editor'));
+  // Closing the chain's row hides its editor, which releases the trace.
+  await panel.locator('.row[data-open] .row__head').first().tap();
+  await page.waitForFunction(() => ![...document.querySelectorAll('.variable-block-editor')].some(el => el.checkVisibility()));
   await waitForLease(leases,false);
   await change(second,'Remove chain');
   await second.panel.getByText('Variable chain removed.').waitFor();
