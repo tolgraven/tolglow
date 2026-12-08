@@ -215,7 +215,8 @@
                       "cancel [{ids | group | label | destination | mine}] reaches only this conversation's pending events. "
                       "move [{id, at|in|grid}]. post [{group, events}] posts schedule_events events; a group ID labels its events. "
                       "Give launches and ramps at, in or grid so they land on the music; now applies on the next cycle. Milliseconds are refused. "
-                      "Group intent, rank, guard, until and check, cancel by intent or position, and inspect are refused by name for now. "
+                      "inspect [{what fixtures|effect|cue|instance|schedule|lighting, id, offset, limit}] returns those views under inspect, read after the rest applied; a decision may only inspect. "
+                      "Group intent, rank, guard, until and check, cancel by intent or position, and look-views are refused by name for now. "
                       "id names the decision: sending the same id again returns the first receipt and applies nothing twice; "
                       "the same id with different parts is refused. basis {obs} refuses the decision if that observation no longer holds.")
     :parameters {:type "object"

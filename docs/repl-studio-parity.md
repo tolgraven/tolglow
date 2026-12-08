@@ -2062,8 +2062,14 @@ own), `cancel {group}` cancels that label, `{mine true}` this
 session's own events, and `configure` takes `configuration` with `at` or
 `at_line`. What has no owner message yet is refused by name, never dropped:
 group `intent`, `rank`, `guard`, `until`, `check` and `on_failure`, and cancel
-by `intent` or position, are `:needs-scheduler-extension` (#645); `inspect`,
-`audition`, `transient` and `atomic false` are `:unsupported-part`. The tool
+by `intent` or position, are `:needs-scheduler-extension` (#645);
+`look-views`, `audition`, `transient` and `atomic false` are
+`:unsupported-part`. `inspect [{what id offset limit}]` (fixtures, effect,
+cue, instance, schedule, lighting; at most 4) changes nothing: the receipt
+carries the views under `:inspect`, read from the same projections as
+`inspect_show`, `inspect_schedule` and `inspect_lighting` after the rest of
+the decision applied (`show/decision-inspection`). A decision that only
+inspects never reaches the owner. The tool
 holds `agent-decision/chat-scopes` (what its other tools already allow, not
 generator code). A launch or a ramp needs `at`, `in` or `grid` without the
 `:immediate` scope; only a set or an end may apply `now`. The tool names a

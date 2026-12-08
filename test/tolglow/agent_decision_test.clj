@@ -333,6 +333,42 @@
       (is (= [[:events 0]] (map :path (decision/refusals nil {:id "x" :events [{:op :macro/run :macro-id :strobe}]} {:scopes #{:control}}))))
       (is (empty? (decision/refusals nil {:id "x" :events [{:op "instance/end" :select {:ids ["2:1"]}}]} {:scopes #{:control}}))))))
 
+(deftest inspect-parts-read-without-changing-anything
+  (let [rt (runtime)]
+    (try
+      (let [revision (:revision (:model @(:state rt)))
+            asks {:inspect [{:what "cue" :id "wash"} {:what "fixtures" :limit 1} {:what "schedule"}]}
+            ack (ticking rt 10 #(show/dispatch-tool! rt "decide" asks {:run-id "r" :conversation-id "c" :command-id "r/1"}))]
+        (is (= :accepted (:status ack)) (pr-str ack))
+        (is (= [:cue :fixtures :schedule] (mapv :what (:inspect ack))))
+        (is (= "wash" (name (get-in ack [:inspect 0 :view :id]))))
+        (is (= {:total 1 :offset 0} (select-keys (get-in ack [:inspect 1 :view]) [:total :offset])))
+        (is (= revision (:revision (:model @(:state rt)))) "inspecting commits nothing"))
+      (testing "views are read after the decision's other parts apply"
+        (let [ack (ticking rt 100 #(show/agent-decide! rt {:id "post-and-look"
+                                                           :post [{:events [{:op "variable/set" :id "m1" :variable "mood" :value 1 :at {:bar 8}}]}]
+                                                           :inspect [{:what "schedule"}]}
+                                                       {:session "repl"}))]
+          (is (= :accepted (:status ack)) (pr-str ack))
+          (is (re-find #"m1" (pr-str (get-in ack [:inspect 0 :view]))))))
+      (testing "a view that cannot be read answers with its error, after the decision committed"
+        (let [ack (ticking rt 300 #(show/agent-decide! rt {:id "post-then-bad-look"
+                                                           :post [{:events [{:op "variable/set" :id "m2" :variable "mood" :value 2 :at {:bar 9}}]}]
+                                                           :inspect [{:what "lighting" :id "no-such-group"} {:what "fixtures" :offset nil}]}
+                                                       {:session "repl"}))]
+          (is (= :accepted (:status ack)) (pr-str ack))
+          (is (string? (get-in ack [:inspect 0 :error])))
+          (is (= 1 (get-in ack [:inspect 1 :view :total])))))
+      (testing "a malformed part is refused, not thrown"
+        (is (= [[:inspect 0] :invalid-decision]
+               ((juxt (comp :path first :errors) :code) (decision/decide-act! rt {:inspect ["cue"]} {:session "s"})))))
+      (testing "look-views and an unknown ID are named"
+        (is (= [[:inspect 0] :unsupported-part]
+               ((juxt (comp :path first :errors) :code) (decision/decide-act! rt {:inspect [{:what "look-views"}]} {:session "s"}))))
+        (is (re-find #"No cue" (str (get-in (show/agent-decide! rt {:inspect [{:what "cue" :id "nope"}]} {:session "s"})
+                                            [:inspect 0 :error])))))
+      (finally (show/stop! rt)))))
+
 (deftest act-decisions-apply-through-the-repl-and-the-decide-tool
   (let [rt (runtime)]
     (try
