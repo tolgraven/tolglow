@@ -62,3 +62,8 @@
                       :colliding (mapv #(let [h (mod % 7)] (reify Object (hashCode [_] h))) (range n)))
               score (fn ^double [^long i _] (double (nth levels i)))]
           (is (= (set (reference-indices order score)) (set (selection order score)))))))))
+
+(deftest an-ordinary-score-fn-still-selects
+  (let [order (mapv #(keyword (str "t" %)) (range 300))
+        score (fn [i _] (if (even? i) (/ i 300.0) 0))]
+    (is (= (set (reference-indices order score)) (set (selection order score))))))

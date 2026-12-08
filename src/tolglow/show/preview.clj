@@ -44,7 +44,8 @@
   (^void siftUp [^long slot])
   (^void siftDown [^long slot]))
 
-;; A bounded min-heap over parallel primitive arrays, ordered by
+;; Internal to this namespace: HeapSlots only exists so the heap's helpers
+;; take primitive arguments. A bounded min-heap over parallel primitive arrays, ordered by
 ;; [level tie index] like Clojure's vector compare. The Studio projection
 ;; scores every target on every streamed frame; boxed [level tie index] heap
 ;; entries were the state stream's largest allocation (tolglow#298).
@@ -103,6 +104,14 @@
           (.swapSlots this parent weakest)
           (recur weakest))))))
 
+(defn- primitive-score
+  "`score` as a primitive `(fn ^double [^long index id])`, wrapping an
+  ordinary fn so a boxed scorer still works, only slower."
+  ^clojure.lang.IFn$LOD [score]
+  (if (instance? clojure.lang.IFn$LOD score)
+    score
+    (fn ^double [^long index id] (double (score index id)))))
+
 (defn- candidate-heap [limit]
   (CandidateHeap. (double-array limit) (long-array limit) (long-array limit) limit 0))
 
@@ -110,12 +119,12 @@
   "Indices of the targets Studio previews: the `active-limit` strongest
   emitters, keeping the `idle-limit` strongest fixed (level <= 1) emitters
   when movers saturate the selection, then low indices up to `idle-limit`.
-  `score` is a primitive `(fn ^double [^long index id])`."
+  A primitive `(fn ^double [^long index id])` `score` avoids boxing."
   [order score]
   (let [n (count order)]
     (if (<= n idle-limit)
       (range n)
-      (let [^clojure.lang.IFn$LOD score score
+      (let [score (primitive-score score)
             ^CandidateHeap active (candidate-heap active-limit)
             ^CandidateHeap fixed (candidate-heap idle-limit)]
         (dotimes [i n]
@@ -150,7 +159,7 @@
 
 (defn- calibrated-score [score gains]
   (if (empty? gains) score
-    (let [^clojure.lang.IFn$LOD score score]
+    (let [score (primitive-score score)]
       (fn ^double [^long index id]
         (let [raw (.invokePrim score index id)
               mover? (> raw 1.0)
