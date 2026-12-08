@@ -2418,7 +2418,7 @@ candidate. Refusals come back with a `:code` (`:unknown-decision`,
 While an audition runs, `{:op :translation/look :review-id id}` (REPL:
 `(show/translation-look runtime)`) returns the live frame and the audition's
 newest frame, each as a Room snapshot on its own rig. Studio's panel draws
-both with the fixed-camera look renderer (`room-look/1`), from the source
+both with the fixed-camera look renderer (`room-look/2`), from the source
 rig's three cameras.
 
 **Tracked gap.** Studio's main Room draws the live rig, so a translation

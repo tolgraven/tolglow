@@ -91,6 +91,9 @@ function inspect(engine) {
   const originalShadowUpdate = renderer.shadowMap.autoUpdate;
   const pending = new Map(), instrumentedFog = new WeakMap();
   let sample, frame = 0, copy, frozenPolicy, comparison, resetPending = false, hold;
+  // Every fog probe here studies the march (its loop, its composite fallback,
+  // its cost), so an even room is marched too instead of taking the haze path.
+  engine.fog.evenPath = false;
   const policy = () => ({choice: engine.qualityChoice, tier: engine.quality, scale: engine.renderScale,
     scene: [engine.width, engine.height], display: [engine.displayWidth, engine.displayHeight],
     fog: [engine.fog.width, engine.fog.height], raySteps: engine.fog.budget.steps,
@@ -110,7 +113,7 @@ function inspect(engine) {
   const telemetry = engine.getTelemetry.bind(engine);
   engine.getTelemetry = () => {
     const value = telemetry();
-    if (sample) value.passProbe = {...sample, policy: policy(), detailActive: detailActive(),
+    if (sample) value.passProbe = {...sample, policy: policy(), detailActive: detailActive(), fogPath: engine.fog.path,
       maximumDensity: value.fog.maximumDensity, meanDensity: value.fog.meanDensity, fieldTime: value.fog.time,
       fogHold: holdState()};
     return value;
@@ -321,7 +324,7 @@ function inspect(engine) {
         mode = previousMode; observeFog(fog); fog.quad.material = previousMaterial;
       }
     },
-    state: () => ({mode, frozenPolicy, policy: policy(), detailActive: detailActive(),
+    state: () => ({mode, frozenPolicy, policy: policy(), detailActive: detailActive(), fogPath: engine.fog.path,
       maximumDensity: engine.fog.field.stats().maximumDensity, meanDensity: engine.fog.field.stats().meanDensity,
       fogHold: holdState()})
   };

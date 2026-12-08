@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import {prominence, rankLights, assignSlots, crossfadeSlots, holdEmission, screenCoverage, viewFromMatrix, LOD_DEFAULTS} from '../../../js/preview/light-lod.js';
 import {TIERS, lightBudget, MAX_FULL_LIGHTS} from '../../../js/preview/render-quality.js';
 import {FOG_QUALITY, fogRasterScale} from '../../../js/preview/fog-field.js';
-import {roomExit} from '../../../js/preview/beams.js';
+import {FakedBeams, roomExit, roomReach} from '../../../js/preview/beams.js';
 
 // Audience camera looking at the stage from the front of a 12 × 5 × 10 m room.
 function audienceView(position = [0, 1.7, 6.5], target = [0, 1.6, -2]) {
@@ -156,6 +156,18 @@ test('faked cones end at the first room surface along the beam', () => {
   assert.ok(Math.abs(roomExit([0, 4, 0], [.6, -.8, 0], room) - 5) < 1e-9);
 });
 
+test('a beam volume reaches the farthest room corner along its axis', () => {
+  const room = [12, 5, 10];
+  // Straight down from the grid: the floor. The cone's far side never passes it.
+  assert.equal(roomReach([0, 3.5, 0], [0, -1, 0], room), 3.5);
+  // A tilted beam: its axis leaves the room after 5 m, the cone's far edge runs on to the corner.
+  const tilted = roomReach([0, 4, 0], [.6, -.8, 0], room);
+  assert.ok(Math.abs(tilted - (6 * .6 + 4 * .8)) < 1e-9 && tilted > roomExit([0, 4, 0], [.6, -.8, 0], room));
+  // Direction length does not matter, and a beam aimed out of the room keeps a volume.
+  assert.ok(Math.abs(roomReach([0, 4, 0], [6, -8, 0], room) - tilted) < 1e-9);
+  assert.equal(roomReach([0, 6, 0], [0, 1, 0], room), .1);
+});
+
 test('shadow slots keep their lights while near-equal scores cross the shadow boundary', () => {
   const view = audienceView();
   let seed = 11;
@@ -260,4 +272,17 @@ test('a light dark for longer than the hold releases its slot', () => {
   assert.ok(released > 60 && (released - 60) / 60 <= LOD_DEFAULTS.hold + 2 / 60, `released at frame ${released}`);
   // A spare light takes the freed slot and is lit by then.
   assert.equal(history.at(-1).slots.filter(Boolean).length, 8);
+});
+
+test('a beam shadow takes a slot within the limit and carries its light\'s slot weight', () => {
+  const beams = new FakedBeams(8);
+  try {
+    const beam = {position: [0, 3, 0], direction: [0, -1, 0], color: [1, 1, 1], radius: .1, tangent: .2, reach: 3, apexDistance: .5};
+    beams.shadowLimit = 2;
+    beams.update([{...beam, shadow: {}, shadowWeight: .4}, beam, {...beam, shadow: {}}, {...beam, shadow: {}, shadowWeight: 1}, {...beam, shadow: {}, shadowWeight: 3}]);
+    const pairs = Array.from({length: 5}, (_, i) => [beams.attributes.shadow.getX(i), beams.attributes.shadow.getY(i)]);
+    // Slot (or -1) and how much of the shadow applies: a fading light's shadow fades with it.
+    assert.deepEqual(pairs.map(([slot, weight]) => [slot, Math.round(weight * 100) / 100]), [[0, .4], [-1, 0], [1, 1], [-1, 0], [-1, 0]]);
+    assert.deepEqual(beams.stats(), {count: 5, capacity: 8, shadows: 2});
+  } finally { beams.dispose(); }
 });

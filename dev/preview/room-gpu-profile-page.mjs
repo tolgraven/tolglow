@@ -108,7 +108,11 @@ function applyConfig(config) {
   engine.setFog(config.fog ?? .7);
   // The developed cloud, or the room at rest: even at the level it stands at
   // with no source (nothing at all before the standing haze existed).
-  if (config.even) engine.fog.field.clear(engine.fog.field.standing ?? 0);
+  if (config.even) {
+    engine.fog.field.clear(engine.fog.field.standing ?? 0);
+    // Settled, as a room at rest is: that is what lets it skip the march.
+    engine.fog.field.evenOut?.();
+  }
   engine.fog.upload();
   engine.setFilm({bloom: config.bloom === false ? 0 : .28});
   const shadows = config.shadows ?? engine.options.shadows;
@@ -121,7 +125,13 @@ function applyConfig(config) {
   if (engine.beams) engine.beams.mesh.visible = config.fakedBeams !== false;
   if (engine.fog.hazeMaterial) {
     const mode = config.fogMode ?? FOG_QUALITY[engine.fog.quality].mode;
-    if (engine.fog.mode !== mode) { engine.fog.mode = mode; engine.applyLighting(engine.displayedValues); }
+    // An explicit mode pins the path too: `raymarch` also marches an even room.
+    const evenPath = config.fogMode == null;
+    if (engine.fog.mode !== mode || ('evenPath' in engine.fog && engine.fog.evenPath !== evenPath)) {
+      engine.fog.mode = mode;
+      if ('evenPath' in engine.fog) engine.fog.evenPath = evenPath;
+      engine.applyLighting(engine.displayedValues);
+    }
   }
   if (engine.footprints) engine.footprints.disabled = config.footprints === false;
   if (!engine.setLightBudget) {
@@ -170,7 +180,7 @@ window.profileRoom = async config => {
   const t = engine.getTelemetry();
   return {config, room: engine.room, atlasRedraws: engine.footprints?.redraws ?? 0, atlasTileDraws: engine.footprints?.tileDraws ?? 0, meshes: engine.fixtures.length, fakedBeams: engine.beams?.count ?? 0, frameMs: median(batches), batches, cpuDrawMs: median(cpu), drawCalls, triangles, quality: t.quality,
     scene: t.pixels, display: t.displayPixels, samples: engine.sceneTarget.samples,
-    fog: {target: t.fog.targetSize, steps: engine.fog.uniforms.raySteps?.value, mode: t.fog.mode || 'raymarch',
+    fog: {target: t.fog.targetSize, steps: engine.fog.uniforms.raySteps?.value, mode: t.fog.path || t.fog.mode || 'raymarch',
       lights: t.fog.lightCount, shadows: t.fog.shadowCount, meanDensity: t.fog.meanDensity},
     lights: {spotsVisible: engine.spots.filter(l => l.visible).length,
       shadowMaps: t.shadowCount, active: t.activeLights, lod: t.lightLod || null},

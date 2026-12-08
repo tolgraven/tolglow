@@ -26,7 +26,7 @@ import {DisplayClock, DisplayRefresh} from './display-clock.js';
 import {fixtureSlots} from './fixture-selection.js';
 import {LightingSamples} from './lighting-samples.js';
 import {rankLights, assignSlots, crossfadeSlots, holdEmission, viewFromMatrix, LOD_DEFAULTS} from './light-lod.js';
-import {FakedBeams, roomExit} from './beams.js';
+import {FakedBeams, roomExit, roomReach} from './beams.js';
 import {FootprintAtlas, footprintMaterial} from './footprints.js';
 
 const DOWN = new THREE.Vector3(0, -1, 0);
@@ -83,11 +83,6 @@ export class SceneRenderer {
       this.activity = new PreviewActivity(canvas, active => this.changeActivity(active));
     }
     const signal = this.abort.signal;
-    canvas.addEventListener('webglcontextlost', event => { event.preventDefault(); this.lost = true; this.ready = false; this.setStatus('Graphics context lost · waiting for recovery'); }, {signal});
-    canvas.addEventListener('webglcontextrestored', () => {
-      try {this.restorePending = true; if (this.visible) {this.restoreContext(); this.scheduleFrame(0);}}
-      catch (error) { this.fail(error); }
-    }, {signal});
     if (!platform.worker) {
       this.navigation = new CameraNavigator({camera: this.camera, controls: this.controls, canvas,
         room: () => this.room, snapshot: () => this.snapshot, visibleLights: () => this.litIds,
@@ -115,6 +110,14 @@ export class SceneRenderer {
   initialize() {
     this.hdrRequested = !this.platform.worker && hdrDisplayAvailable();
     this.renderer = new THREE.WebGLRenderer({canvas: this.canvas, alpha: this.hdrRequested, antialias: false, powerPreference: 'high-performance', preserveDrawingBuffer: false});
+    // Registered after the renderer's own listeners, so on a restore three has
+    // already reset its state and dropped its programs when ours runs.
+    const signal = this.abort.signal, canvas = this.canvas;
+    canvas.addEventListener('webglcontextlost', event => { event.preventDefault(); this.lost = true; this.ready = false; this.setStatus('Graphics context lost · waiting for recovery'); }, {signal});
+    canvas.addEventListener('webglcontextrestored', () => {
+      try {this.restorePending = true; if (this.visible) {this.restoreContext(); this.scheduleFrame(0);}}
+      catch (error) { this.fail(error); }
+    }, {signal});
     const context = this.renderer.getContext(), debug = context.getExtension('WEBGL_debug_renderer_info');
     this.maxDimension = Math.min(context.getParameter(context.MAX_RENDERBUFFER_SIZE), context.getParameter(context.MAX_TEXTURE_SIZE));
     this.samples = supportedSamples(context);
@@ -148,6 +151,9 @@ export class SceneRenderer {
     this.compositeTarget = new THREE.WebGLRenderTarget(1, 1, {type: THREE.HalfFloatType, depthBuffer: false});
     this.compositeTarget.texture.colorSpace = THREE.LinearSRGBColorSpace;
     this.fog = new VolumetricFog(this.renderer, {quality: this.options.fog || this.quality}); this.fog.setRoom(this.room); this.fog.setAmount(this.fogAmount);
+    // The beams overlay draws every light on the haze path, so an even room may take it.
+    this.fog.evenPath = true; this.fogPath = this.fog.path;
+    this.fog.warm(); this.beams.warm(this.renderer, this.camera);
     this.composer = new EffectComposer(this.renderer, new THREE.WebGLRenderTarget(1, 1, {type: THREE.HalfFloatType, depthBuffer: false}));
     this.inputPass = new TexturePass(this.compositeTarget.texture); this.composer.addPass(this.inputPass);
     this.glass = new GlassPass(this); this.composer.addPass(this.glass);
@@ -156,9 +162,6 @@ export class SceneRenderer {
     this.edges = new EdgePass(); this.composer.addPass(this.edges);
     this.film = new FilmPass(); this.composer.addPass(this.film); this.setFilm(this.filmSettings);
     this.rebuild({room: {width: 12, height: 5, depth: 10}, fixtures: [], trusses: []});
-    // Link the faked-beam program now so the first cue that needs it does not
-    // compile a shader mid-show.
-    this.renderer.compile(this.beams.scene, this.camera);
     this.resize();
   }
   refreshEnvironment() {
@@ -226,7 +229,7 @@ export class SceneRenderer {
     this.applyTier(next);
   }
   applyTier(next) {
-    this.fog.setQuality(TIERS[next].fog || next);
+    this.fog.setQuality(TIERS[next].fog || next); this.fog.warm?.();
     this.quality = next; this.options = TIERS[next]; this.frameInterval = 1000 / this.targetHz;
     if (this.width) this.fog.setSize(this.width, this.height);
     if (this.snapshot) this.requestRebuild();
@@ -436,7 +439,8 @@ export class SceneRenderer {
     this.activeLights = lit.length + meshless.length;
     const litIds = [...lit, ...meshless].map(entry => entry.id);
     if (litIds.length !== this.litIds?.length || litIds.some((id, i) => id !== this.litIds[i])) this.litIds = litIds;
-    const haze = this.fog?.mode === 'haze', faked = [], footprints = [];
+    // On the haze path every beam is analytic; the spots keep lighting surfaces.
+    const haze = this.fog?.path === 'haze', faked = [], footprints = [];
     for (const light of this.spots) if (!this.fixtures.some(entry => entry.light === light)) {
       if (light.intensity !== 0) { light.intensity = 0; light.color.setRGB(0, 0, 0); }
     }
@@ -451,7 +455,10 @@ export class SceneRenderer {
       if (fakedWeight > 0) {
         faked.push({position: optics.optical.toArray(), direction: optics.axis.toArray(),
           color: rgb.map(v => v * intensity * fakedWeight), penumbra: beam.penumbra, radius: optics.radius, tangent: Math.tan(angle),
-          length: beam.length, apexDistance: optics.apexDistance});
+          reach: roomReach(optics.optical.toArray(), optics.axis.toArray(), this.room), apexDistance: optics.apexDistance,
+          // The march draws the shadowed share of a fading light itself; on the
+          // haze path the whole beam is here and its shadow fades in with the slot.
+          shadow: haze && light?.castShadow && weight > 0 ? light.shadow : null, shadowWeight: weight});
       }
       if (weight < 1) {
         footprints.push({virtualPosition: optics.virtual.toArray(), apexDistance: optics.apexDistance,
@@ -479,6 +486,7 @@ export class SceneRenderer {
       this.lightEntries.push(entryBeam);
       this.reflections.addCandidate(candidates, entry, entryBeam, beam.resolved['beam-footprint']);
     }
+    if (this.beams) this.beams.shadowLimit = this.fog?.budget.shadows ?? 4;
     this.beams?.update(faked); this.footprints?.update(footprints);
     this.fakedEntries = faked;
     // Approximate one diffuse floor bounce from beams whose axes hit the
@@ -702,6 +710,8 @@ export class SceneRenderer {
     this.gpuTimer?.dispose();
     if (!this.platform.worker) this.gpuTimer = new GpuTimer(this.renderer.getContext());
     this.resize(); this.refreshEnvironment(); this.fog?.upload();
+    // A restored context has no programs: link both fog paths again before a frame needs them.
+    this.fog?.warm?.(); this.beams?.warm(this.renderer, this.camera);
     if (this.footprints) {this.footprints.dirty = this.footprints.force = true; this.footprints.tileLit.fill(true);}
     invalidateShadows(this.spots, this.reflections?.lights);
     this.lost = false; this.ready = false; this.lastFrame = 0; this.setStatus('Restoring venue shaders…');
@@ -736,6 +746,10 @@ export class SceneRenderer {
     if (this.resizePending) this.resize();
     const started = performance.now(); if (this.platform.worker && !this.trackedCamera) this.controls.update();
     let relit = false;
+    // The fog picks this frame's path before the frame is lit: when it changes,
+    // the beams change hands between the march and the analytic cones.
+    const path = this.fog.choosePath(), repath = path !== this.fogPath;
+    this.fogPath = path;
     if (this.lighting.latest) {
       const values = this.lighting.values(this.lightingFixtures || this.fixtureSamples, started);
       const pixels = this.lighting.pixels(this.diffuserPixelCount, started);
@@ -748,7 +762,7 @@ export class SceneRenderer {
     const view = this.camera.matrixWorld.elements, last = this.lodView ||= new Float64Array(16).fill(NaN);
     const moved = !view.every((value, i) => value === last[i]);
     if (moved) last.set(view);
-    if ((moved || this.fading) && !relit && this.displayedValues) {this.applyLighting(this.displayedValues); this.relights = (this.relights || 0) + 1;}
+    if ((moved || this.fading || repath) && !relit && this.displayedValues) {this.applyLighting(this.displayedValues); this.relights = (this.relights || 0) + 1;}
     const simulate = !this.reducedMotion.matches || this.clock < this.fogAnimationUntil;
     // Both preview worklights illuminate airborne material: the sky hemisphere
     // alone made dense water droplets unnaturally blue/dark against the warm
@@ -771,7 +785,7 @@ export class SceneRenderer {
     // upsampling, so their cost does not grow with the display.
     this.fog.render(this.sceneTarget, this.camera, fogged, target => this.beams.render(this.renderer, this.camera, target,
       this.sceneTarget, {room: this.room, amount: this.fog.visibleAmount, extinctionPerM: this.fog.extinctionPerM,
-        time: this.fog.field.time, densityTexture: this.fog.density}));
+        densityTexture: this.fog.density, evenDensity: this.fog.even ? this.fog.mixedDensity : null}));
     this.film.uniforms.phase.value = this.reducedMotion.matches ? 0 : Math.floor(this.clock * 24) % 1024;
     this.composer.render(dt); this.editorOverlay?.render(this.renderer, this.camera); this.lastCPU = performance.now() - started; this.draws++;
     this.canvas.tolglowCaptureVideo?.(this.canvas);

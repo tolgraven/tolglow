@@ -124,7 +124,9 @@ export class FogField {
   copyFrom(field) {
     if (!(field instanceof FogField)) throw new Error('Expected an owned fog field');
     this.setRoom(field.room);
-    this.standing = field.standing; this.floor = field.floor; this.settled = false; this.idle = 0; this.calm = field.calm;
+    this.standing = field.standing; this.floor = field.floor; this.calm = field.calm;
+    // A settled field is one value everywhere and stays that on any grid.
+    this.settled = field.settled; this.idle = field.idle;
     const [nx, ny, nz] = this.grid, [ox, oy, oz] = field.grid;
     for (let z = 0; z < nz; z++) for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++) {
       const i = x + y * nx + z * nx * ny;
@@ -134,6 +136,7 @@ export class FogField {
     }
     this.sources = field.sources.map(source => ({...source, position: [...source.position], direction: [...source.direction]}));
     for (const key of ['time', 'steps', 'accumulator', 'droppedSeconds']) this[key] = field[key];
+    if (this.settled) { this.data.fill(this.floor); this.temperature.fill(0); }
   }
 
   burst({ position = [-this.room[0] * 0.34, 0.22, -this.room[2] * 0.24], direction = [0.7, 0.12, 0.7], duration = 2.8, strength = 1.2 } = {}) {

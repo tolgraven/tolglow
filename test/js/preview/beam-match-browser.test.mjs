@@ -1,0 +1,156 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {existsSync, readFileSync} from 'node:fs';
+import {chromium} from 'playwright-core';
+
+// The analytic beams against the raymarch they stand in for (#1531), on the
+// generated preview bundle: one beam in an even room, drawn through each fog
+// path from the same camera.
+async function probe() {
+  const {SceneRenderer} = await import('/preview.js');
+  const create = () => new SceneRenderer(new OffscreenCanvas(1, 1), null, {worker: true, autoStart: false,
+    reducedMotion: true, coarsePointer: false, displayHz: 60, viewport: {width: 320, height: 180, pixelRatio: 1}});
+  const engine = create();
+  let frame = 0;
+  const snapshot = (scene, on) => ({'show-id': 'match', epoch: 1, revision: 1, 'frame-number': ++frame, 'time-ms': 25 * frame,
+    rig: {room: {width: 12, height: 5, depth: 10}, trusses: [],
+      fixtures: [{id: 'beam', channels: {pan: 1, tilt: 2}, position: scene.position, 'zoom-range-deg': scene.zoom || [10, 30]}]},
+    output: {values: {beam: {direction: scene.direction, 'emitted-color': on ? Array(3).fill(scene.level ?? .8) : [0, 0, 0]}}}});
+  const linear = v => (v / 255) ** 2.2;
+  const even = target => { target.fog.field.clear(.1); target.fog.field.evenOut(); target.fog.upload(); };
+  try {
+    if (engine.error) throw Error(engine.error);
+    engine.setQuality('desktop'); engine.setFog(1); engine.setWorkLight(0); engine.setLightingMode('hold');
+    engine.setFilm({bloom: 0, grain: 0});
+    const fog = engine.fog, budget = fog.budget;
+    const read = () => {
+      engine.renderer.setRenderTarget(null);
+      const gl = engine.renderer.getContext(), pixels = new Uint8Array(gl.drawingBufferWidth * gl.drawingBufferHeight * 4);
+      gl.readPixels(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+      return pixels;
+    };
+    // One beam's light: lit frame minus dark frame. `path` null draws no fog at all.
+    const shot = (scene, path, shadows = true) => {
+      engine.camera.position.fromArray(scene.eye); engine.controls.target.fromArray(scene.target); engine.controls.update();
+      engine.setFog(path ? 1 : 0);
+      fog.evenPath = path === 'haze'; fog.budget = shadows ? budget : {...budget, shadows: 0};
+      let stats = null;
+      const frames = [true, false].map(on => {
+        engine.update(snapshot(scene, on));
+        // The second frame draws the light at its settled detail.
+        engine.draw(0); engine.applyLighting(engine.displayedValues); engine.draw(0);
+        stats ||= {shadows: engine.beams.stats().shadows, marched: fog.lights.length};
+        return read();
+      });
+      if (path && fog.path !== path) throw Error(`drew ${fog.path}, wanted ${path}`);
+      const [lit, dark] = frames, light = new Float64Array(lit.length / 4);
+      for (let i = 0; i < light.length; i++) light[i] = Math.max(0, linear(lit[i * 4 + 1]) - linear(dark[i * 4 + 1]));
+      return {light, ...stats};
+    };
+    // Compare the light in the air: pixels where the beam lands on a surface
+    // hold the same surface light on both paths and would hide a difference.
+    const compare = scene => {
+      const surface = shot(scene, null).light, march = shot(scene, 'raymarch'), analytic = shot(scene, 'haze');
+      let apart = 0, air = 0, marched = 0, drawn = 0, holes = 0, peak = 0;
+      for (let i = 0; i < surface.length; i++) if (surface[i] <= .002) peak = Math.max(peak, march.light[i]);
+      for (let i = 0; i < surface.length; i++) {
+        // Visibly different: off by a quarter of the brightest lit air in the view.
+        if (Math.abs(march.light[i] - analytic.light[i]) > .25 * peak) apart++;
+        // Lit by the march, all but dark here: a piece of the beam is missing.
+        if (march.light[i] > .001 && analytic.light[i] < .5 * march.light[i]) holes++;
+        if (surface[i] > .002) continue;
+        air++; marched += march.light[i]; drawn += analytic.light[i];
+      }
+      return {march: marched, analytic: drawn, ratio: drawn / marched, apart: apart / surface.length, holes, air: air / surface.length,
+        marched: [march.marched, analytic.marched], shadows: analytic.shadows, light: analytic.light, marchLight: march.light, surface};
+    };
+    even(engine);
+    const down = {position: [0, 3.5, 0], direction: [0, -1, 0]};
+    // Seen side-on, and from above at thirty degrees to the beam, where the
+    // chord through the cone is twice as long.
+    const side = compare({...down, eye: [0, 1.75, 3], target: [0, 1.75, 0]});
+    const along = compare({...down, eye: [0, 4.35, 1.5], target: [0, 1.75, 0]});
+    // From inside a wash, looking across it and out through its side.
+    const wash = {position: [0, 4, 0], direction: [0, -1, 0], zoom: [46, 46]};
+    const inside = compare({...wash, eye: [.3, 1.5, 0], target: [5, 1.5, 0]});
+    // A flood so wide that the far cap of its bounding frustum lies beyond the camera's far plane.
+    const flood = compare({position: [0, 4.5, 0], direction: [0, -1, 0], zoom: [160, 160], level: .3, eye: [0, 1.3, 4.5], target: [0, 1.3, 0]});
+    // A beam that ends on the speaker stack: the fog behind the stack is in its shadow.
+    const blocked = {position: [3, 3.5, -3.1], direction: [1.74, -2.6, 0], eye: [3.5, 1.6, 3.5], target: [4.9, 1.2, -3.1]};
+    const shadowed = compare(blocked), unshadowed = shot(blocked, 'haze', false);
+    // The light a shadow map takes out of the air beyond the stack, and how
+    // much of it the analytic shadow leaves compared with the march.
+    let shaft = 0, leak = 0;
+    for (let i = 0; i < unshadowed.light.length; i++) {
+      if (shadowed.surface[i] > .002) continue;
+      const removed = unshadowed.light[i] - shadowed.light[i];
+      if (removed <= 0) continue;
+      shaft += removed; leak += Math.max(0, shadowed.light[i] - shadowed.marchLight[i]);
+    }
+    fog.budget = budget;
+    // The path follows the fog: even air is analytic, a plume is marched.
+    engine.setFog(1); fog.evenPath = true;
+    engine.update(snapshot(down, true)); engine.draw(0);
+    const paths = [[fog.path, fog.lights.length, engine.beams.count]];
+    fog.burst(); engine.draw(0);
+    paths.push([fog.path, fog.lights.length]);
+    even(engine); engine.draw(0);
+    paths.push([fog.path, fog.lights.length, engine.beams.count]);
+    engine.setQuality('low'); engine.update(snapshot(down, true)); engine.draw(0);
+    fog.burst(); engine.draw(0);
+    const low = [fog.mode, fog.path, fog.lights.length];
+    // A renderer that has drawn nothing but even air already holds the
+    // programs of the march, and of beams that sample a plume.
+    const fresh = create(), programs = [];
+    try {
+      const count = () => fresh.renderer.info.programs.length;
+      fresh.setQuality('desktop'); fresh.setFog(1); even(fresh);
+      fresh.update(snapshot(down, true)); fresh.draw(0);
+      programs.push([fresh.fog.path, count()]);
+      fresh.fog.burst(); fresh.draw(0);
+      programs.push([fresh.fog.path, count()]);
+      fresh.setQuality('low'); even(fresh); fresh.update(snapshot(down, true)); fresh.draw(0);
+      programs.push([fresh.fog.path, fresh.fog.even, count()]);
+      fresh.fog.burst(); fresh.draw(0);
+      programs.push([fresh.fog.path, fresh.fog.even, count()]);
+    } finally { fresh.dispose(); }
+    const strip = ({light, marchLight, surface, ...rest}) => rest;
+    return {side: strip(side), along: strip(along), inside: strip(inside), flood: strip(flood), shadowed: strip(shadowed),
+      shaft, leak, unshadowedShadows: unshadowed.shadows, paths, low, programs};
+  } finally { engine.dispose(); }
+}
+
+test('analytic beams match the raymarch from outside and inside the cone, shadows included, and take over an even room', {timeout: 300000}, async t => {
+  const executablePath = process.env.CHROMIUM_PATH || '/usr/bin/chromium';
+  if (!existsSync(executablePath)) return t.skip('Set CHROMIUM_PATH for the WebGL scene test');
+  const asset = new URL('../../../resources/studio/preview.js', import.meta.url);
+  const browser = await chromium.launch({executablePath, args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader']});
+  try {
+    const page = await browser.newPage(), errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.route('http://localhost/match', route => route.fulfill({contentType: 'text/html', body: '<p>match</p>'}));
+    await page.route('http://localhost/preview.js', route => route.fulfill({contentType: 'text/javascript', body: readFileSync(asset)}));
+    await page.goto('http://localhost/match');
+    const r = await page.evaluate(probe);
+    t.diagnostic(JSON.stringify(r));
+    assert.deepEqual(errors, []);
+    for (const [name, view] of Object.entries({side: r.side, along: r.along, inside: r.inside, flood: r.flood, shadowed: r.shadowed})) {
+      assert.ok(view.march > 1 && view.air > .05, `${name}: the beam is visible in the air`);
+      // The old cones lost half their light seen along the beam.
+      assert.ok(Math.abs(view.ratio - 1) < .08, `${name}: analytic / raymarch ${view.ratio}`);
+      assert.ok(view.apart < .0005, `${name}: ${view.apart} of the pixels differ visibly`);
+      assert.ok(view.holes <= 10, `${name}: ${view.holes} pixels of the beam are missing`);
+      assert.deepEqual(view.marched, [1, 0], 'the march lights the beam on its path only');
+    }
+    assert.equal(r.shadowed.shadows, 1); assert.equal(r.unshadowedShadows, 0);
+    assert.ok(r.shaft > .005 * r.shadowed.march, `without its shadow map the beam passes through the stack (${r.shaft})`);
+    assert.ok(r.leak < .25 * r.shaft, `the analytic shadow stops the beam where the march does (${r.leak} of ${r.shaft})`);
+    assert.deepEqual(r.paths, [['haze', 0, 1], ['raymarch', 1], ['haze', 0, 1]]);
+    assert.deepEqual(r.low, ['haze', 'haze', 0]);
+    const [evenRoom, plume, lowEven, lowPlume] = r.programs;
+    assert.deepEqual([evenRoom[0], plume[0]], ['haze', 'raymarch']);
+    assert.equal(plume[1], evenRoom[1], 'the march is compiled before the first plume');
+    assert.deepEqual([lowEven.slice(0, 2), lowPlume.slice(0, 2)], [['haze', true], ['haze', false]]);
+    assert.equal(lowPlume[2], lowEven[2], 'the beams that sample a plume are compiled before the first plume');
+  } finally { await browser.close(); }
+});

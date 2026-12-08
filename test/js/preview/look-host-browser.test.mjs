@@ -5,7 +5,7 @@ import {createServer} from 'node:http';
 import {build} from 'esbuild';
 import {chromium} from 'playwright-core';
 
-// Host A (#851): the Room worker draws room-look/1 after a completed Room frame.
+// Host A (#851): the Room worker draws room-look/2 after a completed Room frame.
 test('the Room worker returns look views, replaces stale requests and skips while hidden', {timeout: 180000}, async t => {
   const executablePath = process.env.CHROMIUM_PATH || '/usr/bin/chromium';
   if (!existsSync(executablePath)) return t.skip('Set CHROMIUM_PATH to exercise the actual worker');

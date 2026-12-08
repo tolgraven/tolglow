@@ -102,21 +102,47 @@ Zero amount still copies the scene exactly.
 reduced-raster fog target before compositing. The scene owner draws faked beams
 (`beams.js`) there with additive blending, so they share the depth-aware upsample
 and their cost does not grow with the display. In haze mode the target is
-cleared and holds only the beams. Each faked beam is one instance of a shared
-open cone. Its radiance is `colour × intensity / distance² × (1/4π) × .92 ×
-(1 − T(density, chord)) × spot profile × T_incident × T_view`, the raymarch's
-single-scattering estimate. The chord is `radius × |n·v|` per face; the profile is
-the spot smoothstep at the chord's closest radius (from `|n·v|` and penumbra),
-which softens the silhouette. `T_incident` uses one density tap halfway along
-the path from the lens, as the raymarch does, and `T_view` three taps along the
-eye path clipped to the room. The beam fades over its last 28 %, near the camera
-and where it meets opaque depth. Two scrolling samples of a tiling noise texture
-(addressed by the cylinder's seam-duplicated u) and a four-octave world-space
-fbm add drifting structure. It reads local density from the field, so at zero
-fog it draws nothing. With uniform densities .03, .10 and .35 on 16 heads, the
-mean luma of all-faked and all-full frames differs by 2.7, 3.3 and 1.5 /255
-(headless ANGLE Metal; numbers in #793). Faked beams cast no shadows and have no
-forward-scatter halo.
+cleared and holds only the beams.
+
+Each beam is one instance of a closed 28-gon frustum that bounds the light's
+cone and halo inside the room. Only its back faces are drawn, so every covered
+pixel gets exactly one fragment, also with the eye inside the cone. The
+fragment clips its view ray to the room box and the opaque depth, solves it
+against the optical cone and the halo cone (the raymarch's `coneHit`), and
+integrates the raymarch's single-scattering model over those intervals:
+`colour × intensity × (1/4π) × .92 × ∫ σ · T_view · spot profile · range
+falloff · T_incident · visibility / distance² dt`, with the lens-disk blend near
+the lens and the forward-scatter halo. The samples are spaced by equal angle
+about the light's virtual apex, which makes `dt / distance²` constant, so six
+dithered samples cover the optical cone where the march needs dozens of steps
+through mostly empty air. The halo takes three fixed nodes for each of its two
+parts, crowded toward the core's edge where it is brightest (no dither: so few
+dithered samples would leave grain in a faint glow). Against a brute-force
+integral of the same model the core is exact on average over the dither (one
+pixel can be off by up to 10% where the eye is inside the cone or a wall cuts
+the ray), and the halo stays within 1% of the beam's peak for half-angles of 5°
+and wider (4% at 2°). Where only the halo is in view, its error relative to its
+own faint level reaches 10%. The first
+`budget.shadows` beams whose light has a shadow map take one comparison tap per
+sample; the shadow's strength follows the light's slot weight, so it fades in
+with a handover. In a plume the density grid is read at every sample and three
+times along the view path. In an even room (`EVEN`) the density is one uniform
+and there are no taps. Zero fog draws nothing.
+
+### The even path
+
+`even` is true when the room holds one density: a settled preview field, or a
+host venue with no visible plume. The host's unmixed fog decays exponentially
+and never reaches zero, so `ShowAtmosphere` counts what is left as part of the
+even room once its densest point adds less than `FAINT_DENSITY` (0.001, a
+hundredth of the standing haze) to the room level, and a new plume starts at
+twice that. With an eight-second mixing time that is about half a minute after
+a short burst ends. An owner that draws beams through `overlay` sets
+`evenPath`. Then `choosePath()` takes the haze composite for an even room on
+the raymarch tiers too (`path === 'haze'`, `lights` empty), and the owner draws
+every beam analytically. `warm()` links the programs of both paths, so a plume
+that appears mid-show compiles nothing. Call it again after a context restore
+or a tier change.
 
 A light span that covers a whole march interval reuses that interval's density
 sample. The jittered sample point is identical, so this saves detail-noise

@@ -13,7 +13,7 @@ import {TIERS} from './render-quality.js';
 import {roomDimensions} from './math.js';
 import {diffusedPixel} from './pixel-frame.js';
 
-export const LOOK_RENDERER = 'room-look/1';
+export const LOOK_RENDERER = 'room-look/2';
 export const LOOK_CAMERAS = Object.freeze(['foh', 'top', 'side']);
 export const LOOK_DEFAULTS = Object.freeze({size: [96, 54], haze: .07, fog: .5, workLight: 0, exposure: .85, bloom: .28});
 
@@ -84,6 +84,9 @@ export function pinHaze(engine, haze) {
       field.data[field.data.length - 1] !== Math.fround(haze)) {
     field.clear(haze); fog.upload();
   }
+  // Settled, so the pinned haze takes the same fog path whatever came before
+  // (a cleared field counts as a plume until its first step evens it out).
+  if (!field.settled) field.evenOut();
 }
 
 /** Renders the look cameras for one committed frame into RGBA bytes. */

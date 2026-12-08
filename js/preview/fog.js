@@ -328,7 +328,8 @@ void main(){
 }`;
 
 const now = () => globalThis.performance?.now?.() ?? Date.now();
-const emptyShadow = () => {
+// A comparison texture that never shadows: every shadow sampler needs one bound.
+export const emptyShadow = () => {
   const texture = new THREE.DataTexture(new Uint32Array([0xffffffff]), 1, 1, THREE.DepthFormat, THREE.UnsignedIntType);
   texture.internalFormat = 'DEPTH_COMPONENT24'; texture.compareFunction = THREE.LessEqualCompare;
   texture.minFilter = texture.magFilter = THREE.LinearFilter;
@@ -374,7 +375,11 @@ export class VolumetricFog {
     this.volumeMaterial = material(FOG_FRAGMENT, this.uniforms);
     this.compositeMaterial = material(FOG_COMPOSITE_FRAGMENT, this.compositeUniforms);
     this.hazeMaterial = material(HAZE_COMPOSITE_FRAGMENT, this.compositeUniforms);
-    this.mode = this.budget.mode || 'raymarch';
+    // `mode` is the tier's; `path` is what this frame draws. An even room has
+    // nothing to march: with `evenPath` it takes the haze path on every tier.
+    // The owner turns that on when its render overlay draws the beams, which
+    // the haze composite does not.
+    this.mode = this.budget.mode || 'raymarch'; this.evenPath = false; this.path = this.mode;
     this.quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.volumeMaterial); this.quad.frustumCulled = false;
     this.scene = new THREE.Scene(); this.scene.add(this.quad); this.camera = new THREE.Camera();
     this.upload();
@@ -441,6 +446,8 @@ export class VolumetricFog {
   // The even background a plume stands out from: the host's mixed room, or
   // the lowest density of the preview-only field.
   get mixedDensity() {return this.showAtmosphere ? this.showAtmosphere.sample?.['mixed-density'] || 0 : this.field.floor;}
+  // One density everywhere: no plume in the air, from the host or the preview.
+  get even() {return this.showAtmosphere ? Boolean(this.showAtmosphere.sample) && !this.showAtmosphere.plume : this.field.settled;}
   setAmount(amount) { if (!Number.isFinite(amount)) throw new Error('Invalid fog amount'); this.amount = Math.max(0, Math.min(1, amount)); }
   setAmbient({color, intensity = 0, groundColor = color} = {}) {
     if (!Number.isFinite(intensity) || intensity < 0) throw new Error('Invalid atmosphere ambient intensity');
@@ -476,12 +483,32 @@ export class VolumetricFog {
   // preview-only fog joins the even haze at once.
   update(dt, lights = [], calm = false) {
     if (this.disposed) return;
-    const start = now(); this.lights = this.mode === 'haze' ? [] : lights.slice(0, 16);
+    const start = now();
+    // The march lights at most sixteen spots; the haze path leaves every beam to the overlay.
+    this.lights = this.choosePath() === 'haze' ? [] : lights.slice(0, 16);
     this.field.calm = calm && !this.showAtmosphere;
     const changed = this.showAtmosphere ? this.showAtmosphere.paint(this.field, calm ? 0 : dt) : this.field.advance(dt);
     if (changed) this.upload();
     this.updateMs = now() - start;
   }
+  // Builds every program the fog can switch to before its first frame, in
+  // parallel where the driver can: the path changes in the middle of a show,
+  // and a first-use compile would stall that frame.
+  warm() {
+    if (this.disposed) return;
+    const renderer = this.renderer, previous = renderer.getRenderTarget(), material = this.quad.material;
+    try {
+      // Program variants follow the kind of target; the fog only draws into render targets.
+      renderer.setRenderTarget(this.target);
+      for (const each of this.mode === 'haze' ? [this.hazeMaterial] : [this.volumeMaterial, this.compositeMaterial, this.hazeMaterial]) {
+        this.quad.material = each; renderer.compile(this.scene, this.camera);
+      }
+    } finally { this.quad.material = material; renderer.setRenderTarget(previous); }
+  }
+  // Decides this frame's path from the fog as it stands before the frame's
+  // step, so an owner can light the frame to match first. A field that evens
+  // out during the step is marched once more, which looks the same.
+  choosePath() { return this.path = this.mode === 'haze' || (this.evenPath && this.even) ? 'haze' : 'raymarch'; }
   // `overlay(target)` may add radiance (faked beams) into the reduced-raster
   // fog target before the depth-aware composite; it returns true if it drew.
   render(sceneTarget, camera, outputTarget = null, overlay = null) {
@@ -492,7 +519,7 @@ export class VolumetricFog {
     u.sceneDepth.value = sceneTarget.depthTexture; u.inverseProjection.value.copy(camera.projectionMatrixInverse);
     u.cameraWorld.value.copy(camera.matrixWorld); u.eye.value.setFromMatrixPosition(camera.matrixWorld);
     const atmosphere = this.showAtmosphere;
-    const visibleAmount = atmosphere && !atmosphere.localVolume && !atmosphere.sample?.['mixed-density'] ? 0 : this.amount;
+    const visibleAmount = atmosphere && !atmosphere.plume && !atmosphere.sample?.['mixed-density'] ? 0 : this.amount;
     u.extinctionPerM.value = this.extinctionPerM;
     u.mixedDensity.value = this.mixedDensity;
     u.amount.value = visibleAmount; u.time.value = this.field.time; u.lightCount.value = this.lights.length;
@@ -524,7 +551,7 @@ export class VolumetricFog {
     c.nearPlane.value = camera.near; c.farPlane.value = camera.far; c.amount.value = visibleAmount;
     try {
       renderer.autoClear = true;
-      if (this.mode === 'haze') {
+      if (this.path === 'haze') {
         c.beamLayer.value = false;
         if (visibleAmount > 0 && overlay) {
           const clear = renderer.getClearColor(new THREE.Color()), alpha = renderer.getClearAlpha();
@@ -542,7 +569,7 @@ export class VolumetricFog {
       }
     } finally { renderer.setRenderTarget(previousTarget); renderer.autoClear = autoClear; }
   }
-  stats() { return { quality: this.quality, mode: this.mode, targetSize: this.mode === 'haze' ? [this.sceneWidth, this.sceneHeight] : [this.width, this.height], raySteps: this.mode === 'haze' ? 8 : this.budget.steps,
+  stats() { return { quality: this.quality, mode: this.mode, path: this.path, targetSize: this.path === 'haze' ? [this.sceneWidth, this.sceneHeight] : [this.width, this.height], raySteps: this.path === 'haze' ? 8 : this.budget.steps,
     lightCount: this.lights.length, shadowCount: this.shadowCount ?? 0, cpuUpdateMs: this.updateMs, uploads: this.uploads, atmosphere:this.showAtmosphere?.stats(), ...this.field.stats() }; }
   dispose() {
     if (this.disposed) return; this.disposed = true;

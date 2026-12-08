@@ -146,7 +146,7 @@
                 "data": "22436882826843221c36556a6a55361c0810191f1f1910080102030303030201"}
     },
     "views": {
-      "renderer": "room-look/1", "cameras": ["foh", "top", "side"], "size": [96, 54], "age_beats": 0.6,
+      "renderer": "room-look/2", "cameras": ["foh", "top", "side"], "size": [96, 54], "age_beats": 0.6,
       "frames": ["sha256:1c0de5a1", "sha256:77aa02b3", "sha256:0be11e55"],
       "embedding": {"encoder": "siglip2-b16-224@pinned+pca32/1", "dtype": "i8",
                     "x": [12, -40, 7, 88, -3, 19, -61, 4, 0, 33, -12, 5, 71, -8, 26, -19, 2, 9, -44, 13, 60, -7, 1, -28, 15, 38, -2, -53, 6, 21, -9, 30]}

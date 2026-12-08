@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {existsSync, readFileSync} from 'node:fs';
 import {chromium} from 'playwright-core';
 
-// room-look/1 (#851): fixed cameras over committed frames, pinned fog and clocks.
+// room-look/2 (#851): fixed cameras over committed frames, pinned fog and clocks.
 async function probe() {
   const {LookRenderer, lookCameras, summarizeSamples, contactSheet, lookDigest} = await import('/preview.js');
   const rig = {room: {width: 12, height: 5, depth: 10}, trusses: [{id: 't', position: [0, 4.35, -1], length: 11}],
@@ -55,7 +55,7 @@ async function probe() {
   } finally { a.dispose(); b.dispose(); }
 }
 
-test('room-look/1 renders three fixed cameras deterministically from committed frames', {timeout: 180000}, async t => {
+test('room-look/2 renders three fixed cameras deterministically from committed frames', {timeout: 180000}, async t => {
   const executablePath = process.env.CHROMIUM_PATH || '/usr/bin/chromium';
   if (!existsSync(executablePath)) return t.skip('Set CHROMIUM_PATH for the WebGL look test');
   const asset = new URL('../../../resources/studio/preview.js', import.meta.url);

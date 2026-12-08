@@ -394,7 +394,7 @@ Abridged from the snapshot example:
               "rows": [[[0.65, 0.1, 0.08], 0.72, 8, 0.6]]},
   "rhythm": {"step_beats": 0.5, "brightness": [0.31, 0.27, 0.3, 0.26, 0.31, 0.27, 0.3, 0.26]},
   "maps": {"floor": {"w": 8, "h": 6, "enc": "u8-hex-luma", "data": "0102…0602"}},
-  "views": {"renderer": "room-look/1", "cameras": ["foh", "top", "side"], "size": [96, 54],
+  "views": {"renderer": "room-look/2", "cameras": ["foh", "top", "side"], "size": [96, 54],
             "age_beats": 0.6, "frames": ["sha256:1c0de5a1", "…"],
             "embedding": {"encoder": "siglip2-b16-224@pinned+pca32/1", "dtype": "i8", "x": [12, -40, 7]}}}
 ```
@@ -425,7 +425,7 @@ uniform haze, a fixed exposure, no bloom adaptation, the low tier where every
 light is a faked beam (the operator decision on #782), and fixed cameras
 derived from the rig bounds: front of house at audience height, top down, and
 a three-quarter side view. A view is then a function of rig, committed frame,
-camera set and renderer revision, which is what `renderer: "room-look/1"`
+camera set and renderer revision, which is what `renderer: "room-look/2"`
 names.
 
 **Motion.** One frame misses movement and pulse. The worker renders the
@@ -497,8 +497,8 @@ renderer, after the session:
 - the L0 flashing and strobe components of every committed frame are stored
   beside the frames, because a sampled frame can miss a strobe.
 
-A clip may use the full fog tier, since it is not a live observation. It then
-carries a different renderer name from `room-look/1` and is never mixed with
+A clip may use the full light and shadow tier, since it is not a live observation. It then
+carries a different renderer name from `room-look/2` and is never mixed with
 live views in one comparison.
 
 ### Encoding the frames
