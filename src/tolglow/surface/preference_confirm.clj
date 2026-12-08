@@ -121,6 +121,8 @@
                      (let [result (or (stop state model envelope disconnected?) {:state state})
                            flashed (::flashed state)]
                        (cond-> (update result :state #(apply dissoc (or % state) state-keys))
-                         ;; A button caught mid-flash goes back to what it showed.
-                         (and flashed (not disconnected?))
+                         ;; A button caught mid-flash goes back to what it showed, unless an
+                         ;; inner layer's stop already set it (e.g. turned it off).
+                         (and flashed (not disconnected?)
+                              (not-any? #(and (vector? %) (= flashed (address-key %))) (:midi result)))
                          (update :midi (fnil conj []) (or (get (::below state) flashed) (conj flashed 0))))))))))
