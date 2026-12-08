@@ -3,9 +3,13 @@
   Push 3 in the colours their LEDs show now, from the show's
   [:status :push-buttons] {session-id {button-id \"#rrggbb\"}}. A blinking
   role button is reported steady. Clicking a button opens the palette to
-  pick the action it runs, as the Push's Learn button does (#1447)."
+  pick the action it runs, as the Push's Learn button does (#1447). In
+  Light mode a click opens the button's light editor instead
+  (tolglow.studio.push-light, #1441), and animated keys run their
+  animation."
   (:require [clojure.string :as str]
-            [re-frame.core :as rf]))
+            [re-frame.core :as rf]
+            [tolglow.studio.push-light :as push-light]))
 
 (def function-buttons
   "Push 3 function buttons the panel shows, grouped roughly as on the
@@ -60,39 +64,52 @@
 
 (rf/reg-sub ::sessions (fn [db _] (sessions db)))
 
-(defn- keycap [colors bindable id]
+(defn- keycap [{:keys [light? selected animated]} colors bindable id]
   (let [color (get colors id)
-        free? (contains? bindable id)
+        animated? (contains? animated id)
+        free? (or light? (contains? bindable id))
         text (label id)
         ;; Display and scene buttons read by position: their number is enough.
         shown (or (second (re-matches #"(?:upper|lower|scene)-(\d)" (name id))) text)]
     [:button.push-mirror__key
      {:type "button" :data-button (name id)
-      :class (when color "push-mirror__key--lit")
+      :class [(when (or color animated?) "push-mirror__key--lit")
+              (when (and light? (= id selected)) "push-mirror__key--selected")]
       :style (when color {"--key-color" color})
-      ;; Only a button no other part owns can take a binding, as on the Push.
+      ;; Only a button no other part owns can take a binding, as on the Push;
+      ;; any button can take a light.
       :disabled (not free?)
-      :title (str text (if color (str ", lit " color) ", dark")
-                  (if free? ". Click to pick its action." ". Its role is fixed."))
-      :aria-label (str text (if color ", lit" ", dark") (when free? ": pick its action"))
+      :aria-pressed (when light? (= id selected))
+      :title (str text (cond animated? ", animated" color (str ", lit " color) :else ", dark")
+                  (cond light? ". Click to edit its light." free? ". Click to pick its action." :else ". Its role is fixed."))
+      :aria-label (str text (cond animated? ", animated" color ", lit" :else ", dark")
+                       (cond light? ": edit its light" free? ": pick its action"))
       :on-click (fn []
-                  ;; The palette opens in Studio's main window, also from a detached panel.
-                  (.focus js/window)
-                  (rf/dispatch [:palette/open-bind {:device-kind :push-3 :control id :at (.now js/Date)}]))}
+                  (if light?
+                    (rf/dispatch [::push-light/select id])
+                    (do
+                      ;; The palette opens in Studio's main window, also from a detached panel.
+                      (.focus js/window)
+                      (rf/dispatch [:palette/open-bind {:device-kind :push-3 :control id :at (.now js/Date)}]))))}
      [:span.push-mirror__label shown]]))
 
-(defn- row [colors bindable ids class]
-  (into [:div {:class class}] (map (fn [id] ^{:key id} [keycap colors bindable id])) ids))
+(defn- row [opts colors bindable ids class]
+  (into [:div {:class class}] (map (fn [id] ^{:key id} [keycap opts colors bindable id])) ids))
 
 (defn panel
   "The Push panel's content for a layout tile of tier (:compact and
   :single show the function buttons only)."
   [_db tier]
   (let [shown @(rf/subscribe [::sessions])
-        small? (contains? #{:compact :single} tier)]
+        small? (contains? #{:compact :single} tier)
+        {light-mode :mode selected :selected m :model} @(rf/subscribe [::push-light/state])
+        opts {:light? (and (not small?) (= :light light-mode)) :selected selected
+              :animated (set (keys (:animations m)))}]
     (if (empty? shown)
       [:p.small.muted.tile-empty "Connect a Push 3 to see its buttons here."]
-      (into [:div.push-mirror]
+      (-> (into [:div.push-mirror
+             [push-light/preview-style]
+             (when-not small? [push-light/mode-switch])]
             (for [[session colors mode bindable] shown]
               ^{:key session}
               [:section.push-mirror__device {:aria-label (str "Push 3 " session)}
@@ -100,13 +117,15 @@
                [:div.push-mirror__main
                 (when-not small?
                   [:div.push-mirror__display
-                   [row colors bindable (mapv #(keyword (str "upper-" %)) (range 1 9)) "push-mirror__display-row"]
+                   [row opts colors bindable (mapv #(keyword (str "upper-" %)) (range 1 9)) "push-mirror__display-row"]
                    ;; The display strip names the mode the Push is in.
                    [:p.push-mirror__screen (or mode "")]
-                   [row colors bindable (mapv #(keyword (str "lower-" %)) (range 1 9)) "push-mirror__display-row"]])
+                   [row opts colors bindable (mapv #(keyword (str "lower-" %)) (range 1 9)) "push-mirror__display-row"]])
                 (into [:div.push-mirror__functions]
-                      (map-indexed (fn [i ids] ^{:key i} [row colors bindable ids "push-mirror__group"]))
+                      (map-indexed (fn [i ids] ^{:key i} [row opts colors bindable ids "push-mirror__group"]))
                       function-buttons)]
                ;; The scene column sits right of everything, as on the hardware.
                (when-not small?
-                 [row colors bindable (mapv #(keyword (str "scene-" %)) (range 1 9)) "push-mirror__scenes"])])))))
+                 [row opts colors bindable (mapv #(keyword (str "scene-" %)) (range 1 9)) "push-mirror__scenes"])]))
+          ;; One editor for every connected Push 3: stored lights apply to all of them.
+          (conj (when (:light? opts) [push-light/editor label]))))))

@@ -29,10 +29,7 @@
 
 (def library
   "Built-in keyframes, usable by name from :button-animations."
-  (css/parse-keyframes
-   "@keyframes tolglow-blink { 0%, 49.9% { color: #ff2a1a } 50%, 100% { color: #000 } }
-    @keyframes tolglow-pulse { from { color: #7692ab } 50% { color: #eef8f4 } to { color: #7692ab } }
-    @keyframes tolglow-breathe { from { color: #000 } 50% { color: #bad2b1 } to { color: #000 } }"))
+  css/built-in)
 
 (defn compile-animations
   "{button {:slot :animation :frames}} for :button-animations and
