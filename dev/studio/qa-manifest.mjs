@@ -161,5 +161,6 @@ export const entries = [
   {name: 'font-snap', status: 'helper', script: studio('font-snap.mjs')},
   {name: 'radius-snap', status: 'helper', script: studio('radius-snap.mjs')},
   {name: 'icons-css', status: 'helper', script: studio('icons-css.mjs')},
+  {name: 'dev-watch', status: 'helper', script: studio('dev-watch.mjs')},
   {name: 'layout-snapshot', status: 'helper', script: studio('layout-snapshot.mjs')},
 ];
