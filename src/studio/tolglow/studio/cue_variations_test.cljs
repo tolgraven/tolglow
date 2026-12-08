@@ -23,3 +23,16 @@
     (is (str/includes? html "This state needs the earlier cue schema"))
     (is (str/includes? empty-html "Each finished edit of this cue is kept here"))
     (is (not (str/includes? empty-html "Restore recent state")))))
+
+(deftest an-open-panel-reloads-when-the-cue-parameters-change
+  (let [identity {:epoch 0 :runtime-id "r"}
+        db {:show identity
+            ::variations/controls {"i" {:identity identity :view {:layout :rows :row-page 1}}}}
+        first-watch (variations/watch-effects db "i" {:level 0.2})
+        settled (:db first-watch)]
+    (is (nil? (:dispatch first-watch)) "opening only records the loaded parameters")
+    (is (nil? (:dispatch (variations/watch-effects settled "i" {:level 0.2}))))
+    (is (= [::variations/load "i" :rows 1] (:dispatch (variations/watch-effects settled "i" {:level 0.4}))))
+    (is (nil? (:dispatch (variations/watch-effects (assoc-in settled [::variations/controls "i" :pending?] true) "i" {:level 0.4})))
+        "a load in flight is not doubled")
+    (is (nil? (:dispatch (variations/watch-effects {:show identity} "i" {:level 0.4}))) "a closed panel never loads")))

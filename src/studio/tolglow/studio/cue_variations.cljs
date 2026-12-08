@@ -25,11 +25,29 @@
   (fn [{:keys [db]} [_ instance-id layout row-page]]
     (let [token (str (random-uuid)) identity (session db)
           key (path instance-id)]
-      {:db (assoc-in db key {:identity identity :token token :pending? true})
+      {:db (assoc-in db key {:identity identity :token token :pending? true
+                             :params (get-in db (conj key :watch))})
        :studio/http {:path "/api/cue-variations/preview" :typed? true :raw-response? true
                      :body (merge identity {:instance-id instance-id :layout layout :row-page row-page})
                      :on-success [::loaded instance-id token identity]
                      :on-failure [::failed instance-id token identity]}})))
+
+(defn watch-effects
+  "A knob edit in the card auto-saves a recent state (#1436): reload an open
+  panel once its last load no longer matches the cue's parameters. The first
+  watch after opening only records what that load saw."
+  [db instance-id params]
+  (let [{:keys [view pending? identity] :as state} (get-in db (path instance-id))
+        db (assoc-in db (conj (path instance-id) :watch) params)
+        open? (and state view (not pending?) (= identity (session db)))]
+    (cond
+      (and open? (nil? (:params state))) {:db (assoc-in db (conj (path instance-id) :params) params)}
+      (and open? (not= params (:params state))) {:db db :dispatch [::load instance-id (:layout view) (:row-page view 0)]}
+      :else {:db db})))
+
+(rf/reg-event-fx ::watch
+  (fn [{:keys [db]} [_ instance-id params]]
+    (watch-effects db instance-id params)))
 
 (rf/reg-event-db ::loaded
   (fn [db [_ instance-id token identity view]]
@@ -92,11 +110,15 @@
      [:button {:data-icon "check" :disabled pending? :type "submit"} "Apply ratio"]]))
 
 (defn- state-color
-  "The colour a saved state restores: its first colour parameter's value."
-  [definition params]
-  (when-let [param (some (fn [[k schema]] (when (#{:color "color"} (:type schema)) k))
-                         (sort-by (comp str key) (:params definition)))]
-    (when (sequential? (get params param)) (widgets/color-css (get params param)))))
+  "The colour a saved state restores: its first colour parameter's value, in
+  the definition's authored :param-order when it has one."
+  [{:keys [params param-order]} values]
+  (let [ordered (concat (keep #(find params %) param-order) (sort-by (comp str key) params))
+        param (some (fn [[k schema]] (when (#{:color "color"} (:type schema)) k)) ordered)
+        value (get values param)]
+    (when (some? value)
+      (let [css (widgets/color-css value)]
+        (when (not= css (widgets/color-css nil)) css)))))
 
 (defn recent-row
   "The cue's last eight edited states, newest first, the same ring the Push
@@ -129,8 +151,9 @@
 
 (defn panel [instance]
   (let [instance-id (:id instance)
-        {:keys [view pending? error]} @(rf/subscribe [::state instance-id])
+        {:keys [view pending? error watch]} @(rf/subscribe [::state instance-id])
         {:keys [layout rows row-page row-pages ratio-mode cells ratio-parameters recent]} view
+        _ (when (and view (not= watch (:params instance))) (rf/dispatch [::watch instance-id (:params instance)]))
         load! #(rf/dispatch [::load instance-id %1 %2])
         commit! #(rf/dispatch [::commit instance-id %1 %2])
         cell-at (into {} (map (juxt :position identity)) cells)
