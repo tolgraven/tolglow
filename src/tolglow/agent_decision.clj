@@ -158,9 +158,6 @@
 
 (def act-schema "tolglow-agent-act/1")
 
-(def ^:private group-extension-fields
-  "Group header fields that wait on the scheduler extensions of #645."
-  [:rank :optional])
 
 (def ^:private cancel-extension-fields [:after :before])
 
@@ -215,6 +212,12 @@
      (let [f (field g :on_failure)]
        (when-not (contains? #{nil "continue" "cancel-rest" :continue :cancel-rest} f)
          [{:path [:post i :on_failure] :code :invalid-decision :message "on_failure is continue or cancel-rest"}]))
+     (let [rank (field g :rank) optional (field g :optional)]
+       (concat
+        (when-not (or (nil? rank) (and (integer? rank) (<= -8 rank 8)))
+          [{:path [:post i :rank] :code :invalid-decision :message "rank is a whole number from -8 to 8"}])
+        (when-not (or (nil? optional) (boolean? optional))
+          [{:path [:post i :optional] :code :invalid-decision :message "optional is true or false"}])))
      (let [check (field g :check)]
        (cond
          (contains? #{"continuous" :continuous} check)
@@ -234,9 +237,9 @@
                         (nil? t) nil
                         (not (or (string? t) (keyword? t)))
                         [{:path [:post i :guard j :no_event] :code :invalid-decision :message "no_event names an event type"}]
-                        (not (contains? #{"audio/section-change" :audio/section-change} t))
+                        (not (contains? #{"audio/section-change" "audio/breakdown-start" "audio/breakdown-end"} (tag-text t)))
                         [{:path [:post i :guard j :no_event] :code :needs-scheduler-extension
-                          :message "no_event watches only audio/section-change so far (#645)"}]
+                          :message "no_event watches audio/section-change, audio/breakdown-start and audio/breakdown-end so far (#645)"}]
                         (some #(some? (field p %)) [:var :op :value])
                         [{:path [:post i :guard j] :code :invalid-decision
                           :message "A predicate is either no_event or var, op and value; give two predicates"}]))
@@ -277,8 +280,8 @@
        [{:path [:post i :intent] :code :invalid-decision
          :message "intent is a list of up to four lowercase tags, such as build or section:c"}])
      (for [[j e] (map-indexed vector (when (sequential? events) events))
-           k [:group :intent :on_failure :until :guard]
-           :when (and (map? e) (some? (field e k)) (or (present? (field g k)) (= :guard k)))]
+           k [:group :intent :on_failure :until :guard :rank :optional]
+           :when (and (map? e) (some? (field e k)) (or (present? (field g k)) (and (= :optional k) (some? (field g k))) (= :guard k)))]
        {:path [:post i :events j k] :code :invalid-decision
         :message (if (present? (field g k))
                    (str "This event's group sets " (name k) "; give it on the group, not the event")
@@ -286,11 +289,13 @@
 
 (defn- lower-event
   "An act/1 event in the schedule_events vocabulary: now drops its timing,
-  and the group header's ID, intent tags, failure policy and expiry go on
-  each of its events."
-  [group intent on-failure until guard e]
+  and the group header's ID, intent tags, failure policy, expiry, guard, rank
+  and optional go on each of its events."
+  [group intent on-failure until guard rank optional e]
   (if (map? e)
     (cond-> (dissoc e :now)
+      (integer? rank) (assoc :rank rank)
+      (true? optional) (assoc :optional true)
       (and (sequential? guard) (seq guard))
       (assoc :guard (mapv #(cond (not (map? %)) %
                                  (map? (:human_idle %)) {:human-idle (idle-dest (:dest (:human_idle %))) :for (idle-for (:for (:human_idle %)))}
@@ -314,8 +319,9 @@
   {:event-id ..}, configure
   {kind configuration at|at_line} becomes {:kind :request :at}, author
   passes through. What lowers to nothing today is refused by name rather than
-  dropped: rank, optional, check continuous, guards other than var
-  comparisons and no_event audio/section-change, and cancel by position, wait on #645 (:needs-scheduler-extension); look-views, audition,
+  dropped: check continuous, guard kinds the scheduler cannot evaluate
+  (section, budget, for_bars, no_event types it keeps no history for), and
+  cancel by position, wait on #645 (:needs-scheduler-extension); look-views, audition,
   transient definitions and atomic false are :unsupported-part. inspect
   {what id offset limit} passes as :inspect, for decide-act! to answer. Returns
   {:decision .. :errors [{:path :code :message}]}, paths in the act form."
@@ -361,7 +367,7 @@
                   (assoc refusal :path [:inspect i]))
                 (for [[i g] (map-indexed vector (when (sequential? posts) posts))
                       e (if (map? g)
-                          (concat (extension-refusals [:post i] g group-extension-fields)
+                          (concat
                                   (group-header-refusals i g)
                                   (when (and (nil? decision-id) (nil? (field g :group))
                                              (contains? #{"cancel-rest" :cancel-rest} (field g :on_failure)))
@@ -389,7 +395,8 @@
         group-id (fn [i g] (or (field g :group)
                                (when (and decision-id (contains? #{"cancel-rest" :cancel-rest} (field g :on_failure)))
                                  (str decision-id "/" i))))
-        group-events (fn [[i g]] (mapv #(lower-event (group-id i g) (field g :intent) (field g :on_failure) (field g :until) (field g :guard) %)
+        group-events (fn [[i g]] (mapv #(lower-event (group-id i g) (field g :intent) (field g :on_failure) (field g :until) (field g :guard)
+                                                    (field g :rank) (field g :optional) %)
                                        (field g :events)))
         decision (cond-> {}
                    ;; JSON normalization makes an :id a keyword; a decision ID is text.

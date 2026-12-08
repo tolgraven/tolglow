@@ -303,7 +303,9 @@
     (let [codes (fn [file] (set (map (juxt :path :code) (:errors (decision/lower-act (example file))))))]
       (is (= #{[[:author 0 :audition] :unsupported-part]} (codes "action.author-effect.json")))
       (is (not-any? #(= :intent (last (first %))) (codes "action.plan-phrase.json")) "intents lower (#645)")
-      (is (contains? (codes "action.plan-phrase.json") [[:post 0 :guard 1 :no_event] :needs-scheduler-extension]))
+      (is (= #{[[:post 0 :check] :needs-scheduler-extension] [[:post 1 :guard 1 :budget] :needs-scheduler-extension]}
+             (codes "action.plan-phrase.json"))
+          "rank and breakdown guards lower (#645); continuous checks and budget guards wait")
       (is (not-any? #(= [:post 0 :guard 0] (vec (take 4 (first %)))) (codes "action.plan-phrase.json")) "var guards lower (#645)")))
   (testing "parts map one to one"
     (is (= {:decision {:id "d1" :note "n"
@@ -362,6 +364,8 @@
                                                                 {"human_idle" {"dest" "var/mood" "for" {"beat" 4}}}]
                                                        "events" [e]}]})
                          [:decision :events 0 :guard])))
+          (is (= [[1 true] [1 true]] (map (juxt :rank :optional) (get-in (decision/lower-act {:post [{:rank 1 :optional true :events [e e]}]}) [:decision :events]))))
+          (is (= #{[[:post 0 :rank] :invalid-decision]} (codes {:post [{:rank 9 :events [e]}]})))
           (is (= #{[[:post 0 :guard 0 :human_idle :dest] :invalid-decision]} (codes {:post [{:guard [{:human_idle {:dest "nowhere" :for {:bars 1}}}] :events [e]}]}))))))
     (testing "string keys reach the host checks as keywords"
       (let [{:keys [decision]} (decision/lower-act {"post" [{"events" [{"op" "cue/launch" "cue-id" "wash" "at" {"ms" 500}}]}]})]
@@ -444,7 +448,7 @@
           (is (= ["lift-1"] (mapv name (:cancelled mine))) "mine reaches this conversation's own events")
           (is (= ["lift-2"] (mapv name (:event-ids next-turn))) (pr-str next-turn))))
       (testing "Studio's list keeps each decision's latest outcome; an agent's inspection leaves it out"
-        (decision/decide-act! rt {:id "bad-group" :post [{:group "g" :rank 2 :events [{:op "param/set" :label "own" :value 1}]}]}
+        (decision/decide-act! rt {:id "bad-group" :post [{:group "g" :check "continuous" :events [{:op "param/set" :label "own" :value 1}]}]}
                               {:session "repl"})
         (show/dispatch-tool! rt "decide" {:id "ghost" :post [{:events [{:op "cue/launch" :cue-id "~deadbeef0000" :at {:bar 30}}]}]}
                              {:run-id "r" :conversation-id "chat-9" :command-id "r/ghost"})

@@ -1708,27 +1708,33 @@
       value)))
 
 (def ^:private watched-events
-  "Event types a guard can require not to have committed since its post, with
-  the model history that records them, newest last."
-  {:audio/section-change [:variables :audio :sections]})
+  "Event types a guard can require not to have committed since its post: the
+  model history that records them, newest last, and whether only entries on
+  the current transport clock count (section boundaries are clock positions)."
+  {:audio/section-change {:path [:variables :audio :sections] :clock? true}
+   :audio/breakdown-start {:path [:variables :audio :breakdowns]}
+   :audio/breakdown-end {:path [:variables :audio :breakdowns]}})
 
-(defn- mark-of [entry] (select-keys entry [:boundary-beat :confirmed-at-beat :sequence :time-ms :clock-source :clock-epoch]))
+(defn- mark-of [entry] (select-keys entry [:type :boundary-beat :confirmed-at-beat :sequence :time-ms :clock-source :clock-epoch]))
 
 (defn- event-mark
   "The newest recorded event of type, to find later what committed after it.
   The histories only append."
   [model type]
-  (some-> (peek (get-in model (watched-events type))) mark-of))
+  (some-> (peek (get-in model (:path (watched-events type)))) mark-of))
 
 (defn- events-since
-  "Events of type recorded after mark, on the current transport clock (as the
-  timeline shows section changes). A mark that has left the bounded history
-  counts every entry as newer."
+  "Events of type recorded after mark; for a clock history only those on the
+  current transport clock (as the timeline shows section changes). A mark
+  that has left the bounded history counts every entry as newer."
   [model type mark]
-  (let [history (vec (get-in model (watched-events type)))
+  (let [{:keys [path clock?]} (watched-events type)
+        history (vec (get-in model path))
         {:keys [source source-epoch]} (:transport model)
         newer (subvec history (inc (.lastIndexOf ^java.util.List (mapv mark-of history) mark)))]
-    (filter #(and (= (:clock-source %) (or source :manual)) (= (:clock-epoch %) source-epoch)) newer)))
+    (filter #(and (or (nil? (:type %)) (= type (:type %)))
+                  (or (not clock?) (and (= (:clock-source %) (or source :manual)) (= (:clock-epoch %) source-epoch))))
+            newer)))
 
 (defn- guard-failure
   "The first predicate of a run's guard that fails, as {:predicate index
@@ -1746,7 +1752,7 @@
                                {:predicate i :observed (if idle {:idle-beats (if (Double/isInfinite idle) idle (double idle))} :touched)}))
                            no-event
                            (when-let [change (first (events-since model no-event (get event-marks no-event)))]
-                             {:predicate i :observed (select-keys change [:boundary-beat :confirmed-at-beat])})
+                             {:predicate i :observed (select-keys change [:type :boundary-beat :confirmed-at-beat :sequence])})
                            :else
                            (let [observed (guard-value model var now)]
                              (when-not (guard-holds? predicate observed)
@@ -2121,8 +2127,11 @@
           on-failure (let [f (:on-failure event)] (cond (keyword? f) f (string? f) (keyword f) :else f))
           until (:until event)
           guard (:guard event)
+          rank (:rank event)
+          optional (:optional event)
           late (:late-beats event)
-          action (->> (validate-action (normalize-action (dissoc event :id :label :intent :group :on-failure :until :guard :late-beats)))
+          action (->> (validate-action (normalize-action (dissoc event :id :label :intent :group :on-failure :until :guard
+                                                                 :rank :optional :late-beats)))
                       (resolve-references model))]
       (check (identifier? id) "Event ID must be a keyword or nonblank string" {})
       (check (or (nil? label) (and (string? label) (<= (count label) 128))) "Label must be text up to 128 characters" {})
@@ -2130,6 +2139,9 @@
              "Intent is a list of one to four lowercase tags, such as build or section:c" {})
       (check (or (nil? group) (group-id? group)) "Group must be text up to 256 characters" {})
       (check (contains? #{nil :continue :cancel-rest} on-failure) "On failure is continue or cancel-rest" {})
+      ;; Arbitration reads rank and optional; a posted event only carries them.
+      (check (or (nil? rank) (and (integer? rank) (<= -8 rank 8))) "Rank is a whole number from -8 to 8" {})
+      (check (or (nil? optional) (boolean? optional)) "Optional is true or false" {})
       (check (or (not= :cancel-rest on-failure) group) "On failure cancel-rest needs a group to cancel the rest of" {})
       (check (or (nil? until) (and (map? until) (seq until) (only-keys? until #{:beat :bar :phrase})
                                    (every? #(and (registry/finite-number? %) (not (neg? %))) (vals until))))
@@ -2171,6 +2183,7 @@
                {:due-beat due :beat beat})
         {:id id :label label :intent (some-> intent distinct vec) :group group
          :on-failure (when (= :cancel-rest on-failure) on-failure) :until-beat until-beat
+         :rank (when (and rank (not (zero? rank))) (long rank)) :optional (true? optional)
          :guard (some->> guard (mapv (fn [{:keys [var op value no-event] :as p}]
                                        (cond
                                          (contains? p :human-idle) {:human-idle (idle-destination (:human-idle p))
@@ -2197,7 +2210,7 @@
                 counts)))
           (select-keys (get-in model [:event-subscribers :launch-lines]) beats) runs))
 
-(defn- posted-run [model serial source command-id beat {:keys [id label intent group on-failure until-beat guard action due anchor late]}]
+(defn- posted-run [model serial source command-id beat {:keys [id label intent group on-failure until-beat guard rank optional action due anchor late]}]
   {:id serial :steps [action] :index 0 :due-beat due :anchor anchor
    :event {:type :schedule/posted :category :control :data {:event-id id}}
    :scheduled (cond-> {:event-id id :source source :category (get categories (:op action))
@@ -2208,6 +2221,8 @@
                 on-failure (assoc :on-failure on-failure)
                 until-beat (assoc :until-beat (double until-beat))
                 guard (assoc :guard guard)
+                rank (assoc :rank rank)
+                optional (assoc :optional true)
                 ;; What each watched event history looked like at the post.
                 (some :no-event guard)
                 (assoc :event-marks (into {} (for [{t :no-event} guard :when t] [t (event-mark model t)])))
@@ -2775,6 +2790,8 @@
              (:on-failure scheduled) (assoc :on-failure (:on-failure scheduled))
              (:until-beat scheduled) (assoc :until-beat (:until-beat scheduled))
              (:guard scheduled) (assoc :guard (:guard scheduled))
+             (:rank scheduled) (assoc :rank (:rank scheduled))
+             (:optional scheduled) (assoc :optional true)
              (:late-beats scheduled) (assoc :late-beats (:late-beats scheduled))
              (:posted-beat scheduled) (assoc :posted-beat (:posted-beat scheduled))
              (:timing-revision scheduled) (assoc :timing-revision (:timing-revision scheduled))

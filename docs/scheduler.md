@@ -535,8 +535,12 @@ from `[:variables :audio :sections]`). `{:human-idle destination :for
 fails while a performer holds the destination or wrote it more recently than
 that; a released performer hold keeps its record (holding nothing) for 16 bars
 after release so the answer survives the grace (`human-holds/idle-for`).
-Guards are checked when due only. Section-label and budget predicates, other
-event types, and continuous checking are not in the scheduler yet. Moves still go by event ID.
+`{:no-event :audio/breakdown-start}` and `:audio/breakdown-end` read
+`[:variables :audio :breakdowns]` the same way (any clock). Events may carry
+`:rank` (-8..8) and `:optional true` for arbitration; the scheduler stores and
+lists them and fires the event regardless. Guards are checked when due only.
+Section-label and budget predicates, other event types, and continuous
+checking are not in the scheduler yet. Moves still go by event ID.
 
 An event ID is text. A keyword or a JSON string gives the same ID. If you omit
 it, the ID is `"<command-id>/<index>"`. An ID cannot be reused while its event
