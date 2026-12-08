@@ -947,7 +947,7 @@
               [db-slice/view knob-candidates-paths knob-candidates/panel]
               ;; Setup that nobody changes mid-show folds into one closed
               ;; panel, so the live surfaces are not buried (Joen, #1449).
-              [:details.panel.automation-panel {:aria-label "Automation"}
+              [:details.panel.automation-panel
                [:summary [:span.automation-panel__title "Automation"]
                 [:span.automation-panel__meta "Agent goals, autopilot, group lighting, budgets, HDR"]]
                [:div.automation-panel__body
