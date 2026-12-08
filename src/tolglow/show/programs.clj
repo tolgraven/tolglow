@@ -50,8 +50,6 @@
    :warm-key (atom ::none) :scheduled-seen (atom #{}) :scheduled-added (atom 0)
    ;; Owner only: the live-run takes map last offered to the warm tier.
    :warm-takes (atom nil)
-   ;; Worker only: the distinct take launches last warmed.
-   :take-launches (atom #{})
    ;; Worker only: each cue's resolved selection, by cue value and rig.
    :resolutions (atom {})})
 

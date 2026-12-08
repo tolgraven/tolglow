@@ -4696,10 +4696,11 @@
   "Compile ahead, off the frame, what a launch is likely to need (#774):
   every registered effect's untargeted program, each cue's fixture or group
   selection, each recorded live-run take's targets, and each quantized launch
-  as soon as it is scheduled. A changed takes map only adds its new launches:
-  under the autopilot a take's lifecycle steps and the takes cap change it
-  several times a second, and a full rebuild per change kept the compile
-  worker busy (#298). The owner only compares identities and submits;
+  as soon as it is scheduled. A changed takes map only offers its distinct
+  launches to the tier: under the autopilot a take's lifecycle steps and the
+  takes cap change it several times a second, and a full rebuild per change
+  kept the compile worker busy (#298); each change counts toward the
+  scheduled-warm-limit rebuild that drops stale ones. The owner only compares identities and submits;
   the worker resolves selections from the immutable snapshot, reusing each
   cue's resolution while the cue, the rig and the scene groups it can name
   are unchanged. Volume selections follow moving volumes and are left to the
@@ -4713,34 +4714,34 @@
           scheduled (cue-timing/scheduled-commands model)
           scheduled-key #(or (:command-id %) %)
           seen @(:scheduled-seen context)
-          fresh (remove #(contains? seen (scheduled-key %)) scheduled)]
-      (when (> (swap! (:scheduled-added context) + (count fresh)) scheduled-warm-limit)
+          fresh (remove #(contains? seen (scheduled-key %)) scheduled)
+          takes-changed? (not (identical? takes @(:warm-takes context)))]
+      (reset! (:warm-takes context) takes)
+      ;; Each takes change may warm launches no take still replays; counting
+      ;; it lets a periodic rebuild drop them.
+      (when (> (swap! (:scheduled-added context) + (count fresh) (if takes-changed? 1 0)) scheduled-warm-limit)
         (reset! (:warm-key context) ::rebuild))
-      (when (programs/warm! context [registry basis]
-                            (fn []
-                              (swap! (:resolutions context) select-keys (keys (:cues registry)))
-                              (concat
-                               ;; In a stable order, so the worker's first-in-first-out queue is reproducible.
-                               (map #(programs/program (val %) {}) (sort-by (comp str key) (:effects registry)))
-                               (keep (fn [[id cue]]
-                                       (when (and (:selector cue) (not (:volume-id (:selector cue))))
-                                         (let [command {:op :cue/launch :cue-id id}]
-                                           ;; The program follows the effect's current revision.
-                                           (command-program model command
-                                                           (programs/resolved! context id cue basis #(launch-targets model command))))))
-                                     (sort-by (comp str key) (:cues registry)))
-                               (let [launches (take-launches takes)]
-                                 (reset! (:take-launches context) launches)
-                                 (keep #(command-program model %) (sort-by str launches)))
-                               (keep #(command-program model %) scheduled))))
-        (reset! (:scheduled-added context) 0))
-      (when-not (identical? takes @(:warm-takes context))
-        (reset! (:warm-takes context) takes)
-        (programs/warm-more! context (fn []
-                                       (let [launches (take-launches takes)
-                                             fresh (remove @(:take-launches context) launches)]
-                                         (swap! (:take-launches context) into fresh)
-                                         (keep #(command-program model %) (sort-by str fresh))))))
+      (if (programs/warm! context [registry basis]
+                          (fn []
+                            (swap! (:resolutions context) select-keys (keys (:cues registry)))
+                            (concat
+                             ;; In a stable order, so the worker's first-in-first-out queue is reproducible.
+                             (map #(programs/program (val %) {}) (sort-by (comp str key) (:effects registry)))
+                             (keep (fn [[id cue]]
+                                     (when (and (:selector cue) (not (:volume-id (:selector cue))))
+                                       (let [command {:op :cue/launch :cue-id id}]
+                                         ;; The program follows the effect's current revision.
+                                         (command-program model command
+                                                         (programs/resolved! context id cue basis #(launch-targets model command))))))
+                                   (sort-by (comp str key) (:cues registry)))
+                             (keep #(command-program model %) (sort-by str (take-launches takes)))
+                             (keep #(command-program model %) scheduled))))
+        (reset! (:scheduled-added context) 0)
+        ;; Ready programs are skipped, so a launch whose warm compile failed
+        ;; or was skipped is offered again on the next change.
+        (when takes-changed?
+          (programs/warm-more! context #(keep (fn [launch] (command-program model launch))
+                                              (sort-by str (take-launches takes))))))
       (reset! (:scheduled-seen context) (into #{} (map scheduled-key) scheduled))
       (when (seq fresh)
         (programs/warm-more! context (fn [] (keep #(command-program model %) fresh)))))))
