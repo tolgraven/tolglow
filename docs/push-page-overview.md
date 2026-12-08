@@ -209,6 +209,11 @@ The step pattern is Afterglow's step gate:
 mutes the launch on the dark steps, `:steps nil` removes it, and a cue or
 launch can carry `:system {:steps ...}` from the start.
 
+Studio has the same two controls in a running cue's detail (expand the
+card): the **Run** row's Bars ladder sets the run length (Open clears it)
+and its eight steps toggle the gate, with the step length beside them.
+Both Push and Studio edit through `tolglow.surface.step-gate`.
+
 ## Edit a running LFO period
 
 Hold the encoder for a numeric parameter with an attached LFO. Press its
