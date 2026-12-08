@@ -1251,10 +1251,10 @@ A refusal reads the same from both sides: linking a missing parameter returns
 previous links. A destination that disappears later stays in the projection as
 `:status :dangling` with a `:reason`.
 
-In Studio, **Perform → Live → Multi-params** shows the same knob: the slider, and per
-link the label, resolved text and status. Moving the slider sends `:knob/set`;
-**Add destination**, the range fields, **Direction**, **Curve** and **Remove**
-send `:knob/link`, `:knob/unlink` and `:knob/remove`. After the REPL turns the
+In Studio, **Perform → Live → Multi-params** shows the same knob: the slider, and one line per
+link with the label, a shape glyph, resolved text and any status. Moving the
+slider sends `:knob/set`; **Add destination**, and in an opened line the range
+fields, **Direction**, **Curve** and remove, send `:knob/link`, `:knob/unlink` and `:knob/remove`. After the REPL turns the
 knob, the open slider and values follow from the projection. A refused link
 shows its reason in the panel. [Studio walkthrough](linked-knobs.md#using-it-from-studio)
 

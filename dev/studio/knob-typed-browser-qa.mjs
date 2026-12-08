@@ -60,7 +60,7 @@ async function browserPhase(page) {
     assert.ok(options.includes(label), `${label} offered: ${options.join(', ')}`);
   const existing = generated.candidate.links.find(link => link.destination.param === 'shape');
   if (existing) {
-    // Drop sits in the row's detail, which opens on hover or focus.
+    // Drop sits in the row's detail, which a hover peeks open.
     await card.locator('li.link-row', {hasText: existing.label}).hover();
     await card.getByRole('button', {name: `Drop ${existing.label} from the suggestion`}).click();
   }

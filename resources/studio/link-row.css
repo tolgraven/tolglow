@@ -11,9 +11,9 @@
 .link-row {
   border-top: var(--line-width-hair) solid var(--line);
   font-size: var(--font-xs);
+  position: relative;
 }
 
-.link-row:hover,
 .link-row[data-open=true] {
   background: var(--bg-4);
 }
@@ -74,24 +74,73 @@
   color: var(--muted);
 }
 
-/* Hover previews the detail (Joen asked for expand on hover); the summary
-   button opens it for keyboard, touch and screen readers. Rows grow while
-   open on purpose: the detail is the expansion. */
+.link-row[data-status=dangling] .link-row__label::before,
+.link-row[data-status=inactive] .link-row__label::before {
+  border: var(--line-width) solid var(--muted);
+  content: '';
+  display: inline-block;
+  height: .5rem;
+  margin-right: .4rem;
+  vertical-align: baseline;
+  width: .5rem;
+}
+
+.link-row[data-status=dangling] .link-row__label::before {
+  border-color: var(--danger);
+}
+
+.link-row>.knob-link-status {
+  padding: 0 .25rem .3rem;
+}
+
+/* Closed, the detail is an invisible overlay under the line, so a hover peek
+   (Joen asked for expand on hover) floats over the rows below instead of
+   pushing them away from the pointer. Pinned open with the summary button,
+   it joins the flow. Visibility, not display, so the peek can wait for
+   intent. */
 
 .link-row__detail {
   align-items: center;
+  background: var(--bg-4);
+  border-bottom: var(--line-width-hair) solid var(--line);
+  box-shadow: 0 .4rem .8rem rgb(0 0 0 / .35);
   color: var(--muted);
-  display: none;
+  display: flex;
   flex-wrap: wrap;
   font-size: var(--font-xxs);
   font-variant-numeric: tabular-nums;
   gap: .25rem .75rem;
-  padding: 0 .25rem .35rem;
+  left: 0;
+  padding: .35rem .25rem;
+  position: absolute;
+  right: 0;
+  top: 100%;
+  visibility: hidden;
+  z-index: 2;
 }
 
-.link-row:hover>.link-row__detail,
 .link-row[data-open=true]>.link-row__detail {
-  display: flex;
+  border-bottom: 0;
+  box-shadow: none;
+  padding-top: 0;
+  position: static;
+  visibility: visible;
+}
+
+/* An edit in progress keeps its peek open whatever the pointer does. */
+
+.link-row__detail:focus-within {
+  visibility: visible;
+}
+
+@media (hover:hover) {
+  .link-row:hover {
+    background: var(--bg-4);
+  }
+  .link-row:hover>.link-row__detail {
+    transition: visibility 0s .25s;
+    visibility: visible;
+  }
 }
 
 .link-row__why {
@@ -158,37 +207,12 @@ svg.link-glyph circle {
   width: .125rem;
 }
 
-.link-row[data-status=dangling] .link-row__label::before,
-.link-row[data-status=inactive] .link-row__label::before {
-  border: var(--line-width) solid var(--muted);
-  content: '';
-  display: inline-block;
-  height: .5rem;
-  margin-right: .4rem;
-  vertical-align: baseline;
-  width: .5rem;
-}
-
-.link-row[data-status=dangling] .link-row__label::before {
-  border-color: var(--danger);
-}
-
-.link-row:focus-within>.link-row__detail {
-  display: flex;
-}
-
-@media(pointer:coarse) {
+@media (any-pointer:coarse) {
   .link-row__summary {
     min-height: var(--control-h);
   }
   .link-row__detail>.text-button {
     min-height: var(--control-h);
     min-width: var(--control-h);
-  }
-}
-
-@media(prefers-reduced-motion:no-preference) {
-  .link-row {
-    transition: background-color .12s;
   }
 }

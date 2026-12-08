@@ -133,20 +133,23 @@
   "A link line. opts: :id (DOM id stem), :label, :link (a link view with
   :range :direction :curve :input :schema :steps :resolved :status), :sweep
   (knob value 0–1), :open?, :on-toggle, :value-label (the value's accessible
-  name), :class (an extra class on the li). children render in the detail."
-  [{:keys [id class label link sweep open? on-toggle value-label]} & children]
+  name), :class (an extra class on the li), :note (shown under the line at
+  rest, for status that must not hide). children render in the detail."
+  [{:keys [id class label link sweep open? on-toggle value-label note]} & children]
   (let [detail-id (str id "-detail")
-        {:keys [text value]} (:resolved link)]
-    (into [:li {:class ["link-row" class] :data-link-id (events/wire-id (:id link)) :data-status (events/wire-id (:status link))
-                         :data-open open?}
-           [:button.link-row__summary {:type "button" :aria-expanded open? :aria-controls detail-id
-                                       :title label :on-click on-toggle}
-            [:span.link-row__label label]
-            [glyph link sweep]
-            [:output.link-row__value {:aria-label value-label}
-             (if (and (colour-link? link) (colour? value))
-               ;; The glyph already shows the colour range; three channel
-               ;; numbers only crowd the row.
-               [:span.link-row__swatch {:style {:background (css-colour value)}}]
-               (or (not-empty text) "—"))]]]
-          [(into [:div.link-row__detail {:id detail-id}] children)])))
+        {:keys [text value]} (:resolved link)
+        shown (or (not-empty text) "—")]
+    (cond-> [:li {:class ["link-row" class] :data-link-id (events/wire-id (:id link))
+                  :data-status (events/wire-id (:status link)) :data-open open?}
+             [:button.link-row__summary {:type "button" :aria-expanded open? :aria-controls detail-id
+                                         :aria-label (str label ": " shown) :title label :on-click on-toggle}
+              [:span.link-row__label label]
+              [glyph link sweep]
+              [:output.link-row__value {:aria-label value-label :title shown}
+               (if (and (colour-link? link) (colour? value))
+                 ;; The glyph already shows the colour range; three channel
+                 ;; numbers only crowd the row (they are in the title).
+                 [:span.link-row__swatch {:style {:background (css-colour value)}}]
+                 shown)]]]
+      note (conj note)
+      true (conj (into [:div.link-row__detail {:id detail-id}] children)))))

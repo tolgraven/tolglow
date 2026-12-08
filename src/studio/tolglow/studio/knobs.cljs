@@ -526,11 +526,16 @@
           {:db (assoc-in db envelope-editor-path (assoc editor :revision revision))}
           {:dispatch [::envelope-failed row id "The show has not confirmed the save. Reopen the envelope to check its current timings."]})))))
 
+;; A pinned row is forgotten with its link or knob: ids are reused, and a new
+;; link-2 must not open already pinned.
 (rf/reg-event-fx ::unlink
-  (fn [{:keys [db]} [_ knob-id link-id]] (send db :knob/unlink {:knob-id knob-id :link-id link-id})))
+  (fn [{:keys [db]} [_ knob-id link-id]]
+    (send (update-in db (into ui-path [:open-links (events/wire-id knob-id)]) dissoc (events/wire-id link-id))
+          :knob/unlink {:knob-id knob-id :link-id link-id})))
 
 (rf/reg-event-fx ::remove
-  (fn [{:keys [db]} [_ knob-id]] (send db :knob/remove {:knob-id knob-id})))
+  (fn [{:keys [db]} [_ knob-id]]
+    (send (update-in db (conj ui-path :open-links) dissoc (events/wire-id knob-id)) :knob/remove {:knob-id knob-id})))
 
 ;; Views
 
@@ -626,13 +631,15 @@
     ;; One line (label, shape, value); hover previews the editing controls and
     ;; the summary pins them open, so a card shows every destination at once.
     [link-row/row {:id (str "knob-" (events/wire-id knob-id) "-" id) :class "knob-link" :label (:label link)
-                   :link link :sweep sweep :open? open?
+                   ;; An open envelope editor pins its row, so a draft can't hide.
+                   :link link :sweep sweep :open? (or open? envelope-open?)
                    :on-toggle #(rf/dispatch [::edit [:open-links (events/wire-id knob-id) id] (not open?)])
-                   :value-label (str (:label link) " resolved value")}
-     (when-let [current (get-in link [:current :text])]
-       (when (:diverged? link) [:span.small.muted (str "now " current)]))
-     (let [status (status-text link)]
-       (when (seq status) [:p.knob-link-status.small status]))
+                   :value-label (str (:label link) " resolved value")
+                   ;; Divergence, sharing and dangling show at rest, not only when open.
+                   :note (let [status (status-text link)
+                               now (when (:diverged? link) (some->> (get-in link [:current :text]) (str "now ")))]
+                           (when (or (seq status) now)
+                             [:p.knob-link-status.small (str/join " · " (remove str/blank? [now status]))]))}
      [:div.knob-link-controls
       (if numeric?
         [:<> [range-input knob-id link-id link 0] [:span.small.muted "→"] [range-input knob-id link-id link 1]]

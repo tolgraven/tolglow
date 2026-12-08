@@ -151,7 +151,7 @@
                                 (str "knob " (str/join "–" (map number-text (:input link)))))])]
     [link-row/row {:id (str "suggestion-" (:id candidate) "-" id) :label (:label link) :link link :sweep sweep
                    :open? open? :on-toggle #(rf/dispatch [::edit [:open id] (not open?)])
-                   :value-label (str (:label link) " at the sweep position")}
+                   :value-label (str "at the sweep position " (get-in link [:resolved :text]))}
      (for [[i d] (map-indexed vector details)] ^{:key i} [:span d])
      (when why
        [:span.link-row__why (:why why)
