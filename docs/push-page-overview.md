@@ -186,7 +186,10 @@ accepted, the pads show that launch. Push rows count from the bottom:
   session has `:period-buttons`) picks another length while the overlay is
   open. A lit pad plays that step, a dark one mutes it through opacity, and
   the white pad is the step playing now. Steps run on the beat grid, so
-  they line up with bars. Lighting every step again removes the gate.
+  they line up with bars. Lighting every step again removes the gate. A
+  shorter authored pattern shows repeated across the eight pads, and a
+  longer one shows its first eight steps. While the overlay is open the
+  period buttons set the step length, not a touched LFO's period.
 
 The display names the cue and each row's parameter and value, with ticks
 that mirror the lit pads. The pad that launched the cue keeps its release,

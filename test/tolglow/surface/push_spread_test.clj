@@ -224,3 +224,13 @@
           (apply input! "p3" (tap [1 1])) (refresh!)
           (is (nil? (steps)))))
       (finally (show/stop! runtime)))))
+
+(deftest a-short-gate-repeats-across-the-row
+  (let [gate {:pattern [true false true true] :step {:beats 1/2}}]
+    (is (= [true false true true true false true true] (spread/step-pattern gate)) "The gate repeats a short pattern")
+    (is (= {:pattern [true false true true false false true true] :step {:beats 1/2}} (spread/toggle-step gate 4 {:beats 1}))
+        "Editing it writes all eight steps, which sound as before but the one pressed")
+    (is (= [true false true true true false true false] (:pattern (spread/toggle-step gate 7 {:beats 1}))))
+    (is (= 12 (count (:pattern (spread/toggle-step {:pattern (vec (repeat 12 false)) :step {:beats 1}} 0 nil))))
+        "A longer gate keeps its length")
+    (is (nil? (spread/toggle-step {:pattern [true true false true true true true true] :step {:beats 1}} 2 nil)) "All open clears it")))

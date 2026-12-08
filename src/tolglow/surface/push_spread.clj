@@ -167,30 +167,42 @@
 (defn duration-intent [instance x beats?]
   {:color (if (= (:duration instance) (duration-for x beats?)) [1 1 1] (dim duration-color 0.3))})
 
+(defn- row-pattern
+  "A gate pattern as the row edits it: repeated out to eight steps when
+  shorter (it sounds the same: the gate repeats it), kept whole when longer."
+  [pattern]
+  (cond (nil? pattern) (vec (repeat step-count true))
+        (< (count pattern) step-count) (vec (take step-count (cycle pattern)))
+        :else (vec pattern)))
+
 (defn step-pattern
-  "The launch's eight steps on the row: its gate's pattern (the first eight,
-  open past its end), or every step open without one."
-  [instance]
-  (let [pattern (get-in instance [:system :steps :pattern])]
-    (mapv #(if pattern (get pattern % true) true) (range step-count))))
+  "The eight steps on the row for a gate (nil: every step open): its first
+  eight steps, a shorter pattern repeated as the gate plays it."
+  [gate]
+  (subvec (row-pattern (:pattern gate)) 0 step-count))
 
 (defn toggle-step
-  "The :instance/steps-set :steps after pressing step x: that step flipped,
-  nil (no gate) once every step is open."
-  [instance x step]
-  (let [gate (get-in instance [:system :steps])
-        pattern (assoc (vec (or (:pattern gate) (repeat step-count true))) x
-                       (not (get (step-pattern instance) x)))]
+  "The :instance/steps-set :steps after pressing step x on gate: that step
+  flipped, nil (no gate) once every step is open."
+  [gate x step]
+  (let [pattern (row-pattern (:pattern gate))
+        pattern (assoc pattern x (not (nth pattern x)))]
     (when-not (every? true? pattern)
       {:pattern pattern :step (or (:step gate) step)})))
+
+(defn- edited-gate
+  "The gate the row edits: the last one this overlay sent for the launch
+  until the model shows it, so quick presses build on each other."
+  [spread instance]
+  (let [[id sent] (:sent-steps spread)]
+    (if (= id (:id instance)) sent (get-in instance [:system :steps]))))
 
 (defn playing-step
   "The step the gate plays at the model's beat, or nil."
   [instance model]
   (when-let [{:keys [pattern step]} (get-in instance [:system :steps])]
-    (let [beat (get-in model [:transport :beat])
-          clock (system/private-clock instance (musical-time/frame-clock {:time-ms (:time-ms model 0) :transport (:transport model)}))
-          beat (or (:beat clock) beat)]
+    (let [beat (:beat (system/private-clock instance (musical-time/frame-clock {:time-ms (:time-ms model 0)
+                                                                                 :transport (:transport model)})))]
       (when (number? beat)
         (let [length (double (:value (musical-time/normalize-duration step (:timing-meter instance))))]
           (mod (long (Math/floor (/ (double beat) length))) (count pattern)))))))
@@ -203,9 +215,8 @@
         (step-labels beats) (step-labels beats)
         :else (str beats (if (= 1 beats) " beat" " beats"))))
 
-(defn step-intent [instance model x color]
-  (let [on? (get (step-pattern instance) x)
-        playing (playing-step instance model)]
+(defn step-intent [pattern playing x color]
+  (let [on? (nth pattern x)]
     {:color (cond (and on? (= x playing)) [1 1 1]
                   on? color
                   (= x playing) (dim [1 1 1] 0.3)
@@ -259,7 +270,7 @@
      :duration (duration-text instance)
      :duration-pad (first (keep #(when (= (:duration instance) (duration-for % beats?)) %) (range (count duration-ladder))))
      :unit (if beats? "beats" "bars")
-     :steps {:pattern (step-pattern instance) :gated? (some? (get-in instance [:system :steps]))
+     :steps {:pattern (step-pattern (get-in instance [:system :steps])) :gated? (some? (get-in instance [:system :steps]))
              :length (step-label (or (get-in instance [:system :steps :step]) step))}}))
 
 (defn- close [state]
@@ -289,9 +300,12 @@
       (and open? (= :button type) (contains? period-buttons control-id))
       (let [instance (running model (:instance-id spread))
             step {:beats (get period-buttons control-id)}
-            gate (get-in instance [:system :steps])]
-        {:state (cond-> state pressed? (assoc-in [::spread :step] step))
-         :commands (if (and pressed? instance gate (not= step (:step gate)))
+            gate (when instance (edited-gate spread instance))
+            send? (and pressed? instance gate (not= step (:step gate)))]
+        {:state (cond-> state
+                  pressed? (assoc-in [::spread :step] step)
+                  send? (assoc-in [::spread :sent-steps] [(:id instance) (assoc gate :step step)]))
+         :commands (if send?
                      (push/fence model [{:op :instance/steps-set :instance-id (:id instance) :steps (assoc gate :step step)}])
                      [])})
 
@@ -307,10 +321,12 @@
       (= :swallow route) {:state (assoc-in state [::spread :takeover] takeover) :commands []}
 
       (= :mine route)
-      (let [state (assoc-in state [::spread :takeover] takeover)
-            instance (running model (:instance-id spread))
+      (let [instance (running model (:instance-id spread))
             [x y] control-id
             press? (and (= :pad type) pressed? instance)
+            steps (when (and press? (= step-row y)) (toggle-step (edited-gate spread instance) x (:step spread default-step)))
+            state (cond-> (assoc-in state [::spread :takeover] takeover)
+                    (and press? (= step-row y)) (assoc-in [::spread :sent-steps] [(:id instance) steps]))
             ps (when press? (spread-params (:definition instance)))
             param (when press? (param-at ps (:page spread 0) y))
             beats? (boolean (and shift? (shift? state)))]
@@ -320,8 +336,7 @@
                                  param [{:op :param/set :instance-id (:id instance) :param param
                                          :value (pad-value (get-in instance [:definition :params param]) x)}]
                                  (and press? (= step-row y))
-                                 [{:op :instance/steps-set :instance-id (:id instance)
-                                   :steps (toggle-step instance x (:step spread default-step))}]
+                                 [{:op :instance/steps-set :instance-id (:id instance) :steps steps}]
                                  (and press? (= duration-row y))
                                  (let [duration (duration-for x beats?)]
                                    [{:op :instance/set-duration :instance-id (:id instance)
@@ -365,11 +380,20 @@
         page (min (:page spread 0) (dec pages))
         beats? (boolean (and shift? (shift? current)))
         color (when open? (mixer/cue-color model (:cue-id instance)))
+        gate (when open? (get-in instance [:system :steps]))
+        pattern (when open? (step-pattern gate))
+        playing (when open? (playing-step instance model))
+        ;; Once the model shows the gate this overlay sent, edits read the model again.
+        spread (if (and (:sent-steps spread)
+                        (or (not open?) (not= (:id instance) (first (:sent-steps spread)))
+                            (= gate (second (:sent-steps spread)))))
+                 (dissoc spread :sent-steps)
+                 spread)
         intent (fn [[x y]]
                  (when open?
                    (cond
                      (= duration-row y) (duration-intent instance x beats?)
-                     (= step-row y) (step-intent instance model x color)
+                     (= step-row y) (step-intent pattern playing x color)
                      :else (when-let [param (param-at ps page y)]
                              (param-intent (get-in instance [:definition :params param])
                                            (get-in instance [:params param]) x color)))))
@@ -403,7 +427,7 @@
         pad-notes (set (map :note (vals (:pads layout))))
         pad-led? (fn [[status note]] (and (#{0x80 0x90} (bit-and status 0xf0)) (contains? pad-notes note)))
         address (fn [id] (when-let [{:keys [channel controller]} (get-in layout [:buttons id])]
-                           [(bit-or 0xb0 channel) controller]))
+                           [(bit-or 0xb0 (or channel 0)) controller]))
         shared-addresses (into #{} (keep address) shared-buttons)
         own-address (address button)
         shared-led? (fn [[status controller]] (contains? shared-addresses [status controller]))
