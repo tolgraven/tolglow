@@ -64,6 +64,8 @@
 .knob-envelope-summary{overflow-wrap:anywhere;min-width:0}
 .knob-envelope-form{display:grid;gap:.5715rem;margin:.2858rem 0;padding:.5715rem;border:var(--line-width-hair) solid var(--line);border-radius:var(--radius)}
 .knob-envelope-form .knob-add-grid{margin:0}
+/* In a row detail (a wrapping flex line) the form takes the whole width, so its grid keeps its columns. */
+.link-row__detail>.knob-envelope-form{flex-basis:100%}
 .knob-envelope-form p{margin:0}
 .knob-envelope-actions{display:flex;flex-wrap:wrap;align-items:center;gap:.4286rem}
 .knob-add-link summary{cursor:pointer;font-size:var(--font-xs);color:var(--muted);padding:.2858rem 0}
@@ -81,4 +83,4 @@
   min-width: 0;
 }
 .knob-error{color:var(--danger);font-size:var(--font-xs);margin:0}
-@media(pointer:coarse){.knob-link-controls select,.knob-range-input,.knob-add-grid input,.knob-add-grid select,.knob-create input{min-height:3.1429rem;font-size:var(--font-l)}.knobs-panel .text-button,.knobs-panel .button{min-height:3.1429rem;min-width:3.1429rem}.knob-add-link summary{min-height:3.1429rem;display:flex;align-items:center}}
+@media(any-pointer:coarse){.knob-link-controls select,.knob-range-input,.knob-add-grid input,.knob-add-grid select,.knob-create input{min-height:3.1429rem;font-size:var(--font-l)}.knobs-panel .text-button,.knobs-panel .button{min-height:3.1429rem;min-width:3.1429rem}.knob-add-link summary{min-height:3.1429rem;display:flex;align-items:center}}

@@ -98,7 +98,9 @@
 (defn- glyph-xy [[x y]] [(* x glyph-w) (- glyph-h 2 (* y (- glyph-h 4)))])
 
 (defn colour-link? [link]
-  (if-let [type (schema-type link)] (= "color" type) (every? colour? (:range link))))
+  (if-let [type (schema-type link)]
+    (= "color" type)
+    (let [range (:range link)] (and (seq range) (every? colour? range)))))
 
 (defn- mix [a b t] (mapv #(+ %1 (* t (- %2 %1))) a b))
 
@@ -140,9 +142,17 @@
         {:keys [text value]} (:resolved link)
         shown (or (not-empty text) "—")]
     (cond-> [:li {:class ["link-row" class] :data-link-id (events/wire-id (:id link))
-                  :data-status (events/wire-id (:status link)) :data-open open?}
+                  :data-status (events/wire-id (:status link)) :data-open open?
+                  ;; A click settles the row: no hover peek until the pointer
+                  ;; leaves, so unpinning under the pointer really closes it.
+                  ;; data-peek is set on the element itself; Reagent never owns it.
+                  :on-pointer-leave #(.removeAttribute (.-currentTarget %) "data-peek")}
              [:button.link-row__summary {:type "button" :aria-expanded open? :aria-controls detail-id
-                                         :aria-label (str label ": " shown) :title label :on-click on-toggle}
+                                         :aria-label (str label ": " shown) :title label
+                                         :on-click (fn [e]
+                                                     (some-> (.closest (.-currentTarget e) ".link-row")
+                                                             (.setAttribute "data-peek" "off"))
+                                                     (when on-toggle (on-toggle e)))}
               [:span.link-row__label label]
               [glyph link sweep]
               [:output.link-row__value {:aria-label value-label :title shown}

@@ -103,7 +103,7 @@
   align-items: center;
   background: var(--bg-4);
   border-bottom: var(--line-width-hair) solid var(--line);
-  box-shadow: 0 .4rem .8rem rgb(0 0 0 / .35);
+  box-shadow: 0 .4rem .8rem rgb(0 0 0 / 35%);
   color: var(--muted);
   display: flex;
   flex-wrap: wrap;
@@ -116,7 +116,7 @@
   right: 0;
   top: 100%;
   visibility: hidden;
-  z-index: 2;
+  z-index: var(--z-raised);
 }
 
 .link-row[data-open=true]>.link-row__detail {
@@ -140,6 +140,10 @@
   .link-row:hover>.link-row__detail {
     transition: visibility 0s .25s;
     visibility: visible;
+  }
+  .link-row[data-peek=off]:not([data-open=true]):hover>.link-row__detail:not(:focus-within) {
+    transition: none;
+    visibility: hidden;
   }
 }
 

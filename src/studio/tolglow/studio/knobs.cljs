@@ -528,14 +528,31 @@
 
 ;; A pinned row is forgotten with its link or knob: ids are reused, and a new
 ;; link-2 must not open already pinned.
+(defn- forget-envelope
+  "Drops the envelope editor when its row belongs to the knob (and link)."
+  [db knob-id link-id]
+  (let [[k l] (get-in db (conj envelope-editor-path :row))]
+    (cond-> db
+      (and (= k knob-id) (or (nil? link-id) (= l link-id))) (update-in ui-path dissoc :envelope-editor))))
+
 (rf/reg-event-fx ::unlink
   (fn [{:keys [db]} [_ knob-id link-id]]
-    (send (update-in db (into ui-path [:open-links (events/wire-id knob-id)]) dissoc (events/wire-id link-id))
+    (send (-> db
+              (update-in (into ui-path [:open-links (events/wire-id knob-id)]) dissoc (events/wire-id link-id))
+              (forget-envelope knob-id link-id))
           :knob/unlink {:knob-id knob-id :link-id link-id})))
 
 (rf/reg-event-fx ::remove
   (fn [{:keys [db]} [_ knob-id]]
-    (send (update-in db (conj ui-path :open-links) dissoc (events/wire-id knob-id)) :knob/remove {:knob-id knob-id})))
+    (send (-> db (update-in (conj ui-path :open-links) dissoc (events/wire-id knob-id)) (forget-envelope knob-id nil))
+          :knob/remove {:knob-id knob-id})))
+
+;; The summary closes an open envelope editor with the pin, so it never sits
+;; expanded but inert.
+(rf/reg-event-db ::toggle-row
+  (fn [db [_ knob-id link-id open?]]
+    (cond-> (assoc-in db (into ui-path [:open-links (events/wire-id knob-id) (events/wire-id link-id)]) open?)
+      (not open?) (forget-envelope knob-id link-id))))
 
 ;; Views
 
@@ -633,7 +650,7 @@
     [link-row/row {:id (str "knob-" (events/wire-id knob-id) "-" id) :class "knob-link" :label (:label link)
                    ;; An open envelope editor pins its row, so a draft can't hide.
                    :link link :sweep sweep :open? (or open? envelope-open?)
-                   :on-toggle #(rf/dispatch [::edit [:open-links (events/wire-id knob-id) id] (not open?)])
+                   :on-toggle #(rf/dispatch [::toggle-row knob-id link-id (not (or open? envelope-open?))])
                    :value-label (str (:label link) " resolved value")
                    ;; Divergence, sharing and dangling show at rest, not only when open.
                    :note (let [status (status-text link)

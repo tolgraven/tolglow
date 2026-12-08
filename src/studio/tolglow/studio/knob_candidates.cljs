@@ -64,25 +64,26 @@
 
 (rf/reg-event-fx ::generate
   (fn [{:keys [db]} [_ character]]
-    (send (update-in db ui-path dissoc :name :audition :acked-revision) :knob-candidate/generate (generate-fields character))))
+    (send (update-in db ui-path dissoc :name :audition :acked-revision :open) :knob-candidate/generate (generate-fields character))))
 
 (rf/reg-event-fx ::repeat
   (fn [{:keys [db]} [_ knob-id]]
-    (send (update-in db ui-path dissoc :name :audition :acked-revision) :knob-candidate/generate {:from-knob knob-id})))
+    (send (update-in db ui-path dissoc :name :audition :acked-revision :open) :knob-candidate/generate {:from-knob knob-id})))
 
 (rf/reg-event-fx ::reroll
-  (fn [{:keys [db]} _] (send (update-in db ui-path dissoc :name) :knob-candidate/reroll {})))
+  (fn [{:keys [db]} _] (send (update-in db ui-path dissoc :name :open) :knob-candidate/reroll {})))
 
 (rf/reg-event-fx ::discard
-  (fn [{:keys [db]} _] (send (update-in db ui-path dissoc :name :audition :acked-revision) :knob-candidate/discard {})))
+  (fn [{:keys [db]} _] (send (update-in db ui-path dissoc :name :audition :acked-revision :open) :knob-candidate/discard {})))
 
 (rf/reg-event-fx ::unlink
-  (fn [{:keys [db]} [_ link-id]] (send db :knob-candidate/unlink {:link-id link-id})))
+  (fn [{:keys [db]} [_ link-id]]
+    (send (update-in db (conj ui-path :open) dissoc (events/wire-id link-id)) :knob-candidate/unlink {:link-id link-id})))
 
 (rf/reg-event-fx ::keep
   (fn [{:keys [db]} [_ candidate value]]
     (let [name (str/trim (str (get-in db (conj ui-path :name) (:name candidate))))]
-      (send (update-in db ui-path dissoc :name :audition :acked-revision) :knob-candidate/keep
+      (send (update-in db ui-path dissoc :name :audition :acked-revision :open) :knob-candidate/keep
             (cond-> {:value value} (seq name) (assoc :name name))))))
 
 ;; Sweeping: at most one audition is in flight. Moves made meanwhile collapse
