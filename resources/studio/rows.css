@@ -155,6 +155,12 @@
   content: none;
 }
 
+/* Its peek only tells, so the pointer goes through it: moving down the
+   list reaches the next row, and that row's peek takes over. */
+.row--selects > .row__body {
+  pointer-events: none;
+}
+
 .row[data-current] {
   background-color: var(--bg-3);
   box-shadow: inset var(--line-width-lg) 0 0 var(--accent);

@@ -97,6 +97,17 @@ try {
   assert.equal(await ember.getAttribute('data-current'), null);
   await page.screenshot({path: join(directory, 'desktop-peek.png')});
 
+  // The peek lies over the next rows and lets the pointer through: one row down is the next row, whose peek takes over.
+  const flash = page.locator('#row-library-effect-flash');
+  const head = await flash.locator('.row__head').boundingBox();
+  await page.mouse.move(head.x + head.width / 2, head.y + head.height / 2, {steps: 4});
+  await page.waitForFunction(() => {
+    const style = getComputedStyle(document.querySelector('#row-library-effect-flash .row__body'));
+    return style.display !== 'none' && style.visibility === 'visible' && Number(style.opacity) > 0.99;
+  });
+  assert.equal(await peeking(ember), false, 'the peek left with the pointer');
+  await ember.locator('.row__head').hover();
+
   // A click loads it: the row is the current one, the peek gets out of the way, nothing is pinned.
   await ember.locator('.row__head').click();
   await page.locator('#definition-status').filter({hasText: 'ember · v1'}).waitFor();
@@ -107,7 +118,7 @@ try {
   assert.equal(await ember.getAttribute('data-open'), null, 'selecting does not pin');
   assert.equal(await peeking(ember), false, 'the peek closes on the click');
   assert.equal(await page.locator('#definition-list .row[data-current]').count(), 1);
-  assert.match(await page.locator('#definition-editor .definition-title').innerText(), /^Ember\s+Effect · v1$/);
+  assert.match(await page.locator('#definition-editor .definition-title').innerText(), /^Ember\s+Effect$/);
   assert.equal(await page.evaluate(() => scrollY), 0, 'beside the list, choosing a row scrolls nothing');
   await page.mouse.move(700, 500);
   await page.screenshot({path: join(directory, 'desktop-loaded.png')});

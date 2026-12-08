@@ -1522,7 +1522,7 @@
                 [["" (length-text (:duration effect))] ["" (version-text effect)]]
                 [effect-summary effect cues]])
              [[:p.row-group__empty "No effects yet. New starts one."]]))
-     (into [row/group {:id "library/cues" :title "Cues" :meta "effects ready to launch"
+     (into [row/group {:id "library/cues" :title "Cues" :meta "ready to launch"
                        :action [:<>
                                 [button "generate-registry-page" "Build page" [:studio/generate-page] "text-button"]
                                 [:button#new-cue.text-button {:data-icon "plus" :aria-label "New cue"
@@ -1562,7 +1562,7 @@
            cue? "New cue"
            :else "New effect")
      [:small (if item
-               (str (if cue? "Cue" "Effect") " · v" (:version definition (:version item 1)))
+               (if cue? "Cue" "Effect")
                "not published")]]))
 
 (defn- definition-editor [db]

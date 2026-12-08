@@ -60,8 +60,25 @@
   }
 }
 
+.definitions__list .row-group__meta {
+  white-space: nowrap;
+}
+
 .definitions__detail {
+  container-type: inline-size;
   min-inline-size: 0;
+}
+
+/* In a narrow editor the name takes a line of its own, so the modes and
+   Publish share the next one and don't split left and right of a wrap. */
+@container (width < 40rem) {
+  .definition-toolbar > .definition-title {
+    flex-basis: 100%;
+  }
+
+  #view-library .definition-toolbar > .segmented {
+    margin-inline-end: auto;
+  }
 }
 
 /* What the editor holds, as the first thing in its toolbar. */
