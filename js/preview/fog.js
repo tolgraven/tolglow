@@ -23,6 +23,31 @@ float plumeShare(vec3 origin,vec3 direction,float start,float finish){
  return smoothstep(0.,${feather},min(min(min(hi.x,hi.y),hi.z),finish)-max(max(max(lo.x,lo.y),lo.z),start));
 }`;
 
+// Side-on gain: the share of the light scattered at a point that goes toward
+// the eye, by the cosine between the light's travel and the view ray. The sight
+// line along a beam crosses 1 / sin(angle) more lit fog than one across it, and
+// with one share for every angle a beam aimed past the camera outshines a
+// side-on one by more than a display can show: the side-on beam vanished
+// (#1531). This rises from 1 along the beam to 1 + SCATTER_SIDE across it, which
+// evens the two out from about ten degrees off the axis. A beam seen end-on is
+// as it was. It is a display choice, not a phase function a real haze has.
+// It is for beams: a wash is wide across already, and the full gain on washes
+// near the camera whites the picture out. Cones up to SCATTER_NARROW_DEG of
+// half-angle get all of it, wider ones less by the square of the tangents'
+// ratio (a 46 degree wash a quarter: 2.5 across in all).
+export const SCATTER_SIDE = 6, SCATTER_NARROW_DEG = 12;
+const NARROW_TAN2 = Math.tan(SCATTER_NARROW_DEG * Math.PI / 180) ** 2;
+/** scatterPhase(cosine of light travel to view ray, cosine of the cone's half-angle). */
+export const scatterPhaseGLSL = `float scatterPhase(float cosine,float coneCos){
+ float c2=coneCos*coneCos,side=${SCATTER_SIDE.toFixed(3)}*min(1.,${NARROW_TAN2.toFixed(6)}*c2/max(1e-6,1.-c2));
+ return (1.+side*(1.-cosine*cosine))/12.5663706;
+}`;
+/** The same share on the CPU, for tests and estimates. */
+export function scatterPhase(cosine, halfAngle = 0) {
+  const side = SCATTER_SIDE * Math.min(1, NARROW_TAN2 / Math.max(1e-6, Math.tan(halfAngle) ** 2));
+  return (1 + side * (1 - cosine * cosine)) / (4 * Math.PI);
+}
+
 const vertex = `out vec2 vUv;
 void main(){vUv=uv;gl_Position=vec4(position.xy,0.0,1.0);}`;
 
@@ -78,8 +103,9 @@ float visibility(int slot,vec3 position){
  shadowCompare(slot,coordinate.xy+vec2(-texel.x,texel.y),depth)+
  shadowCompare(slot,coordinate.xy+texel,depth));
 }
-// A uniform bulk medium scatters the same share of incident light per steradian.
-const float bulkPhase = 1./12.5663706;
+${scatterPhaseGLSL}
+// The view ray of the pixel being integrated, for the phase.
+vec3 viewRay;
 vec2 coneHit(int i,float angleCos,vec3 ro,vec3 rd,float lo,float hi){
  vec3 q=ro-lightPosition[i];float axial=dot(q,lightDirection[i]),slope=dot(rd,lightDirection[i]);
  float plane=lightStart[i];
@@ -139,7 +165,7 @@ vec3 incident(int i,vec3 position,float density,bool halo){
   vec3 uvw=vec3(midpoint.x/room.x+.5,midpoint.y/room.y,midpoint.z/room.z+.5);
   float incidentDensity=amount*texture(densityTexture,clamp(uvw,vec3(0.),vec3(1.))).r;
   float transmission=fogTransmission(extinctionPerM,incidentDensity,length(shadowPoint-optical));
-  return lightColor[i]*lightShape[i].y*spot*attenuation*transmission*bulkPhase*visibility(lightShadow[i],shadowPoint);
+  return lightColor[i]*lightShape[i].y*spot*attenuation*transmission*scatterPhase(dot(travel,viewRay),lightShape[i].x)*visibility(lightShadow[i],shadowPoint);
 }
 float densityAt(vec3 position){
  vec3 coordinate=vec3(position.x/room.x+.5,position.y/room.y,position.z/room.z+.5);
@@ -171,6 +197,7 @@ void integrateFog(out vec4 volumeOutput,bool whole){
  if(finish<=start){volumeOutput=vec4(0.,0.,0.,1.);return;}
  // Clear of the plume box the beams are the overlay's: no light is marched,
  // and a dozen steps carry the smooth fog's extinction and ambient light.
+ viewRay=ray;
  float share=whole?1.:plumeShare(eye,ray,start,finish);
  int steps=share>0.?raySteps:min(raySteps,12);
  vec4 lightIntervals[16];int rayLights[16];int rayLightCount=0;

@@ -18,7 +18,8 @@ async function probe() {
     ...(scene.glass ? {'glass-meshes': {ball: {kind: 'sphere'}}, 'glass-volumes': [{id: 'ball', mesh: 'ball', position: scene.glass, 'half-size': [.35, .35, .35]}]} : {}),
     output: {values: {beam: {direction: scene.direction, 'emitted-color': on ? Array(3).fill(scene.level ?? .8) : [0, 0, 0]}}}});
   const linear = v => (v / 255) ** 2.2;
-  const even = target => { target.fog.field.clear(.1); target.fog.field.evenOut(); target.fog.upload(); };
+  // The standing haze of fog-field.js.
+  const even = target => { target.fog.field.clear(.17); target.fog.field.evenOut(); target.fog.upload(); };
   try {
     if (engine.error) throw Error(engine.error);
     engine.setQuality('desktop'); engine.setFog(1); engine.setWorkLight(0); engine.setLightingMode('hold');
@@ -81,7 +82,9 @@ async function probe() {
         // Visibly different: off by a quarter of the brightest lit air in the view.
         if (Math.abs(march.light[i] - analytic.light[i]) > .25 * peak) apart++;
         // Lit by the march, all but dark here: a piece of the beam is missing.
-        if (march.light[i] > .001 && analytic.light[i] < .5 * march.light[i]) holes++;
+        // The floor for "lit" was .001 of light when a side-on beam had a seventh
+        // of the light it has with the side-on gain: the same share of the beam.
+        if (march.light[i] > .007 && analytic.light[i] < .5 * march.light[i]) holes++;
         if (surface[i] > .002) continue;
         air++; marched += march.light[i]; drawn += analytic.light[i];
       }

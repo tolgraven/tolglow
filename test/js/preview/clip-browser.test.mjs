@@ -4,7 +4,7 @@ import {existsSync, readFileSync} from 'node:fs';
 import {chromium} from 'playwright-core';
 import {clipSchedule, clipMeters} from '../../../js/preview/clip.js';
 
-// room-clip/2 (#840): bar-aligned clips of committed frames at beat subdivisions.
+// room-clip/3 (#840): bar-aligned clips of committed frames at beat subdivisions.
 const frames = [0, .3, 1, 2.5, 4, 7.9, 8].map((beat, i) => ({beat, snapshot: {'frame-number': i}, meters: {flashing: i / 10, strobe: i % 2}}));
 
 test('clips sample the latest committed frame at each beat subdivision', () => {
@@ -69,7 +69,7 @@ async function probe() {
   } finally { a.dispose(); }
 }
 
-test('room-clip/2 renders a passage the same way every time, from any history', {timeout: 300000}, async t => {
+test('room-clip/3 renders a passage the same way every time, from any history', {timeout: 300000}, async t => {
   const executablePath = process.env.CHROMIUM_PATH || '/usr/bin/chromium';
   if (!existsSync(executablePath)) return t.skip('Set CHROMIUM_PATH for the WebGL clip test');
   const asset = new URL('../../../resources/studio/preview.js', import.meta.url);
@@ -83,7 +83,7 @@ test('room-clip/2 renders a passage the same way every time, from any history', 
     const r = await page.evaluate(probe);
     t.diagnostic(JSON.stringify({manifest: r.manifest, spots: r.spots, quality: r.quality}));
     assert.deepEqual(errors, []);
-    assert.equal(r.manifest.renderer, 'room-clip/2'); assert.equal(r.quality, 'desktop');
+    assert.equal(r.manifest.renderer, 'room-clip/3'); assert.equal(r.quality, 'desktop');
     assert.ok(r.spots > 0, 'clips keep full lights');
     assert.equal(r.count, 16); assert.equal(r.meters, 32, 'every committed frame in the window has its meters');
     assert.deepEqual(r.manifest.frames.map(f => [f.beat, f.committedFrame]), [[0, 0], [.5, 2], [1, 4]]);

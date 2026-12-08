@@ -1,7 +1,7 @@
 import {DisplayRefresh} from './display-clock.js';
 import {RigEditorInput} from './editor.js';
 import * as THREE from 'three';
-import {SceneRenderer} from './scene-renderer.js';
+import {SceneRenderer, WORK_LIGHT} from './scene-renderer.js';
 import {cameraControls, cameraPreset} from './camera.js';
 import {PreviewActivity} from './preview-activity.js';
 import {CameraNavigator} from './camera-navigation.js';
@@ -40,7 +40,7 @@ export class WorkerRoomPreview {
     this.canvas = canvas; canvas.tolglowPreview = this; this.status = status; this.disposed = false;
     this._ready = false; this.presented = false; this.room = [12, 5, 10]; this.snapshot = null;
     this.identity = showIdentity(null); this.visible = false; this.generation = 0; this.paused = false;
-    this.filmSettings = {}; this.lightingMode = 'hold'; this.fogOverride = null; this.workLight = .12; this.qualityChoice = 'auto'; this.lightBudgetChoice = null; this.actions = []; this.actionId = 0;
+    this.filmSettings = {}; this.lightingMode = 'hold'; this.fogOverride = null; this.workLight = WORK_LIGHT; this.qualityChoice = 'auto'; this.lightBudgetChoice = null; this.actions = []; this.actionId = 0;
     this.lastFrame = 0; this.discardedFrames = 0; this.telemetry = {}; this.rendering = false;
     this.surfaceAllowed = options.surface ?? blinkEngine(); this.surface = false;
     this.observationId = 0; this.videoId = 0; this.lookId = 0; this.lookRequest = null;
@@ -304,7 +304,7 @@ export class WorkerRoomPreview {
     return promise;
   }
   /**
-   * Host A look views (#851): the worker draws the room-look/2 cameras after a
+   * Host A look views (#851): the worker draws the room-look/3 cameras after a
    * completed Room frame. Resolves with the render result (views as RGBA
    * Uint8Arrays) or `{skipped}` when the Room was hidden, over budget, or
    * a newer request replaced this one. One request is in flight.

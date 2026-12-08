@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import {fogTransmissionGLSL} from './fog-optics.generated.js';
-import {emptyShadow, plumeShareGLSL} from './fog.js';
+import {emptyShadow, plumeShareGLSL, scatterPhaseGLSL} from './fog.js';
 
 // Analytic beams: the fog a spot lights, drawn without marching the room.
 // Every lit beam is here, and the pass draws what the march does not: lights
@@ -14,7 +14,7 @@ import {emptyShadow, plumeShareGLSL} from './fog.js';
 // the depth-aware composite and bloom. Each covered pixel solves its view ray
 // against the light's cone and integrates the raymarch's own single-scattering
 // model over that interval: the spot profile, the lens disk, the forward
-// scatter halo, intensity / distance², isotropic phase, and extinction on the
+// scatter halo, intensity / distance², phase with its side-on gain, and extinction on the
 // incident and view paths. The samples are spaced by equal angle seen from the
 // light's apex, which makes the 1 / distance² term constant, so a few suffice
 // where the march needs dozens of steps through mostly empty air. Opaque depth
@@ -78,7 +78,8 @@ ${plumeShareGLSL}
 // times it is drawn by the march; the rest of the beam is drawn here.
 float share;
 out vec4 beamOutput;
-const float bulkPhase=1./12.5663706;
+${scatterPhaseGLSL}
+vec3 viewRay;
 float viewDepth(float z){return (nearPlane*farPlane)/(farPlane-(farPlane-nearPlane)*z);}
 #ifdef EVEN
 float densityAt(vec3 p){return evenDensity;}
@@ -156,7 +157,7 @@ float incident(vec3 position,float density,bool halo){
   float floorCorrection=distance*distance/max(.25,distance*distance);
   vec3 optical=vApex+vCone.w*vAxis;
   float transmission=fogTransmission(extinctionPerM,densityAt(mix(optical,shadowPoint,.5)),length(shadowPoint-optical));
-  return spot*falloff*floorCorrection*transmission*visibility(int(vHalo.w),shadowPoint);
+  return spot*falloff*floorCorrection*transmission*visibility(int(vHalo.w),shadowPoint)*scatterPhase(dot(delta,viewRay)/max(distance,.001),vCone.x);
 }
 // ∫ scatter · view transmission · incident / distance² over [lo, hi], by
 // midpoints of equal angle about the apex: dt / distance² = dθ / h.
@@ -201,6 +202,7 @@ void main(){
   float opaque=viewDepth(texture(sceneDepth,gl_FragCoord.xy/resolution).r)/max(1e-4,dot(ray,forward));
   float start=max(0.,max(max(enter.x,enter.y),enter.z)),finish=min(min(min(leave.x,leave.y),leave.z),opaque);
   if(finish<=start)discard;
+  viewRay=ray;
   share=plumeShare(cameraPosition,ray,start,finish);
   // A full light inside the plume box is all the march's.
   if(vShade*share>=1.)discard;
@@ -226,7 +228,7 @@ void main(){
   vec2 inner=lit?atan((core-closest)/h):vec2(dot(nearest,nearest)>1e-12?atan(nearest.x,nearest.y):0.);
   inner=clamp(inner,first,last);
   sum+=haloPart(ray,closest,h,inner.x,first,halo,start,viewDensity)+haloPart(ray,closest,h,inner.y,last,halo,start,viewDensity);
-  vec3 light=vColor*(bulkPhase*.92*sum);
+  vec3 light=vColor*(.92*sum);
   // Alpha says where along the view this light is: its level times the view
   // depth of the middle of the lit interval. Summed over the beams (the haze
   // path blends it), the composite reads the light's mean depth from it and

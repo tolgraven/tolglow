@@ -39,7 +39,7 @@ try {
   await capture('01-clear-worklight', 0);
   await capture('02-room-haze-worklight', .75);
   await page.evaluate(() => {
-    engine.fog.burst({position: [-1.5, .35, 1], direction: [.7, .3, -.2], duration: 1.5, strength: 2.5});
+    engine.fog.burst({position: [-1.5, .35, 1], direction: [.7, .3, -.2], duration: 1.5, strength: .5});
     for (let i = 0; i < 40; i++) engine.fog.field.advance(.05);
     engine.fog.upload();
   });
@@ -48,7 +48,7 @@ try {
   await capture('04-dispersed-plume-worklight', .75);
   await writeFile(`${directory}/evidence.json`, JSON.stringify({scope: 'Actual software WebGL2 screenshots; no mobile performance claim',
     inputs: {snapshot, worklight: .35, quality: 'desktop', initialHaze: .07, freshSeconds: 2, dispersedSeconds: 12,
-      source: {position: [-1.5, .35, 1], direction: [.7, .3, -.2], duration: 1.5, strength: 2.5}}, images, errors}, null, 2));
+      source: {position: [-1.5, .35, 1], direction: [.7, .3, -.2], duration: 1.5, strength: .5}}, images, errors}, null, 2));
   console.log(JSON.stringify({directory, images: images.map(({name, telemetry}) => ({name, field: telemetry.fog})), errors}));
   await page.evaluate(() => engine.dispose());
   if (errors.length) throw new Error(errors.join('\n'));

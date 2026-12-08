@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { build } from 'esbuild';
 import { chromium } from 'playwright-core';
+import { scatterPhase } from '../../../js/preview/fog.js';
 
 test('orbiting a single illuminated volume keeps optical path and phase separate', async (t) => {
   const executablePath = process.env.CHROMIUM_PATH || '/usr/bin/chromium';
@@ -53,18 +54,25 @@ test('orbiting a single illuminated volume keeps optical path and phase separate
           const angle = (sample.angle * Math.PI) / 180,
             g = 0.38;
           const projection = 4 / Math.hypot(4, offset);
-          const expected = (1 - g * g) / (1 + g * g - 2 * g * projection * Math.cos(angle)) ** 1.5;
+          // The probe swaps the shader's side-on gain for a forward-peaked
+          // phase: their ratio is what the carrier must not change.
+          sample.gain = scatterPhase(projection * Math.cos(angle)) * 4 * Math.PI;
+          const expected = (1 - g * g) / (1 + g * g - 2 * g * projection * Math.cos(angle)) ** 1.5 / sample.gain;
           const observed = sample.fixedHistorical / sample.fixed;
           assert.ok(
             Math.abs(observed / expected - 1) < 0.035,
             'Carrier-independent phase at ' + sample.angle + ' degrees: ' + observed + ' / ' + expected,
           );
         }
-        const fixed = test.samples.map((row) => row.fixed);
+        // Matched mass and eye distance: only the side-on gain may change the
+        // bulk haze across the orbit, by its own factor (1 along the beam, 7 across).
+        const fixed = test.samples.map((row) => row.fixed / row.gain);
         assert.ok(
           Math.max(...fixed) / Math.min(...fixed) < 1.02,
-          'Matched mass and eye distance must retain essentially identical bulk haze across the orbit',
+          'Matched mass and eye distance must keep the bulk haze, less the side-on gain, across the orbit',
         );
+        const gains = test.samples.map((row) => row.gain);
+        assert.ok(Math.max(...gains) / Math.min(...gains) > 4, 'the orbit must cover both ends of the side-on gain');
         const side = test.samples.find((row) => row.angle === 90);
         assert.equal(side.repeated, side.raw, 'A stationary homogeneous field has no temporal jitter');
         measurements.push(test);

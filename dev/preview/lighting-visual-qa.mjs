@@ -44,7 +44,7 @@ try {
   await capture('03-single-finite-aperture', 'single', .65, .12);
   await capture('04-crossing-beams-room-haze', 'crossing', .65, .12);
   await page.evaluate(() => {
-    engine.fog.burst({position: [-1.5, .35, 1], direction: [.7, .3, -.2], duration: 1.5, strength: 5});
+    engine.fog.burst({position: [-1.5, .35, 1], direction: [.7, .3, -.2], duration: 1.5, strength: 1});
     for (let i = 0; i < 40; i++) engine.fog.field.advance(.05);
     engine.fog.upload();
   });

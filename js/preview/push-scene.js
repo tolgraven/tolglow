@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import {FullScreenQuad} from 'three/addons/postprocessing/Pass.js';
-import {SceneRenderer} from './scene-renderer.js';
+import {SceneRenderer, WORK_LIGHT} from './scene-renderer.js';
 import {cameraPreset} from './camera.js';
 
 const width = 960, height = 160, aspect = width / height;
@@ -120,7 +120,7 @@ export class PushScene {
       camera.updateProjectionMatrix();
       this.camera = lens; this.framedRig = this.rig;
     }
-    engine.setWorkLight(frame.editor ? .42 : .12);
+    engine.setWorkLight(frame.editor ? .42 : WORK_LIGHT);
     const dt = this.lastFrame === undefined ? 0 : Math.min(.1,(now-this.lastFrame)/1000);
     this.lastFrame = now; engine.clock += dt;
     engine.draw(dt);

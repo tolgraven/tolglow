@@ -19,10 +19,13 @@ export const FOG_QUALITY = Object.freeze({
 // unit of the host's `mixed-density` (afterglow.render.atmosphere), so a rig
 // with profiled foggers and this preview-only field render alike.
 /** The even haze a preview-only room stands in and settles back to. */
-export const STANDING_HAZE = 0.1;
+export const STANDING_HAZE = 0.17;
+/** The densest a cell gets: fog straight out of a nozzle. A Fog press must stay
+ * under it, or the surplus skips the cloud and lands in the even level at once. */
+export const MAX_DENSITY = 30;
 /** Fog volume a source emits per second at unit burst strength (m³/s). */
-export const FLOW_PER_STRENGTH = 1.8;
-/** One press of "more fog": about 43 m³, +0.07 density in a 12 x 5 x 10 m room before any of it clears. */
+export const FLOW_PER_STRENGTH = 9;
+/** One press of "more fog": 216 m³, +0.36 density in a 12 x 5 x 10 m room before any of it clears. */
 export const FOG_PUMP = Object.freeze({duration: 6, strength: 4});
 // Emitted fog first mixes into the room, then the excess over the standing
 // haze clears. The half-life is the host's default `fog-half-life-s`.
@@ -115,7 +118,7 @@ export class FogField {
     finite(haze, 'haze');
     // The cleared level is the room's standing haze: later fog mixes into it
     // and clears back to it, never to empty air (unless it is zero).
-    this.standing = this.floor = clamp(haze, 0, 6);
+    this.standing = this.floor = clamp(haze, 0, MAX_DENSITY);
     this.data.fill(this.standing); this.temperature.fill(0);
     this.sources = []; this.accumulator = 0; this.time = 0; this.steps = 0; this.droppedSeconds = 0;
     this.settled = false; this.idle = 0;
@@ -202,7 +205,7 @@ export class FogField {
     for (let i = 0; i < this.data.length; i++) mass += this.data[i];
     mass *= cell;
     for (const source of this.sources) mass += source.strength * FLOW_PER_STRENGTH * source.remaining;
-    const even = Math.min(6, mass / volume);
+    const even = Math.min(MAX_DENSITY, mass / volume);
     this.floor = Math.abs(even - this.standing) < 1e-5 ? this.standing : even;
     this.data.fill(this.floor); this.temperature.fill(0);
     this.sources = []; this.settled = true; this.idle = 0;
@@ -259,7 +262,7 @@ export class FogField {
         vx += source.direction[0] * amount * 0.9; vy += source.direction[1] * amount * 0.9; vz += source.direction[2] * amount * 0.9;
       }
       before += a[i];
-      advected += b[i] = Math.min(6, this.sample(x - dt * vx / sx, y - dt * vy / sy, z - dt * vz / sz, a));
+      advected += b[i] = Math.min(MAX_DENSITY, this.sample(x - dt * vx / sx, y - dt * vy / sy, z - dt * vz / sz, a));
       h[i] = Math.min(4, this.sample(x - dt * vx / sx, y - dt * vy / sy, z - dt * vz / sz, heat) + injection * dt * 2.4);
       if (emitting) { shaped[i] = injection; shapedSum += injection; }
     }
@@ -270,7 +273,7 @@ export class FogField {
       for (const source of this.sources) emitted += source.strength * FLOW_PER_STRENGTH * Math.min(dt, source.remaining);
       const scale = emitted / (shapedSum * cell);
       advected = 0;
-      for (let i = 0; i < count; i++) advected += b[i] = Math.min(6, b[i] + shaped[i] * scale);
+      for (let i = 0; i < count; i++) advected += b[i] = Math.min(MAX_DENSITY, b[i] + shaped[i] * scale);
     }
     // The room is closed. Transport is not conservative and the analytic flow
     // crosses the walls, so return what left as evenly mixed haze and take a
@@ -298,7 +301,7 @@ export class FogField {
       const left = x ? i - 1 : i, right = x < nx - 1 ? i + 1 : i;
       const down = y ? i - nx : i, up = y < ny - 1 ? i + nx : i;
       const back = z ? i - stride : i, front = z < nz - 1 ? i + stride : i;
-      const value = this.next[i] = clamp((b[i] + cx * (b[left] + b[right] - 2 * b[i]) + cy * (b[down] + b[up] - 2 * b[i]) + cz * (b[back] + b[front] - 2 * b[i])) * gain + offset, 0, 6);
+      const value = this.next[i] = clamp((b[i] + cx * (b[left] + b[right] - 2 * b[i]) + cy * (b[down] + b[up] - 2 * b[i]) + cz * (b[back] + b[front] - 2 * b[i])) * gain + offset, 0, MAX_DENSITY);
       const warmth = this.nextHeat[i] = Math.max(0, (h[i] + cx * (h[left] + h[right] - 2 * h[i]) + cy * (h[down] + h[up] - 2 * h[i]) + cz * (h[back] + h[front] - 2 * h[i])) * cooling);
       if (value < low) low = value; if (value > high) high = value; if (warmth > hot) hot = warmth;
     }
