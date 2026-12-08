@@ -61,10 +61,11 @@
 (defn- slots [pads]
   (zipmap (sort (keys pads)) (map #(+ first-slot %) (range))))
 
-(defn- pads-feedback [{:keys [layout live? painted?]} underlying state model envelope]
+(defn- pads-feedback [{:keys [layout live? painted? view]} underlying state model envelope]
   (let [base (or (underlying state model envelope) {:state state})
         current (:state base state)
-        controls (:controls current current)
+        ;; An overlay may show its own page in place of the Push's (push-auto-page).
+        [controls model] (if view (view (:controls current current) model) [(:controls current current) model])
         pads (:pads layout)
         slot-of (slots pads)
         sent (::sent current {})
@@ -117,8 +118,9 @@
 (defn with-live-pads
   "Wrap a Push 3 profile so Live mode pads show their cues. options:
   :layout (captured), :live? (state -> true while pads launch cues and
-  nothing else lights them) and :painted? (state -> true while an overlay
-  lights every pad)."
+  nothing else lights them), :painted? (state -> true while an overlay
+  lights every pad) and optionally :view (state model -> [state model]
+  with the page and origin pads read)."
   [profile options]
   (let [{:keys [feedback stop initial-state]} profile]
     (assoc profile

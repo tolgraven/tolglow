@@ -7595,10 +7595,15 @@
                       (= :push-3 kind)
                       (push-3-roles/with-default-modes {:cue-grid push-3-surface/validate-options!
                                                         :step-editor push-3-surface/validate-step-editor!
-                                                        :studio-mode push-3-surface/validate-studio-mode!}
+                                                        :studio-mode push-3-surface/validate-studio-mode!
+                                                        :auto-page push-3-surface/validate-auto-page!}
                                                        (get-in (:model @(:state runtime)) (conj action-bindings/settings-path :push-3))))
             ;; :step-editor false keeps the default step editor off (#1447).
-            options (cond-> options (false? (:step-editor options)) (dissoc :step-editor))
+            options (cond-> options
+                      (false? (:step-editor options)) (dissoc :step-editor)
+                      (false? (:auto-page options)) (dissoc :auto-page))
+            _ (when (and (some? (:auto-page options)) (not= :push-3 kind))
+                (throw (ex-info "The auto page is available on Push 3 only" {:kind kind :code :invalid-auto-page})))
             ;; The Push 3 Select/Reorder pad grid (#545), validated before any port opens.
             push-3-grid? (and (= :push-3 kind) (some? (:cue-grid options)))
             _ (when push-3-grid? (push-3-surface/validate-options! options))
