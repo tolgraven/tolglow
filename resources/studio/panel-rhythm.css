@@ -38,12 +38,6 @@
   gap: var(--panel-stack-gap);
 }
 
-/* Connections panels mounted beside the view: under main, or under the
-   content of a detached panel window. */
-:is(main, .panel-window-content)>:is(.agent-credential, .expressive-panel) {
-  margin-block-start: var(--panel-stack-gap);
-}
-
 /* Spatial controls' body had no inset and touched the card edges. The
    sculpt form reuses the class without a header and has its own padding. */
 .spatial-panel.panel>:not(.panel-top) {

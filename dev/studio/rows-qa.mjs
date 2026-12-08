@@ -50,6 +50,20 @@ try {
   await page.mouse.move(2, 2);
   await page.waitForFunction(sel => getComputedStyle(document.querySelector(sel)).display === 'none', `${midi} .row__body`);
 
+  // A pointer crossing rows on its way elsewhere never lands on a body that
+  // has not shown yet. With the delay stretched so timing can't decide it:
+  // resting on Show clock, the row under it is still what a click would hit.
+  const slow = await page.addStyleTag({content: '.row { --row-peek-delay: 5s !important; }'});
+  const clock = '#row-connections-clock';
+  const next = await page.locator('#row-connections-sync .row__head').boundingBox();
+  await page.locator(`${clock} .row__head`).hover();
+  await page.waitForFunction(sel => getComputedStyle(document.querySelector(sel)).display !== 'none', `${clock} .row__body`);
+  assert.equal(await page.locator(`${clock} .row__body`).evaluate(el => getComputedStyle(el).visibility), 'hidden', 'a body waiting to peek is not hit-testable');
+  const under = await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest('.row')?.id, [next.x + 40, next.y + next.height / 2]);
+  assert.equal(under, 'row-connections-sync', 'a body waiting to peek does not cover the rows under it');
+  await page.mouse.move(2, 2);
+  await slow.evaluate(el => el.remove());
+
   // Click pins the row open in place; the neighbour column keeps its place.
   const other = '#row-connections-fog';
   const otherTop = await top(page, other);
@@ -92,6 +106,18 @@ try {
   await page.keyboard.press('Enter');
   await page.waitForFunction(sel => !document.querySelector(sel).hasAttribute('data-open'), midi);
 
+  // Unpinning with the pointer still on the row does not peek it back open.
+  await page.locator(`${midi} .row__head`).click();
+  await page.locator(`${midi}[data-open]`).waitFor();
+  await page.locator(`${midi} .row__head`).click();
+  await page.waitForFunction(sel => !document.querySelector(sel).hasAttribute('data-open'), midi);
+  await page.waitForTimeout(500);
+  assert.equal(await visible(page, `${midi} .row__body`), false, 'a row closed under the pointer stays closed');
+  await page.mouse.move(2, 2);
+  await page.locator(`${midi} .row__head`).hover();
+  await page.waitForFunction(sel => getComputedStyle(document.querySelector(sel)).visibility === 'visible', `${midi} .row__body`);
+  await page.mouse.move(2, 2);
+
   // Filter: "/" focuses it, text inside a closed body matches, groups with no
   // hit hide, Escape restores.
   await page.evaluate(() => document.activeElement?.blur());
@@ -105,8 +131,8 @@ try {
   assert.equal(await visible(page, '[data-row-group="venue"]'), false, 'a group with no hit hides');
   await page.screenshot({path: join(directory, 'desktop-filter.png')});
   await page.keyboard.press('Escape');
+  await page.locator('.view-filter__count').waitFor({state: 'detached'});
   assert.equal(await visible(page, midi), true, 'Escape clears the filter');
-  assert.equal(await page.locator('.view-filter__count').count(), 0);
   // Typing "/" in a field types it.
   await page.locator(`${link} .row__head`).scrollIntoViewIfNeeded();
   await page.locator('.view-filter__input').fill('');

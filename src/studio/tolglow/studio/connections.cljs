@@ -1424,6 +1424,20 @@
 (def ^:private source-titles
   {"manual" "studio transport" "midi-clock" "MIDI clock" "beat-link" "Pro DJ Link" "ableton-link" "Ableton Link" "ableton-live" "Live bridge"})
 
+(rf/reg-sub :connections/clock-state
+  ;; The clock's lock state and source live on the frame lane, not in the
+  ;; Connections state; this changes only when they do.
+  :<- [:connections/live]
+  (fn [live _] (select-keys (:sync-clock live) [:status :selected-source])))
+
+(defn- clock-row [s]
+  (let [{:keys [status selected-source]} @(rf/subscribe [:connections/clock-state])
+        source (or selected-source (get-in s [:sync :config :selected-source]) "manual")]
+    [row/row {:id "connections/clock" :title "Show clock" :status (if (= "locked" status) :success :info)
+              :values [["from" (get source-titles source source)] ["" (when-not (= "manual" status) status)]
+                       ["" [clock-reading s :bpm]] ["conf" [clock-reading s :confidence]]]}
+     [clock-panel s]]))
+
 (defn- adapter-status
   "A sync adapter's square: green while the session is up and it is enabled,
   blue when enabled but not connected, faint when off."
@@ -1463,16 +1477,18 @@
     [row/row {:id "connections/sync" :title "Adapters" :status (if active? :success :faint)
               :values [["" (or (get-in s [:sync :state]) "loading")]]
               :control (if active?
+                         ;; Keyed: one button turning into the other would keep
+                         ;; focus, and a second Enter would undo the first.
+                         ^{:key "stop"}
                          [:button#sync-stop.button {:data-icon "unplug" :type "button" :disabled pending?
                                                     :on-click #(rf/dispatch [:connections/action :stop])} "Disconnect"]
+                         ^{:key "start"}
                          [:button#sync-start.button.primary (show-window/device-control
                                                               {:data-icon "plug" :type "button" :title "Connect every enabled adapter"
                                                                :disabled (or disabled? (not-any? #(get-in s [:sync-form % :enabled?]) [:midi :beat-link :link :live]))
                                                                :on-click #(rf/dispatch [:connections/configure true])}
                                                               preview-only) "Connect"])}
      [:div.connection-actions
-      (when-let [error (get-in s [:sync :last-error])]
-        [:p.connection-error {:role "status"} (or (:message error) (str error))])
       [show-window/device-note preview-only]
       [:p.small.muted "Connect opens every enabled adapter. Save keeps the pairings without opening devices."]
       [:div.button-row
@@ -1484,23 +1500,23 @@
 
 (defn connection-view [db s]
   (let [active? (boolean (get-in s [:sync :active?])) pending? (boolean (seq (:pending s))) disabled? (or (nil? (:sync s)) active? pending?)
-        source (or (get-in s [:sync :clock :selected-source]) (get-in s [:sync :config :selected-source]) "manual")
         audio (:audio s)
         midi-state (get-in s [:sync :midi-connection :state])
         reference (:section-reference s)
-        sync-error (get-in s [:sync :last-error])]
+        sync-error (get-in s [:sync :last-error])
+        ;; These three work through the Live bridge; the row says whether it is up.
+        live-up? (= :success (adapter-status s :live))
+        live-need {:status (if live-up? :success :faint) :values [["" (if live-up? "bridge connected" "needs Live bridge")]]}]
     [:section#view-connections.view
      [:div.view-heading [:h1 "Connections"]
       [row/view-filter {:placeholder "Filter devices, ports, settings…"}]]
      (for [[key message] (:errors s)]
        ^{:key key} [:p.connection-error {:role "status"} message])
-     ;; Shown here as well as in the Adapters row, which may be closed.
+     ;; Above the rows: the Adapters row may be closed.
      (when sync-error [:p.connection-error {:role "status"} (or (:message sync-error) (str sync-error))])
      [row/columns
       [[row/group {:id "timing" :title "Timing"}
-        [row/row {:id "connections/clock" :title "Show clock" :status (if (= "locked" (get-in s [:sync :clock :status])) :success :info)
-                  :values [["from" (get source-titles source source)] ["" [clock-reading s :bpm]] ["conf" [clock-reading s :confidence]]]}
-         [clock-panel s]]
+        [clock-row s]
         [sync-row s]
         [adapter-row s disabled? :midi {:id "midi" :title "MIDI"
                                         :values [["" (midi-port-names s)] ["" (when (= "disconnected" midi-state) "connection lost")]]}
@@ -1515,9 +1531,9 @@
         [adapter-row s disabled? :live {:id "live-bridge" :title "Live bridge"
                                         :values [["" (when (get-in s [:sync :recording]) "recording")]]}
          [live-panel s (get-in db [:show :cues]) disabled?]]
-        [form-row {:id "connections/launcher" :title "Cue launcher" :status (if active? :info :faint)} [launcher-panel s]]
-        [form-row {:id "connections/capture" :title "Capture" :status (if active? :info :faint)} [capture-panel s]]
-        [form-row {:id "connections/live-runs" :title "Live runs" :status (if active? :info :faint)} [live-runs-panel s]]]
+        [form-row (assoc live-need :id "connections/launcher" :title "Cue launcher") [launcher-panel s]]
+        [form-row (assoc live-need :id "connections/capture" :title "Capture") [capture-panel s]]
+        [form-row (assoc live-need :id "connections/live-runs" :title "Live runs") [live-runs-panel s]]]
        [row/group {:id "audio" :title "Audio"}
         [form-row {:id "connections/audio-input" :title "Audio input" :status (if (:running? audio) :success :faint)
                    :values [["" (or (:state audio) "loading")]]}

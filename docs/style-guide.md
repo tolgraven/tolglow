@@ -466,8 +466,10 @@ variant to the primitive.
     colour (`:swatch`); no square means the row has no state to report.
   - **Hover peeks, click pins.** With a mouse, resting on a row for a
     quarter of a second shows its body as an overlay under the row; nothing moves.
-    Clicking the head, or using anything inside a peek, pins the body open in
-    place, where it pushes down only its own column. Touch has no peek: a tap
+    Until then the body is not hit-testable, so a pointer passing over rows
+    never clicks a control it cannot see. Clicking the head, or using
+    anything inside a peek, pins the body open in place, where it pushes
+    down only its own column. Touch has no peek: a tap
     pins. Pins are a device preference (`tolglow.rows-open` in local storage).
   - A body holds the settings without chrome of their own: no nested panel,
     border or repeated heading. Existing forms get `:body-class` rather than a
@@ -476,9 +478,10 @@ variant to the primitive.
     `[row/columns [groups…] [groups…]]`. Columns are explicit; balanced CSS
     columns reshuffle groups whenever a row opens.
   - `[row/view-filter {:placeholder "Filter …"}]` goes in the view heading.
-    `/` focuses it, Escape clears it. It matches every word against a row's
-    whole text, closed body included, and hides rows and empty groups; it
-    never changes what is pinned.
+    `/` focuses it (the registered `:studio/filter` action), Escape clears
+    it. It matches every word against a row's whole text, closed body
+    included, and hides rows and empty groups; it never changes what is
+    pinned.
   - Browser checks that drive controls inside rows pin every row first:
     `localStorage.setItem('tolglow.rows-open', '{"*":true}')` in an init
     script (`dev/studio/rows-qa.mjs` covers the closed behaviour itself).

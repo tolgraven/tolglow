@@ -372,7 +372,7 @@
          [:div.panel-top [:div [:span.section-label "MUSIC INTO LIGHT"] [:h2#patchbay-title "Signal patchbay"]]
           [:span.connection-chip {:class (when (:enabled? remote) "active")} [:i] (if (:enabled? remote) "Routing on" "Routing off")]]
          [:div.form-body
-          [:p.small.muted "Connect observed notes, controllers and audio features to lighting parameters. Sources must be connected in the controls above."]
+          [:p.small.muted "Connect observed notes, controllers and audio features to lighting parameters. Sources must be connected in their own rows first."]
           [audio-returns/panel]
           [:div.patch-toolbar
            [:label [:span "Patch name"] [:input {:value (:id form) :on-change #(rf/dispatch-sync [:patchbay/edit [:id] (value-of %)])}]]

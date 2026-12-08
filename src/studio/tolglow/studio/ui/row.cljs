@@ -36,9 +36,16 @@
 
 (defn- read-stored [] (parse-stored (try (some-> (storage) (.getItem storage-key)) (catch :default _ nil))))
 
-(defonce ^:private stored (delay (read-stored)))
+(rf/reg-cofx :row/stored (fn [cofx _] (assoc cofx :row/stored (read-stored))))
 
-(rf/reg-sub :row/open (fn [db [_ id]] (get-in db [:ui :rows id])))
+;; What this browser stored, read once when Studio starts (core/init!).
+(rf/reg-event-fx :row/restore [(rf/inject-cofx :row/stored)]
+  (fn [{:keys [db] stored :row/stored} _]
+    (when-not (get-in db [:ui :rows-stored]) {:db (assoc-in db [:ui :rows-stored] stored)})))
+
+(rf/reg-sub :row/session (fn [db [_ id]] (get-in db [:ui :rows id])))
+
+(rf/reg-sub :row/stored (fn [db _] (get-in db [:ui :rows-stored])))
 
 (rf/reg-fx :row/store
   (fn [[id open?]]
@@ -94,15 +101,20 @@
   no chevron and nothing to pin."
   [{:keys [id title status swatch control agent? open? body-class] :as opts} & body]
   (let [body? (boolean (some some? body))
-        open (and body? (open-state @(rf/subscribe [:row/open id]) @stored id open?))
+        open (and body? (open-state @(rf/subscribe [:row/session id]) @(rf/subscribe [:row/stored]) id open?))
         pin! #(when-not open (rf/dispatch [:row/pin id true]))
         element (dom-id id)
         body-id (str element "-body")]
-    [:div.row {:id element :data-row id :data-open (when open "") :class (when body? "row--has-body")}
+    [:div.row {:id element :data-row id :data-open (when open "") :class (when body? "row--has-body")
+               ;; Closing a row under the pointer must not peek it straight
+               ;; back: it stays shut until the pointer has left.
+               :on-mouse-leave #(.removeAttribute (.-currentTarget %) "data-shut")}
      [:div.row__line
       [:button.row__head {:type "button" :aria-expanded (when body? open) :aria-controls (when body? body-id)
                           :disabled (not body?)
-                          :on-click #(rf/dispatch [:row/pin id (not open)])}
+                          :on-click (fn [e]
+                                      (when open (some-> (.-currentTarget e) (.closest ".row") (.setAttribute "data-shut" "")))
+                                      (rf/dispatch [:row/pin id (not open)]))}
        [:span.row__square {:class (when status (str "row__square--" (name status)))
                            :style (when swatch {"--row-swatch" swatch}) :aria-hidden true}]
        [:span.row__title title]
@@ -139,7 +151,10 @@
   (let [text (str/lower-case (str text))]
     (every? #(str/includes? text %) (remove str/blank? (str/split (str/lower-case (str query)) #"\s+")))))
 
-(defn- root-of [node] (or (.closest node "main, body") js/document.body))
+(defn- root-of
+  "The view a filter box sits in; other views stay mounted beside it."
+  [node]
+  (or (.closest node ".view, main") js/document.body))
 
 (defn apply-filter!
   "Hide rows under `root` whose text doesn't match `query`, and groups with
@@ -159,16 +174,26 @@
     (if blank? (.removeAttribute root "data-filtering") (.setAttribute root "data-filtering" ""))
     [@shown (count rows)]))
 
-(defn- editable? [el]
-  (or (.-isContentEditable el) (contains? #{"INPUT" "TEXTAREA" "SELECT"} (.-tagName el))))
+;; `/` is the :studio/filter action (actions.cljc): it focuses the filter of
+;; the view in front. A view without one ignores it.
+(rf/reg-fx :row/focus-filter
+  (fn [_]
+    (when-let [el (some #(when (some? (.-offsetParent %)) %)
+                        (array-seq (.querySelectorAll js/document ".view-filter__input")))]
+      (.focus el)
+      (.select el))))
+
+(rf/reg-event-fx :row/focus-filter (fn [_ _] {:row/focus-filter nil}))
 
 (defn view-filter
-  "The filter box for the view it sits in. `/` focuses it from anywhere in
-  the page, Escape clears it. Rows that render later (a row's data arriving,
-  a panel mounting) are filtered too while a query is set."
+  "The filter box for the view it sits in. `/` focuses it (:studio/filter),
+  Escape clears it. Rows that render later (a row's data arriving, a panel
+  mounting) are filtered too while a query is set."
   [_opts]
   (let [query (r/atom "") counts (r/atom nil) input (atom nil) observer (atom nil)
-        run! (fn [] (when-let [el @input] (reset! counts (apply-filter! (root-of el) @query))))
+        run! (fn [] (when-let [el @input]
+                      (let [result (apply-filter! (root-of el) @query)]
+                        (when (not= result @counts) (reset! counts result)))))
         watch! (fn []
                  (when-let [o @observer] (.disconnect o) (reset! observer nil))
                  (when (and @input (not (str/blank? @query)))
@@ -178,20 +203,15 @@
                                (when-not @pending
                                  (reset! pending true)
                                  (js/requestAnimationFrame #(do (reset! pending false) (run!))))))]
-                     ;; Children and text only: the filter's own writes are
-                     ;; attributes, so it never wakes itself.
-                     (.observe o (root-of @input) #js {:childList true :subtree true :characterData true})
+                     ;; Rows and bodies coming and going only. Not text: readings
+                     ;; change every frame. Not attributes: the filter's own
+                     ;; writes would wake it.
+                     (.observe o (root-of @input) #js {:childList true :subtree true})
                      (reset! observer o))))
-        set-query! (fn [text] (reset! query text) (run!) (watch!))
-        on-key (fn [e]
-                 (when (and (= "/" (.-key e)) (not (.-metaKey e)) (not (.-ctrlKey e)) (not (.-altKey e))
-                            (not (editable? (.-target e))) @input (some? (.-offsetParent @input)))
-                   (.preventDefault e) (.focus @input) (.select @input)))]
+        set-query! (fn [text] (reset! query text) (run!) (watch!))]
     (r/create-class
       {:display-name "view-filter"
-       :component-did-mount (fn [_] (.addEventListener js/document "keydown" on-key))
        :component-will-unmount (fn [_]
-                                 (.removeEventListener js/document "keydown" on-key)
                                  (when-let [o @observer] (.disconnect o))
                                  (when-let [el @input] (apply-filter! (root-of el) "")))
        :reagent-render

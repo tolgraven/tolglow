@@ -58,6 +58,8 @@
     (is (= [:show/blackout-toggle] (press [["shift" 0] ["b" 50] ["shift" 100]]))))
   (testing "Shift then ? (Shift is how ? is typed) opens the shortcut list"
     (is (= [:palette/shortcuts] (press [["shift" 0] ["?" 30]]))))
+  (testing "/ focuses the view's filter"
+    (is (= [:studio/filter] (press [["/" 0]]))))
   (testing "@ @ repeats the last action; a lone @ waits"
     (is (= [] (press [["@" 0]])))
     (is (= [:action/repeat-last] (press [["@" 0] ["@" 100]])))

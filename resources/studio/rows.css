@@ -29,13 +29,19 @@
 }
 
 .row {
+  --row-peek-delay: 250ms;
   border-block-end: var(--line-width-hair) solid var(--line-color);
   position: relative;
 }
 
-.row:hover,
 .row[data-open] {
   background-color: var(--bg-2);
+}
+
+@media (hover: hover) {
+  .row:hover {
+    background-color: var(--bg-2);
+  }
 }
 
 .row__line {
@@ -164,8 +170,8 @@
 .row__values {
   color: var(--fg-2);
   display: flex;
-  font-size: var(--font-xs);
   flex: 1 1 0;
+  font-size: var(--font-xs);
   font-variant-numeric: tabular-nums;
   gap: var(--space-m);
   justify-content: flex-end;
@@ -200,7 +206,8 @@
   font-size: var(--font-xs);
   gap: var(--space-xs);
   margin: 0;
-  min-block-size: 0;
+  /* As tall as the row, so the switch keeps a full touch target. */
+  min-block-size: var(--control-h-dense);
 }
 
 .row__control .button {
@@ -230,16 +237,23 @@
   z-index: var(--z-sticky);
 }
 
+/* The peek waits --row-peek-delay. `display` cannot be delayed, so the body
+   is in the tree at once but stays `visibility: hidden` (no hit testing, no
+   focus) until the delay has run: a pointer crossing rows on its way
+   elsewhere never clicks an unseen control. `data-shut` holds a row closed
+   after a click that unpinned it, until the pointer leaves. */
 @media (hover: hover) and (pointer: fine) {
-  .row--has-body:hover:not([data-open]) .row__body {
+  .row--has-body:hover:not([data-open], [data-shut]) .row__body {
     display: block;
     opacity: 1;
-    transition: display 0s allow-discrete 250ms, opacity var(--duration-fast) var(--ease-out) 250ms;
+    transition: display 0s allow-discrete, opacity var(--duration-fast) var(--ease-out) var(--row-peek-delay), visibility 0s var(--row-peek-delay);
+    visibility: visible;
   }
 
   @starting-style {
-    .row--has-body:hover:not([data-open]) .row__body {
+    .row--has-body:hover:not([data-open], [data-shut]) .row__body {
       opacity: 0;
+      visibility: hidden;
     }
   }
 }
