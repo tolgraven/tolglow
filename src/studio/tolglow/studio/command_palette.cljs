@@ -365,22 +365,37 @@
 (rf/reg-fx :palette/focus-input
   (fn [_] (js/setTimeout #(some-> (.getElementById js/document "command-palette-input") .focus) 0)))
 
+(defn- device-bind
+  "Save action id on the learned control, or report why it can't take it."
+  [db id {:keys [device-kind control]}]
+  (let [action (actions/by-id id)
+        surface (learn-surfaces device-kind)
+        problem (if surface
+                  (:error (actions/device-command id surface))
+                  (str "Studio can't bind " (some-> device-kind name) " controls."))
+        label (actions/device-control-label {:device-kind device-kind :control control})]
+    (if problem
+      {:db db :dispatch [:studio/failure (str label ": " problem)]}
+      (device-save db (actions/device-rebind (device-bindings db) device-kind control id)
+                   (str (:title action) ": " label)))))
+
 (rf/reg-event-fx :actions/device-rebind
-  (fn [{:keys [db]} [_ id {:keys [device-kind control]}]]
+  (fn [{:keys [db]} [_ id learned]]
     ;; Only for the row still capturing: one press binds once.
     (when (= id (get-in db [:ui :palette :capturing]))
-      (let [action (actions/by-id id)
-            surface (learn-surfaces device-kind)
-            problem (if surface
-                      (:error (actions/device-command id surface))
-                      (str "Studio can't bind " (some-> device-kind name) " controls."))
-            label (actions/device-control-label {:device-kind device-kind :control control})
-            db (update-in db [:ui :palette] dissoc :capturing)]
-        (if problem
-          {:db db :palette/focus-input true :dispatch [:studio/failure (str label ": " problem)]}
-          (assoc (device-save db (actions/device-rebind (device-bindings db) device-kind control id)
-                              (str (:title action) ": " label))
-                 :palette/focus-input true))))))
+      (assoc (device-bind (update-in db [:ui :palette] dissoc :capturing) id learned) :palette/focus-input true))))
+
+(defn bindable?
+  "Whether a palette row can be bound to a control learned from device-kind."
+  [device-kind {:keys [id register]}]
+  (let [surface (learn-surfaces device-kind)]
+    (boolean (and surface (nil? register) (keyword? id) (nil? (:error (actions/device-command id surface)))))))
+
+(rf/reg-event-fx :palette/open-bind
+  ;; A Push's Learn button learned a control (#1447): pick the action it runs.
+  (fn [{:keys [db]} [_ learned]]
+    {:db (assoc-in db [:ui :palette] {:open? true :query "" :selected 0
+                                      :binding (select-keys learned [:device-kind :control :at])})}))
 
 (defn- device-clear
   "Remove action id from the stored bindings of each connected device kind
@@ -563,12 +578,14 @@
 
 (rf/reg-sub ::results
   :<- [::palette] :<- [::context] :<- [::cue-actions]
-  (fn [[{:keys [query shortcuts?]} ctx cues] _]
+  (fn [[{:keys [query shortcuts? binding]} ctx cues] _]
     ;; "3 strobe": a leading count, then the query. Cues join the list once
     ;; something is typed, so the empty palette stays short (#1423).
-    (let [[_ query] (actions/query-count (or query ""))]
-      (actions/search query (cond-> (assoc ctx :bound-only? shortcuts?)
-                              (and (not shortcuts?) (not (str/blank? query))) (update :extra into cues))))))
+    (let [[_ query] (actions/query-count (or query ""))
+          results (actions/search query (cond-> (assoc ctx :bound-only? (and shortcuts? (not binding)))
+                                          (and (not shortcuts?) (not binding) (not (str/blank? query))) (update :extra into cues)))]
+      ;; Binding a learned control lists only the actions it can take.
+      (if binding (filterv (partial bindable? (:device-kind binding)) results) results))))
 
 (rf/reg-event-db :palette/move
   (fn [db [_ delta count]]
@@ -581,11 +598,14 @@
 
 (rf/reg-event-fx :palette/run
   (fn [{:keys [db]} [_ id]]
+    (if-let [learned (get-in db [:ui :palette :binding])]
+      ;; Picking for a learned control binds the action instead of running it.
+      (device-bind (update db :ui dissoc :palette) id learned)
     (let [[n] (actions/query-count (get-in db [:ui :palette :query]))]
       {:db (update db :ui dissoc :palette)
        ;; After the dialog closes, so focus is back on the page when the action runs.
        :dispatch-later [{:ms 0 :dispatch (cond-> [:actions/invoke id :palette]
-                                           (and n (actions/count-applies? id)) (conj {:count n}))}]})))
+                                           (and n (actions/count-applies? id)) (conj {:count n}))}]}))))
 
 (defn- cue-run-args
   "[args then] from the event tail after a cue ID: an optional args map
@@ -869,7 +889,7 @@
 (defn palette []
   (let [mac? (mac?)]
     (fn []
-      (when-let [{:keys [query selected shortcuts? editing capturing]} @(rf/subscribe [::palette])]
+      (when-let [{:keys [query selected shortcuts? editing capturing binding]} @(rf/subscribe [::palette])]
         (let [results @(rf/subscribe [::results])
               hint-bindings @(rf/subscribe [::bindings])
               device-labels @(rf/subscribe [::device-labels])
@@ -889,7 +909,9 @@
              {:type "text" :role "combobox" :auto-focus true :auto-complete "off" :spell-check false
               :aria-expanded true :aria-controls "command-palette-list"
               :aria-activedescendant (when (pos? n) (option-id selected))
-              :placeholder (if shortcuts? "Search shortcuts" "Search actions and views")
+              :placeholder (cond binding (str "Pick the action for " (actions/device-control-label binding))
+                                 shortcuts? "Search shortcuts"
+                                 :else "Search actions and views")
               :value (or query "")
               :on-change #(rf/dispatch-sync [:palette/query (.. % -target -value)])
               :on-key-down (fn [e]
@@ -906,9 +928,11 @@
                                "F2" (when-let [register (:register (nth results selected nil))]
                                       (.preventDefault e) (rf/dispatch [:palette/edit register]))
                                nil))}]
-            [:button.palette-mode {:data-icon "keyboard" :type "button" :aria-pressed (boolean shortcuts?)
-                                   :on-click #(rf/dispatch [:palette/toggle-shortcuts])}
-             "Shortcuts"]]
+            (if binding
+              [:span.palette-binding {:data-icon "link"} (actions/device-control-label binding)]
+              [:button.palette-mode {:data-icon "keyboard" :type "button" :aria-pressed (boolean shortcuts?)
+                                     :on-click #(rf/dispatch [:palette/toggle-shortcuts])}
+               "Shortcuts"])]
            (if (zero? n)
              [:p.palette-empty (if (str/blank? query) "Nothing to show." (str "No action matches “" query "”."))]
              (into [:ul#command-palette-list.palette-list {:role "listbox" :aria-label "Actions"}]

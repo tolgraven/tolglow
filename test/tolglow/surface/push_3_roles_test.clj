@@ -44,7 +44,8 @@
           (is (= [0xb0 83 127] (last-cc sent 83)) "Lock waits in red")
           (is (= [0xb0 85 (if (playing? runtime) 126 (push/nearest-palette-index palette [0 0.35 0]))] (last-cc sent 85))
               "Play in green, bright while playing")
-          (is (= [0xb0 81 idle] (last-cc sent 81)) "Learn, unassigned, is backlit"))
+          (is (= [0xb0 92 idle] (last-cc sent 92)) "New, unassigned, is backlit")
+          (is (= [0xb0 81 (push/nearest-palette-index palette [0.35 0.35 0.35])] (last-cc sent 81)) "Learn waits in dim white"))
         (testing "Lock toggles blackout, blinking red while on"
           (apply input! "p3" (press 83)) (tick!)
           (is (true? (blackout? runtime)))
@@ -193,4 +194,26 @@
         (apply input! "p3" (press 86)) (tick!)
         (apply input! "p3" (press 86)) (tick!)
         (is (= [:push-recording-1] (keys (compositions)))))
+      (finally (show/stop! runtime)))))
+
+(deftest learn-arms-learn-and-the-next-button-opens-the-palette
+  (let [{:keys [input! runtime tick! time] :as h} (#'capture/harness)
+        learn #(get-in (show/snapshot runtime) [:status :controller-learn])]
+    (try
+      (#'capture/connect-3! h "p3" {:layout layout :vector-encoders nil :encoder-bindings {}})
+      (show/studio-claim! runtime {:tab-id "tab-1"})
+      (apply input! "p3" (press 81)) (tick!)
+      (is (:learning? (learn)) "Learn arms learn")
+      (is (:pick? (learn)))
+      (testing "a second Learn press ends it, and is not learned itself"
+        (apply input! "p3" (press 81)) (tick!)
+        (is (not (:learning? (learn))))
+        (is (nil? (:learned (learn)))))
+      (apply input! "p3" (press 81)) (tick!)
+      (swap! time + 100)
+      (apply input! "p3" (press 20)) (tick!)
+      (is (= {:device-kind :push-3 :control :lower-1 :pick? true :tab-id "tab-1"}
+             (select-keys (:learned (learn)) [:device-kind :control :pick? :tab-id]))
+          "The touched display button is learned for the claiming tab's palette")
+      (is (not (:learning? (learn))))
       (finally (show/stop! runtime)))))

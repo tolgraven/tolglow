@@ -89,3 +89,16 @@
                    (assoc-in [:actions :running] {:register "a" :run-id "r"}))
             macro (some #(when (= :action-macro/a (:id %)) %) (:actions (studio-intent/report db)))]
         (is (:running? macro))))))
+
+(deftest a-push-learn-press-opens-the-palette-in-the-claimant
+  (let [with-learned (fn [db learned] (assoc-in db [:server-projection :view :status :controller-learn :learned] learned))
+        old (with-learned (tab {:tab-id "tab"}) {:device-kind :push-3 :control :note :at 3})
+        learned {:device-kind :push-3 :control :lower-1 :at 7 :pick? true :tab-id "tab"}]
+    (is (= learned (studio-intent/pick-for old (with-learned old learned) false)) "The claimant opens it, focused or not")
+    (is (nil? (studio-intent/pick-for old (with-learned old (assoc learned :tab-id "other")) true)) "Another tab's pick")
+    (is (= (dissoc learned :tab-id) (studio-intent/pick-for old (with-learned old (dissoc learned :tab-id)) true))
+        "No claimant: the focused tab")
+    (is (nil? (studio-intent/pick-for old (with-learned old (dissoc learned :tab-id)) false)))
+    (is (nil? (studio-intent/pick-for old (with-learned old (dissoc learned :pick?)) true)) "Studio's own learn")
+    (is (nil? (studio-intent/pick-for (with-learned old learned) (with-learned old learned) false)) "Seen already")
+    (is (nil? (studio-intent/pick-for {} (with-learned old learned) false)) "Not on the first projection")))

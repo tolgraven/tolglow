@@ -783,6 +783,7 @@ Some buttons have a fixed role out of the box:
 | Play (CC 85) | Play and pause the transport | green while playing, grey when stopped |
 | Tap Tempo (CC 3) | Three or more taps, each within 2 s of the last, set the tempo from the last four | amber pulse on each beat |
 | Record (CC 86) | First press starts recording; the second saves the launches that started since and still run as a composition macro, "Push recording N" (nothing new saves nothing) | red, blinking while recording; green for 1 s when saved, red when refused |
+| Learn (CC 81) | Arm learn; the next free button pressed opens the palette in the Studio tab touched last (or the focused one), listing the actions that button can take, and picking one binds it. A second Learn press ends learn | white, blinking while learning |
 | Save (CC 82) | Save the show again where it was last saved by hand (refused before the first such save) | green for 1 s when saved, red when refused |
 | Stop Clip (CC 29) | End every running launch; each releases as authored | orange while anything runs |
 | Session (CC 51) | Open the cue grid in Select (Duplicate, CC 88: Reorder; Page Left/Right: page) | the grid's button LEDs |
