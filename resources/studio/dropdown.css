@@ -1,10 +1,10 @@
 /* Pickers (#1538): one spec for the control, and our own list under it.
 
    The control is the <select> itself. Feature sheets used to give it seven
-   different insets, and a few let the chevron sit on the value; this sheet
-   loads after them and settles the inset for all of them, which is why it
-   is !important (as button-states.css is for disabled buttons). Height and
-   text size follow the controls a picker sits beside. */
+   different insets, and a few let the chevron sit on the value. The inset
+   here is !important so it holds whatever a feature sheet says and wherever
+   this sheet sits in the load order (as button-states.css does for disabled
+   buttons). Height and text size follow the controls a picker sits beside. */
 select:not([multiple], [size]) {
   padding-inline: var(--control-pad-x) calc(2 * var(--control-pad-x) + var(--chevron-size)) !important;
 }
@@ -14,17 +14,18 @@ select:not([multiple], [size]) {
   padding-inline-end: calc(2 * var(--control-pad-x) + max(var(--chevron-size), var(--field-title-room))) !important;
 }
 
-/* A picker in a bar is as tall as the buttons beside it and uses their
-   text size. (The cue board's Launch grid keeps its small text: its bar
-   has no room for more at 1440.) */
+/* The two bar pickers that were shorter than the buttons beside them
+   (Widgets, the mixer's Overlay) take those buttons' height and text size.
+   3.1429rem is the 44px those bars hard-code today; it becomes --control-h
+   with them. */
 .knob-skin-choice select,
 .effect-group-mixer-heading select {
-  font-size: var(--font-s);
+  font-size: var(--font-xs);
   min-block-size: 3.1429rem;
 }
 
 /* A picker never stretches with its grid row: it keeps the height of the
-   fields beside it. */
+   fields beside it (the same 44px, see above). */
 label > select:not([multiple], [size]) {
   max-block-size: 3.1429rem;
 }
@@ -67,13 +68,18 @@ label:has(> select:not([multiple], [size])) {
 /* An option's text starts where the control's value does. */
 .dropdown__option {
   align-items: center;
-  border-inline-start: .1429rem solid transparent;
+  border-inline-start: var(--line-width) solid transparent;
   cursor: pointer;
   display: flex;
   min-block-size: var(--dropdown-option-h);
-  overflow: hidden;
   padding-block: var(--space-3xs);
-  padding-inline: calc(var(--control-pad-x) - .1429rem) var(--control-pad-x);
+  padding-inline: calc(var(--control-pad-x) - var(--line-width)) var(--control-pad-x);
+}
+
+/* A label longer than the list is wide ends in an ellipsis. */
+.dropdown__label {
+  min-inline-size: 0;
+  overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -99,7 +105,7 @@ label:has(> select:not([multiple], [size])) {
   cursor: default;
 }
 
-.dropdown__group {
+.dropdown__group-label {
   color: var(--muted);
   font-size: var(--font-3xs);
   letter-spacing: .04em;

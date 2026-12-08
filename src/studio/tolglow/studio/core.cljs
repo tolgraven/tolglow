@@ -56,7 +56,8 @@
   (palette/install!))
 
 (defn ^:export init! []
-  ;; Every surface: selects open our list, not the browser's menu.
+  ;; Every surface of this page: selects open our list, not the browser's
+  ;; menu. Pop-out windows install it on their own document.
   (dropdown/install!)
   (let [match (nav/current-match)]
     (case (get-in match [:data :surface])

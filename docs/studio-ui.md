@@ -396,8 +396,12 @@ the bottom of the window and scrolls when it is long.
 
 With a mouse the list also opens when the pointer rests on a picker and
 closes when it leaves both picker and list. Nothing is chosen until you
-click an option. This is an experiment: "Open dropdowns on hover" in the
-command palette (Leader `h`) turns it off or on for this browser.
+click an option, and a list that has just opened by hover ignores a click
+for a moment, so a click aimed at the control it now covers changes
+nothing. Inside a row that is only peeking, press the picker instead; that
+pins the row. This is an experiment: "Open dropdowns on hover" in the
+command palette (Leader `h` with Vim-style keys on) turns it off or on for
+this browser.
 
 On a touch screen a tap opens the same list with full-height options. This
 is checked in emulated touch only; real iPad and iPhone Safari still need a

@@ -18,6 +18,7 @@
             [re-frame.core :as rf]
             [reagent.core :as r]
             [tolglow.studio.room-window :as room-window]
+            [tolglow.studio.ui.dropdown :as dropdown]
             [tolglow.studio.state-socket :as socket]))
 
 ;; ---------------------------------------------------------------------------
@@ -96,6 +97,8 @@
     (set! (.-className root) "panel-window-root")
     (set! (.. doc -body -className) body-class)
     (.replaceChildren (.-body doc) root)
+    ;; The pop-out's selects open our list too.
+    (dropdown/install! doc)
     root))
 
 (defn- keep-rendering!

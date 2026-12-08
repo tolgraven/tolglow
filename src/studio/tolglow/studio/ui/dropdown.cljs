@@ -14,15 +14,21 @@
   keys and typing move the highlight, Enter or Space choose, Escape cancels,
   Tab chooses and moves on. Focus never leaves the select.
 
-  Experiment (Joen, 2026-12-08): on a mouse the list also opens after a short
-  hover and closes when the pointer leaves control and list. Choosing still
-  takes a click. `hover?`/`set-hover!` hold the stored switch.
+  Experiment (Joen, 2026-12-08): on a mouse the list also opens when the
+  pointer rests on a control and closes when it leaves control and list.
+  Choosing still takes a click, and a hover-opened list ignores clicks for a
+  moment after it appears, so a click already on its way to whatever the
+  list now covers changes nothing. `hover?`/`set-hover!` hold the stored
+  switch.
 
   Left to the browser: `multiple` and `size` selects, and any select or
-  ancestor marked `data-native`."
+  ancestor marked `data-native`.
+
+  This is a DOM enhancer rather than a component on purpose: it holds no
+  application state (the select and re-frame stay the owner), and its
+  listeners live as long as the document they are installed on."
   (:require [clojure.string :as str]
-            [re-frame.core :as rf]
-            [tolglow.studio.ui.glass :as glass]))
+            [re-frame.core :as rf]))
 
 ;; ---------------------------------------------------------------------------
 ;; Pure parts (tested in Node)
@@ -109,22 +115,54 @@
 ;; ---------------------------------------------------------------------------
 ;; DOM
 
-(def ^:private hover-open-ms 140)
+;; Hover: the pointer has to rest this long, still, on a control.
+(def ^:private hover-open-ms 200)
+
 (def ^:private hover-close-ms 260)
+
+;; A hover-opened list takes no click until it has been up this long: a
+;; click planned before the list appeared was meant for what it covers.
+(def ^:private hover-arm-ms 350)
+
 (def ^:private typeahead-ms 700)
+
 (def ^:private margin-px 8)
 
+;; A list is never taller than this share of the window.
+(def ^:private max-share 0.6)
+
+(def ^:private tap-slop-px 10)
+
 ;; One list is open at a time:
-;; {:select :list :items :active :via :observer :detach :frame :seen}
+;; {:select :list :items :active :via :opened :observer :frame :seen :chosen}
 (defonce ^:private open-list (atom nil))
+
 (defonce ^:private timers (atom {}))
+
 (defonce ^:private typed (atom {:text "" :at 0}))
+
 (defonce ^:private last-pointer (atom "mouse"))
+
+;; Where the pointer was when a click closed a list. Until it moves from
+;; there, hover opens nothing: the browser reports the control that is now
+;; under a pointer that has not moved, and that is not someone resting on it.
+(defonce ^:private parked (atom nil))
+
+;; A press that opened a list and has not been released yet.
+(defonce ^:private pressing (atom nil))
+
+(defonce ^:private touch-start (atom nil))
+
 (defonce ^:private next-id (atom 0))
 
 (defn- enhanceable? [^js el]
   (and el (= "SELECT" (.-tagName el)) (not (.-multiple el)) (<= (.-size el) 1)
        (not (.closest el "[data-native]"))))
+
+(defn- usable?
+  "Not disabled, by itself or by a `<fieldset disabled>` around it."
+  [^js select]
+  (not (.matches select ":disabled")))
 
 (defn- select-of
   "The select an event started on, if it is one of ours."
@@ -183,13 +221,14 @@
   (when-let [{:keys [^js list ^js select]} @open-list]
     (let [^js win (.-defaultView (.-ownerDocument select))
           rect (.getBoundingClientRect select)
-          style (.-style list)]
+          style (.-style list)
+          vh (.-innerHeight win)]
       (set! (.-maxHeight style) "none")
       (set! (.-minWidth style) (str (.-width rect) "px"))
       (let [{:keys [side max-height left top bottom]}
             (placement {:top (.-top rect) :bottom (.-bottom rect) :left (.-left rect)}
-                       {:vw (.-innerWidth win) :vh (.-innerHeight win)}
-                       {:natural (.-offsetHeight list) :width (.-offsetWidth list) :margin margin-px})]
+                       {:vw (.-innerWidth win) :vh vh}
+                       {:natural (min (.-offsetHeight list) (* max-share vh)) :width (.-offsetWidth list) :margin margin-px})]
         (.setAttribute list "data-side" (name side))
         (.setAttribute select "data-dropdown-open" (name side))
         (set! (.-maxHeight style) (str max-height "px"))
@@ -199,35 +238,49 @@
 
 (defn- render! []
   (when-let [{:keys [^js list ^js select items]} @open-list]
-    (let [doc (.-ownerDocument select) chosen (.-selectedIndex select) base (.-id list)]
+    (let [doc (.-ownerDocument select) chosen (.-selectedIndex select) base (.-id list)
+          el (fn [class text]
+               (let [^js node (.createElement doc "div")]
+                 (set! (.-className node) class)
+                 (when text (set! (.-textContent node) (if (str/blank? text) "\u00a0" text)))
+                 node))
+          parent (volatile! list)]
       (set! (.-textContent list) "")
+      (swap! open-list assoc :chosen chosen)
       (doseq [[at {:keys [kind label index disabled? grouped?]}] (map-indexed vector items)]
-        (let [^js node (.createElement doc "div")]
-          (set! (.-textContent node) (if (str/blank? label) " " label))
-          (if (= :group kind)
-            (do (set! (.-className node) "dropdown__group") (.setAttribute node "role" "presentation"))
-            (do (set! (.-className node) (str "dropdown__option" (when grouped? " dropdown__option--grouped")))
-                (set! (.-id node) (str base "-" at))
-                (.setAttribute node "role" "option")
-                (.setAttribute node "data-at" at)
-                (.setAttribute node "aria-selected" (str (= index chosen)))
-                (when disabled? (.setAttribute node "aria-disabled" "true"))))
-          (.appendChild list node))))))
+        (if (= :group kind)
+          ;; A group is announced by its label; the visible label is for the eye.
+          (let [^js group (el "dropdown__group" nil)
+                ^js title (el "dropdown__group-label" label)]
+            (.setAttribute group "role" "group")
+            (.setAttribute group "aria-label" label)
+            (.setAttribute title "aria-hidden" "true")
+            (.appendChild group title)
+            (.appendChild list group)
+            (vreset! parent group))
+          (let [^js node (el (str "dropdown__option" (when grouped? " dropdown__option--grouped")) nil)]
+            (when-not grouped? (vreset! parent list))
+            ;; The text sits in its own box so a long label ends in an ellipsis.
+            (.appendChild node (el "dropdown__label" label))
+            (set! (.-id node) (str base "-" at))
+            (.setAttribute node "role" "option")
+            (.setAttribute node "data-at" at)
+            (.setAttribute node "aria-selected" (str (= index chosen)))
+            (when disabled? (.setAttribute node "aria-disabled" "true"))
+            (.appendChild @parent node)))))))
 
 (defn close!
   "Close the open list, if any. Nothing is chosen."
   []
   (clear-timer! :open)
   (clear-timer! :close)
-  (when-let [{:keys [^js list ^js select ^js observer detach frame]} @open-list]
+  (when-let [{:keys [^js list ^js select ^js observer frame]} @open-list]
     (reset! open-list nil)
     (when frame (.cancelAnimationFrame (.-defaultView (.-ownerDocument select)) frame))
     (some-> observer .disconnect)
-    (when detach (detach))
     (.removeAttribute select "data-dropdown-open")
     (.removeAttribute select "aria-activedescendant")
     (.removeAttribute select "aria-controls")
-    (.setAttribute select "aria-expanded" "false")
     (.remove list)))
 
 (defn- chosen-position [items ^js select]
@@ -235,7 +288,7 @@
     (first (keep-indexed (fn [at item] (when (and (= :option (:kind item)) (= index (:index item))) at)) items))))
 
 (defn- refresh!
-  "The select's options changed under an open list: draw them again."
+  "The select's options or value changed under an open list: draw them again."
   []
   (when-let [{:keys [^js select active]} @open-list]
     (let [items (read-items select)]
@@ -246,56 +299,66 @@
 
 (defn- follow!
   "While a list is open, keep it on its control: each frame, close it when
-  the control has left the page or the viewport, and place it again when
-  the control has moved (scrolling, a layout change, a resized window)."
+  the control has left the page or the viewport or was disabled, draw it
+  again when the app changed the value, and place it again when the control
+  has moved (scrolling, a layout change, a resized window)."
   []
-  (when-let [{:keys [^js select seen]} @open-list]
+  (when-let [{:keys [^js select seen chosen]} @open-list]
     (let [^js win (.-defaultView (.-ownerDocument select))
           rect (.getBoundingClientRect select)
           box [(.-top rect) (.-left rect) (.-width rect) (.-height rect) (.-innerWidth win) (.-innerHeight win)]]
-      (if (or (not (.-isConnected select)) (.-disabled select) (zero? (.-width rect))
+      (if (or (not (.-isConnected select)) (not (usable? select)) (zero? (.-width rect))
               (< (.-bottom rect) 0) (< (.-innerHeight win) (.-top rect)))
         (close!)
-        (do (when (and seen (not= seen box)) (place!))
+        (do (cond (not= chosen (.-selectedIndex select)) (refresh!)
+                  (and seen (not= seen box)) (place!))
             (swap! open-list assoc :seen box :frame (.requestAnimationFrame win follow!)))))))
+
+(defn- host-of
+  "Where the list goes in the page. A modal dialog makes everything outside
+  it inert, and an auto popover closes on a press outside it, so the list
+  lives inside whichever of those its select is in."
+  [^js select]
+  (or (.closest select "dialog[open]")
+      (try (.closest select "[popover]:popover-open") (catch :default _ nil))
+      (.-body (.-ownerDocument select))))
 
 (defn open!
   "Open our list for `select`. `via` is how: `:press`, `:key` or `:hover`."
   [^js select via]
-  (when (and (enhanceable? select) (not (.-disabled select)))
-    (close!)
-    (let [doc (.-ownerDocument select)
-          ^js win (.-defaultView doc)
-          ^js list (.createElement doc "div")
-          ;; A modal dialog makes the rest of the page inert, so the list
-          ;; lives inside the dialog its select is in.
-          ^js host (or (.closest select "dialog[open]") (.-body doc))
-          items (read-items select)]
-      (set! (.-id list) (str "dropdown-" (swap! next-id inc)))
-      (set! (.-className list) "dropdown glass--solid")
-      (.setAttribute list "role" "listbox")
-      (.setAttribute list "data-via" (name via))
-      ;; Options are set in the control's text size (dropdown.css keeps a floor).
-      (.setProperty (.-style list) "--dropdown-font" (.-fontSize (.getComputedStyle win select)))
-      (when-let [label (label-text select)] (.setAttribute list "aria-label" label))
-      (.appendChild host list)
-      (when (fn? (.-showPopover list))
-        (.setAttribute list "popover" "manual")
-        ;; A popover that could not be shown stays hidden; fall back to a
-        ;; plain fixed box.
-        (try (.showPopover list) (catch :default _ (.removeAttribute list "popover"))))
-      (.setAttribute select "aria-expanded" "true")
-      (.setAttribute select "aria-controls" (.-id list))
-      (let [observer (when-let [Observer (.-MutationObserver win)]
-                       (doto (new Observer (fn [_] (refresh!)))
-                         (.observe select #js {:childList true :subtree true :characterData true :attributes true
-                                               :attributeFilter #js ["disabled" "label" "hidden"]})))]
-        (reset! open-list {:select select :list list :items items :active nil :via via
-                           :observer observer :detach (glass/attach! list)}))
-      (render!)
-      (place!)
-      (highlight! (or (chosen-position items select) (edge items :first)) true)
-      (follow!))))
+  (let [items (when (and (enhanceable? select) (usable? select)) (read-items select))]
+    ;; Nothing to choose: nothing to open.
+    (when (edge items :first)
+      (close!)
+      (let [doc (.-ownerDocument select)
+            ^js win (.-defaultView doc)
+            ^js list (.createElement doc "div")]
+        (set! (.-id list) (str "dropdown-" (swap! next-id inc)))
+        ;; The glass surface without its refraction map: lists open often
+        ;; (every hover), and the map costs a few milliseconds each time.
+        (set! (.-className list) "dropdown glass glass--solid")
+        (.setAttribute list "role" "listbox")
+        (.setAttribute list "data-via" (name via))
+        ;; Options are set in the control's text size (dropdown.css keeps a floor).
+        (.setProperty (.-style list) "--dropdown-font" (.-fontSize (.getComputedStyle win select)))
+        (when-let [label (label-text select)] (.setAttribute list "aria-label" label))
+        (.appendChild (host-of select) list)
+        (when (fn? (.-showPopover list))
+          (.setAttribute list "popover" "manual")
+          ;; A popover that could not be shown stays hidden; fall back to a
+          ;; plain fixed box.
+          (try (.showPopover list) (catch :default _ (.removeAttribute list "popover"))))
+        (.setAttribute select "aria-controls" (.-id list))
+        (let [observer (when-let [Observer (.-MutationObserver win)]
+                         (doto (new Observer (fn [_] (refresh!)))
+                           (.observe select #js {:childList true :subtree true :characterData true :attributes true
+                                                 :attributeFilter #js ["disabled" "label" "hidden"]})))]
+          (reset! open-list {:select select :list list :items items :active nil :via via
+                             :opened (js/Date.now) :observer observer}))
+        (render!)
+        (place!)
+        (highlight! (or (chosen-position items select) (edge items :first)) true)
+        (follow!)))))
 
 (defn- choose!
   "Set the select to the highlighted option and tell the app, as the
@@ -303,7 +366,7 @@
   [at]
   (when-let [{:keys [^js select items]} @open-list]
     (let [{:keys [kind index disabled?]} (nth items at nil)]
-      (when (and (= :option kind) (not disabled?))
+      (when (and (= :option kind) (not disabled?) (usable? select))
         (close!)
         (when (not= index (.-selectedIndex select))
           (set! (.-selectedIndex select) index)
@@ -314,31 +377,94 @@
   (when-let [{:keys [^js list]} @open-list]
     (and node (.contains list node))))
 
+(defn- option-at
+  "The position of the choosable option an event is on."
+  [^js event]
+  (when (in-list? (.-target event))
+    (when-let [^js node (.closest (.-target event) "[data-at]")]
+      (when-not (.hasAttribute node "aria-disabled")
+        (js/parseInt (.getAttribute node "data-at") 10)))))
+
+(defn- armed?
+  "Whether the open list takes a click yet (see `hover-arm-ms`)."
+  []
+  (let [{:keys [via opened]} @open-list]
+    (or (not= :hover via) (<= hover-arm-ms (- (js/Date.now) opened)))))
+
+(defn- pin!
+  "A press on the control keeps a hover-opened list until it is dismissed."
+  []
+  (swap! open-list assoc :via :press)
+  (.setAttribute (:list @open-list) "data-via" "press"))
+
+(defn- press!
+  "A press or tap on `select`: open its list, pin a hover-opened one, or
+  close the one that is open."
+  [^js select]
+  (clear-timer! :open)
+  (let [{current :select via :via} @open-list]
+    (cond (and (= current select) (= :hover via)) (pin!)
+          (= current select) (close!)
+          :else (open! select :press))))
+
+(defn- on-pointerdown [^js event]
+  (reset! last-pointer (or (.-pointerType event) "mouse"))
+  ;; A press anywhere else closes the list. Touches that never become a
+  ;; mousedown (a fader, a scroll) count too.
+  (when (and @open-list (not (in-list? (.-target event))) (not= (:select @open-list) (select-of event)))
+    (close!)))
+
 (defn- on-mousedown [^js event]
   (cond
-    (in-list? (.-target event))
     ;; Keep focus on the select; the click that follows chooses.
-    (.preventDefault event)
+    (in-list? (.-target event)) (.preventDefault event)
 
-    :else
-    (if-let [^js select (select-of event)]
-      (when (zero? (.-button event))
-        ;; This is what stops the browser's own menu.
-        (.preventDefault event)
-        (clear-timer! :open)
-        (let [{current :select via :via} @open-list]
-          (cond (and (= current select) (= :hover via)) (do (swap! open-list assoc :via :press)
-                                                            (.setAttribute (:list @open-list) "data-via" "press"))
-                (= current select) (close!)
-                :else (open! select :press)))
-        ;; A touch that focuses a select opens the phone's own picker.
-        (when (and (not= "touch" @last-pointer) (not (.-disabled select))) (.focus select)))
-      (close!))))
+    (zero? (.-button event))
+    (when-let [^js select (select-of event)]
+      ;; This is what stops the browser's own menu.
+      (.preventDefault event)
+      (when (usable? select)
+        (press! select)
+        (reset! pressing select)
+        ;; Only a mouse focuses the control: on a phone or with a pen,
+        ;; focusing a select can raise the system picker.
+        (when (= "mouse" @last-pointer) (.focus select))))))
+
+(defn- on-mouseup [^js event]
+  ;; Press on the control, drag onto an option, release: chooses, as a
+  ;; native menu does.
+  (let [^js select @pressing]
+    (reset! pressing nil)
+    (when (and select (= select (:select @open-list)))
+      (when-let [at (option-at event)]
+        (reset! parked [(.-clientX event) (.-clientY event)])
+        (choose! at)))))
+
+(defn- on-touchstart [^js event]
+  (let [^js touch (aget (.-touches event) 0)]
+    (reset! touch-start (when-let [select (and touch (= 1 (.-length (.-touches event))) (select-of event))]
+                          {:select select :x (.-clientX touch) :y (.-clientY touch)}))))
+
+(defn- on-touchend [^js event]
+  ;; A tap on a select: cancel it, so no mouse events and no focus follow
+  ;; (that is what would raise a phone's own picker), and open ours.
+  (when-let [{:keys [^js select x y]} @touch-start]
+    (reset! touch-start nil)
+    (let [^js touch (aget (.-changedTouches event) 0)]
+      (when (and touch (= select (select-of event))
+                 (< (js/Math.abs (- (.-clientX touch) x)) tap-slop-px)
+                 (< (js/Math.abs (- (.-clientY touch) y)) tap-slop-px))
+        (when (.-cancelable event) (.preventDefault event))
+        (when (usable? select) (press! select))))))
 
 (defn- on-click [^js event]
   (when (in-list? (.-target event))
-    (when-let [^js node (.closest (.-target event) "[data-at]")]
-      (choose! (js/parseInt (.getAttribute node "data-at") 10)))))
+    (reset! parked [(.-clientX event) (.-clientY event)])
+    (if (armed?)
+      (when-let [at (option-at event)] (choose! at))
+      ;; Too soon after a hover opened it: this click was on its way to
+      ;; whatever the list covers. Choose nothing and get out of the way.
+      (close!))))
 
 (defn- printable? [^js event]
   (and (= 1 (count (.-key event))) (not (.-ctrlKey event)) (not (.-metaKey event)) (not (.-altKey event))))
@@ -347,9 +473,10 @@
   (let [key (.-key event)
         {current :select :keys [items active]} @open-list
         ^js select (select-of event)
+        command? (or (.-ctrlKey event) (.-metaKey event))
         handled! #(do (.preventDefault event) (.stopPropagation event))]
     (cond
-      (and current (= current select))
+      (and current (= current select) (not command?))
       (case key
         "ArrowDown" (do (handled!) (highlight! (step items active 1) true))
         "ArrowUp" (do (handled!) (highlight! (step items active -1) true))
@@ -371,27 +498,57 @@
               (do (reset! typed {:text text :at now})
                   (when-let [at (typeahead items active text)] (highlight! at true)))))))
 
-      (and select (not (.-disabled select))
-           (or (contains? #{"ArrowDown" "ArrowUp" "Enter" " " "F4"} key)))
+      ;; Ctrl and Cmd chords are someone else's shortcuts.
+      (and select (usable? select) (not command?)
+           (contains? #{"ArrowDown" "ArrowUp" "Enter" " " "F4"} key))
       (do (handled!) (reset! typed {:text "" :at 0}) (open! select :key))
 
       (and current (= "Escape" key))
       (do (handled!) (close!)))))
 
-(defn- on-pointerdown [^js event]
-  (reset! last-pointer (or (.-pointerType event) "mouse")))
+(defn- hover-target
+  "The select a resting mouse may open: ours, usable, hover switched on, and
+  not inside a row that is only peeking. A peek is itself held open by the
+  pointer, so a list hanging from it would vanish as the pointer moved onto
+  the list; a press there pins the row and opens the list as usual."
+  [^js event]
+  (when-let [^js select (select-of event)]
+    (when (and (hover?) (usable? select) (not (.closest select ".row:not([data-open])"))) select)))
+
+(defn- rest!
+  "Start (or restart) the wait before `select` opens by hover."
+  [^js select]
+  (set-timer! :open hover-open-ms #(when (.matches select ":hover") (open! select :hover))))
+
+(defn- moved?
+  "False while the pointer still sits where a click just closed a list."
+  [^js event]
+  (if (= @parked [(.-clientX event) (.-clientY event)])
+    false
+    (do (reset! parked nil) true)))
 
 (defn- on-pointerover [^js event]
-  (when (and (= "mouse" (.-pointerType event)) (zero? (.-buttons event)))
-    (let [^js select (select-of event)
-          {current :select via :via} @open-list]
+  (when (and (= "mouse" (.-pointerType event)) (zero? (.-buttons event)) (moved? event))
+    (let [{current :select via :via} @open-list
+          ^js select (select-of event)]
       (cond
-        ;; Back on the control or the list: stay open.
-        (or (in-list? (.-target event)) (and select (= select current)))
-        (clear-timer! :close)
+        ;; On the list: stay open, and the highlight follows the pointer.
+        (in-list? (.-target event))
+        (do (clear-timer! :close)
+            (when-let [at (option-at event)] (highlight! at false)))
 
-        (and select (hover?) (not (.-disabled select)) (or (nil? current) (= :hover via)))
-        (set-timer! :open hover-open-ms #(when (.matches select ":hover") (open! select :hover)))))))
+        (and select (= select current)) (clear-timer! :close)
+
+        (or (nil? current) (= :hover via))
+        (when-let [select (hover-target event)] (rest! select))))))
+
+(defn- on-pointermove [^js event]
+  ;; Resting means still: moving across a control keeps restarting the wait.
+  (when (and (= "mouse" (.-pointerType event)) (zero? (.-buttons event)) (moved? event)
+             (or (contains? @timers :open)
+                 ;; The first move after a click parked the pointer on a control.
+                 (nil? @open-list)))
+    (when-let [select (hover-target event)] (rest! select))))
 
 (defn- on-pointerout [^js event]
   (when (= "mouse" (.-pointerType event))
@@ -409,7 +566,8 @@
 
 (defn install!
   "Replace the browser's menu with our list for the selects of `doc` (the
-  page's document by default). Safe to call again."
+  page's document by default; a pop-out window passes its own). Safe to call
+  again. The listeners stay for the life of the document."
   ([] (install! js/document))
   ([^js doc]
    (when-not (aget doc "tolglowDropdown")
@@ -418,9 +576,13 @@
            capture #js {:capture true}]
        (.addEventListener doc "pointerdown" on-pointerdown capture)
        (.addEventListener doc "mousedown" on-mousedown capture)
+       (.addEventListener doc "mouseup" on-mouseup capture)
+       (.addEventListener doc "touchstart" on-touchstart #js {:capture true :passive true})
+       (.addEventListener doc "touchend" on-touchend #js {:capture true :passive false})
        (.addEventListener doc "click" on-click)
        (.addEventListener doc "keydown" on-keydown capture)
        (.addEventListener doc "pointerover" on-pointerover)
+       (.addEventListener doc "pointermove" on-pointermove #js {:passive true})
        (.addEventListener doc "pointerout" on-pointerout)
        (.addEventListener doc "focusout" on-focusout)
        (.addEventListener win "blur" close!)))))

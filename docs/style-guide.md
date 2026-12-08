@@ -437,28 +437,45 @@ variant to the primitive.
   `dropdown.css` holds both halves (chosen here unless noted):
   - *The control*: one inset for every select (`--control-pad-x`, chevron
     room on the right; `!important`, because feature sheets used seven).
-    Height and text size follow the controls beside it: a picker in a bar
-    is as tall as the bar's buttons, and one in a form grid never
-    stretches with its row. Do not set `padding` on a select in a feature
-    sheet.
+    Height and text size are still the feature sheet's: give a picker the
+    height and text size of the controls beside it (`dropdown.css` does
+    that for the two bar pickers that were short, Widgets and Overlay), and
+    a picker in a form grid never stretches with its row. Do not set
+    `padding` on a select in a feature sheet.
   - *The list*: flush under the control (above when there is more room),
-    at least as wide, never past the viewport, scrolls inside when long,
-    chosen option in view. Glass surface; option text starts where the
-    control's value does. The chosen option has an accent edge, the
-    highlight a filled row. Option rows are `--control-h` on touch.
-  - *Keys* (ARIA select-only combobox): arrows, Home, End and Page keys
-    move the highlight, typing jumps to a label, Enter or Space choose,
-    Escape cancels, Tab chooses and moves on. Focus stays on the select.
-  - *Hover* (an experiment Joen asked for): on a mouse the list opens after
-    140 ms on the control and closes 260 ms after the pointer has left
-    control and list; a press pins it. Choosing always takes a click.
-    Stored per browser (`tolglow.dropdown-hover`), toggled by the "Open
-    dropdowns on hover" action.
+    at least as wide, never past the viewport and never taller than 60% of
+    it, scrolls inside when long, chosen option in view. Glass surface
+    (without the refraction map: lists open too often to pay for it);
+    option text starts where the control's value does. The chosen option
+    has an accent edge; the highlight, a filled row, follows keys and
+    pointer alike. Option rows are `--control-h` on touch.
+  - *Keys* (the ARIA select-only combobox pattern): arrows, Home, End and
+    Page keys move the highlight, typing jumps to a label, Enter or Space
+    choose, Escape cancels, Tab chooses and moves on. Focus stays on the
+    select. Pressing the control and releasing on an option chooses too.
+  - *Assistive tech*: the list is a named `listbox`, groups are named
+    `group`s, and the select points at the list and the highlighted option
+    (`aria-controls`, `aria-activedescendant`). Chromium does not let an
+    author set the expanded state of a native select, so that one stays
+    the browser's. Not yet tried with a screen reader.
+  - *Hover* (an experiment Joen asked for): on a mouse the list opens once
+    the pointer has rested still on the control for 200 ms and closes
+    260 ms after it has left control and list; a press pins it. Choosing
+    always takes a click, and a hover-opened list takes no click for its
+    first 350 ms: a click already on its way to the control the list now
+    covers closes the list and changes nothing. Hover opens nothing inside
+    a row that is only peeking. Stored per browser
+    (`tolglow.dropdown-hover`), toggled by the "Open dropdowns on hover"
+    action.
   - Left to the browser: `multiple` and `size` selects, and anything under
-    `data-native`. Inside a modal `<dialog>` the list is appended to the
-    dialog, since the rest of the page is inert.
+    `data-native`. Inside a modal `<dialog>` or an open popover the list is
+    appended there, since a press outside either would be lost or close
+    it. Disabled selects, by themselves or by a `<fieldset disabled>`,
+    open nothing.
   - It is a DOM enhancer, not a component, on purpose: 220 selects in the
     views keep working unchanged, and no application state lives in it.
+    A pop-out window calls `dropdown/install!` on its own document
+    (`panel_window.cljs`, `room_window.cljs`).
   - Check with `bin/studio-qa dropdown` (`dev/studio/dropdown-qa.mjs`).
 - **Glass**: translucent overlay surfaces use `.glass` (`glass.css`, tokens
   `--glass-*` in `tokens.css`) or `tolglow.studio.ui.glass`: `[<glass> {:variant
