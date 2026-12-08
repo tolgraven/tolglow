@@ -40,7 +40,8 @@
   then the engine frame."
   ([state time-ms lookahead] (frame state time-ms lookahead (/ time-ms 500.0) true))
   ([{:keys [model]} time-ms lookahead beat playing?]
-  (let [model (update model :transport assoc :beat beat :playing? playing?)
+  ;; The host advances the transport, with its time, before commands.
+  (let [model (update model :transport assoc :beat beat :playing? playing? :time-ms time-ms)
         model (cue-timing/advance model identity* time-ms {} apply-command lookahead)
         result (engine/advance model {:time-ms time-ms} compiler)]
     (assoc result :admitted (count (:instances model))))))
@@ -85,7 +86,7 @@
         outcomes (fn [t] (cue-timing/fired-outcomes (:model (nth frames (/ (- t 150) 25)))))]
     (is (nil? (outcomes 475)))
     (is (= ["burst-0" "burst-1"] (mapv #(get-in % [:command :command-id]) (outcomes 500))))
-    (is (not-any? #(contains? (get-in % [:command :launch]) :start-at-ms) (outcomes 500)))))
+    (is (not-any? #(contains? (get-in % [:command :launch]) :start-at-beat) (outcomes 500)))))
 
 (deftest a-cancel-or-clock-change-before-the-start-withdraws-a-launch-admitted-ahead
   (let [lookahead {:period-ms 25.0 :frames 4}
@@ -110,13 +111,35 @@
       (let [started (:model (frame (last (run 2 lookahead 500)) 500 lookahead))]
         (is (= :fired (:status (:ack (cue-timing/cancel started identity* {:command-id "burst-0"})))))))))
 
-(deftest a-pause-before-the-start-holds-a-launch-admitted-ahead-until-it-plays
+(deftest a-pause-or-tempo-change-before-the-beat-keeps-a-launch-admitted-ahead-on-the-grid
   (let [lookahead {:period-ms 25.0 :frames 4}
         admitted (last (run 2 lookahead 450))
-        paused (reductions #(frame %1 %2 lookahead 0.9 false) admitted [450 475 500 525])
-        resumed (frame (last paused) 550 lookahead 0.9 true)]
-    (is (every? empty? (map :assignments (rest paused))))
-    (is (every? nil? (map #(cue-timing/fired-outcomes (:model %)) (rest paused))))
-    (is (= 2 (count (:assignments resumed))))
-    (is (= [550 550] (map :started-at-ms (vals (get-in resumed [:model :instances])))))
-    (is (= 2 (count (cue-timing/fired-outcomes (:model resumed)))))))
+        cycle (fn [state [t beat playing?]] (frame state t lookahead beat playing?))]
+    (testing "paused short of the beat, it waits through the pause and starts at the beat"
+      (let [frames (reductions cycle admitted [[450 0.9 false] [475 0.9 false] [500 0.9 false]
+                                               [525 0.95 true] [550 1.0 true]])]
+        (is (every? empty? (map :assignments (butlast (rest frames)))))
+        (is (every? nil? (map #(cue-timing/fired-outcomes (:model %)) (butlast (rest frames)))))
+        (is (= 2 (count (:assignments (last frames)))))
+        (is (= [[550 1.0] [550 1.0]] (map (juxt :started-at-ms :started-at-beat)
+                                          (vals (get-in (last frames) [:model :instances])))))
+        (is (= 2 (count (cue-timing/fired-outcomes (:model (last frames))))))))
+    (testing "slower than projected, it starts on the first frame at the beat, not at the projected time"
+      (let [frames (reductions cycle admitted [[475 0.92 true] [500 0.96 true] [525 1.0 true]])]
+        (is (empty? (:assignments (nth frames 2))))
+        (is (= [525 525] (map :started-at-ms (vals (get-in (last frames) [:model :instances])))))))))
+
+(deftest a-launch-admitted-ahead-that-ends-before-its-start-is-cancelled
+  (let [lookahead {:period-ms 25.0 :frames 4}
+        model (:model (last (run 2 lookahead 450)))
+        id (:instance-id (cue-timing/receipt model "burst-0"))
+        ended (:model (apply-command model {:op :instance/end :instance-id id :command-id "stop"} 450))
+        next (frame {:model ended} 450 lookahead)]
+    (is (nil? (get-in ended [:instances id])))
+    (is (= [:cancelled :instance-ended] ((juxt :status :reason) (cue-timing/receipt (:model next) "burst-0"))))
+    (is (= :fired (:status (cue-timing/receipt (:model next) "burst-1"))))))
+
+(deftest a-save-drops-launches-admitted-ahead-with-the-queue
+  (let [model (:model (last (run 2 {:period-ms 25.0 :frames 4} 450)))]
+    (is (= 2 (count (:instances model))))
+    (is (empty? (:instances (cue-timing/without-queue model))))))

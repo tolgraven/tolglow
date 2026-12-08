@@ -1032,7 +1032,7 @@
       :capture-auto-turns? (or (:capture-auto-turns? options) (some? (:recorded-auto-turns options)))
       :browser-observations browser-inputs
       :observers (atom {}) :response-sample-readers (atom {}) :frame-rate (get options :frame-rate 40)
-      :grid-lookahead-frames (get options :grid-lookahead-frames 0)
+      :grid-lookahead-frames (or (:grid-lookahead-frames options) 0)
       :publisher publisher :presentation-clock (volatile! 0) :wire-retirement (atom nil)
       ;; Owner only: counts the clock discontinuities that move grid launches,
       ;; every presentation-clock step except a phase nudge (#936).

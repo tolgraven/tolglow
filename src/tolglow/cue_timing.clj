@@ -1,6 +1,7 @@
 (ns tolglow.cue-timing
   "Owner boundary for grid-scheduled cue launches and their local receipts."
-  (:require [afterglow.control.quantization :as quantization]
+  (:require [afterglow.control.model :as control]
+            [afterglow.control.quantization :as quantization]
             [afterglow.runtime.events :as staging]))
 
 (def ^:private path [:control ::queue])
@@ -14,7 +15,8 @@
 (def ^:private feedback-path (conj path :feedback))
 
 ;; Launches admitted ahead of their grid boundary (#918), by command ID:
-;; {:instance-id :start-ms :outcome}. Each waits in the model until its start.
+;; {:instance-id :outcome}. Each waits in the model, as a launch with
+;; :start-at-beat, until the first playing frame at its boundary.
 (def ^:private ahead-path (conj path :ahead))
 
 ;; Launches admitted ahead that a clock change or cancel withdrew before their
@@ -22,7 +24,7 @@
 (def ^:private withdrawn-path (conj path :withdrawn))
 
 (def ^:private max-ahead-ms
-  "Afterglow's limit on a launch's :start-at-ms after its command."
+  "Afterglow's limit on how soon a launch's :start-at-beat must come."
   1000)
 
 ;; Keep a full tick's clock-fenced pending launches plus ordinary intake.
@@ -30,8 +32,16 @@
 
 (defn active? [model] (some? (get-in model path)))
 
-(defn without-queue [model]
-  (update (dissoc model ::fired-outcomes) :control dissoc ::queue))
+(defn without-queue
+  "The model without the live launch queue, for saving: launches admitted
+  ahead that have not started go with it, as pending ones do."
+  [model]
+  (let [waiting (keep (fn [{:keys [instance-id]}]
+                        (when (get-in model [:instances instance-id ::control/waiting]) instance-id))
+                      (vals (get-in model ahead-path)))]
+    (-> (dissoc model ::fired-outcomes)
+        (update :control dissoc ::queue)
+        (cond-> (seq waiting) (update :instances #(apply dissoc % waiting))))))
 
 (defn fired-outcomes [model] (::fired-outcomes model))
 
@@ -98,7 +108,13 @@
   "A launch admitted ahead whose instance has not started."
   [model command-id]
   (when-let [{:keys [instance-id]} (get-in model (conj ahead-path command-id))]
-    (true? (get-in model [:instances instance-id :afterglow.control.model/waiting]))))
+    (true? (get-in model [:instances instance-id ::control/waiting]))))
+
+(defn waiting?
+  "Whether a launch has yet to start: pending, or admitted ahead and waiting
+  for its boundary. Either can still be cancelled or withdrawn."
+  [model command-id]
+  (or (= :pending (:status (receipt model command-id))) (boolean (waiting-ahead? model command-id))))
 
 (defn- withdraw-ahead
   "Withdraw a launch admitted ahead before its start: its receipt becomes
@@ -107,7 +123,7 @@
   [model command-id status reason]
   (let [{:keys [instance-id]} (get-in model (conj ahead-path command-id))
         state (get-in model state-path)
-        receipt (-> (quantization/receipt state command-id)
+        receipt (-> (or (quantization/receipt state command-id) {:command-id command-id})
                     (assoc :status status :reason reason) (dissoc :admitted-at :instance-id))
         state (cond-> state
                 (get-in state [:history command-id]) (assoc-in [:history command-id :receipt] receipt))]
@@ -159,13 +175,13 @@
            settled (quantization/settle state command-id clock accepted? ack)
            committed (:model result)
            outcome (when accepted? (get-in committed [:control :history command-id]))
-           start (get-in command [:launch :start-at-ms])]
+           start (get-in command [:launch :start-at-beat])]
        (-> (:model result)
            (assoc-in state-path (:state settled))
            ;; A launch admitted ahead reports its fire to recorders when it
            ;; starts (`advance`), so recordings keep the beat it starts on.
            (cond-> (and outcome start) (assoc-in (conj ahead-path command-id)
-                                                 {:instance-id (:instance-id ack) :start-ms start :outcome outcome})
+                                                 {:instance-id (:instance-id ack) :outcome outcome})
                    (and outcome (not start)) (update ::fired-outcomes (fnil conj []) outcome))
            (emit (if accepted? :cue/launch-fired :cue/launch-missed)
                  (assoc (:receipt settled) :cue-id (:cue-id command))))))
@@ -229,7 +245,7 @@
   cancelled or stale staged cue. Anything else is left as it is."
   [model command-id reason]
   (let [owner (get-in model (conj path :owner))]
-    (if (and owner (or (= :pending (:status (receipt model command-id))) (waiting-ahead? model command-id)))
+    (if (and owner (waiting? model command-id))
       (:model (cancel model owner {:command-id command-id :reason reason}))
       model)))
 
@@ -291,7 +307,7 @@
   (if-let [withdrawn (seq (get-in model withdrawn-path))]
     (reduce (fn [model [_ instance-id]]
               (let [instance (get-in model [:instances instance-id])]
-                (if (:afterglow.control.model/waiting instance)
+                (if (::control/waiting instance)
                   (:model (apply-command model {:op :instance/end :instance-id instance-id
                                                 :source (:source instance)} time-ms))
                   model)))
@@ -299,20 +315,21 @@
     model))
 
 (defn- report-started
-  "Report each launch admitted ahead to recorders once it starts: at its start
-  on a playing transport, as it would have fired then. One that ended before
-  is forgotten."
+  "Report each launch admitted ahead to recorders in the cycle whose frame
+  starts it (`control/starts-at?`), as it would have fired then. One whose
+  instance ended before its start is cancelled, as a pending launch would be."
   [model time-ms]
   (if-let [ahead (not-empty (get-in model ahead-path))]
-    (let [playing? (true? (get-in model [:transport :playing?]))]
-      (reduce-kv (fn [model command-id {:keys [instance-id start-ms outcome]}]
-                   (cond
-                     (not (get-in model [:instances instance-id])) (update-in model ahead-path dissoc command-id)
-                     (and playing? (<= start-ms time-ms))
-                     (-> model (update-in ahead-path dissoc command-id)
-                         (update ::fired-outcomes (fnil conj [])
-                                 (update-in outcome [:command :launch] dissoc :start-at-ms)))
-                     :else model))
+    (let [clock (assoc (select-keys (:transport model) [:beat :playing?]) :time-ms time-ms)]
+      (reduce-kv (fn [model command-id {:keys [instance-id outcome]}]
+                   (let [instance (get-in model [:instances instance-id])]
+                     (cond
+                       (nil? instance) (withdraw-ahead model command-id :cancelled :instance-ended)
+                       (or (not (::control/waiting instance)) (control/starts-at? instance clock))
+                       (-> model (update-in ahead-path dissoc command-id)
+                           (update ::fired-outcomes (fnil conj [])
+                                   (update-in outcome [:command :launch] dissoc :start-at-beat)))
+                       :else model)))
                  model ahead))
     model))
 
@@ -357,7 +374,7 @@
       (if (empty? chosen)
         model
         (let [ids (mapv #(get-in % [:receipt :command-id]) chosen)
-              starts (into {} (map (juxt #(get-in % [:receipt :command-id]) ::start-ms)) chosen)
+              starts (into {} (map (juxt #(get-in % [:receipt :command-id]) #(get-in % [:boundary :double]))) chosen)
               at (select-keys clock [:time-ms :beat])
               ;; Dispatch just the chosen launches, at a clock past their boundary.
               {dispatched :state due :due}
@@ -370,8 +387,7 @@
               due (mapv (fn [{:keys [command-id] :as decision}]
                           (-> decision
                               (assoc :dispatched-at at)
-                              (assoc-in [:command :launch :start-at-ms]
-                                        (long (Math/ceil (get starts command-id))))))
+                              (assoc-in [:command :launch :start-at-beat] (get starts command-id))))
                         due)]
           (fire model state clock due apply-command))))))
 
