@@ -102,15 +102,20 @@
   min-height: var(--control-h);
 }
 
-/* The select already says what it is in the strip; only the inside
-   placement keeps a visible title there. */
-:root:not([data-field-label=inside]) .workspace-tabs__bar .field__title {
+/* The workspace picker already says what it is in the bar; its title stays
+   for screen readers only, and the picker needs no room for it. */
+.workspace-tabs__bar .field__title {
   clip: rect(0, 0, 0, 0);
   height: var(--line-width-hair);
   overflow: hidden;
   position: absolute;
   width: var(--line-width-hair);
 }
+
+.workspace-tabs__bar .field {
+  --field-title-room: 0rem;
+}
+
 
 .workspace-tabs__body {
   background: var(--bruvbox-bg);
