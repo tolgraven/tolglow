@@ -3,6 +3,7 @@
   to the agent change it refers to by musical position, weighs 0 without
   attention evidence, and reaches the ledger file once committed."
   (:require [afterglow.control.model :as control]
+            [afterglow.time]
             [clojure.java.io :as io]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
@@ -192,6 +193,39 @@
           (is (= (:command-id launch) (get-in by-type ["undo" 0 :decision :command-id])))
           (is (every? #(= 1.0 (:weight %)) records) "an operator's own action is its attention evidence")
           (is (every? #(true? (get-in % [:signal :derived?])) records))))
+      (finally (show/stop! (:rt h))))))
+
+(deftest an-agents-look-left-running-for-a-phrase-survives
+  (let [ledger (temp-ledger)
+        h (harness ledger)]
+    (try
+      (let [kept (agent-launch! h :agent-cue)
+            _ (send! h {:op :cue/launch :cue-id :operator-cue :source studio})
+            undone (agent-launch! h :agent-cue)
+            _ (send! h {:op :instance/end :instance-id (:instance-id undone) :source studio})
+            _ (ticks! h 4)
+            unattended (agent-launch! h :agent-cue)
+            {:keys [beats-per-bar bars-per-phrase]} (afterglow.time/normalize-meter (get-in (model h) [:transport :meter]))
+            phrase (* beats-per-bar bars-per-phrase)
+            started #(double (get-in (model h) [:instances (:instance-id %) :started-at-beat]))
+            kept-beat (started kept) unattended-beat (started unattended)]
+        ;; A phrase at 120 BPM is phrase/2 seconds; play past it.
+        (ticks! h (+ 40 (* phrase 20)))
+        (show/stop! (:rt h))
+        (let [records (writer/read-records ledger)]
+          (is (= [["undo" (:command-id undone)] ["survival" (:command-id kept)] ["survival" (:command-id unattended)]]
+                 (mapv (juxt #(get-in % [:signal :type]) #(get-in % [:decision :command-id])) records)))
+          (let [[_ attended alone] records]
+            (testing "the operator acted after the launch and left it running"
+              (is (= 1.0 (:weight attended)))
+              (is (= "left-running" (get-in attended [:attention :evidence]))))
+            (testing "with no operator input since the launch it is kept at weight 0"
+              (is (= 0.0 (:weight alone))))
+            (testing "each is positioned a phrase after its look started, not when a frame noticed"
+              (is (= (+ kept-beat phrase) (get-in attended [:position :beat])))
+              (is (= (+ unattended-beat phrase) (get-in alone [:position :beat]))))
+            (is (= (str "pref/survival/" (:command-id kept)) (:event-id attended)))
+            (is (= 1 (get-in attended [:signal :polarity]))))))
       (finally (show/stop! (:rt h))))))
 
 (deftest a-reroll-rejects-the-candidate-it-replaces

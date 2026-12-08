@@ -19,7 +19,8 @@
   writing a parameter the agent wrote this phrase is an :override when it
   goes against the agent's change (with its magnitude), otherwise a
   :demonstration, as is any write to an agent's look; a knob candidate reroll,
-  keep or discard rates the generator's candidate.
+  keep or discard rates the generator's candidate. An agent's look still
+  running survival-phrases after it started is a :survival (survive).
 
   The owner keeps its recent agent changes and the last operator input under
   [:extensions ::recent], read from the shared reducer's accepted-command
@@ -135,7 +136,13 @@
    :demonstration {:polarity 0 :comparison :demonstration}
    :reroll {:polarity -1 :comparison :candidate-rejected}
    :keep {:polarity 1 :comparison :decision-over-unseen}
-   :veto {:polarity -1 :comparison :rejected-over-what-ran}})
+   :veto {:polarity -1 :comparison :rejected-over-what-ran}
+   :survival {:polarity 1 :comparison :decision-over-prior}})
+
+(def survival-phrases
+  "How long an agent's look must run, not ended by the operator, to count as
+  having survived. Proposed default on #838, not an operator decision."
+  1)
 
 (declare event agent-command?)
 
@@ -224,7 +231,7 @@
       (and (contains? #{:autopilot "autopilot"} (:adapter source))
            (budget-policy/agent-source? (get-in model [:extensions :tolglow.autopilot/configured-by])))))
 
-(declare observe-history)
+(declare observe-history survive)
 
 (defn observe
   "Note the commands the shared reducer accepted between before and after:
@@ -239,7 +246,9 @@
   agent: its launches are the agent's changes, and so is the :auto request
   :message (the owner message just applied) that configured it."
   [before after {:keys [attention? message]}]
-  (let [after (observe-history before after attention?)]
+  (let [after (cond-> (observe-history before after attention?)
+                ;; Once per cycle, on the end-of-cycle pass.
+                (not attention?) survive)]
     (if (and (= :auto (:type message))
              (budget-policy/agent-source? (get-in message [:payload :source]))
              (not (identical? (:auto before) (:auto after))))
@@ -247,6 +256,46 @@
                            :beat (double (get-in after [:transport :beat] 0))
                            :session-id (get-in message [:payload :source :session-id])}])
       after)))
+
+(defn- survival-event
+  "The :survival event for an agent's launch that is still running at due,
+  the beat it has run survival-phrases from its start. Positioned at due, so
+  a replay writes the same event whatever the frame timing. An operator
+  input since the launch is attention evidence: they were there and left it
+  running; without one it is kept with weight 0."
+  [model {:keys [command-id beat] :as launch} due]
+  (let [last-input (get-in model [:extensions recent-key :attention-beat])
+        attended? (boolean (and last-input (<= beat last-input)))]
+    (-> (event model {:command-id command-id :signal :survival :derived? true :bound launch})
+        (assoc :position (position model due)
+               :actor {:role :operator :surface nil}
+               :attention {:attended? attended? :evidence :left-running :last-input-beat last-input}
+               :weight (if attended? 1.0 0.0)))))
+
+(defn- survive
+  "Settle each recent agent launch once it has run survival-phrases: a
+  :survival event while its look still runs, nothing once it has ended (an
+  operator's end was already an :undo). Each launch is settled once."
+  [model]
+  (let [changes (get-in model [:extensions recent-key :changes])
+        {:keys [beats-per-bar bars-per-phrase]} (meter model)
+        span (* survival-phrases bars-per-phrase beats-per-bar)
+        now (double (get-in model [:transport :beat] 0))
+        due? (fn [{:keys [op beat survival]}]
+               (and (nil? survival) (#{:cue/launch :effect/launch} op) (<= (+ beat span) now)))]
+    (if-not (some due? changes)
+      model
+      (let [settled (mapv (fn [change]
+                            (if (due? change)
+                              (let [running? (= :running (get-in model [:instances (:instance-id change) :phase]))]
+                                (assoc change :survival (if running? :survived :ended)))
+                              change))
+                          changes)
+            events (for [[old new] (map vector changes settled)
+                         :when (and (not (identical? old new)) (= :survived (:survival new)))]
+                     (survival-event model old (+ (:beat old) span)))]
+        (cond-> (assoc-in model [:extensions recent-key :changes] settled)
+          (seq events) (update-in [:extensions pending-key] (fnil into []) events))))))
 
 (defn- observe-history [before after attention?]
   (let [after (if (and (contains? (:extensions after) recent-key)
@@ -330,7 +379,8 @@
                reason (assoc :reason reason)
                (some? magnitude) (assoc :magnitude magnitude)
                (some? operator-value) (assoc :operator-value operator-value))
-     :decision (when bound (merge bound (select-keys (position model (:beat bound)) [:bar :phrase])))
+     ;; :survival is the ring's own bookkeeping, not part of the decision.
+     :decision (when bound (merge (dissoc bound :survival) (select-keys (position model (:beat bound)) [:bar :phrase])))
      :actor {:role :operator :surface (:adapter source)}
      :attention attention
      :weight (if (:attended? attention) 1.0 0.0)
