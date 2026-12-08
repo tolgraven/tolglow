@@ -214,3 +214,12 @@
         hi (max r g b) d (- hi (min r g b))
         hue (* 60.0 (cond (= hi r) (mod (/ (- g b) d) 6.0) (= hi g) (+ 2.0 (/ (- b r) d)) :else (+ 4.0 (/ (- r g) d))))]
     (is (< 285.0 hue 305.0) (str "hue " hue))))
+
+(deftest pads-sharing-a-legacy-effect-key-end-each-other
+  (is (= {:fx-sparkle-red :sparkle :fx-confetti-3 :confetti :fx-stripe-pan :stripe :fx-pinstripe-2 :pinstripe}
+         (into {} (for [id [:fx-sparkle-red :fx-confetti-3 :fx-stripe-pan :fx-pinstripe-2]]
+                    [id (:effect-key (cue id))]))))
+  (let [[snapshot] (run [:fx-sparkle-red :fx-sparkle-purple :fx-confetti] [100])
+        phases (into {} (map (juxt :cue-id :phase)) (:instances snapshot))]
+    (is (not= :running (phases :fx-sparkle-red)) "the second sparkle ended the first")
+    (is (= [:running :running] (map phases [:fx-sparkle-purple :fx-confetti])))))

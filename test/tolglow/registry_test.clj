@@ -233,3 +233,12 @@
     (is (= :missing-cue (get-in missing [:collisions 0 :kind])))
     (is (= 2 (get-in recreated [:registry :cues "generated::red" :version])))
     (is (= 1 (get-in recreated [:registry :versions [:cues "generated::red" 1] :version])))))
+
+(deftest cue-effect-keys-validate
+  (let [cue {:id :c :version 1 :effect-id :e :params {}}
+        paths #(set (map :path (registry/validate-definition :cues (merge cue %))))]
+    (is (empty? (paths {:effect-key :sparkle :end-keys #{:movement}})))
+    (is (empty? (paths {:end-keys [:movement]})))
+    (is (contains? (paths {:effect-key "sparkle"}) [:effect-key]))
+    (is (contains? (paths {:end-keys :movement}) [:end-keys]))
+    (is (contains? (paths {:end-keys ["movement"]}) [:end-keys]))))
