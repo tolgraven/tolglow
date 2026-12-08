@@ -25,6 +25,7 @@
             [tolglow.rig.photometry :as photometry]
             [tolglow.rig.fog-calibration :as fog-scan]
             [tolglow.studio.debug-stream :as debug-stream]
+            [tolglow.studio.logging :as studio-logging]
             [tolglow.studio.observation-stream :as observation-stream]
             [tolglow.development :as development]
             [tolglow.development.workspace :as workspace]
@@ -391,6 +392,7 @@
   "Bind Studio to the selected show, returning the actual port (including port
   zero), the listener's `:agent-credential` and an idempotent shutdown function."
   [runtime {:keys [host port tls] :or {host "127.0.0.1" port 8500} :as options}]
+  (studio-logging/quiet-jetty!)
   (let [credential (access/listener-agent-credential options)
         options (assoc options :agent-credential credential)
         id (Object.)
