@@ -7,6 +7,7 @@
             [tolglow.bench-show :as bench]
             [tolglow.show :as show]
             [tolglow.studio :as studio]
+            [tolglow.studio.logging :as studio-logging]
             [tolglow.studio.projection :as projection]
             [tolglow.transit :as transit])
   (:import [java.lang.management ManagementFactory]
@@ -198,7 +199,13 @@
                      (.put commits (long frame) (System/nanoTime))))))
     (try
       (when (pos? client-count)
-        (reset! server (jetty/run-jetty (studio/handler runtime) {:host "127.0.0.1" :port 0 :join? false}))
+        ;; Studio's own listen! keeps Jetty's per-frame debug logging off.
+        (studio-logging/quiet-jetty!)
+        ;; The withheld-ACK client hears nothing until release; Jetty's default
+        ;; 30 s websocket idle timeout would close it during long runs.
+        (reset! server (jetty/run-jetty (studio/handler runtime)
+                                        {:host "127.0.0.1" :port 0 :join? false
+                                         :ws-idle-timeout (+ 60000 (* 2 (+ warmup samples) period-ms))}))
         (let [http (.build (.executor (HttpClient/newBuilder) executor))
               port (.getLocalPort (first (.getConnectors @server)))]
           (reset! http-client http)

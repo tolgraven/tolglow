@@ -92,19 +92,28 @@
 
 (defn- verify-output! [renders outputs warmup slots]
   (let [ready-by-slot (into {} (keep (fn [row]
-                                       (when (and (:ready-at-ms row) (not (neg? (:slack-ms row))))
-                                         [(:deadline-ms row) row]))) renders)
+                                       (when (:ready-at-ms row) [(:deadline-ms row) row]))) renders)
         measured (filter #(<= (inc warmup) (:slot %) (+ warmup slots)) outputs)
-        samples (keep :source-time-ms (filter :sink-at-ms measured))
-        sent (keep :sent-at-ms measured)]
-    (when-not (and (seq samples) (every? ready-by-slot samples)
-                   (every? (fn [{:keys [sent-at-ms deadline-ms]}]
-                             (or (nil? sent-at-ms) (< sent-at-ms (+ deadline-ms 25)))) measured)
-                   (every? true? (map <= samples (rest samples)))
-                   (every? true? (map #(>= (- %2 %1) 12.49) sent (rest sent)))
-                   (some #(some pos? (:sink-bytes %)) measured))
-      (throw (ex-info "Physical replay lost its on-time source, spacing or lit output"
-                      {:renders (count renders) :outputs (count measured) :deliveries (count sent)})))))
+        delivered (filter :sink-at-ms measured)
+        samples (keep :source-time-ms delivered)
+        sent (keep :sent-at-ms measured)
+        ;; On time, or late but ready before its own send: the scheduler
+        ;; still publishes such a sample (afterglow#254).
+        made-its-send? (fn [{:keys [source-time-ms sent-at-ms]}]
+                         (when-let [{:keys [slack-ms ready-at-ms]} (ready-by-slot source-time-ms)]
+                           (or (not (neg? slack-ms)) (<= ready-at-ms sent-at-ms))))
+        checks {:samples? (boolean (seq samples))
+                :sources-made-their-send? (every? made-its-send? (filter :source-time-ms delivered))
+                :sent-before-deadline? (every? (fn [{:keys [sent-at-ms deadline-ms]}]
+                                                 (or (nil? sent-at-ms) (< sent-at-ms (+ deadline-ms 25)))) measured)
+                :sources-in-order? (every? true? (map <= samples (rest samples)))
+                :spaced? (every? true? (map #(>= (- %2 %1) 12.49) sent (rest sent)))
+                :lit? (boolean (some #(some pos? (:sink-bytes %)) measured))}]
+    (when-not (every? true? (vals checks))
+      (throw (ex-info (str "Physical replay lost its on-time source, spacing or lit output: "
+                           (pr-str (keys (remove (comp true? val) checks))))
+                      {:renders (count renders) :outputs (count measured) :deliveries (count sent)
+                       :checks checks})))))
 
 (defn- run-case [name scene warmup slots delay-ms]
   (let [origin (System/nanoTime) clock #(/ (- (System/nanoTime) origin) 1.0e6)

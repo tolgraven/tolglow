@@ -2,16 +2,17 @@
   "Bounded Studio projection of a committed Afterglow frame."
   (:require [afterglow.render.frame :as render]
             [afterglow.render.photometry :as photometry]
-            [tolglow.rig.pixel-layout :as pixel-layout])
-  (:import [java.util PriorityQueue]))
+            [tolglow.rig.pixel-layout :as pixel-layout]))
 
 (def ^:private active-limit 128)
 
 (def ^:private idle-limit 16)
 
-(defn- emission-score [rich compact]
+(defn- emission-score
+  "A primitive `(fn ^double [^long index id])`: no boxing per target per frame."
+  [rich compact]
   (if rich
-    (fn [_ id]
+    (fn ^double [^long _ id]
       (let [{:keys [emitted-color channels]} (get rich id)
             level (if emitted-color (double (reduce max emitted-color)) 0.0)]
         (if (and (pos? level) (contains? channels :pan) (contains? channels :tilt))
@@ -23,41 +24,131 @@
           ^booleans valid (get-in fields [:emitted-color :valid])
           ^booleans pan (get-in fields [:pan :valid])
           ^booleans tilt (get-in fields [:tilt :valid])]
-      (fn [i _]
+      (fn ^double [^long i _]
         (if (and valid (aget valid i))
-          (let [base (* 3 (int i))
+          (let [base (* 3 i)
                 level (max (aget colors base) (aget colors (inc base)) (aget colors (+ base 2)))]
             (if (and (pos? level) pan tilt (aget pan i) (aget tilt i)) (+ 2.0 level) level))
           0.0)))))
 
-(defn- consider! [^PriorityQueue candidates limit level tie i]
-  ;; Only allocate a heap entry when it can survive the cutoff.
-  (let [full? (= limit (.size candidates))
-        weakest (when full? (.peek candidates))]
-    (when (or (not full?) (> level (double (first weakest)))
-              (and (== level (double (first weakest))) (> tie (long (nth weakest 1)))))
-      (when full? (.poll candidates))
-      (.add candidates [level tie i]))))
+(definterface Candidates
+  (^void offer [^double level ^long tie ^long index])
+  (^long size [])
+  (^long index [^long slot])
+  (^long popWeakest []))
 
-(defn- preview-indices [order score]
-  (if (<= (count order) idle-limit)
-    (range (count order))
-    (let [active (PriorityQueue.) fixed (PriorityQueue.)]
-      (dotimes [i (count order)]
-        (let [id (nth order i)
-              level (double (score i id))]
-          (when (pos? level)
-            (let [tie (hash id)]
-              (consider! active active-limit level tie i)
-              ;; Preserve some strip/static emitters even in a wall of movers.
-              (when (<= level 1.0) (consider! fixed idle-limit level tie i))))))
-      (let [lit (if (= active-limit (.size active))
-                  (into #{} (comp (map peek) (distinct) (take active-limit))
-                        (concat fixed (sort #(compare %2 %1) active)))
-                  (into #{} (map peek) active))]
-        (if (< (count lit) idle-limit)
-          (into lit (take (- idle-limit (count lit)) (remove lit (range idle-limit))))
-          lit)))))
+(definterface HeapSlots
+  (^void place [^long slot ^double level ^long tie ^long index])
+  (^boolean weaker [^long a ^long b])
+  (^void swapSlots [^long a ^long b])
+  (^void siftUp [^long slot])
+  (^void siftDown [^long slot]))
+
+;; Internal to this namespace: HeapSlots only exists so the heap's helpers
+;; take primitive arguments. A bounded min-heap over parallel primitive arrays, ordered by
+;; [level tie index] like Clojure's vector compare. The Studio projection
+;; scores every target on every streamed frame; boxed [level tie index] heap
+;; entries were the state stream's largest allocation (tolglow#298).
+(deftype CandidateHeap [^doubles levels ^longs ties ^longs indices ^long limit
+                        ^:unsynchronized-mutable ^long n]
+  Candidates
+  (size [_] n)
+  (index [_ slot] (aget indices slot))
+  (offer [this level tie index]
+    ;; Replace the weakest only when the new entry beats it on [level tie],
+    ;; so an exact tie keeps the entry that arrived first.
+    (cond
+      (< n limit)
+      (let [slot n]
+        (set! n (inc n))
+        (.place this slot level tie index)
+        (.siftUp this slot))
+      (or (> level (aget levels 0))
+          (and (== level (aget levels 0)) (> tie (aget ties 0))))
+      (do (.place this 0 level tie index)
+          (.siftDown this 0))))
+  (popWeakest [this]
+    (let [weakest (aget indices 0)
+          last-slot (dec n)]
+      (set! n last-slot)
+      (when (pos? last-slot)
+        (.place this 0 (aget levels last-slot) (aget ties last-slot) (aget indices last-slot))
+        (.siftDown this 0))
+      weakest))
+  HeapSlots
+  (place [_ slot level tie index]
+    (aset levels slot level) (aset ties slot tie) (aset indices slot index))
+  (weaker [_ a b]
+    (let [la (aget levels a) lb (aget levels b)]
+      (or (< la lb)
+          (and (== la lb)
+               (let [ta (aget ties a) tb (aget ties b)]
+                 (or (< ta tb) (and (== ta tb) (< (aget indices a) (aget indices b)))))))))
+  (swapSlots [this a b]
+    (let [level (aget levels a) tie (aget ties a) index (aget indices a)]
+      (.place this a (aget levels b) (aget ties b) (aget indices b))
+      (.place this b level tie index)))
+  (siftUp [this slot]
+    (loop [child slot]
+      (when (pos? child)
+        (let [parent (quot (dec child) 2)]
+          (when (.weaker this child parent)
+            (.swapSlots this child parent)
+            (recur parent))))))
+  (siftDown [this slot]
+    (loop [parent slot]
+      (let [left (inc (* 2 parent)) right (inc left)
+            weakest (if (and (< left n) (.weaker this left parent)) left parent)
+            weakest (if (and (< right n) (.weaker this right weakest)) right weakest)]
+        (when-not (== weakest parent)
+          (.swapSlots this parent weakest)
+          (recur weakest))))))
+
+(defn- primitive-score
+  "`score` as a primitive `(fn ^double [^long index id])`, wrapping an
+  ordinary fn so a boxed scorer still works, only slower."
+  ^clojure.lang.IFn$LOD [score]
+  (if (instance? clojure.lang.IFn$LOD score)
+    score
+    (fn ^double [^long index id] (double (score index id)))))
+
+(defn- candidate-heap [limit]
+  (CandidateHeap. (double-array limit) (long-array limit) (long-array limit) limit 0))
+
+(defn- preview-indices
+  "Indices of the targets Studio previews: the `active-limit` strongest
+  emitters, keeping the `idle-limit` strongest fixed (level <= 1) emitters
+  when movers saturate the selection, then low indices up to `idle-limit`.
+  A primitive `(fn ^double [^long index id])` `score` avoids boxing."
+  [order score]
+  (let [n (count order)]
+    (if (<= n idle-limit)
+      (range n)
+      (let [score (primitive-score score)
+            ^CandidateHeap active (candidate-heap active-limit)
+            ^CandidateHeap fixed (candidate-heap idle-limit)]
+        (dotimes [i n]
+          (let [id (nth order i)
+                level (.invokePrim score i id)]
+            (when (pos? level)
+              (let [tie (long (clojure.lang.Util/hasheq id))]
+                (.offer active level tie i)
+                ;; Preserve some strip/static emitters even in a wall of movers.
+                (when (<= level 1.0) (.offer fixed level tie i))))))
+        (let [lit (if (== active-limit (.size active))
+                    ;; Fixed emitters first, then movers strongest first.
+                    (let [by-strength (long-array active-limit)]
+                      (dotimes [k active-limit]
+                        (aset by-strength (- active-limit 1 k) (.popWeakest active)))
+                      (loop [lit (transient (into #{} (map #(.index fixed %)) (range (.size fixed))))
+                             k 0]
+                        (if (and (< k active-limit) (< (count lit) active-limit))
+                          (recur (conj! lit (aget by-strength k)) (inc k))
+                          (persistent! lit))))
+                    (into #{} (map #(.index active %)) (range (.size active))))]
+          (if (< (count lit) idle-limit)
+            (into lit (take (- idle-limit (count lit)) (remove lit (range idle-limit))))
+            lit))))))
 
 (defn brightness-gains
   "Compile optional full-white gains once when the installed rig changes."
@@ -68,14 +159,15 @@
 
 (defn- calibrated-score [score gains]
   (if (empty? gains) score
-    (fn [index id]
-      (let [raw (double (score index id))
-            mover? (> raw 1.0)
-            emitted (* (if mover? (- raw 2.0) raw) (double (get gains id 1.0)))]
-        ;; Keep both classes of score distinct even for gains greater than one.
-        (if (pos? emitted)
-          (+ (if mover? 2.0 0.0) (/ emitted (+ 1.0 emitted)))
-          0.0)))))
+    (let [score (primitive-score score)]
+      (fn ^double [^long index id]
+        (let [raw (.invokePrim score index id)
+              mover? (> raw 1.0)
+              emitted (* (if mover? (- raw 2.0) raw) (double (get gains id 1.0)))]
+          ;; Keep both classes of score distinct even for gains greater than one.
+          (if (pos? emitted)
+            (+ (if mover? 2.0 0.0) (/ emitted (+ 1.0 emitted)))
+            0.0))))))
 
 (defn values
   "Prefer emitting moving heads, then the brightest emitting pixels. Keep a
