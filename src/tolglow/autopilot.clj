@@ -11,9 +11,40 @@
             [tolglow.autopilot.signal :as signal]
             [tolglow.autopilot.scope :as scope]
             [tolglow.lighting-activity :as activity]
+            [tolglow.lighting-budget.agent-policy :as budget-policy]
             [tolglow.lighting-capacity :as capacity]))
 
 (def run-path [:extensions ::run])
+
+(def configured-by-path
+  "The agent session whose settings write the running autopilot follows (#901)."
+  [:extensions ::configured-by])
+
+(defn mark-configured
+  "Record who an :autopilot settings write came from. An agent's write marks
+  the autopilot as that agent's; an operator's write that switches it off
+  clears the mark, so the operator's next start is the operator's. Other
+  operator edits keep it: they tune the agent's run without taking it over."
+  [model source values]
+  (cond
+    (budget-policy/agent-source? source) (assoc-in model configured-by-path (select-keys source [:adapter :session-id]))
+    (false? (:enabled? values)) (update model :extensions dissoc ::configured-by)
+    :else model))
+
+(defn guard-command
+  "Wrap the show's command fn so an agent-configured autopilot's launches,
+  parameter writes and ends cannot raise a bound budget limit (#901): each
+  accepted result runs agent-policy/guard-result as the configuring agent.
+  The autopilot still issues them as itself. Removing its own instances when
+  it stops is never refused."
+  [model command]
+  (if-let [agent (get-in model configured-by-path)]
+    (fn [m payload time-ms]
+      (let [result (command m payload time-ms)]
+        (if (= :instance/remove (:op payload))
+          result
+          (budget-policy/guard-result m (assoc payload :source agent) result))))
+    command))
 
 (defn- run [model] (get-in model run-path))
 

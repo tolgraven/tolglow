@@ -2,7 +2,8 @@
   "An agent may not raise a lighting budget limit the operator bound to a cue
   parameter (#901): not by writing the parameter, launching or ending the cue,
   revising its definition, running a macro or applying a staged draft, directly
-  or from a scheduled step. Each path runs through the real show owner with a
+  or from a scheduled step, nor through auto, an energy-scene binding or the
+  energy autopilot it configured. Each path runs through the real show owner with a
   captured sink; the effective limit is read where Studio and the REPL read it,
   [:variables :lighting/budget :global]."
   (:require [afterglow.control.model :as control]
@@ -11,6 +12,8 @@
             [clojure.test :refer [deftest is testing]]
             [tolglow.composition :as composition]
             [tolglow.event-subscribers :as subscribers]
+            [tolglow.integrations.analysis :as analysis]
+            [tolglow.lighting-match :as matching]
             [tolglow.studio.actions :as registry-actions]
             [tolglow.knob-candidates :as knob-candidates]
             [tolglow.knob-presets :as knob-presets]
@@ -446,6 +449,129 @@
         (is (empty? (auto-refusals h)))
         (finally (show/stop! (:rt h)))))))
 
+(def ^:private scene-bound
+  "The operator's limit reads the target of the global-reference scene on :front."
+  {:cue-id "Lighting scene :front" :param matching/target-param :default 0.4})
+
+(defn- scene-harness []
+  (harness (-> (live-model)
+               (update-in [:rig :fixtures] (partial mapv #(assoc % :groups [:front])))
+               (assoc-in [:settings :lighting-budget :global :limit] scene-bound))))
+
+(defn- energy!
+  "Feed one second of a 100 Hz tone at `amplitude` through the real analyzer,
+  as captured audio arrives, then play a second of frames."
+  [h analyzer offset amplitude]
+  (let [t @offset
+        result (analysis/analyze @analyzer
+                 {:samples (double-array (map #(* amplitude (Math/sin (* % (/ (* 2 Math/PI 100) 48000)))) (range 48000)))
+                  :sample-rate 48000.0 :started-at-ms t :received-at-ms (+ t 1000.0)})
+        callbacks (show/audio-callbacks (:rt h))]
+    (swap! offset + 1000) (reset! analyzer (:state result))
+    ((:features! callbacks) (:features result))
+    ((:events! callbacks) (:events result))
+    (dotimes [_ 40] ((:tick! h)))))
+
+(defn- scene-generation [h]
+  (get-in (model h) [:extensions :tolglow.lighting-scenes/control :groups :front :generation]))
+
+(def ^:private energy-binding
+  {:op "save" :group-id "front" :target 0.9 :above 0.2 :below 0.08})
+
+(deftest energy-scenes-an-agent-saved-cannot-raise-a-bound-limit
+  (let [h (scene-harness) analyzer (atom (analysis/new-analyzer {:energy-event-ms 50})) offset (atom 0)
+        cross! (fn [] (energy! h analyzer offset 0.0) (energy! h analyzer offset 0.9))]
+    (try
+      (is (= :accepted (:status (submit-as! h :lighting-scene studio {:op :apply :group-id :front :target 0.5
+                                                                       :brightness-reference :global}))))
+      (is (= 0.5 (effective h)))
+      (testing "an agent's binding runs as the agent when audio energy crosses it"
+        (is (= :accepted (:status (tool! h "configure_energy_scene" energy-binding))))
+        (is (= {:agent.energy/front agent-source} (get-in (model h) [:event-subscribers :agent-owners])))
+        (cross!)
+        (is (= 1 (scene-generation h)) "the operator's scene stays")
+        (is (= 0.5 (effective h)))
+        (is (= :agent-budget-loosening (get-in (model h) [:event-subscribers :last-error :code]))
+            (pr-str (get-in (model h) [:event-subscribers :last-error])))
+        (is (= 1 (count (filter #(= :agent.energy/front (:subscriber-id %))
+                                (get-in (model h) [:variables :runtime :handler-faults]))))
+            "a refused crossing reports once, then waits for energy to fall below the rearm"))
+      (testing "an operator's unchanged save keeps the agent's owner; a changed one takes it over"
+        (let [saved (first (get-in (model h) [:event-subscribers :subscribers]))]
+          (is (= :accepted (:status (submit-as! h :event-subscriber studio {:op :save :subscriber saved}))))
+          (is (= agent-source (get-in (model h) [:event-subscribers :agent-owners :agent.energy/front])))
+          (is (= :accepted (:status (submit-as! h :event-subscriber studio
+                                                {:op :save :subscriber (assoc-in saved [:actions 0 :scene :target] 0.8)}))))
+          (is (nil? (get-in (model h) [:event-subscribers :agent-owners])))
+          (cross!)
+          (is (< 1 (scene-generation h)) "the operator's binding replaced the scene")
+          (is (= 0.8 (effective h)))))
+      (finally (show/stop! (:rt h))))))
+
+(deftest energy-scenes-an-operator-saved-may-raise-a-bound-limit
+  (let [h (scene-harness) analyzer (atom (analysis/new-analyzer {:energy-event-ms 50})) offset (atom 0)]
+    (try
+      (is (= :accepted (:status (submit-as! h :lighting-scene studio {:op :apply :group-id :front :target 0.5
+                                                                       :brightness-reference :global}))))
+      (is (= :accepted (:status (submit-as! h :event-subscriber studio
+                                            {:op :save :subscriber {:id :lift :match {:type :audio/energy}
+                                                                    :actions [{:op :lighting/scene
+                                                                               :scene {:op :vary :group-id :front :target 0.9}
+                                                                               :gate {:path [:data :audio/energy] :above 0.2 :below 0.08}}]}}))))
+      (energy! h analyzer offset 0.0)
+      (energy! h analyzer offset 0.9)
+      (is (< 1 (scene-generation h)))
+      (is (= 0.9 (effective h)))
+      (finally (show/stop! (:rt h))))))
+
+(def ^:private bright-autopilot
+  {:enabled? true :scope :global :targets {:brightness 1.0 :activity 0.0} :interval {:beats 1}})
+
+(defn- autopilot-harness
+  "No instance plays the limit cue, so the operator's limit is the binding's
+  0.3 default; the autopilot's only eligible look is the limit cue, at 0.8,
+  whose level it then raises."
+  []
+  (harness (-> (live-model)
+               (assoc-in [:settings :lighting-budget :global :limit :default] 0.3)
+               (assoc-in [:registry :effects :wash :params :level :default] 0.8)
+               (assoc-in [:registry :cues :other :auto?] false))))
+
+(defn- autopilot-peak [h]
+  (let [peak (atom 0.0)]
+    (dotimes [_ 200] (swap! peak max (effective h)))
+    @peak))
+
+(defn- autopilot-launches [h]
+  (into [] (keep #(when (and (= :limit-cue (:cue-id %)) (= :autopilot (get-in % [:source :adapter]))) (:id %)))
+        (vals (:instances (model h)))))
+
+(deftest energy-autopilots-an-agent-configured-cannot-raise-a-bound-limit
+  (testing "an autopilot an agent configured launches as itself but is admitted as that agent"
+    (let [h (autopilot-harness)]
+      (try
+        (is (= 0.3 (effective h)))
+        (is (= :accepted (:status (tool! h "configure_energy_autopilot" bright-autopilot))))
+        (is (= agent-source (get-in (model h) [:extensions :tolglow.autopilot/configured-by])))
+        (is (= 0.3 (autopilot-peak h)))
+        (is (empty? (autopilot-launches h)))
+        (is (= :agent-budget-loosening (get-in (model h) [:extensions :tolglow.autopilot/run :last-action :code]))
+            (pr-str (get-in (model h) [:extensions :tolglow.autopilot/run :last-action])))
+        (testing "an operator's edit keeps the mark; switching it off clears it"
+          (is (= :accepted (:status (submit-as! h :settings studio {:scope :autopilot :values {:step 0.2}}))))
+          (is (= agent-source (get-in (model h) [:extensions :tolglow.autopilot/configured-by])))
+          (is (= :accepted (:status (submit-as! h :settings studio {:scope :autopilot :values {:enabled? false}}))))
+          (is (nil? (get-in (model h) [:extensions :tolglow.autopilot/configured-by]))))
+        (finally (show/stop! (:rt h))))))
+  (testing "the same autopilot configured from Studio raises it"
+    (let [h (autopilot-harness)]
+      (try
+        (is (= :accepted (:status (submit-as! h :settings studio {:scope :autopilot :values bright-autopilot}))))
+        (is (nil? (get-in (model h) [:extensions :tolglow.autopilot/configured-by])))
+        (is (< 0.3 (autopilot-peak h)))
+        (is (seq (autopilot-launches h)))
+        (finally (show/stop! (:rt h)))))))
+
 (deftest definitions-cannot-raise-a-bound-limit
   (let [h (harness)]
     (try
@@ -581,9 +707,7 @@
 
 (def ^:private tool-coverage
   "How each agent tool meets the bound-limit check: the regression that
-  drives it, or why it cannot move a bound limit. :policy-gap names a tool
-  whose later launches run as the policy, not the agent; they are listed as
-  remaining work on #901."
+  drives it, or why it cannot move a bound limit."
   {"inspect_show" :reads "inspect_lighting" :reads "inspect_schedule" :reads "preview_look" :reads
    "inspect_connections" :reads
    ;; Sync, audio capture and frame presentation only; capacity, budget, fog
@@ -604,8 +728,8 @@
    "cancel_scheduled" :removes-own-events
    "set_lighting_budget" :settings-admit
    "set_lighting_scene" :admit-scene
-   "configure_energy_scene" :policy-gap
-   "configure_energy_autopilot" :policy-gap
+   "configure_energy_scene" `energy-scenes-an-agent-saved-cannot-raise-a-bound-limit
+   "configure_energy_autopilot" `energy-autopilots-an-agent-configured-cannot-raise-a-bound-limit
    "configure_auto" `auto-an-agent-configured-cannot-raise-a-bound-limit
    "run_action" `run-action-cannot-raise-a-bound-limit})
 
