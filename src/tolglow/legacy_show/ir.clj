@@ -132,6 +132,13 @@
   [value edge]
   (floor (fx/clamp (fx/add 1.0 (fx/subtract value edge)) 0.0 1.0)))
 
+(defn legacy-clamp
+  "`tolglow.util/clamp`: `high` when `value` >= `high`, else at least `low`.
+  It never faults when `low` > `high`, as an IR clamp does; then any value
+  below `high` gives `low`."
+  [value low high]
+  (fx/mix (maximum value low) high (at-least value high)))
+
 (defn smooth
   "Smoothstep of a value clamped to [0,1]."
   [t]
