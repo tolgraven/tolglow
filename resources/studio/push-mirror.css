@@ -1,0 +1,123 @@
+/* Push panel (#1439): Push 3 buttons in the colours their LEDs show now. */
+.push-mirror {
+  display: grid;
+  gap: var(--space-m);
+  padding: var(--space-xs);
+}
+
+.push-mirror__device {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  column-gap: var(--space-s);
+}
+
+.push-mirror__main {
+  display: grid;
+  gap: var(--space-s);
+}
+
+.push-mirror__session {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: var(--font-xs);
+  color: var(--fg-4);
+}
+
+.push-mirror__display {
+  display: grid;
+  gap: var(--space-3xs);
+}
+
+.push-mirror__display-row {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: var(--space-3xs);
+}
+
+.push-mirror__screen {
+  margin: 0;
+  padding: var(--space-xxs) var(--space-xs);
+  border-radius: var(--radius-xs);
+  background: var(--bg-0);
+  border: var(--line-width-hair) solid var(--line-color);
+  color: var(--fg-2);
+  font-size: var(--font-xs);
+}
+
+.push-mirror__scenes {
+  display: grid;
+  gap: var(--space-3xs);
+  width: 2.5rem;
+}
+
+.push-mirror__functions {
+  display: grid;
+  gap: var(--space-xs);
+}
+
+.push-mirror__group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3xs);
+}
+
+.push-mirror__key {
+  min-width: 3.5rem;
+  min-height: 1.75rem;
+  padding: var(--space-3xs) var(--space-xxs);
+  border: var(--line-width-hair) solid var(--line-color);
+  border-radius: var(--radius-xs);
+  background: var(--bg-2);
+  color: var(--fg-4);
+  font: inherit;
+  font-size: var(--font-xxs);
+  line-height: 1.1;
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out);
+}
+
+.push-mirror__display-row .push-mirror__key,
+.push-mirror__scenes .push-mirror__key {
+  min-width: 0;
+}
+
+/* A lit key glows in its LED colour, as the hardware does in a dark room. */
+.push-mirror__key--lit {
+  border-color: var(--key-color);
+  background: color-mix(in srgb, var(--key-color) 28%, var(--bg-2));
+  box-shadow: 0 0 .6em color-mix(in srgb, var(--key-color) 45%, transparent);
+  color: var(--fg-0);
+}
+
+.push-mirror__key:disabled {
+  cursor: default;
+}
+
+.push-mirror__key:not(:disabled):hover {
+  border-color: var(--fg-4);
+}
+
+.push-mirror__key:focus-visible {
+  outline: var(--line-width) solid var(--status-info);
+  outline-offset: var(--line-width-hair);
+}
+
+.push-mirror__label {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .push-mirror__key {
+    transition: none;
+  }
+}
+
+@media (pointer: coarse) {
+  .push-mirror__key {
+    min-height: var(--control-h);
+  }
+}

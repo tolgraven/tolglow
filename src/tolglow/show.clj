@@ -328,7 +328,7 @@
         held (into #{} (remove #(contains? admitted %)) (keys configs))]
     (cond-> video (seq held) (assoc :held-sources held))))
 
-(declare device-reconnect-view push-mode-view push-button-view controller-session-view controller-learn-view controller-learning? controller-learned! controller-learn-toggle! studio-intent-view studio-claimant push-save! save-show!)
+(declare device-reconnect-view push-mode-view push-button-view push-bindable-view controller-session-view controller-learn-view controller-learning? controller-learned! controller-learn-toggle! studio-intent-view studio-claimant push-save! save-show!)
 
 (defn project-snapshot [runtime {:keys [model output status modulation-view parameter-samples] :as snapshot}]
   (let [sources (parameter-sources/source-index model (assoc parameter-samples :diagnostics (:diagnostics modulation-view)))
@@ -480,6 +480,7 @@
                                    :device-reconnect (device-reconnect-view runtime)
                                    :push-modes (push-mode-view runtime)
                                    :push-buttons (push-button-view runtime)
+                                   :push-bindable (push-bindable-view runtime)
                                    :studio-intent (studio-intent-view runtime)
                                    :controller-sessions (controller-session-view runtime)
                                    :controller-learn (controller-learn-view runtime (now-ms runtime))
@@ -7012,6 +7013,16 @@
                              (when-let [shown (colors (:local @(:state device)))] [id shown]))))
                    @(:devices runtime))))
 
+(defn- push-bindable-view
+  "{session-id #{button-id}} for each connected Push 3: the buttons a
+  stored binding takes, which Studio's mirror offers to bind (#1439)."
+  [runtime]
+  (not-empty (into (sorted-map)
+                   (keep (fn [[id device]]
+                           (when-let [bindable (::push-bindable device)]
+                             (when-let [ids (bindable (:local @(:state device)))] [id ids]))))
+                   @(:devices runtime))))
+
 (def studio-claim-ms
   "How long a Studio tab's claim lasts without a renewal (#1415)."
   30000)
@@ -7624,7 +7635,8 @@
                      push-2-surface? (assoc ::push-mode-buttons (push-2-surface/mode-buttons options))
                      push-3-surface? (assoc ::push-mode-buttons (push-3-surface/mode-buttons options)
                                             ;; Button colours for Studio's mirror (#1439).
-                                            ::push-button-colors (push-3-surface/button-colors options))
+                                            ::push-button-colors (push-3-surface/button-colors options)
+                                            ::push-bindable push-3-surface/bindable-buttons)
                      ;; Sessions whose free controls learn and run stored bindings (#1326).
                      ;; Same test as the learn hook above.
                      (or push-2-surface? push-3-surface? (= :midi kind)) (assoc ::controller-kind kind)
