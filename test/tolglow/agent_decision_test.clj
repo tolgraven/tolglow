@@ -162,6 +162,7 @@
                                      :events [(set-mood "after" 4 1)]}
                               {:session "s" :scopes configure})]
           (is (= :accepted (:status ack)) (pr-str ack))
+          (is (= [:budget] (mapv :kind (:configured ack))) "the receipt says what each part did")
           (is (= 0.6 (get-in (budget rt) [:global :limit])))
           (is (some #{"after"} (upcoming rt)))))
       (testing "a repeated decision returns the first receipt and applies nothing twice"
@@ -177,7 +178,8 @@
                                      :events [(set-mood "never" 5 1)]}
                               {:session "s" :scopes configure})]
           (is (= :rejected (:status ack)) (pr-str ack))
-          (is (= [:configure 0] (get-in ack [:details :path] (:path ack))) (pr-str ack))
+          (is (= :agent-budget-loosening (:code ack)) "the part's own code is on the ack")
+          (is (= [:configure 0] (get-in ack [:details :path])) (pr-str ack))
           (is (= before (budget rt)))
           (is (not (some #{"never"} (upcoming rt))))))
       (testing "a failing schedule part rolls back the configure parts before it"
@@ -198,5 +200,25 @@
                                                           {:session "s" :scopes configure}))))
           (is (= #{:milliseconds}
                  (codes (decide-at! rt 80 {:id "c7" :configure [{:kind :auto :request {:enabled? true :interval {:ms 500}}}]}
-                                    {:session "s" :scopes configure}))))))
+                                    {:session "s" :scopes configure}))))
+          (is (= #{:milliseconds}
+                 (codes (decide-at! rt 85 {:id "c8" :configure [{:kind :auto :request {:enabled? true :interval-ms 500
+                                                                                     :launch {:duration-ms 200}}}]}
+                                    {:session "s" :scopes configure}))))
+          (doseq [[id parts] [["c9" ["budget"]] ["c10" [{:kind :budget :request "x"}]] ["c11" {:kind :budget}]
+                              ["c12" (vec (repeat 9 {:kind :budget :request {:limit 0.5}}))]]]
+            (is (= #{:invalid-configure} (codes (decide-at! rt 90 {:id id :configure parts} {:session "s" :scopes configure})))
+                (pr-str parts)))))
+      (testing "configure_auto's {:configuration ..} shape starts auto"
+        (let [ack (decide-at! rt 100 {:id "c13" :configure [{:kind :auto :request {:configuration {:enabled? true :interval {:bars 1}}}}]}
+                              {:session "s" :scopes configure})]
+          (is (= :accepted (:status ack)) (pr-str ack))
+          (is (true? (get-in @(:state rt) [:model :auto :enabled?])))))
+      (testing "a decision with a basis may configure: the basis is checked before the parts"
+        (let [model (:model @(:state rt))
+              record (wire/request-record "req-c" (wire/request-basis model {:adapter :agent :session-id "s"} "o-c"))
+              ack (decide-at! rt 110 {:id "c14" :configure [{:kind :budget :request {:limit 0.5}}]} {:session "s" :scopes configure
+                                                                                                    :record record})]
+          (is (= :accepted (:status ack)) (pr-str ack))
+          (is (= 0.5 (get-in (budget rt) [:global :limit])))))
       (finally (show/stop! rt)))))

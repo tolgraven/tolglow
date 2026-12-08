@@ -48,17 +48,30 @@
         :when (and (map? v) (contains? v :ms))]
     (into [part i] (if (vector? k) k [k]))))
 
-(def ^:private configure-timing
-  "A configure request's timing fields (auto's and the autopilot's)."
-  #{:interval :duration :window :at})
+(defn- ms-leaves
+  "Paths under value to millisecond timing: a {:ms ..} duration or a key
+  named ..-ms (auto's :interval-ms, a launch's :duration-ms)."
+  [path value]
+  (cond
+    (map? value) (concat (when (contains? value :ms) [path])
+                         (mapcat (fn [[k v]]
+                                   (if (and (keyword? k) (str/ends-with? (name k) "-ms"))
+                                     [(conj path k)]
+                                     (ms-leaves (conj path k) v)))
+                                 (dissoc value :ms)))
+    (sequential? value) (mapcat (fn [[i v]] (ms-leaves (conj path i) v)) (map-indexed vector value))
+    :else nil))
 
 (defn- configure-ms-paths [decision]
-  (for [[i part] (map-indexed vector (:configure decision))
+  (for [[i part] (map-indexed vector (when (sequential? (:configure decision)) (:configure decision)))
         :when (map? part)
-        [path v] (concat (when (map? (:at part)) [[[:at] (:at part)]])
-                         (for [[k v] (select-keys (:request part) configure-timing)] [[:request k] v]))
-        :when (and (map? v) (contains? v :ms))]
-    (into [:configure i] path)))
+        path (concat (ms-leaves [:configure i :at] (:at part))
+                     (when (map? (:request part)) (ms-leaves [:configure i :request] (:request part))))]
+    path))
+
+(def ^:private configure-limit
+  "The most configure parts one decision carries (show's own cap)."
+  8)
 
 (defn refusals
   "Host checks for decision from session with scope set, against the model,
@@ -79,11 +92,18 @@
         (for [[i e] (map-indexed vector events) :when (not-any? #(contains? e %) timing-keys)]
           {:path [:events i] :code :out-of-scope
            :message "An event without :at, :in, :grid or :delay needs the immediate scope"}))
+      (when (and (some? configure) (not (sequential? configure)))
+        [{:path [:configure] :code :invalid-configure :message "Configure parts are a vector"}])
+      (when (and (sequential? configure) (> (count configure) configure-limit))
+        [{:path [:configure] :code :invalid-configure
+          :message (str "A decision configures at most " configure-limit " things")}])
       (when (and (seq configure) (not (contains? scopes :configure)))
         [{:path [:configure] :code :out-of-scope :message "This session does not hold the configure scope"}])
-      (for [[i part] (map-indexed vector configure)
+      (for [[i part] (map-indexed vector (when (sequential? configure) configure))
             :let [kind (when (map? part) (some-> (:kind part) keyword))]
             refusal [(cond
+                       (not (map? part))
+                       {:code :invalid-configure :message "A configure part is a map {:kind :request :at}"}
                        (not (configure-kinds kind))
                        {:code :invalid-configure :message "A configure part is auto, autopilot, budget, lighting-scene or energy-scene"}
                        (and (:at part) (not= :auto kind))
@@ -111,7 +131,11 @@
         command-id (str session "/" (:id decision))
         command (cond-> {:op :schedule/decide :command-id command-id :decision-id (:id decision)
                          :source {:adapter :agent :session-id session}}
-                  (seq (:configure decision)) (assoc :configure (mapv #(update % :kind keyword) (:configure decision)))
+                  (seq (:configure decision))
+                  (assoc :configure (if (sequential? (:configure decision))
+                                      (mapv #(cond-> % (and (map? %) (some? (:kind %))) (update :kind keyword))
+                                            (:configure decision))
+                                      (:configure decision)))
                   (seq (:cancel decision)) (assoc :cancel (vec (:cancel decision)))
                   (seq (:move decision)) (assoc :move (vec (:move decision)))
                   (seq (:events decision)) (assoc :events (vec (:events decision))))

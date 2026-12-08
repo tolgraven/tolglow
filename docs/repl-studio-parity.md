@@ -2019,10 +2019,14 @@ kind is `:auto`, `:autopilot`, `:budget`, `:lighting-scene` or
 (`configure_auto`, `configure_energy_autopilot`, `set_lighting_budget`,
 `set_lighting_scene`, `configure_energy_scene`). Each part goes through its
 tool's owner message, so the budget and #901 policies apply unchanged, and a
-refused part refuses the decision with its path (`:path [:configure 0]`).
-Configure needs the `:configure` scope. Only auto may wait for a line (`:at`,
-as `configure_auto`'s); a timed budget, autopilot or scene part is refused as
-`:timed-configure-unsupported`.
+refused part refuses the decision with its own code on the ack (for example
+`:agent-budget-loosening`) and its path under `:details` (`[:configure 0]`).
+An accepted receipt lists what each part did under `:configured`. Configure
+needs the `:configure` scope, and a decision holds at most 8 parts. Only auto
+may wait for a line (`:at`); a timed budget, autopilot or scene part is
+refused as `:timed-configure-unsupported`. Auto takes `configure_auto`'s
+`{:configuration ..}` or the bare configuration. Millisecond timing anywhere
+in a request (`{:ms ..}`, `:interval-ms`, `:duration-ms`) is refused.
 
 ```clojure
 (decision/decide! runtime {:id "d3" :configure [{:kind :budget :request {:limit 0.6}}]
