@@ -92,21 +92,21 @@
 (def ^:private blackout (set-color :black))
 
 (def ^:private strobe-params
-  {:strobe-color (fx/parameter (colors/rgb :purple))
-   :strobe-rate [8.0 0.5 16.0] :strobe-duty [0.35 0.05 1.0]})
+  {:strobe-rate [8.0 0.5 16.0] :strobe-duty [0.35 0.05 1.0]})
 
 (defn- strobe
   "The page's `strobe`: `tolfx/color-strobe` at `level` (0-100) and
   `lightness` (percent) on a group. The legacy strobe drove each fixture's
   free-running strobe channel; this one gates the colour on the transport
   beat, `level`/100 of `:strobe-rate` flashes per beat, so it stays in time.
-  Lightness above 50 whitens `:strobe-color` (the legacy `:strobe-color`
-  show variable, purple). The dimmer goes to full."
-  [group level lightness]
+  The flash is white: `color-strobe` passed its colour under a key
+  `param/color` never read, and the page's percent lightness clamped to 1.
+  The dimmer goes to full."
+  [group level _lightness]
   (let [gate (ir/at-least (p :strobe-duty)
                           (ir/fract (fx/multiply ir/beat (p :strobe-rate) (/ level 100.0))))]
     {:targets (rig/resolve-name group)
-     :color (fx/multiply (fx/mix (p :strobe-color) white (max 0.0 (- (* 2.0 (/ lightness 100.0)) 1.0))) gate)
+     :color (fx/multiply white gate)
      :dimmer 1.0}))
 
 (defn- bloom-level
@@ -288,8 +288,11 @@
 ;; --------------------------------------------------------------- one-shots
 
 (def ^:private shoot-envelope
-  "`tolglow.cue/one-shot` faded its effect in over about a beat and ended it
-  after four."
+  "`tolglow.cue/one-shot` crossfaded from the lighting beneath into its
+  effect over about a beat and ended it after four. A native envelope can
+  only scale the cue's own colour, so the shoot fades in from black: the
+  look beneath drops out at launch. A colour crossfade needs an opacity
+  envelope, which the runtime does not have yet."
   {:attack {:beats 1} :release {:beats 1/4} :attributes [:color]})
 
 (defn- shoot [id name options & layers]

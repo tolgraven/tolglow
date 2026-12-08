@@ -2,6 +2,7 @@
   (:require [clojure.test :refer [deftest is testing]]
             [tolglow.effects :as fx]
             [tolglow.legacy-show :as legacy]
+            [tolglow.legacy-show.colors :as colors]
             [tolglow.legacy-show.rig :as rig]
             [tolglow.registry :as registry]
             [tolglow.show :as show]))
@@ -49,7 +50,7 @@
   #{:fx-bloom-black :fx-bloom-keyhole :fx-bloom-keyhole-held :fx-bloom-keyhole-mods :fx-bloom-reverse})
 
 (def ^:private static
-  "Cues whose band never moves: the held bloom sits at `:max`, the reverse
+  "Cues whose band never moves: the held bloom sits at `:min`, the reverse
   bloom at the `:fraction` its pad's velocity set."
   #{:fx-bloom-held-halo :fx-bloom-reverse})
 
@@ -82,7 +83,7 @@
                             :fx-bloom-keyhole :fx-bloom-moving-mini :fx-sparkle-red :fx-confetti-4
                             :fx-pinstripe-3 :fx-stripe-pan]]
                     [id (:priority (cue id))]))))
-  (is (= #{:fx-bloom-keyhole-held :fx-bloom-reverse}
+  (is (= #{:fx-bloom-reverse}
          (set (keep (fn [{:keys [cue-id]}] (when (= :held (:launch-mode (cue cue-id))) cue-id)) (vals cells)))))
   (is (= "#ff4500" (:swatch (cue :fx-confetti-4))))
   (is (= ["#ff0000" "#ff0000" "#ff0000"] (map (comp :swatch cue) [:fx-confetti :fx-confetti-2 :fx-confetti-3]))))
@@ -108,21 +109,30 @@
   ;; Minis: distances 4.24 (1 and 3), 3.0 (2) and 0.2 (4) from the X/Y origin;
   ;; the sine starts at :min 0 on the transport's beat 0 and reaches :max 1 at beat 2.
   (let [[start peak] (run [:fx-bloom-moving-mini] [0 (Math/round (* 2 beat-ms))])
-        green [0.0 1.0 0.0] dark [0.0 0.0 0.0]]
+        green (colors/rgb :green) dark [0.0 0.0 0.0]]
     (is (= [dark dark dark green] (map #(color start %) [:moving-mini-1 :moving-mini-2 :moving-mini-3 :moving-mini-4])))
     (is (= [green dark green dark] (map #(color peak %) [:moving-mini-1 :moving-mini-2 :moving-mini-3 :moving-mini-4])))
     (is (= (set (rig/resolve-name :moving-mini))
            (set (get-in @model [:registry :effects :fx-bloom-moving-mini :targets])))
         "The bloom only touches its own group")))
 
-(deftest a-keyhole-bloom-dims-everything-outside-its-window
-  (let [[start peak] (run [:test-base :fx-bloom-keyhole] [0 (Math/round (* 2 beat-ms))])
-        base [0.6 0.8 1.0] dimmed (mapv #(* 0.2 %) base)
-        close? (fn [a b] (< (reduce + (map #(Math/abs (- %1 %2)) a b)) 1.0e-9))]
-    (is (close? base (color start :moving-2)) "Near the centre at beat 0")
-    (is (close? dimmed (color start :wash-8)))
-    (is (close? dimmed (color peak :moving-2)))
-    (is (close? base (color peak :wash-8)) "The furthest head at beat 2")))
+(deftest a-keyhole-bloom-darkens-only-its-halo
+  ;; As tolglow.fx/bloom drew it: the window and everything past the halo keep
+  ;; the lighting beneath; the halo darkens by at most 20%.
+  (let [snapshots (run [:test-base :fx-bloom-keyhole] (range 0 8000 50))
+        base [0.6 0.8 1.0]
+        ratios (for [s snapshots id rig/all-fixtures] (/ (second (color s id)) 0.8))]
+    (is (= base (color (first snapshots) :moving-2)) "Inside the window at beat 0")
+    (is (= base (color (first snapshots) :wash-8)) "Past the halo at beat 0")
+    (is (every? #(<= 0.799 % 1.0000001) ratios) "Never darker than 80% of the lighting beneath")
+    (is (some #(< 0.8 % 0.99) ratios) "Heads crossing the halo darken part way")))
+
+(deftest the-held-bloom-sits-at-min
+  ;; param/auto-vm bound "held" to a missing level, 0, clamped to :min..:max.
+  (let [[s] (run [:fx-bloom-held-halo] [100])
+        purple (colors/rgb :purple)]
+    (is (= purple (color s :moving-2)) "moving-2 sits 0.05 from the centre")
+    (is (= [0.0 0.0 0.0] (color s :wash-1)) "wash-1 is the furthest head")))
 
 (deftest a-black-bloom-darkens-the-lighting-beneath
   (let [[start peak] (run [:test-base :fx-bloom-black] [0 (Math/round (* 2 beat-ms))])]
@@ -143,32 +153,64 @@
     (testing "a spark starts at the colour and fades out"
       (let [red (fn [frame] (map first frame))
             peaks (filter pos? (mapcat red a))]
-        (is (< 0.75 (apply max peaks)))
+        (is (< 0.6 (apply max peaks)) "Red, saturation capped then cut by 0.3")
         (is (< (apply min peaks) 0.2))))))
 
 (deftest pinstripe-columns-alternate-colours-and-move-each-step
   ;; wash-1 (X -4.2) and wash-2 (X -3.0) are neighbouring columns; a step is 4 beats.
   (let [[a b] (run [:fx-pinstripe-2] [100 (Math/round (+ 100 (* 4 beat-ms)))])
-        blue [0.0 0.0 1.0] red [1.0 0.0 0.0]]
+        blue (colors/rgb :blue) red (colors/rgb :red)]
     (is (= #{blue red} (set [(color a :wash-1) (color a :wash-2)])))
     (is (= (color a :wash-1) (color a :wash-3)) "Every other column matches")
     (is (= [(color a :wash-2) (color a :wash-1)] [(color b :wash-1) (color b :wash-2)]) "The next step swaps them")))
 
-(deftest stripes-point-alternate-columns-in-alternate-directions
+(defn- launched-at
+  "Directions 100 ms after launching `cue-id` at `launch-ms` into the transport."
+  [cue-id launch-ms]
+  (let [runtime (show/create-runtime {:model @model :workspace-options nil})]
+    (try
+      (show/tick! runtime launch-ms)
+      (let [receipt (show/submit! runtime {:op :cue/launch :cue-id cue-id :source source})]
+        (show/tick! runtime (+ launch-ms 1))
+        (is (= :accepted (:status (deref receipt 1000 :no-answer))))
+        (show/tick! runtime (+ launch-ms 100))
+        (into {} (for [id rig/moving-heads]
+                   [id (mapv #(/ (Math/round (* 1000.0 %)) 1000.0)
+                             (get-in (show/snapshot runtime) [:output :values id :direction]))])))
+      (finally (show/stop! runtime)))))
+
+(deftest stripes-point-alternate-columns-at-tilt-10-and-45
   ;; :moving-mini-1 (X -3.0) and :moving-2 (X 0.2) fall in different stripes.
-  (let [[s] (run [:fx-stripe-pan] [100])
-        pan (fn [id] (get-in s [:output :values id :direction 0]))]
-    (is (< 0.4 (pan :moving-mini-1)) "Stripe 1 starts on the second value, pan 30")
-    (is (< (pan :moving-2) -0.4) "Stripe 0 on the first, pan -30")
-    (is (= (pan :moving-2) (pan :moving-mini-3)))))
+  ;; cue/stripe ignored the page's values, so both pads tilt 10 and 45.
+  (let [at-zero (launched-at :fx-stripe-pan 0)
+        tilt-down (fn [id] (- (get-in at-zero [id 1])))]
+    (is (< 0.6 (tilt-down :moving-mini-1)) "Stripe 1 starts on the second value, tilt 45")
+    (is (< 0.1 (tilt-down :moving-2) 0.25) "Stripe 0 on the first, tilt 10")
+    (is (= (get at-zero :moving-2) (get at-zero :moving-mini-3)))
+    (is (= at-zero (launched-at :fx-stripe-pan (Math/round (* 6 beat-ms))))
+        "The pattern starts from launch, not from the transport")
+    (is (= (launched-at :fx-stripe-tilt 0) at-zero) "Both stripe pads do the same")))
 
-(defn- hue-degrees [[r g b]]
-  (let [hi (max r g b) d (- hi (min r g b))
-        h (cond (= hi r) (mod (/ (- g b) d) 6.0) (= hi g) (+ 2.0 (/ (- b r) d)) :else (+ 4.0 (/ (- r g) d)))]
-    (* 60.0 h)))
+(deftest confetti-flakes-last-their-duration-plus-a-beat
+  ;; Legacy kept a flake while now <= born + duration: one-beat flakes show for two.
+  (let [snapshots (run [:fx-confetti] (range 0 12000 50) {:fx-confetti {:params {:min-dur 1.0 :max-dur 1.0}}})
+        runs (for [id rig/all-fixtures
+                   run (partition-by identity (map #(color % id) snapshots))
+                   :when (some pos? (first run))]
+               (count run))
+        frames-per-beat (/ beat-ms 50.0)
+        saturation (fn [c] (let [hi (apply max c) lo (apply min c)]
+                             (if (zero? hi) 0.0 (/ (- hi lo) (- 1.0 (Math/abs (- (+ hi lo) 1.0)))))))]
+    (is (< 10 (count runs)))
+    (is (< (* 1.5 frames-per-beat) (apply max runs) (* 2.1 frames-per-beat)))
+    (is (every? #(<= (saturation %) 0.7501)
+                (filter #(some pos? %) (mapcat (fn [s] (map #(color s %) rig/all-fixtures)) snapshots)))
+        "Saturation stays under color/create's 0.75 cap")))
 
-(deftest confetti-flakes-take-hues-from-their-range
-  (let [snapshots (run [:fx-confetti] (range 0 8000 250))
-        flakes (filter #(some pos? %) (mapcat (fn [s] (map #(color s %) rig/all-fixtures)) snapshots))]
-    (is (< 20 (count flakes)))
-    (is (every? #(<= 209.9 (hue-degrees %) 260.1) flakes) "Between :min-hue 210 and :max-hue 260 degrees")))
+(deftest sparkle-purple-turns-its-hue-by-radians
+  ;; (color/h 0.30 :purple) rotated the hue by 0.30 rad, about 17 degrees.
+  (let [purple (get-in @model [:registry :effects :fx-sparkle-purple :params :color :default])
+        [r g b] purple
+        hi (max r g b) d (- hi (min r g b))
+        hue (* 60.0 (cond (= hi r) (mod (/ (- g b) d) 6.0) (= hi g) (+ 2.0 (/ (- b r) d)) :else (+ 4.0 (/ (- r g) d))))]
+    (is (< 285.0 hue 305.0) (str "hue " hue))))

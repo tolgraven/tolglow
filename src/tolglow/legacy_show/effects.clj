@@ -143,36 +143,22 @@
       "sine" (ir/lerp (p :min) (p :max) (ir/unit-sine cycles))
       "sawtooth" (ir/lerp (p :min) (p :max) (ir/unit-saw cycles))
       "random" (ir/lerp (p :min) (p :max) (ir/random-steps cycles 0.25 (p :seed)))
-      ;; `auto-vm` bound "held" to a missing level, 255, clamped to `:max`.
-      "held" (p :max))))
+      ;; `auto-vm` bound "held" to a missing level, 0, clamped to `:min`..`:max`.
+      "held" (p :min))))
 
 (defn- oscillator-params [param-type]
   (case param-type
-    "held" {:max [1.0 0.0 1.0]}
+    "held" {:min [0.0 0.0 1.0] :max [1.0 0.0 1.0]}
     (cond-> (merge beats-cycles {:min [0.0 0.0 1.0] :max [1.0 0.0 1.0]})
       (= "random" param-type) (assoc :seed [0.0 0.0 9999.0]))))
 
 (def ^:private mod-params
   "The template `:hue-mod`, `:saturation-mod` and `:lightness-mod` variables.
-  Their legacy starts (0.30, -0.10, -0.7) lay outside their own ranges; the
-  hue and lightness starts are clamped to them."
+  The legacy bloom never read them (the code using them was commented out),
+  so they are knobs that change nothing, kept so the pads show the same
+  controls. Their legacy starts (0.30, -0.10, -0.7) lay outside their own
+  ranges; the hue and lightness starts are clamped to them."
   {:hue-mod [0.18 -0.18 0.18] :saturation-mod [-0.1 -0.3 0.3] :lightness-mod [-0.3 -0.3 0.3]})
-
-(defn- hsl-params
-  "The bloom colour as hue (turns), saturation and lightness parameters, so
-  the mods can turn it."
-  [color]
-  (let [[h s l] (colors/hsl color)]
-    {:hue [h 0.0 1.0] :saturation [s 0.0 1.0] :lightness [l 0.0 1.0]}))
-
-(defn- modded-color
-  "The bloom colour turned by the mods times the head's distance `d`, as the
-  legacy bloom's colour function meant to. The options scale each mod
-  variable to turns or a fraction (1 when it already is one)."
-  [d {:keys [hue saturation lightness] :or {hue 1.0 saturation 1.0 lightness 1.0}}]
-  (hsl-rgb (fx/add (p :hue) (fx/multiply (p :hue-mod) hue d))
-           (fx/clamp (fx/add (p :saturation) (fx/multiply (p :saturation-mod) saturation d)))
-           (fx/clamp (fx/add (p :lightness) (fx/multiply (p :lightness-mod) lightness d)))))
 
 (defn- bloom-light
   "A coloured band, blended by maximum over the lighting beneath."
@@ -187,20 +173,24 @@
   (look id {:name name :targets targets :params params :layer (filter-layer :multiply) :post-effect? true}
         (fx/color (fx/mix [1.0 1.0 1.0] color level))))
 
+(defn- halo-level
+  "The legacy keyhole's halo weight: 0 inside the band and beyond the halo,
+  rising from 0 at the halo's outer edge to 1 at the band's edge."
+  [d fraction width halo]
+  (let [raw (fx/subtract 1.0 (fx/divide (fx/subtract (ir/absolute (fx/subtract d fraction))
+                                                     (fx/multiply 0.5 width))
+                                        (fx/add (fx/multiply halo width) 1.0e-4)))]
+    (fx/multiply (fx/clamp raw) (fx/subtract 1.0 (ir/at-least raw 1.0)))))
+
 (defn- bloom-keyhole
-  "A window onto the lighting beneath: outside the band the colour dims by
-  `keyhole-opacity`, fading across the halo. With mods, the colour inside the
-  window turns hue, desaturates and darkens by the mods times the head's
-  distance (the colour grade can only take saturation and light away)."
-  [id {:keys [name targets params mods?]} d level strength]
-  (let [inside (fx/mix (- 1.0 keyhole-opacity) 1.0 level)
-        mod (fn [k] (fx/multiply (p k) d level))
-        lose (fn [k] (ir/maximum (fx/subtract 0.0 (mod k)) 0.0))
-        dim (fx/subtract 1.0 (fx/multiply inside (if mods? (fx/subtract 1.0 (lose :lightness-mod)) 1.0)))]
-    (look id {:name name :targets targets :params params :layer (filter-layer :color-grade) :post-effect? true}
-          (fx/color (fx/rgb (fx/multiply dim strength)
-                            (if mods? (fx/multiply (lose :saturation-mod) strength) 0.0)
-                            (if mods? (ir/fract (fx/multiply (mod :hue-mod) strength)) 0.0))))))
+  "The legacy keyhole, as `tolglow.fx/bloom` really drew it: the window and
+  everything past the halo keep the lighting beneath; across the halo it
+  fades toward black by `halo-level` times 1 - `keyhole-opacity`, at most
+  20%, darkest at the band's edge. `strength` (`:alpha`) scales that."
+  [id {:keys [name targets params]} halo strength]
+  (look id {:name name :targets targets :params params :layer (filter-layer :multiply) :post-effect? true}
+        (fx/color (fx/multiply [1.0 1.0 1.0]
+                               (fx/subtract 1.0 (fx/multiply halo (- 1.0 keyhole-opacity) strength))))))
 
 (defn bloom
   "`tolglow.cue/bloom`: a band of `color` sweeping out from the centre of the
@@ -208,51 +198,52 @@
   `param-type` between `:min` and `:max`. Options as the legacy builder:
   `:halo?` adds a `:halo` variable (0.15 widths; without it the halo is the
   bloom's 0.5), `:keyhole?` makes it a window onto the lighting beneath,
-  `:mods?` turns the colour by distance. A black bloom darkens what is
-  beneath."
+  `:mods?` adds the mod knobs, which the legacy bloom never read. A black
+  bloom darkens what is beneath."
   [id group color {:keys [param-type halo? keyhole? mods?] :or {param-type "sine"}}]
   (let [targets (rig/resolve-name group)
         d (distance targets)
+        halo (if halo? (p :halo) default-halo)
+        fraction (oscillator param-type)
         params (cond-> (merge (oscillator-params param-type) {:width [0.25 0.0 1.0] :alpha alpha})
                  halo? (assoc :halo [0.15 0.0 1.0])
                  mods? (merge mod-params)
-                 (and mods? (not keyhole?)) (merge (hsl-params color))
-                 (not (or mods? keyhole?)) (assoc :color (fx/parameter (colors/rgb color))))
-        level (band d (oscillator param-type) (p :width) (if halo? (p :halo) default-halo))
+                 (not keyhole?) (assoc :color (fx/parameter (colors/rgb color))))
         spec {:name (str (if group (name group) "All") " bloom (" param-type ")") :targets targets
-              :params params :mods? mods?}]
+              :params params}]
     (cond
-      keyhole? (bloom-keyhole id spec d level (p :alpha))
-      (= :black color) (bloom-darken id spec (p :color) (fx/multiply level (p :alpha)))
-      mods? (bloom-light id spec (modded-color d {}) (fx/multiply level (p :alpha)))
-      :else (bloom-light id spec (p :color) (fx/multiply level (p :alpha))))))
+      keyhole? (bloom-keyhole id spec (halo-level d fraction (p :width) halo) (p :alpha))
+      (= :black color) (bloom-darken id spec (p :color) (fx/multiply (band d fraction (p :width) halo) (p :alpha)))
+      :else (bloom-light id spec (p :color) (fx/multiply (band d fraction (p :width) halo) (p :alpha))))))
 
 (def bloom-mod
   "\"Bloom mod\" (`:bloom-tol`): a 0.2-wide band jumping to a random place in
-  the nearer half every beat, in medium purple turned by its own mods, given
-  in degrees and percent."
+  the nearer half every beat, in medium purple. Its mod knobs (degrees and
+  percent) did nothing in the legacy bloom and do nothing here."
   (let [d (distance rig/all-fixtures)
         fraction (fx/multiply 0.5 (ir/random-steps (ir/accumulator :bloom 1.0) 0.25 (p :seed)))]
     (bloom-light :fx-bloom-mod
                  {:name "Bloom mod" :targets rig/all-fixtures
-                  :params (merge (hsl-params :mediumpurple)
-                                 {:hue-mod [50.0 -180.0 180.0] :lightness-mod [-5.0 -50.0 50.0]
-                                  :saturation-mod [10.0 -50.0 50.0] :seed [0.0 0.0 9999.0]})}
-                 (modded-color d {:hue (/ 1.0 360.0) :saturation 0.01 :lightness 0.01})
+                  :params {:color (fx/parameter (colors/rgb :mediumpurple))
+                           :hue-mod [50.0 -180.0 180.0] :lightness-mod [-5.0 -50.0 50.0]
+                           :saturation-mod [10.0 -50.0 50.0] :seed [0.0 0.0 9999.0]}}
+                 (p :color)
                  (band d fraction 0.2 default-halo))))
 
 (def bloom-stripe
-  "\"Bloom stripe 2\" (`:bloom-stripe-2`): a sine-swept band in sea green
-  turned by the mods, its width a new random value between 0.02 and 0.2 every
-  beat, and the whole effect as bright as the band is far out."
+  "\"Bloom stripe 2\" (`:bloom-stripe-2`): a sine-swept band in sea green, its
+  width a new random value between 0.02 and 0.2 every beat, and the whole
+  effect as bright as the band is far out. The mod knobs do nothing, as in
+  the legacy bloom."
   (let [d (distance rig/all-fixtures)
         fraction (ir/lerp (p :min) (p :max) (ir/unit-sine (ir/accumulator :bloom (ir/ratio))))
         width (ir/lerp 0.02 0.2 (ir/random-steps (ir/accumulator :width 1.0) 0.25 (p :seed)))]
     (bloom-light :fx-bloom-stripe-2
                  {:name "Bloom stripe 2" :targets rig/all-fixtures
-                  :params (merge beats-cycles {:min [0.0 0.0 1.0] :max [1.0 0.0 1.0] :seed [0.0 0.0 9999.0]}
-                                 mod-params (hsl-params :seagreen))}
-                 (modded-color d {})
+                  :params (merge beats-cycles {:min [0.0 0.0 1.0] :max [1.0 0.0 1.0] :seed [0.0 0.0 9999.0]
+                                               :color (fx/parameter (colors/rgb :seagreen))}
+                                 mod-params)}
+                 (p :color)
                  (fx/multiply (band d fraction width default-halo) fraction))))
 
 (def bloom-keyhole-sine
@@ -262,7 +253,7 @@
     (bloom-keyhole :fx-bloom-keyhole
                    {:name "Bloom keyhole" :targets rig/all-fixtures
                     :params (merge beats-cycles {:min [0.0 0.0 1.0] :max [1.0 0.0 1.0] :width [0.3 0.0 1.0]})}
-                   d (band d (oscillator "sine") (p :width) default-halo) 1.0)))
+                   (halo-level d (oscillator "sine") (p :width) default-halo) 1.0)))
 
 (def bloom-reverse
   "`:bloom-reverse-tol`, a held pad: a black band at `:fraction`, which the
@@ -277,20 +268,21 @@
 ;; ---------------------------------------------------------------- confetti
 
 (def ^:private confetti-ages
-  "Steps looked back, in two layers of eight: a flake lives at most
-  `:max-dur` steps (up to 16). One expression for all sixteen would pass the
-  compiler's 4096-node limit."
-  [(range 15 7 -1) (range 7 -1 -1)])
+  "Steps looked back, in layers of at most eight: a flake shows for its
+  duration plus the beat it was born on, so up to 17 steps. One expression
+  for all of them would pass the compiler's 4096-node limit."
+  [(range 16 15 -1) (range 15 7 -1) (range 7 -1 -1)])
 
 (def confetti
   "`tolglow.fx/confetti` through `tolglow.cue/confetti`: every beat between
-  `:min-add` and `:max-add` heads take a flake, all of one random hue between
-  `:min-hue` and `:max-hue` degrees, each with its own saturation between
-  `:min-sat` and `:max-sat` percent and its own lightness, held for
-  `:min-dur` to `:max-dur` beats. Newer flakes cover older ones. A head takes
-  a flake with probability flakes / heads, so the count per beat varies
-  around the drawn number. Draws hash the head, the beat and `:seed`. Flakes
-  eight or more beats old sit in a layer beneath, blended by maximum."
+  `:min-add` and `:max-add` heads take a flake, all of one hue and each with
+  its own lightness, held for the beat it was born on plus `:min-dur` to
+  `:max-dur` beats. As in the legacy code the hue and saturation knobs barely
+  matter: the hue (degrees on the page, read as turns) wraps to a random one
+  and saturation sits at the 0.75 cap. Newer flakes cover older ones. A head
+  takes a flake with probability flakes / heads, so the count per beat varies
+  around the drawn number. Draws hash the head, the beat and `:seed`. Older
+  layers sit beneath, blended by maximum."
   (let [n (double (count rig/all-fixtures))
         step (ir/floor ir/beat)
         flake (fn [age]
@@ -303,9 +295,14 @@
                       duration (fx/add (p :min-dur)
                                        (ir/floor (fx/multiply (own 2.2) (fx/add 0.999 (ir/maximum (fx/subtract (p :max-dur) (p :min-dur)) 0.0)))))
                       alive (fx/multiply (ir/at-least (fx/divide count n) (fx/add (own 0.0) 1.0e-9))
-                                         (ir/at-least duration (+ age 1.0)))
-                      color (hsl-rgb (fx/divide (ir/lerp (p :min-hue) (p :max-hue) (shared 3.3)) 360.0)
-                                     (fx/divide (ir/lerp (p :min-sat) (p :max-sat) (own 4.4)) 100.0)
+                                         (ir/at-least duration age))
+                      ;; Legacy passed the hue straight to thi.ng's hsla, which reads it in
+                      ;; turns, so the page's degrees wrap to a random hue. Saturation was
+                      ;; clamped to [0,1] (the page's percents all reach 1), then capped at
+                      ;; `colors/saturation-cap` by `color/create`.
+                      color (hsl-rgb (ir/fract (ir/lerp (p :min-hue) (p :max-hue) (shared 3.3)))
+                                     (ir/minimum colors/saturation-cap
+                                                 (fx/clamp (ir/lerp (fx/clamp (p :min-sat)) (fx/clamp (p :max-sat)) (own 4.4))))
                                      (fx/add 0.38 (fx/multiply 0.25 (own 5.5))))]
                   [alive color]))
         layer (fn [ages]
@@ -335,7 +332,7 @@
   "Weight of each of `n` values for stripe `i` at the step-faded index: stripe
   i shows value (step - i) mod n, crossing to the next over `:fade`."
   [n i]
-  (let [index (ir/step-fade (ir/accumulator :stripe (ir/ratio)) (p :fade))
+  (let [index (ir/step-fade (ir/accumulator :stripe (ir/ratio) {:from :launch}) (p :fade))
         w (ir/wrap (fx/subtract index (double i)) (double n))]
     (vec (for [j (range n)]
            (if (zero? j) (fx/add (ir/select w 0.0) (ir/select w (double n))) (ir/select w (double j)))))))
@@ -360,8 +357,9 @@
 (defn stripe
   "`tolglow.cue/stripe`: the moving heads in alternate columns point in
   alternate pan/tilt directions (degrees, Afterglow's show-space convention),
-  swapping every `beats / cycles` beats. `pan-tilts` are the values the page
-  passed."
+  swapping every `beats / cycles` beats from launch. `cue/stripe` ignored
+  the values its page passed and always used tilt 10 and 45, so both stripe
+  pads get those."
   [id label pan-tilts]
   (let [n (count pan-tilts)
         moving (set rig/moving-heads)]
@@ -456,7 +454,7 @@
            (prio 20 {:name "Bloom black" :color :black :tags [:color]})
            "tolglow.cue/bloom nil, :black")
      (cell [6 7] (bloom :fx-bloom-keyhole-held nil :purple {:keyhole? true})
-           (prio 1000 {:name "Bloom keyhole (held)" :color :purple :tags [:color] :launch-mode :held})
+           (prio 1000 {:name "Bloom keyhole (held)" :color :purple :tags [:color]})
            "tolglow.cue/bloom nil, :purple, :held true, :keyhole? true, :priority 1000")
      (skip [6 4] "cue :bloom-link2-strip, tolglow.fx/bloom ledstrips" no-strips)
      (cell [6 0] bloom-mod (prio 2001 {:name "Bloom mod" :color :seagreen :tags [:color]})
@@ -481,7 +479,7 @@
      (cell [4 1] (stripe :fx-stripe-tilt "Stripe tilt" [[0.0 10.0] [0.0 45.0]])
            (prio 0 {:name "Stripe tilt" :color :aquamarine :tags [:movement]})
            "tolglow.cue/stripe nil, pan/tilt [0 10] [0 45]")
-     (cell [4 2] (stripe :fx-stripe-pan "Stripe pan" [[-30.0 0.0] [30.0 0.0]])
+     (cell [4 2] (stripe :fx-stripe-pan "Stripe pan" [[0.0 10.0] [0.0 45.0]])
            (prio 0 {:name "Stripe pan" :color :aquamarine :tags [:movement]})
            "tolglow.cue/stripe nil, pan/tilt [-30 0] [30 0]")
      (cell [4 3] (pinstripe :fx-pinstripe-2 [:blue :red])

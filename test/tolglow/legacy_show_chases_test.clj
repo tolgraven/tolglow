@@ -73,8 +73,10 @@
   [colors]
   (and (= 2 (count colors)) (contains? colors dark)))
 
-(defn- strobe-color [lightness]
-  (rounded (mapv #(+ (* %1 (- 1.0 %2)) %2) (colors/rgb :purple) (repeat (max 0.0 (- (* 2.0 lightness) 1.0))))))
+(defn- strobe-color
+  "The legacy strobes flashed white whatever lightness the page passed."
+  [_lightness]
+  [1.0 1.0 1.0])
 
 (defn- cells [] (into {} (comp (filter #(= :effects-2 (:page %))) (map (juxt :at identity))) legacy/cells))
 
@@ -182,9 +184,13 @@
 
 (deftest shoot-cues-are-one-shots-that-end
   (doseq [[cue during-shot] [[:chase-shoot-orange (rgb :orange)] [:chase-shoot-blue (rgb :blue)]
-                             [:chase-shoot-blue-htp [0.3 0.0 1.0]] [:chase-shoot-black dark]]
+                             [:chase-shoot-blue-htp (rounded (mapv max base (colors/rgb :blue)))] [:chase-shoot-black dark]]
           :let [frames (trace [[:test-base {}] [cue {:mode :one-shot}]] (long (* 6 beat)))]]
     (is (= #{during-shot} (seen frames :wash-1 beat 1.5 3.5)) (str cue " holds its colour"))
+    (when-not (#{:chase-shoot-black :chase-shoot-blue-htp} cue)
+      (is (every? #(< (Math/abs (double %)) 0.025)
+                  (map - (map #(* 0.5 %) during-shot) (get-in (nth frames (quot (long (* 0.5 beat)) frame-ms)) [:colors :wash-1])))
+          (str cue " is half way up its one-beat fade from black after half a beat")))
     (is (contains? (:cues (nth frames (quot (long (* 3 beat)) frame-ms))) cue))
     (is (not (contains? (:cues (peek frames)) cue)) (str cue " has ended after four beats"))
     (is (= base (get-in (peek frames) [:colors :wash-1])) "and the look beneath is back")))

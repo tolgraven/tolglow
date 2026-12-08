@@ -68,6 +68,11 @@ the import runs it: each builder family is restated as a portable effect
 - **Priorities.** Each cue keeps its legacy priority, 0 where the legacy cue
   set none, so Moving Circles (4) and Crossover (5) still take over from the
   other movement cues, and pointing (20) and pointing LFOs (30) sit above them.
+- **Colours.** Named colours are the X11 colours the legacy pages named,
+  with saturation capped at 0.75 as `tolglow.color/create` did, so no
+  imported light is fully saturated. Pad swatches keep the uncapped X11
+  colour. Hue turns (`color/h`) are in radians, as thi.ng's `rotate-hue`
+  took them.
 - **Chases.** Step chases start on their first step at launch and crossfade
   over `:fade-fraction` centred on each step boundary, as Afterglow's step
   params did. Oscillators stay locked to the transport.
@@ -112,7 +117,9 @@ The oscillator pads have priority 10 and keep the colours of
   `width` on the square (on for 1/`width` of a cycle), `min-change` and
   `fade-fraction` on random, and `alpha` on all of them. The level is
   `offset × max + gain × value`, clamped to `min`..`max`, as
-  `param/auto-vm-dev` computed it, then times `alpha`. Oscillators stay
+  `param/auto-vm-dev` computed it, then times `alpha`. The clamp is
+  `tolglow.util/clamp`'s: with `min` above `max` it gives `max` for values at
+  or above it and `min` otherwise, rather than faulting. Oscillators stay
   locked to the transport. Random draws a hashed value (`:seed`) per step from
   launch and eases to the next with Afterglow's sine fade curve.
 - **Held and level.** The held row's `level` follows pad velocity (full when
@@ -226,7 +233,7 @@ set on `[5 6]` earlier, so that cue never had a pad and is not imported.
 | --- | --- | --- |
 | 0, 7 | `fx-bloom-moving-mini` Bloom minis | tolglow.cue/bloom :moving-mini, :green |
 | 5, 7 | `fx-confetti-4` Confetti 4 | tolglow.cue/confetti nil, :color :orangered (via cue/put) |
-| 6, 7 | `fx-bloom-keyhole-held` Bloom keyhole (held) | tolglow.cue/bloom nil, :purple, :held true, :keyhole? true, :priority 1000 |
+| 6, 7 | `fx-bloom-keyhole-held` Bloom keyhole (held) | tolglow.cue/bloom nil, :purple, :held true (never read), :keyhole? true, :priority 1000 |
 | 0, 6 | skipped: no LED strips or tube | tolglow.cue/bloom :strip, :blue, :keyhole? true |
 | 5, 6 | `fx-confetti-3` Confetti 3 | tolglow.cue/confetti nil (via cue/put; covers :bloom-link) |
 | 7, 6 | `fx-sparkle-purple` Sparkle purple | tolglow.cue/sparkle nil, (color/s -0.20 (color/h 0.30 :purple)) |
@@ -248,7 +255,7 @@ set on `[5 6]` earlier, so that cue never had a pad and is not imported.
 | 0, 2 | `fx-bloom-keyhole-mods` Bloom keyhole mods | tolglow.cue/bloom nil, :orange, :mods? true, :keyhole? true |
 | 1, 2 | skipped: code cue | tolglow.cue/code "Randomize Cue Alpha" |
 | 3, 2 | skipped: code cue | tolglow.cue/code "Clear FX" |
-| 4, 2 | `fx-stripe-pan` Stripe pan | tolglow.cue/stripe nil, pan/tilt [-30 0] [30 0] |
+| 4, 2 | `fx-stripe-pan` Stripe pan | tolglow.cue/stripe nil, pan/tilt [-30 0] [30 0] (ignored: tilt 10/45) |
 | 6, 2 | `fx-bloom-stripe-2` Bloom stripe 2 | cue :bloom-stripe-2, tolglow.fx/bloom (all-fixtures), random width, alpha from fraction |
 | 7, 2 | `fx-bloom-keyhole` Bloom keyhole | cue :bloom-keyhole, tolglow.fx/bloom (all-fixtures) :keyhole? true |
 | 0, 1 | `fx-bloom-held-halo` Bloom held halo | tolglow.cue/bloom nil, :purple, :halo? true, :param-type "held" |
@@ -265,8 +272,9 @@ set on `[5 6]` earlier, so that cue never had a pad and is not imported.
 
 Cues keep their legacy priorities (20 for sparkles and `cue/bloom` pads, 10
 for confetti, 0 for stripes and pinstripes, and the pads' own 1000 to 2001).
-The two legacy held pads, `fx-bloom-keyhole-held` and `fx-bloom-reverse`, are
-held cues (`:launch-mode :held`).
+`fx-bloom-reverse` is a held cue (`:launch-mode :held`). "Bloom keyhole
+(held)" passed `:held true`, which `cue/bloom` never read, so it toggles like
+the other pads.
 
 ### Code cues
 
@@ -290,26 +298,24 @@ replaces it:
   by maximum, which matches the legacy output wherever nothing runs beneath.
   Black blooms (`fx-bloom-black`, `fx-bloom-reverse`) multiply the colour
   beneath, so they darken it as the legacy mix toward black did. Keyhole
-  blooms are colour-grade layer modifiers over whatever runs beneath them, as
-  in [post-effects](post-effects.md).
+  blooms multiply the lighting beneath too, as in
+  [post-effects](post-effects.md).
 - **Bloom.** The band sits at a fraction of each head's distance from the X/Y
   origin, over the furthest of the bloom's own heads, `:width` wide, falling
   off over `:halo` widths. `:param-type` picks the oscillator (sine, sawtooth,
-  random steps with a `:seed`, or "held", which the legacy code clamped to
-  `:max`). `:halo?` adds the legacy `:halo` variable (0.15); without it the
+  random steps with a `:seed`, or "held": `param/auto-vm` bound it to a
+  missing level, 0, clamped to `:min`..`:max`, so the band sits at `:min`). `:halo?` adds the legacy `:halo` variable (0.15); without it the
   halo is the bloom's built-in 0.5. `:alpha` fades the cue.
-- **Keyhole.** Outside the band the colour beneath dims by the bloom's fixed
-  80%, fading across the halo; inside it passes through.
+- **Keyhole.** As `tolglow.fx/bloom` really drew it: the window and
+  everything past the halo keep the lighting beneath, and across the halo it
+  fades toward black by at most 20% (the halo weight times 1 − the fixed 0.8
+  keyhole opacity), darkest at the band's edge.
 - **Mods.** The legacy `:mods?` variables were commented out and the bloom
-  ignored them. Here they do what the commented code meant: the colour turns
-  by `:hue-mod` (turns), `:saturation-mod` and `:lightness-mod` times the
-  head's distance. The IR cannot read a colour's components, so a modded
-  coloured bloom takes its colour as `:hue`, `:saturation` and `:lightness`
-  parameters (from the legacy colour) instead of a colour picker. On a keyhole
-  bloom the mods grade the lighting inside the window and can only turn hue,
-  desaturate and darken. The template starts for `:hue-mod` (0.30) and
-  `:lightness-mod` (−0.7) lay outside their own ranges and are clamped to
-  0.18 and −0.3. `fx-bloom-mod` keeps its own degrees and percents.
+  never read them, so the modded pads show plain colours. The `:hue-mod`,
+  `:saturation-mod` and `:lightness-mod` knobs are kept so the pads show the
+  same controls, and change nothing. The template starts for `:hue-mod`
+  (0.30) and `:lightness-mod` (−0.7) lay outside their own ranges and are
+  clamped to 0.18 and −0.3. `fx-bloom-mod` keeps its own degrees and percents.
 - **Sparkle.** Legacy `:chance` was a probability per 40 Hz frame (times
   0.1) and `:fade-time` milliseconds. Time since launch is cut into windows of
   `:fade-time`; each head draws, from its position, the window and `:seed`,
@@ -318,15 +324,17 @@ replaces it:
   chance (0.0001) was set for hundreds of strip pixels; on the gig's 16 heads
   it rarely sparks until turned up.
 - **Confetti.** Every beat a number of heads between `:min-add` and
-  `:max-add` take flakes of one hue between `:min-hue` and `:max-hue` degrees,
-  saturation between `:min-sat` and `:max-sat` percent, held for `:min-dur` to
-  `:max-dur` beats. Each head takes a flake with probability count / heads, so
-  the count varies around the draw. Flakes eight or more beats old sit in a
-  second layer blended by maximum. The four pads share one effect; each has its
-  own `:seed`.
+  `:max-add` take flakes of one hue, each held for the beat it was born on
+  plus `:min-dur` to `:max-dur` beats, as the legacy `clean-flakes` kept them.
+  As in the legacy code the hue knobs (degrees, read as turns) wrap to a
+  random hue and the saturation percents clamp to 1, then the 0.75 cap. Each
+  head takes a flake with probability count / heads, so the count varies
+  around the draw. Older flakes sit in layers beneath, blended by maximum. The
+  four pads share one effect; each has its own `:seed`.
 - **Stripes and pinstripes.** All fixtures fall into columns by exact X
   (tolerance 0), and column *i* joins stripe *i* mod *n*. Each stripe steps
-  through the values every `beats / cycles` beats, crossing over `:fade`.
+  through the values every `beats / cycles` beats from launch, crossing over
+  `:fade` (linearly; the legacy fade followed a sine curve).
   Stripes point the moving heads by pan/tilt in show space; pinstripes colour
   every head.
 
@@ -339,19 +347,14 @@ Differences from the legacy cues:
   mattered when the effect was built. The stripes' `:alpha` is left out because
   a direction cannot fade.
 - `fx-stripe-pan`: `cue/stripe` ignored the values the page passed and always
-  used tilt 10/45, so both stripe pads were the same. Here each uses its own.
-- Confetti: the legacy code clamped the saturation percents to 1 and fed the
-  hue degrees to a colour taking turns, so flakes came out fully saturated in
-  any hue. Here the variables mean what their ranges say. `:aim?` was never
-  passed on, so no confetti pad aims.
+  used tilt 10/45, so both stripe pads do the same, as they did.
+- Confetti: `:aim?` was never passed on, so no confetti pad aims.
 - The legacy sparkle wobbled each spark's hue up to 35° every frame and
   lightened it as it faded; colour parameters cannot be turned in the IR, so
   sparks keep their colour. `fx-sparkle-blue-2` passed a `:param-type` the
   sparkle never read, so it is `fx-sparkle-blue` on a second pad.
 - Random bloom positions and widths ignore `:min-change` (a new value at
   least that far from the last).
-- The legacy keyhole hardly dimmed outside its window (a bug in its fade);
-  this one dims by the 80% keyhole opacity the code set.
 - Pads sharing a legacy effect key (all sparkles, all confetti, both stripes)
   ended each other on launch. That is not carried over.
 
@@ -391,8 +394,9 @@ an unlooped chase (Chase osc and rand) is blank outside its elements.
 - **Strobes.** The page's `strobe` (`tolfx/color-strobe`) drove each
   fixture's strobe channel. Here it gates the colour on the transport beat:
   `level`/100 of `:strobe-rate` flashes per beat (default 8), on for
-  `:strobe-duty` of each flash. `:strobe-color` (purple, the legacy
-  `:strobe-color` show variable) is whitened by lightness above 50 %. The
+  `:strobe-duty` of each flash. The flash is white: `color-strobe` passed its
+  colour under a key `param/color` never read, and the page's percent
+  lightness clamped to 1. The
   dimmer goes to full, highest-takes-precedence, as `dimmer-effect` did.
 - **Colours.** Colour steps replace, as Afterglow colour effects did. Blank
   steps, and steps for the strips, the tube and `:moving-beam` (never a
@@ -404,7 +408,10 @@ an unlooped chase (Chase osc and rand) is blank outside its elements.
   through and black steps fade it to black. Its second step, a global dimmer
   at 0, was highest-takes-precedence and changed nothing; it is blank here.
 - **Shoot pads** launch as four-beat one-shots (`:launch-mode :one-shot`, the
-  effect's `:duration`), fading in over a beat. `tolglow.cue/one-shot` ran a
+  effect's `:duration`), fading in over a beat. The legacy one-shot faded in
+  from the lighting beneath; a native envelope only scales the cue's own
+  colour, so here the look beneath drops out at launch and the shoot rises
+  from black (Shoot black has no fade). `tolglow.cue/one-shot` ran a
   fade-in, four beats and a fade-out as a chase; its fade-out was cut short
   when the chase ended, as the one-shot's release is here.
 

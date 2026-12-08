@@ -127,8 +127,10 @@
       (is (not= a (levels 2.0))))))
 
 (deftest strobes-drive-each-fixtures-strobe-channel
-  (let [s (peek (run [[:dimmer-strobe-all {:level 50.0}]] [0 25]))]
-    (testing "full dimmers in the legacy grey of :lightness"
+  (let [s (peek (run [[:dimmer-strobe-all {:level 50.0}] [:dimmer-level-wash {:level 0.2}]] [0 25]))]
+    (testing "full dimmers (over a 0.2 level cue) in the legacy grey of :lightness"
+      (is (near? 0.2 (value (peek (run [[:dimmer-level-wash {:level 0.2}]] [0 25])) :wash-1 :intensity))
+          "The level cue alone")
       (is (= 1.0 (value s :wash-1 :intensity)))
       (is (= [0.9 0.9 0.9] (value s :moving-1 :emitted-color))))
     (testing ":level percent of each fixture's strobe span, as Afterglow's function-effect"
@@ -139,10 +141,18 @@
     (let [s (peek (run [[:dimmer-strobe-moving-1-units]] [0 25]))]
       (is (near? 1.0 (value s :moving-1 :strobe)) "Velocity 127 by default: the top of the span")
       (is (zero? (value s :wash-1 :strobe)))))
-  (testing "the strobe sits above the dimmer cues"
-    (let [s (peek (run [[:dimmer-strobe-wash {:lightness 0.5}] [:dimmer-level-wash {:level 0.2}]] [0 25]))]
-      (is (= [0.5 0.5 0.5] (value s :wash-3 :emitted-color)))
-      (is (= 1.0 (value s :wash-3 :intensity))))))
+  (testing ":lightness sets the strobe's grey"
+    (let [s (peek (run [[:dimmer-strobe-wash {:lightness 0.5}]] [0 25]))]
+      (is (= [0.5 0.5 0.5] (value s :wash-3 :emitted-color))))))
+
+(deftest min-above-max-never-faults
+  ;; tolglow.util/clamp gave :max for values at or above it, else :min.
+  (doseq [type ["sine" "sawtooth" "triangle" "square" "random"]
+          :let [id (keyword (str "dimmer-" type "-wash"))
+                snapshots (run [[id {:min 0.8 :max 0.3}]] (map #(* % beat-ms) [0 0.5 1 1.5 2 3]))]]
+    (is (empty? (keep (comp :message :fault) (mapcat :instances snapshots))) (str id))
+    (is (every? #(contains? #{0.3 0.8} (/ (Math/round (* 100.0 (value % :wash-1 :intensity))) 100.0)) snapshots)
+        (str id " sits on :min or :max"))))
 
 (deftest velocity-sets-strobe-and-held-levels
   (doseq [id [:dimmer-strobe-all :dimmer-held-all]

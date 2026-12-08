@@ -142,16 +142,17 @@
 (defn level
   "The dimmer level of a param type, as `param/auto-vm-dev` computed it:
   the oscillator spans `:min`..`:max`, then `offset * max + gain * value`,
-  clamped to `:min`..`:max`."
+  clamped to `:min`..`:max` the legacy way (`ir/legacy-clamp`), so `:min`
+  above `:max` never faults."
   [type]
   (case type
     ("held" "level") (p :level)
-    "random" (fx/clamp (ir/lerp (p :min) (p :max) (random-wave)) (p :min) (p :max))
+    "random" (ir/legacy-clamp (ir/lerp (p :min) (p :max) (random-wave)) (p :min) (p :max))
     (let [value (ir/lerp (p :min) (p :max) (oscillator type))
           value (if (contains? scale-types type)
                   (fx/add (fx/multiply (p :offset) (p :max)) (fx/multiply (p :gain) value))
                   value)]
-      (fx/clamp value (p :min) (p :max)))))
+      (ir/legacy-clamp value (p :min) (p :max)))))
 
 (defn dimmer
   "`tolglow.cue/auto` with `dimmer-effect`: the param type's level on the

@@ -17,8 +17,8 @@
    :royalblue4 [39 64 139] :salmon3 [205 112 84] :seagreen [46 139 87] :white [255 255 255]
    :yellow [255 255 0]})
 
-(defn rgb
-  "RGB in [0,1] for a legacy colour name (keyword or string)."
+(defn- x11-rgb
+  "The X11 table's RGB in [0,1] for a colour name (keyword or string)."
   [name]
   (let [k (keyword name)]
     (if-let [c (x11 k)]
@@ -50,18 +50,32 @@
 
 (defn- clamp01 [v] (max 0.0 (min 1.0 v)))
 
+(def saturation-cap
+  "`tolglow.color/create` capped every colour's HSL saturation at 0.75
+  (`tolglow.color/cap`), so no legacy colour was fully saturated."
+  0.75)
+
+(defn rgb
+  "RGB in [0,1] for a legacy colour name (keyword or string), with its
+  saturation capped as `tolglow.color/create` did."
+  [name]
+  (let [[h s l] (->hsl (x11-rgb name))]
+    (mapv clamp01 (<-hsl [h (min s saturation-cap) l]))))
+
 (defn adjust
-  "Nudge a colour: `:h` in turns (wraps), `:s` and `:l` as absolute changes.
-  The legacy `tolglow.color/h` took turns and `/s`, `/l` took fractions; the
-  pages also passed whole percents (`(color/l 10 ...)`), which are /100 here."
+  "Nudge a colour: `:h` in radians (wraps), `:s` and `:l` as absolute changes.
+  The legacy `tolglow.color/h` called thi.ng's `rotate-hue`, which takes
+  radians, and `/s`, `/l` took fractions; the pages also passed whole
+  percents (`(color/l 10 ...)`), which are /100 here."
   [color {:keys [h s l] :or {h 0.0 s 0.0 l 0.0}}]
   (let [[hh ss ll] (->hsl (if (vector? color) color (rgb color)))]
-    (mapv clamp01 (<-hsl [(mod (+ hh h) 1.0) (clamp01 (+ ss s)) (clamp01 (+ ll l))]))))
+    (mapv clamp01 (<-hsl [(mod (+ hh (/ h (* 2.0 Math/PI))) 1.0) (clamp01 (+ ss s)) (clamp01 (+ ll l))]))))
 
 (defn hex
-  "A `#rrggbb` swatch for a colour name or RGB vector."
+  "A `#rrggbb` pad swatch for a colour name or RGB vector. A name gives its
+  X11 colour as the legacy pads showed it, without the light's saturation cap."
   [color]
-  (let [c (if (vector? color) color (rgb color))]
+  (let [c (if (vector? color) color (x11-rgb color))]
     (apply format "#%02x%02x%02x" (map #(Math/round (* 255.0 (double %))) c))))
 
 (defn hsl
