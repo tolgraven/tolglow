@@ -153,7 +153,7 @@
         tablist (second (re-find #"role=\"tablist\"[^>]*>(.*?)</div>" html))]
     (is (= 2 (count (re-seq #"<button" tablist))) "only the two tabs are buttons inside the tablist")
     (is (= 2 (count (re-seq #"role=\"tab\"" tablist))))
-    (is (re-find #"aria-hidden=\"true\"[^>]*>×" tablist) "a tab's × is hidden from assistive technology")
+    (is (re-find #"aria-hidden=\"true\"[^>]*data-icon=\"x\"[^>]*class=\"view-tab-close" tablist) "a tab's × is hidden from assistive technology")
     (is (re-find #"aria-keyshortcuts=\"Delete\"" tablist))
     (is (not (re-find #"view-tab-close\"[^>]*aria-label" tablist)))
     (is (re-find #"id=\"view-tab-close\"" (subs html (+ (.indexOf html "</div>") 6))) "Close tab sits after the tablist")

@@ -12,7 +12,7 @@
 .step-knob__control {
   inline-size: 100%;
   aspect-ratio: 100 / 94;
-  border-radius: 50%;
+  border-radius: var(--radius-round);
   cursor: grab;
   touch-action: none;
 }
@@ -39,7 +39,7 @@
   padding: 0;
   min-block-size: 0;
   border: var(--line-width-hair) solid transparent;
-  border-radius: .2858rem;
+  border-radius: var(--radius);
   background: transparent;
   color: var(--fg-0);
   font-weight: 600;

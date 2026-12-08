@@ -40,7 +40,7 @@
   padding:.7143rem .8572rem;
   background:#171d19;
   border:var(--line-width-hair) solid #394139;
-  border-radius:.5715rem;
+  border-radius:var(--radius);
   color:#e8eee4;
   font:inherit;
 }
@@ -113,7 +113,7 @@
 }
 .expressive-param {
   border:var(--line-width-hair) solid #353e33;
-  border-radius:.8572rem;
+  border-radius:var(--radius);
   background:linear-gradient(135deg,#1d251d,#192019);
   padding:1.1429rem;
   min-width:0;
@@ -131,7 +131,7 @@
 }
 .expressive-badge {
   padding:.4286rem .6429rem;
-  border-radius:1.4286rem;
+  border-radius:var(--radius);
   font-size:var(--font-xs);
 }
 .expressive-assignment {
@@ -189,7 +189,7 @@
 .expressive-error {
   border:var(--line-width-hair) solid var(--status-error-line);
   background:var(--status-error-bg);
-  border-radius:.5715rem;
+  border-radius:var(--radius);
   padding:.8572rem;
   color:var(--status-error);
   font-size:.9286rem;

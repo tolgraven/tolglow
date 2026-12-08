@@ -33,7 +33,7 @@
 [class].button-group,
 .segmented {
   align-items: stretch;
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius);
   display: inline-flex;
   gap: 0;
 }
@@ -48,13 +48,13 @@
 }
 
 [class].button-group > :is(.button, button):first-child {
-  border-end-start-radius: var(--radius-xs);
-  border-start-start-radius: var(--radius-xs);
+  border-end-start-radius: var(--radius);
+  border-start-start-radius: var(--radius);
 }
 
 [class].button-group > :is(.button, button):last-child {
-  border-end-end-radius: var(--radius-xs);
-  border-start-end-radius: var(--radius-xs);
+  border-end-end-radius: var(--radius);
+  border-start-end-radius: var(--radius);
 }
 
 /* A hovered or focused member draws its full border over its neighbours. */

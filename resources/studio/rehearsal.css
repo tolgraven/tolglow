@@ -1,6 +1,6 @@
 /* Auto plan editor (#217) and agent rehearsal (#670): src/studio/tolglow/studio/{auto_plan,rehearsal}.cljs */
 .auto-plan-sections{list-style:none;margin:.8572rem 0;padding:0;display:grid;gap:.7143rem}
-.auto-plan-section{border:var(--line-width-hair) solid var(--line);border-radius:.6429rem;padding:.8572rem .8572rem .2858rem;background:var(--raised);min-width:0}
+.auto-plan-section{border:var(--line-width-hair) solid var(--line);border-radius:var(--radius);padding:.8572rem .8572rem .2858rem;background:var(--raised);min-width:0}
 .auto-plan-section>label{display:flex;flex-direction:column;gap:var(--space-xs);font-size:var(--font-xxs);color:#aebba6;margin-bottom:.8572rem}
 .auto-plan-duration{display:flex;gap:.4286rem}.auto-plan-duration{min-width:0}.auto-plan-duration input{flex:1 1 2.8572rem;min-width:2.8572rem}.auto-plan-duration select{flex:none;width:auto!important;max-width:5.5715rem;padding-right:.1429rem}
 .auto-plan-toggles{display:flex;flex-wrap:wrap;align-items:center;gap:.2858rem 1.1429rem;margin-bottom:.5715rem}
