@@ -1681,6 +1681,59 @@
         (event-limits/record-change (:source entry) (:due-beat entry) (palette-action? action))))
     model))
 
+(def ^:private guard-ops #{:lt :lte :gt :gte :eq :ne})
+
+(defn- guard-holds? [{:keys [op value]} observed]
+  (let [numbers? (and (number? observed) (number? value))]
+    (case op
+      :eq (if numbers? (== observed value) (= observed value))
+      :ne (if numbers? (not (== observed value)) (not= observed value))
+      :lt (and numbers? (< observed value))
+      :lte (and numbers? (<= observed value))
+      :gt (and numbers? (> observed value))
+      :gte (and numbers? (>= observed value))
+      ;; A restored guard with an unknown comparison fails rather than throws.
+      false)))
+
+(def ^:private stale-audio-ms
+  "Analyser energy older than this no longer stands for the music, as
+  parameter sources, the timeline and agent observations read it."
+  2000.0)
+
+(defn- guard-value [model var now]
+  (let [value (get-in model [:variables var])
+        features-ms (get-in model [:variables :audio :features :time-ms])]
+    (when-not (and (= :audio/energy var)
+                   (or (not (registry/finite-number? features-ms)) (> (- now features-ms) stale-audio-ms)))
+      value)))
+
+(defn- guard-failure
+  "The first predicate of guard (a vector of {:var :op :value}) that the
+  model's show variables fail, as {:predicate index :observed value}, or nil
+  when all hold. A missing variable, or analyser energy gone stale, fails
+  every comparison but :ne."
+  [model now guard]
+  (first (keep-indexed (fn [i {:keys [var] :as predicate}]
+                         (let [observed (guard-value model var now)]
+                           (when-not (guard-holds? predicate observed)
+                             (cond-> {:predicate i} (registry/data? observed) (assoc :observed observed)))))
+                       guard)))
+
+(defn- check-guards
+  "Cancel the due scheduled runs whose guard fails on this frame, recording
+  :cancelled with reason :guard, the failing predicate and the observed value.
+  A large selection's later chunks (:targets) already passed. Returns
+  [model runs]."
+  [model runs beat now]
+  (if-not (some #(get-in % [:scheduled :guard]) runs)
+    [model runs]
+    (reduce (fn [[model kept] run]
+              (if-let [failure (and (<= (:due-beat run) beat) (not (contains? run :targets))
+                                    (some->> (get-in run [:scheduled :guard]) (guard-failure model now)))]
+                [(remember model (run-entry model run :cancelled (assoc failure :reason :guard) now)) kept]
+                [model (conj kept run)]))
+            [model []] runs)))
+
 (defn- failed-group? [model run]
   (when-let [{:keys [group source]} (:scheduled run)]
     (and group (contains? (::failed-groups model) [group (group-owner source)]))))
@@ -1857,7 +1910,10 @@
   (if-not (seq (get-in model [:event-subscribers :runs])) model
     (let [meter (get-in model [:transport :meter]) beat (get-in model [:transport :beat])
           runs (ordered-runs model beat)
-          limit (when (<= (:due-beat (first runs)) beat) (launch-budget/configured-limit model))
+          ;; Guards read the frame after its commands, before anything due fires
+          ;; or takes a launch slot (#645).
+          [model runs] (check-guards model runs beat now)
+          limit (when (some-> (first runs) :due-beat (<= beat)) (launch-budget/configured-limit model))
           [model runs] (ready-launches model runs beat now limit)]
       (loop [model model pending (seq runs) keep-runs [] budget 128
              counts (get-in model [:event-subscribers :launch-lines])]
@@ -2007,8 +2063,9 @@
           group (id-text (:group event))
           on-failure (let [f (:on-failure event)] (cond (keyword? f) f (string? f) (keyword f) :else f))
           until (:until event)
+          guard (:guard event)
           late (:late-beats event)
-          action (->> (validate-action (normalize-action (dissoc event :id :label :intent :group :on-failure :until :late-beats)))
+          action (->> (validate-action (normalize-action (dissoc event :id :label :intent :group :on-failure :until :guard :late-beats)))
                       (resolve-references model))]
       (check (identifier? id) "Event ID must be a keyword or nonblank string" {})
       (check (or (nil? label) (and (string? label) (<= (count label) 128))) "Label must be text up to 128 characters" {})
@@ -2020,6 +2077,16 @@
       (check (or (nil? until) (and (map? until) (seq until) (only-keys? until #{:beat :bar :phrase})
                                    (every? #(and (registry/finite-number? %) (not (neg? %))) (vals until))))
              "Until is a position such as {:bar 40}" {})
+      (check (or (nil? guard)
+                 (and (vector? guard) (<= 1 (count guard) 4)
+                      (every? (fn [{:keys [var op value] :as p}]
+                                (and (map? p) (only-keys? p #{:var :op :value})
+                                     (or (keyword? var) (and (string? var) (<= 1 (count var) 128)))
+                                     (guard-ops (cond-> op (string? op) keyword))
+                                     (or (number? value) (string? value) (boolean? value))
+                                     (or (#{:eq :ne "eq" "ne"} op) (registry/finite-number? value))))
+                              guard)))
+             "A guard is one to four {:var :op :value} predicates; lt, lte, gt and gte compare numbers" {})
       (check (not= :callback (:op action)) "Scheduled events use built-in actions; register middleware as a subscriber" {})
       (check (or (nil? late) (and (= :auto/configure (:op action)) (registry/finite-number? late) (pos? late)))
              "Only an auto configure that arrived after its line carries :late-beats" {})
@@ -2038,6 +2105,8 @@
                {:due-beat due :beat beat})
         {:id id :label label :intent (some-> intent distinct vec) :group group
          :on-failure (when (= :cancel-rest on-failure) on-failure) :until-beat until-beat
+         :guard (some->> guard (mapv (fn [{:keys [var op value]}]
+                                       {:var (if (string? var) (keyword var) var) :op (keyword op) :value value})))
          :action action :due due :anchor anchor :late late}))
     (catch clojure.lang.ExceptionInfo error
       (throw (ex-info (str "Event " index ": " (.getMessage error))
@@ -2056,7 +2125,7 @@
                 counts)))
           (select-keys (get-in model [:event-subscribers :launch-lines]) beats) runs))
 
-(defn- posted-run [serial source command-id beat {:keys [id label intent group on-failure until-beat action due anchor late]}]
+(defn- posted-run [serial source command-id beat {:keys [id label intent group on-failure until-beat guard action due anchor late]}]
   {:id serial :steps [action] :index 0 :due-beat due :anchor anchor
    :event {:type :schedule/posted :category :control :data {:event-id id}}
    :scheduled (cond-> {:event-id id :source source :category (get categories (:op action))
@@ -2066,6 +2135,7 @@
                 group (assoc :group group)
                 on-failure (assoc :on-failure on-failure)
                 until-beat (assoc :until-beat (double until-beat))
+                guard (assoc :guard guard)
                 late (assoc :late-beats (double late)))})
 
 (defn- rate-limited! [refusal]
@@ -2629,6 +2699,7 @@
              (:group scheduled) (assoc :group (:group scheduled))
              (:on-failure scheduled) (assoc :on-failure (:on-failure scheduled))
              (:until-beat scheduled) (assoc :until-beat (:until-beat scheduled))
+             (:guard scheduled) (assoc :guard (:guard scheduled))
              (:late-beats scheduled) (assoc :late-beats (:late-beats scheduled))
              (:posted-beat scheduled) (assoc :posted-beat (:posted-beat scheduled))
              (:timing-revision scheduled) (assoc :timing-revision (:timing-revision scheduled))

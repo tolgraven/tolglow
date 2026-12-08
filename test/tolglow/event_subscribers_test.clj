@@ -949,3 +949,32 @@
         (is (empty? (pending m)))
         (is (= [:cancelled :expired] (get (outcomes m) "r1")))
         (is (= 20.0 (:until-beat (first (sub/upcoming (post model agent "r" [{:op :variable/set :id "r1" :variable :mood :value 1 :in {:bars 4} :until {:bar 5}}]) :variable/set)))))))))
+
+(deftest guards-are-checked-on-the-frame-that-would-fire
+  ;; #645: a failing guard cancels the member with the predicate and the value
+  ;; it saw; a cancel-rest group then cancels its other members.
+  (let [agent {:adapter :agent :session-id "s"}
+        post (fn [m events] (:model (sub/apply-operation m {:op :schedule/post :source agent :command-id "g" :events events :time-ms 0})))
+        set-at (fn [id bar & {:as extra}] (merge {:op :variable/set :id id :variable :mood :value id :at {:bar bar}} extra))
+        guard [{:var "energy" :op :gt :value 0.5}]
+        model (-> (demo/model) (assoc-in [:transport :beat] 0.0) (assoc-in [:variables :energy] 0.3))
+        outcomes #(into {} (map (juxt :event-id identity)) (get-in % [:event-subscribers :recent]))
+        m (post model [(set-at "quiet" 1 :guard guard :group "g" :on-failure :cancel-rest)
+                       (set-at "later" 2 :group "g" :on-failure :cancel-rest)
+                       (set-at "free" 1 :guard [{:var :energy :op :lte :value 0.5}])])
+        m (sub/advance (assoc-in m [:transport :beat] 4.0) 0 {})]
+    (is (= {:status :cancelled :reason :guard :predicate 0 :observed 0.3}
+           (select-keys (get (outcomes m) "quiet") [:status :reason :predicate :observed])))
+    (is (= [:cancelled :group-failed] ((juxt :status :reason) (get (outcomes m) "later"))))
+    (is (= :fired (:status (get (outcomes m) "free"))))
+    (is (empty? (sub/upcoming m :variable/set)))
+    (testing "stale analyser energy fails an energy guard"
+      (let [m (-> model (assoc-in [:variables :audio/energy] 0.9) (assoc-in [:variables :audio :features :time-ms] 0.0)
+                  (post [(set-at "e1" 1 :guard [{:var "audio/energy" :op :gt :value 0.5}])]))
+            fresh (sub/advance (assoc-in m [:transport :beat] 4.0) 1000 {})
+            stale (sub/advance (assoc-in m [:transport :beat] 4.0) 5000 {})]
+        (is (= :fired (:status (get (outcomes fresh) "e1"))))
+        (is (= [:cancelled :guard] ((juxt :status :reason) (get (outcomes stale) "e1"))))))
+    (testing "a malformed guard is refused when posted"
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"compare numbers"
+                            (post model [(set-at "bad" 1 :guard [{:var :energy :op :gt :value "loud"}])]))))))

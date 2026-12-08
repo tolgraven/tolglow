@@ -523,7 +523,14 @@ Two group policies settle a plan the music no longer supports:
   cancelled this way do not set it off. `:continue` (the default) leaves the
   rest alone.
 
-Guards are not here yet; moves still go by event ID.
+A `:guard` is one to four predicates `{:var :audio/energy :op :gt :value 0.5}`
+(`:lt :lte :gt :gte` compare numbers, `:eq :ne` any value) over show
+variables. The scheduler checks it on the frame that would fire the event,
+after that frame's commands; a failing event records `:cancelled` with reason
+`:guard`, the failing `:predicate` index and the `:observed` value (a missing
+variable fails all but `:ne`). Guards are checked when due only. Section,
+event-since-post, budget and human-idle predicates, and continuous checking,
+are not in the scheduler yet. Moves still go by event ID.
 
 An event ID is text. A keyword or a JSON string gives the same ID. If you omit
 it, the ID is `"<command-id>/<index>"`. An ID cannot be reused while its event
