@@ -322,6 +322,15 @@
 (deftest act-lowering-refuses-what-it-cannot-carry-faithfully
   (let [codes #(set (map (juxt :path :code) (:errors (decision/lower-act %))))]
     (is (= #{[[:cancel 0 :ids] :invalid-decision]} (codes {:cancel [{:ids "lift-1"}]})))
+    (testing "a group's intent is a list of tags, and its events don't set their own (#645)"
+      (let [e {:op "variable/set" :variable "mood" :value 1 :at {:bar 8}}]
+        ;; JSON normalization reads a lone intent string as a keyword.
+        (is (= #{[[:post 0 :intent] :invalid-decision]} (codes {:post [{:intent :build :events [e]}]})))
+        (is (= #{[[:post 0 :intent] :invalid-decision]} (codes {:post [{:intent ["a" "b" "c" "d" "e"] :events [e]}]})))
+        (is (= #{[[:post 0 :events 0 :intent] :invalid-decision] [[:post 0 :events 0 :group] :invalid-decision]}
+               (codes {:post [{:group "g" :intent ["build"] :events [(assoc e :intent ["accent"] :group "h")]}]})))
+        (is (= ["build"] (get-in (decision/lower-act {:post [{:intent [:build] :events [e]}]}) [:decision :events 0 :intent])))
+        (is (empty? (codes {:post [{:intent [] :events [(assoc e :intent ["accent"])]}]})))))
     (testing "string keys reach the host checks as keywords"
       (let [{:keys [decision]} (decision/lower-act {"post" [{"events" [{"op" "cue/launch" "cue-id" "wash" "at" {"ms" 500}}]}]})]
         (is (= #{:milliseconds}
@@ -448,6 +457,12 @@
         (testing "outcomes keep the group and tags"
           (let [recent (into {} (map (juxt :event-id identity)) (:recent (show/schedule rt)))]
             (is (= ["g-break" ["breakdown" "section:break"]] ((juxt :group :intent) (get recent "b1")))))))
+      (testing "a REPL cancel may name the group as a keyword"
+        (ticking rt 350 #(show/agent-decide! rt {:id "kw" :post [{:group "g-kw" :events [{:op "variable/set" :id "k1" :variable "mood" :value 1 :at {:bar 30}}]}]} {:session "repl"}))
+        (is (= ["k1"] (upcoming-ids rt)))
+        (let [r (ticking rt 360 #(deref (show/cancel-events! rt {:group :g-kw}) 3000 ::timeout))]
+          (is (= ["k1"] (mapv name (:event-ids r))) (pr-str r)))
+        (is (empty? (upcoming-ids rt))))
       (testing "a malformed tag is refused with the event's path"
         (let [bad (ticking rt 400 #(show/agent-decide! rt {:id "bad" :post [{:intent ["Not A Tag"]
                                                                           :events [{:op "variable/set" :variable "mood" :value 1 :at {:bar 20}}]}]}

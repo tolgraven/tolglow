@@ -2061,7 +2061,7 @@ a group's ID and intent tags go on each of its events (the scheduler's
 `:group` and `:intent`), `cancel {group}` and `cancel {intent}` select by them,
 `{mine true}` this session's own events, and `configure` takes
 `configuration` with `at` or `at_line`. What has no owner message yet is
-refused by name, never dropped: group `rank`, `guard`, `until`, `check` and
+refused by name, never dropped: group `rank`, `optional`, `guard`, `until`, `check` and
 `on_failure`, and cancel by position, are `:needs-scheduler-extension` (#645);
 `look-views`, `audition`, `transient` and `atomic false` are
 `:unsupported-part`. `inspect [{what id offset limit}]` (fixtures, effect,

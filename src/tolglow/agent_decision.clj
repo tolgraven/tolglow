@@ -21,6 +21,7 @@
   delivery with its first receipt and applies nothing twice."
   (:require [clojure.string :as str]
             [clojure.walk :as walk]
+            [tolglow.event-subscribers :as events]
             [tolglow.integrations.agent-wire :as wire]
             [tolglow.show :as show]))
 
@@ -176,6 +177,27 @@
     {:path (conj path k) :code :needs-scheduler-extension
      :message (str (name k) " waits on the scheduler's groups, intents and guards (#645)")}))
 
+(defn- tag-text [t] (if (keyword? t) (subs (str t) 1) t))
+
+(defn- group-header-refusals
+  "A post group's intent is a list of one to four tags, refused at its own
+  path; an event in a group that sets group or intent may not set its own,
+  since the header's would silently replace it."
+  [i g]
+  (let [intent (field g :intent)
+        events (field g :events)]
+    (concat
+     (when (and (some? intent)
+                (not (and (sequential? intent) (<= (count intent) 4)
+                          (every? (comp events/intent-tag? tag-text) intent))))
+       [{:path [:post i :intent] :code :invalid-decision
+         :message "intent is a list of up to four lowercase tags, such as build or section:c"}])
+     (for [[j e] (map-indexed vector (when (sequential? events) events))
+           k [:group :intent]
+           :when (and (map? e) (present? (field g k)) (some? (field e k)))]
+       {:path [:post i :events j k] :code :invalid-decision
+        :message (str "This event's group sets " (name k) "; give it on the group, not the event")}))))
+
 (defn- lower-event
   "An act/1 event in the schedule_events vocabulary: now drops its timing,
   and the group header's ID and intent tags go on each of its events."
@@ -183,7 +205,7 @@
   (if (map? e)
     (cond-> (dissoc e :now)
       (present? group) (assoc :group group)
-      (present? intent) (assoc :intent (vec intent)))
+      (and (sequential? intent) (seq intent)) (assoc :intent (mapv tag-text intent)))
     e))
 
 (defn lower-act
@@ -241,6 +263,7 @@
                 (for [[i g] (map-indexed vector (when (sequential? posts) posts))
                       e (if (map? g)
                           (concat (extension-refusals [:post i] g group-extension-fields)
+                                  (group-header-refusals i g)
                                   (when-not (and (sequential? (field g :events)) (seq (field g :events)))
                                     [{:path [:post i :events] :code :invalid-decision :message "A post group lists its events"}]))
                           [{:path [:post i] :code :invalid-decision :message "A post group is a map with events"}])]

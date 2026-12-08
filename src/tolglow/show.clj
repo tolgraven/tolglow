@@ -6492,7 +6492,8 @@
 
 (defn cancel-events!
   "Cancel scheduled events and running ramps by :event-ids, :posted-by (a
-  source submap), :label or :destination. A cancelled ramp holds its current value."
+  source submap), :label, :intent (one tag), :group or :destination. A
+  cancelled ramp holds its current value."
   [runtime selection]
   (submit! runtime (merge {:source {:adapter :repl :session-id "repl"}} selection {:op :schedule/cancel})))
 
