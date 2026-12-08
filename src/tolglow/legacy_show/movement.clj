@@ -51,7 +51,10 @@
 
 (defn sweep
   "`tolglow.cue/sweep` (the `sweep-column` pads): a bar of light travels across
-  the group by X. `shape` is the oscillator that places it."
+  the group by X. `shape` is the oscillator that places it. The legacy pads
+  showed width, level and fade knobs, but `tolfx/sweep` never read them and
+  ran its own defaults (width 0.1, full level, fade on); those are the
+  defaults here, and the knobs work."
   [shape group]
   (let [targets (rig/resolve-name group)
         [lo hi] (rig/x-span targets)
@@ -67,8 +70,8 @@
     (look (keyword (str "sweep-" (name shape) "-" (name group)))
           {:name (str (name group) " sweep (" (name shape) ")") :targets targets
            :params (cond-> (merge beats-cycles
-                                  {:min [0.0 0.0 1.0] :max [1.0 0.0 1.0] :width [0.25 0.0 1.0]
-                                   :level level-dmx :fade [1.0 0.0 1.0] :phase [0.0 0.0 1.0]})
+                                  {:min [0.0 0.0 1.0] :max [1.0 0.0 1.0] :width [0.1 0.0 1.0]
+                                   :level [1.0 0.0 1.0] :fade [1.0 0.0 1.0] :phase [0.0 0.0 1.0]})
                      (= :random shape) (assoc :fade-fraction [0.25 0.0 1.0] :seed [0.0 0.0 9999.0]))}
           (fx/intensity (fx/multiply (p :level) (ir/at-least inside 0.0)
                                      (fx/mix 1.0 (fx/divide inside reach) (p :fade)))))))
@@ -78,7 +81,7 @@
   `:moving-3` was never patched at the gig, so its step stays dark."
   (let [names rig/legacy-moving-names
         n (double (count names))
-        step (ir/step-fade (ir/accumulator :step (ir/ratio)) (p :fade-fraction))]
+        step (ir/step-fade (ir/accumulator :step (ir/ratio) {:from :launch}) (p :fade-fraction))]
     (apply look :moving-cross
            {:name "Moving Cross" :targets rig/moving-heads
             :params (merge beats-cycles {:level level-dmx :fade-fraction [0.25 0.0 1.0]})}
@@ -145,9 +148,9 @@
 
 (defn- phrase-can-can-angles
   "The page's inline can-can: pan swings over a phrase, tilt bounces over a
-  bar staggered across X."
+  bar staggered across the whole rig's X, as `util/x-phase` did."
   []
-  (let [[lo hi] (rig/x-span rig/moving-heads)
+  (let [[lo hi] (rig/x-span rig/all-fixtures)
         pan (ir/lerp (p :pan-min) (p :pan-max)
                      (ir/unit-triangle (fx/divide ir/beat 16.0)))
         tilt (fn [x] (ir/lerp (p :tilt-min) (p :tilt-max)
@@ -203,16 +206,19 @@
   "`tolglow.fx/crossover-chase`: one step at a time each head turns to
   `:cross-color` and aims just in front of the next head along, until all
   cross; then all aim at a centre point in `:end-color`, then a blank step.
-  The legacy blank and not-yet-taken steps left heads to the cues beneath;
-  here a head not yet taken stays dark, aimed at the floor 1.5 m in front
-  of itself, and the blank step is dark."
+  Steps crossfade over `:fade-fraction` and the chase starts on its first
+  step at launch. The legacy blank and not-yet-taken steps left heads to the
+  cues beneath; here a head not yet taken stays dark, aimed at the floor
+  1.5 m in front of itself, and the blank step is dark."
   (let [ids (vec (mapcat rig/resolve-name rig/legacy-moving-names))
         n (count ids)
         steps (+ n 2)
-        stage (ir/wrap (ir/floor (ir/accumulator :stage (p :beats))) (double steps))
-        fade (ir/step-fade (ir/accumulator :fade (p :beats)) (p :fade-fraction))
-        ending (ir/select stage (double n))
-        crossed (fn [i] (ir/at-least stage (double (inc i))))]
+        cycles (ir/accumulator :stage (p :beats) {:from :launch})
+        blend (fn [f] (ir/stage-blend cycles steps (p :fade-fraction) f))
+        ending (fn [stage] (ir/select stage (double n)))
+        crossed (fn [i stage] (fx/multiply (ir/at-least stage (double i))
+                                           (fx/subtract 1.0 (ir/at-least stage (double n)))))
+        end-point [0.0 0.0 (+ 2.5 rig/stage-shift)]]
     (apply look :crossover
            {:name "Crossover" :targets ids
             :params {:beats [4.0 1.0 32.0] :fade-fraction [0.25 0.0 1.0]
@@ -222,16 +228,19 @@
             (for [[i id] (map-indexed vector ids)
                   :let [[hx _ hz] (rig/position id)
                         [nx] (rig/position (ids (mod (inc i) n)))
-                        on (fx/multiply (crossed i) (fx/subtract 1.0 (ir/at-least stage (inc n))))]]
-              (fx/aim (fx/mix (fx/mix [hx 0.0 (+ hz 1.5)] [nx 0.0 (+ 0.2 rig/stage-shift)] on)
-                              [0.0 0.0 (+ 2.5 rig/stage-shift)] ending)
+                        rest-point [hx 0.0 (+ hz 1.5)]
+                        cross-point [nx 0.0 (+ 0.2 rig/stage-shift)]]]
+              (fx/aim (blend (fn [stage]
+                               (fx/mix (fx/mix rest-point cross-point (crossed i stage))
+                                       end-point (ending stage))))
                       {:targets [id]}))
-            (for [[i id] (map-indexed vector ids)
-                  :let [on (fx/multiply (crossed i) (fx/subtract 1.0 (ir/at-least stage (inc n))))]]
-              (fx/color (fx/add (fx/multiply (p :cross-color) on (fx/subtract 1.0 ending))
-                                (fx/multiply (p :end-color) ending))
+            (for [[i id] (map-indexed vector ids)]
+              (fx/color (blend (fn [stage]
+                                 (fx/add (fx/multiply (p :cross-color) (crossed i stage))
+                                         (fx/multiply (p :end-color) (ending stage)))))
                         {:targets [id]}))
-            [(fx/intensity (fx/subtract 1.0 (ir/at-least stage (inc n))) {:targets ids})]))))
+            [(fx/intensity (blend (fn [stage] (fx/subtract 1.0 (ir/at-least stage (double (inc n))))))
+                           {:targets ids})]))))
 
 (def gather-orbit
   "New, from Joen's description (Dec 8): the heads hold a spread line, join on
@@ -353,7 +362,9 @@
     (:aim :dir) (-> values
                     (update :x #(fx/multiply % (variable kind group :mirror-x)))
                     (update :y #(fx/multiply % (variable kind group :mirror-y))))
-    :pt (update values :pan #(fx/multiply % (variable kind group :mirror-x)))
+    :pt (-> values
+            (update :pan #(fx/multiply % (variable kind group :mirror-x)))
+            (update :tilt #(fx/multiply % (variable kind group :mirror-y))))
     :pt-raw values))
 
 (defn pointing-effect

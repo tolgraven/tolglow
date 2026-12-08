@@ -51,7 +51,7 @@
   [x (- 7 y)])
 
 (defn- cue-definition [id {:keys [effect cue]}]
-  (merge {:id id :version 1 :effect-id (:id effect) :params {} :priority 10
+  (merge {:id id :version 1 :effect-id (:id effect) :params {} :priority 0
           :reload-policy :preserve-state}
          cue))
 

@@ -68,19 +68,72 @@
     (when-not (= :aim-fan cue-id) ; a static fan until its parameters move
       (is (< 4 (count (distinct views))) (str cue-id " changes over four bars")))))
 
-(deftest one-head-of-each-pointing-kind-follows-its-cue
-  (doseq [id [:aim-moving-2 :dir-moving-2 :pt-moving-2 :pt-raw-moving-2
-              :aim-lfo-moving-2 :aim-moving-2-a :aim-moving-2-a-flip]
-          :let [snapshots (run [id] 1000 250)]]
-    (is (empty? (distinct (keep (comp :message :fault) (mapcat :instances snapshots)))) (str id))
-    (is (some (fn [s] (some (row s :moving-2) [:aim :direction :pan])) snapshots) (str id))))
+(defn- run-with
+  "Like `run`, but launches each cue with its own params."
+  [launches until-ms step-ms]
+  (let [runtime (show/create-runtime {:model @model :workspace-options nil})]
+    (try
+      (doseq [[id params] launches]
+        (show/submit! runtime {:op :cue/launch :cue-id id :launch {:params params} :source source}))
+      (vec (for [t (range 0 until-ms step-ms)] (do (show/tick! runtime t) (show/snapshot runtime))))
+      (finally (show/stop! runtime)))))
+
+(defn- near? [a b] (< (Math/abs (- (double a) (double b))) 1.0e-3))
+
+(deftest pointing-cues-use-afterglows-angles-and-coordinates
+  (testing "aim takes legacy coordinates, Z moved by the stage shift"
+    (let [s (peek (run-with [[:aim-moving-2 {:x 1.0 :y 0.5 :z 3.0}]] 500 250))]
+      (is (= [1.0 0.5 (+ 3.0 rig/stage-shift)] (:aim (row s :moving-2))))))
+  (testing "positive tilt lowers the beam and positive pan turns it toward +X"
+    (let [s (peek (run-with [[:pt-moving-2 {:pan 0.0 :tilt 30.0}]] 500 250))
+          [x y z] (:direction (row s :moving-2))]
+      (is (and (near? x 0.0) (near? y -0.5) (near? z (Math/cos (Math/toRadians 30))))))
+    (let [s (peek (run-with [[:pt-moving-2 {:pan 30.0 :tilt 0.0}]] 500 250))
+          [x y] (:direction (row s :moving-2))]
+      (is (and (near? x 0.5) (near? y 0.0)))))
+  (testing "raw pan/tilt goes through the head's [centre half-circle] calibration"
+    (let [s (peek (run-with [[:pt-raw-moving-2 {:pan 90.0 :tilt 45.0}]] 500 250))
+          {:keys [pan tilt]} (row s :moving-2)]
+      (is (near? pan (/ (+ 127 (* 90 (/ 85 180.0))) 255.0)))
+      (is (near? tilt (/ (* 45 (/ 256 180.0)) 255.0)))))
+  (testing "a pointing LFO moves its head"
+    (let [aims (map #(:aim (row % :moving-2)) (run [:aim-lfo-moving-2] 4000 250))]
+      (is (< 8 (count (distinct aims)))))))
 
 (deftest group-cues-share-the-groups-show-variable-and-the-flip-mirrors-it
-  (let [s (peek (run [:aim-moving-mini-1-a :aim-moving-mini-3-a :aim-moving-mini-2-a-flip] 500 250))
-        aims (map #(:aim (row s %)) [:moving-mini-1 :moving-mini-3 :moving-mini-2])]
-    (is (= [0.0 1.0 (+ 2.0 rig/stage-shift)] (first aims)) "Group A starts at the legacy start point")
-    (is (= (first aims) (second aims)) "Both heads in group A aim at one point")
-    (is (= -1.0 (get-in @model [:variables :legacy-pointing :aim :a :mirror-x])))))
+  (let [runtime (show/create-runtime {:model (assoc-in @model [:variables :legacy-pointing :aim :a :x] 1.5)
+                                      :workspace-options nil})]
+    (try
+      (doseq [id [:aim-moving-mini-1-a :aim-moving-mini-3-a :aim-moving-mini-2-a-flip]]
+        (show/submit! runtime {:op :cue/launch :cue-id id :source source}))
+      (show/tick! runtime 0)
+      (show/tick! runtime 250)
+      (let [s (show/snapshot runtime)
+            [a b flipped] (map #(:aim (row s %)) [:moving-mini-1 :moving-mini-3 :moving-mini-2])]
+        (is (= [1.5 1.0 (+ 2.0 rig/stage-shift)] a) "Group A's point, from its show variables")
+        (is (= a b) "Both heads in group A aim at one point")
+        (is (= [-1.5 1.0 (+ 2.0 rig/stage-shift)] flipped) "The flip cell mirrors X"))
+      (finally (show/stop! runtime)))))
+
+(deftest crossover-takes-the-heads-one-step-at-a-time
+  ;; One step per `:beats` (4) beats at 124 BPM, no fade, starting at launch.
+  (let [step-ms (* 4 (/ 60000.0 124))
+        ids (vec (mapcat rig/resolve-name rig/legacy-moving-names))
+        n (count ids)
+        snapshots (run-with [[:crossover {:fade-fraction 0.0}]] (long (* (+ n 3) step-ms)) 50)
+        at-step (fn [k] (nth snapshots (quot (long (* (+ k 0.5) step-ms)) 50)))
+        lit (fn [s] (set (filter #(pos? (apply max (:emitted-color (row s %)))) ids)))]
+    (doseq [k (range n)]
+      (is (= (set (take (inc k) ids)) (lit (at-step k))) (str "step " k " has heads 0.." k " crossed")))
+    (is (= (set ids) (lit (at-step n))) "End step: everyone in the end colour")
+    (is (every? #(= [0.0 0.0 (+ 2.5 rig/stage-shift)] (:aim (row (at-step n) %))) ids))
+    (is (empty? (lit (at-step (inc n)))) "Blank step")
+    (is (= #{(first ids)} (lit (at-step (+ n 2)))) "and round again")))
+
+(deftest crossover-and-circles-sit-above-the-other-movement-cues-as-in-legacy
+  (let [prio #(get-in @model [:registry :cues % :priority])]
+    (is (= [0 0 0 4 5] (map prio [:aim-fan :twirl :can-can :circle-chain :crossover])))
+    (is (= [20 30] (map prio [:aim-moving-2 :aim-lfo-moving-2])))))
 
 (deftest gather-orbit-spreads-joins-orbits-and-spreads-again
   ;; 124 BPM: a beat is 60000/124 ms; each part is two bars, eight beats.

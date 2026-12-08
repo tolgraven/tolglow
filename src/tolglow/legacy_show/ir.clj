@@ -42,11 +42,12 @@
 
 (defn accumulator
   "Cycles of a cue-local phase advancing `1 / period` per beat (or bar with
-  `{:unit :bars}`). `period` may read parameters. Starts on the transport
-  phase, as the legacy oscillators did."
+  `{:unit :bars}`). `period` may read parameters. Oscillators start on the
+  transport phase, as the legacy ones did; pass `{:from :launch}` for step
+  chases, which the legacy step params began at step 1 on launch."
   ([id period] (accumulator id period {}))
-  ([id period {:keys [unit] :or {unit :beats}}]
-   (fx/phase-accumulator id period {:unit unit :phase-reference :transport})))
+  ([id period {:keys [unit from] :or {unit :beats from :transport}}]
+   (fx/phase-accumulator id period {:unit unit :phase-reference from})))
 
 (defn ratio
   "The legacy `param/ratio`: `beats / cycles`, guarded against zero cycles."
@@ -79,12 +80,24 @@
   (fract (fx/multiply 43758.5453 (sin (apply fx/add terms)))))
 
 (defn step-fade
-  "A step index that crosses to the next step over the last `fade` of each
-  step, as the legacy step params did with `:fade-fraction`."
+  "A step index that crosses to the next step over `fade` of a step centred
+  on the boundary, as Afterglow's step params did with `:fade-fraction`.
+  Step 0 starts half a fade after launch."
   [cycles fade]
-  (fx/add (floor cycles)
-          (fx/clamp (fx/divide (fx/subtract (fract cycles) (fx/subtract 1.0 fade))
-                               (fx/add fade 1.0e-6)))))
+  (let [shifted (fx/add cycles (fx/multiply 0.5 fade))]
+    (fx/add (floor shifted) -1.0
+            (fx/clamp (fx/divide (fract shifted) (fx/add fade 1.0e-6))))))
+
+(defn stage-blend
+  "Crossfade per-stage values across a looping chase of `steps` stages.
+  `f` takes a stage index expression and returns that stage's value; the
+  result fades from one stage's value to the next over `fade` centred on
+  each boundary."
+  [cycles steps fade f]
+  (let [index (step-fade cycles fade)
+        stage (wrap (floor index) (double steps))
+        next-stage (wrap (fx/add stage 1.0) (double steps))]
+    (fx/mix (f stage) (f next-stage) (fract index))))
 
 (defn select
   "1 when `index` lies within half a unit of `target`, falling linearly to 0
@@ -100,11 +113,13 @@
 (defn lerp [low high amount] (fx/mix low high amount))
 
 (defn pan-tilt-direction
-  "Afterglow's direction from pan and tilt in degrees: pan 0, tilt 0 faces
-  the audience (+Z), positive tilt raises the beam."
+  "Afterglow's direction from pan and tilt in degrees (`vector-from-pan-tilt`):
+  pan 0, tilt 0 faces the audience (+Z), positive pan turns toward +X and
+  positive tilt lowers the beam."
   [pan tilt]
   (let [pan (radians pan) tilt (radians tilt)]
-    (fx/xyz (fx/multiply (sin pan) (cos tilt)) (sin tilt) (fx/multiply (cos pan) (cos tilt)))))
+    (fx/xyz (fx/multiply (sin pan) (cos tilt)) (fx/multiply -1.0 (sin tilt))
+            (fx/multiply (cos pan) (cos tilt)))))
 
 (defn calibrated
   "Normalized channel value for `degrees` from home on an axis calibrated as
@@ -125,10 +140,9 @@
 
 (defn random-steps
   "The legacy `param/rng` as a repeatable signal: a hashed value in [0,1) for
-  each whole cycle, crossing to the next over the last `fade` of a cycle."
+  each whole cycle, crossing to the next over `fade` centred on the boundary."
   [cycles fade seed]
-  (let [step (floor cycles)
+  (let [index (step-fade cycles fade)
+        step (floor index)
         value (fn [k] (noise (fx/multiply 12.9898 k) (fx/multiply 78.233 seed)))]
-    (fx/mix (value step) (value (fx/add step 1.0))
-            (fx/clamp (fx/divide (fx/subtract (fract cycles) (fx/subtract 1.0 fade))
-                                 (fx/add fade 1.0e-6))))))
+    (fx/mix (value step) (value (fx/add step 1.0)) (fract index))))

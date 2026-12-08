@@ -57,7 +57,14 @@ the import runs it: each builder family is restated as a portable effect
 - **Pan and tilt.** Raw pan/tilt cues (`pan-tilt-effect` in the legacy code)
   send degrees from each head's calibrated home through its Afterglow
   `[centre half-circle]` calibration. Direction cues use Afterglow's
-  convention: pan 0, tilt 0 faces the audience and positive tilt raises the beam.
+  convention (`vector-from-pan-tilt`): pan 0, tilt 0 faces the audience,
+  positive pan turns toward +X and positive tilt lowers the beam.
+- **Priorities.** Each cue keeps its legacy priority, 0 where the legacy cue
+  set none, so Moving Circles (4) and Crossover (5) still take over from the
+  other movement cues, and pointing (20) and pointing LFOs (30) sit above them.
+- **Chases.** Step chases start on their first step at launch and crossfade
+  over `:fade-fraction` centred on each step boundary, as Afterglow's step
+  params did. Oscillators stay locked to the transport.
 
 ## Movement page
 
@@ -85,6 +92,9 @@ Differences from the legacy cues:
 - `can-can`: the legacy `:spread` variable was never wired to a per-head
   offset, so it did nothing. Here it adds that many degrees of pan per place
   from the centre of the legacy moving list.
+- Sweeps: the legacy pads showed width, level and fade knobs, but
+  `tolfx/sweep` never read them and ran width 0.1, full level and fade on.
+  Those are the defaults here, and the knobs work.
 - `crossover`: legacy heads not yet taken over, and every head on the final
   blank step, kept whatever the cues beneath were doing. Native effects cannot
   pass a head through yet, so a head not yet taken stays dark, aimed at the
