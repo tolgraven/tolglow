@@ -174,6 +174,27 @@ Choose the MIDI input and output of the device’s User port from the port list.
 
 The offscreen page renders the same CSS parameter widgets, waveform and history views, page grid, simulator and rig controls as Push 2. Bind captured buttons to `:display/parameters`, `:display/pages`, `:display/simulator`, `:display/rig` and `:display/camera` as needed. The bindable actions use the capture’s actual IDs. The display view follows the instance selected by a User Mode or MPE pad. Choosing a different lens or display does not launch a cue. A frame repeatedly sent to USB uses the last packed raster. Only the scheduled display worker asks the browser for new visuals.
 
+### Open the screen automatically
+
+A Push 3 connection can open its screen without a hand-built `:display`
+([#1447](https://github.com/tolgraven/tolglow/issues/1447)). Pass
+`:browser-display true`, or a map of the settings below, to
+`connect-device!`. A host that always drives a tethered Push 3 enables the
+`:push-3-display` startup module instead, and then every Push 3 connection
+opens its screen. `:browser-display false` or an explicit `:display` opts out.
+
+Missing settings are found on the machine: `:usb` is the one Push 3 libusb
+lists, `:browser-executable` is `TOLGLOW_BROWSER` or the first installed
+Chrome or Chromium, `:node-executable` is `TOLGLOW_NODE` or an installed
+`node`, and `:url` is the loopback `/push-display` page on port 8500 (set it
+for another port). When the screen can't open, for example with no browser
+or no Push on USB, the connection warns and connects the controls without it.
+Because the request is plain data, Studio can reconnect such a session.
+
+```clojure
+(tolglow.show/connect-device! runtime :push-3 (assoc captured :browser-display true))
+```
+
 ### XYZ pad chooser
 
 In Poly or Mono Aftertouch, enable `:cue-variation-pads? true` with a captured `:variation/cycle` button and a display configured with `:presentation-receipts? true`. Bind a captured encoder and its touch to an authored `:vector` parameter with `:size 3` and bounded XYZ components. Bounds can come from the whole vector or each `:component-schemas` entry. Component ranges are limited by the vector's bounds when both are declared. Use the pad chooser on encoders outside a configured `:vector-encoders` takeover.
