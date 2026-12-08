@@ -176,9 +176,7 @@ struct NativeTerminalPane: NSViewRepresentable {
         private var client: ShellSessionClient?
         #if canImport(GhosttyTerminal)
         private var session: InMemoryTerminalSession?
-        /// Until this time, replies the emulator writes are answers to queries in
-        /// replayed history (the shell asked an earlier view), so they are dropped.
-        private var replayUntil = Date.distantPast
+        private let replaying = ReplayGate()
         #endif
 
         func attach(_ next: ShellSessionClient?, in container: NSView) {
@@ -189,12 +187,10 @@ struct NativeTerminalPane: NSViewRepresentable {
             guard let client else { return }
             #if canImport(GhosttyTerminal)
             let session = InMemoryTerminalSession(
-                write: { [weak self, weak client] data in
-                    // Called from the surface; replay suppression is read on the main actor.
-                    DispatchQueue.main.async {
-                        guard let self, Date() >= self.replayUntil else { return }
-                        client?.send(data)
-                    }
+                write: { [replaying, weak client] data in
+                    // Replies to queries in replayed history: the shell asked an earlier view.
+                    guard !replaying.isOpen else { return }
+                    client?.send(data)
                 },
                 resize: { [weak client] viewport in client?.resize(columns: Int(viewport.columns), rows: Int(viewport.rows)) })
             self.session = session
@@ -206,14 +202,17 @@ struct NativeTerminalPane: NSViewRepresentable {
             view.configuration = TerminalSurfaceOptions(backend: .inMemory(session))
             container.addSubview(view)
             container.window?.makeFirstResponder(view)
-            client.follow({ [weak self, weak session] delivery in
-                guard let self, let session else { return }
-                // libghostty-spm 1.5.2's Swift session has no replay entry point, so
-                // history goes through receive and its query replies are dropped
-                // for a moment after the last replayed page.
-                if delivery.replay { self.replayUntil = Date().addingTimeInterval(0.25) }
+            client.follow({ [replaying, weak session] delivery in
+                guard let session else { return }
                 if delivery.dropped { session.receive("\r\n\u{1b}[33m[Earlier terminal output expired]\u{1b}[0m\r\n") }
+                guard delivery.replay else { session.receive(delivery.bytes); return }
+                // libghostty-spm 1.5.2 has no replay entry point. Parse history with
+                // the gate open, wait until its writeback (DA, DECRPM, OSC replies)
+                // has been produced, then close the gate.
+                replaying.isOpen = true
                 session.receive(delivery.bytes)
+                session.waitForPendingOutput()
+                replaying.isOpen = false
             }, ended: { [weak session] _ in session?.finish(exitCode: 0, runtimeMilliseconds: 0) })
             #else
             let label = NSTextField(labelWithString: "This build has no native Ghostty surface. The shell stays in Studio's Terminal pane.")
@@ -238,5 +237,15 @@ struct NativeTerminalPane: NSViewRepresentable {
             return config
         }()
         #endif
+    }
+}
+
+/// A flag the surface's write callback reads from any thread.
+final class ReplayGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var open = false
+    var isOpen: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return open }
+        set { lock.lock(); open = newValue; lock.unlock() }
     }
 }
