@@ -77,13 +77,15 @@
     (or (.get stores (:state runtime))
         (let [a (atom {})] (.put stores (:state runtime) a) a))))
 
-(defonce ^:private ^ExecutorService worker
-  (Executors/newSingleThreadExecutor
-   (reify ThreadFactory
-     (newThread [_ runnable]
-       (doto (Thread. runnable "tolglow-translation-review")
-         (.setDaemon true)
-         (.setPriority Thread/MIN_PRIORITY))))))
+;; A delay keeps the executor out of the embedded host's Native Image heap.
+(defonce ^:private worker
+  (delay
+    (Executors/newSingleThreadExecutor
+     (reify ThreadFactory
+       (newThread [_ runnable]
+         (doto (Thread. runnable "tolglow-translation-review")
+           (.setDaemon true)
+           (.setPriority Thread/MIN_PRIORITY)))))))
 
 (defn- rejected [code message & [details]]
   (merge {:status :rejected :code code :message message} details))
@@ -206,7 +208,7 @@
       ;; The committed model is an immutable snapshot: the worker reads it
       ;; while the owner keeps committing frames.
       (let [future
-            (.submit worker ^Runnable
+            (.submit ^ExecutorService @worker ^Runnable
                (fn []
                  (let [outcome (try {:result (xrig/derive-record model target (cond-> {} (some? signals) (assoc :signals signals)))}
                                     (catch Throwable error {:error (or (ex-message error) (str (class error)))}))]
@@ -408,7 +410,7 @@
 (defn- on-worker
   "Run f on the review worker and wait for it, or reply :queued."
   [f queued]
-  (let [^Future future (.submit worker ^java.util.concurrent.Callable f)]
+  (let [^Future future (.submit ^ExecutorService @worker ^java.util.concurrent.Callable f)]
     (try (.get future (+ decide-timeout-ms audition-timeout-ms) TimeUnit/MILLISECONDS)
          (catch TimeoutException _ queued)
          (catch java.util.concurrent.ExecutionException error
@@ -416,7 +418,7 @@
              (rejected :failed (or (ex-message cause) (str (class cause)))))))))
 
 (defn- decide! [runtime operation now-ms]
-  (let [^Future future (.submit worker ^java.util.concurrent.Callable #(decide-now runtime operation now-ms))]
+  (let [^Future future (.submit ^ExecutorService @worker ^java.util.concurrent.Callable #(decide-now runtime operation now-ms))]
     (try (.get future decide-timeout-ms TimeUnit/MILLISECONDS)
          (catch TimeoutException _
            {:status :queued :review-id (:review-id operation) :decision (:decision operation)}))))

@@ -32,7 +32,9 @@
                    :show (-> show
                              (assoc :credential-path path)
                              (assoc-in [:repl-options :session-options :evaluator-factory] evaluator))
-                   :web-server {:enabled true :host "127.0.0.1" :port 0})
+                   :web-server {:enabled true :host "127.0.0.1" :port 0}
+                   ;; A closed-world Native Image cannot evaluate JVM Clojure.
+                   :nrepl {:enabled false})
       (:load-file state) (update-in [:show-state :load-file] (partial show-path folder))
       (:save-file state) (update-in [:show-state :save-file] (partial show-path folder)))))
 

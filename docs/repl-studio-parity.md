@@ -4,7 +4,7 @@ When a performer can do something to a show, they should be able to find and do 
 
 ## Try the round trip with Ember
 
-Open **Perform** in a preview show with the **Night studies** demo page. In the header, **Open Clojure REPL** opens a trusted session with this show's handle bound to `runtime`. In an external JVM REPL, use the handle returned when that same application started. [Studio controls](studio-ui.md) · [REPL access and session bindings](web-repl.md)
+Open **Perform** in a preview show with the **Night studies** demo page. In the header, **Open Clojure REPL** opens a trusted session with this show's handle bound to `runtime`. In an editor connected over [nREPL](web-repl.md#editor-nrepl), the same handle is `user/runtime`. [Studio controls](studio-ui.md) · [REPL access and session bindings](web-repl.md)
 
 Run the following forms individually. An accepted launch returns the ID of the running instance. The **Ember** card in Perform belongs to that instance. The unfired pad in the cue grid represents its definition.
 

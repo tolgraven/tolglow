@@ -37,6 +37,29 @@
   (let [web ((requiring-resolve 'tolglow.studio/listen!) (need-show context) options)]
     {:value (dissoc web :stop!) :stop! (:stop! web)}))
 
+(defn- start-nrepl
+  "nREPL on loopback for editors (CIDER, Calva, Conjure). nREPL evaluates any
+  code without authentication, so it never binds beyond 127.0.0.1; reach a
+  venue host through an SSH tunnel. Port 0 picks a free port, written to
+  :port-file for editor discovery. The running show is interned as
+  `user/runtime`, matching Studio's REPL binding."
+  [context {:keys [port port-file] :or {port 0 port-file ".nrepl-port"}}]
+  (let [runtime (need-show context)
+        server ((requiring-resolve 'nrepl.server/start-server) :bind "127.0.0.1" :port port)
+        bound (:port server)
+        file (when port-file (io/file port-file))]
+    (intern (create-ns 'user) 'runtime runtime)
+    (when file
+      (try (spit file (str bound))
+           (catch java.io.IOException error
+             (binding [*out* *err*] (println "nREPL port file not written:" (.getMessage error))))))
+    {:value {:host "127.0.0.1" :port bound :port-file (some-> file str)}
+     :stop! (fn []
+              ((requiring-resolve 'nrepl.server/stop-server) server)
+              ;; Another host may have claimed the file since; only remove our own.
+              (when (and file (.isFile file) (= (str bound) (slurp file)))
+                (io/delete-file file true)))}))
+
 (defn- accepted! [reply]
   (let [ack (deref reply 5000 {:status :pending})]
     (when-not (= :accepted (:status ack))
@@ -163,7 +186,7 @@
      :stop! #(rdm/disconnect! manager)}))
 
 (def registry
-  {:show start-show :web-server start-web :show-state show-state :clock-sync start-sync
+  {:show start-show :web-server start-web :nrepl start-nrepl :show-state show-state :clock-sync start-sync
    :audio start-audio :osc start-osc :sensor-osc start-sensor-osc :sensors configure-sensors :waveforms install-waveforms
    :prefabs (settings-module :prefabs {})
    :variable-blocks (settings-module :variable-blocks {})
@@ -202,6 +225,19 @@
           (false? (:warm-up cfg)))
     cfg
     (update-in cfg [:init :modules] #(conj (vec %) :warm-up))))
+
+(defn with-nrepl
+  "Append the loopback :nrepl module for an app entry point unless the config
+  names it already or sets `:nrepl false`. `port-file` (or nil) is where
+  editors find the port. Tests and embedded hosts that call start! directly
+  don't get it."
+  [cfg port-file]
+  (if (or (some #{:nrepl} (mapcat #(get-in cfg [:init %]) [:components :modules :post]))
+          (false? (:nrepl cfg)))
+    cfg
+    (-> cfg
+        (update-in [:init :modules] #(conj (vec %) :nrepl))
+        (update :nrepl #(merge {:port 0 :port-file port-file} (when (map? %) %))))))
 
 (defn stop! [runtime]
   (if-let [close! (get-in runtime [:application :stop!])] (close!) (show/stop! runtime)))
@@ -273,7 +309,7 @@
         output-options (cond-> (select-keys opts [:ola :artnet :sacn :event-callback-options])
                          (and (:sacn opts) configured-sacn) (update :sacn #(merge configured-sacn %)))
         explicit-output? (some flags ["--output" "--ola-host" "--artnet-host" "--ola-port" "--artnet-port" "--sacn-host" "--sacn-port"])]
-    (start! (update (with-warm-up cfg) :show #(merge (cond-> (if (map? %) % {}) explicit-output? output/without-output)
+    (start! (update (with-nrepl (with-warm-up cfg) ".nrepl-port") :show #(merge (cond-> (if (map? %) % {}) explicit-output? output/without-output)
                                      output-options)))))
 
 (defn -main [& args]
@@ -283,4 +319,6 @@
     (println "Started Tolglow" (:loaded-components app))
     (when-let [{:keys [host port scheme public-origin]} (get-in app [:modules :web-server])]
       (println "Tolglow Studio listening on" (or public-origin (str (name (or scheme :http)) "://" host ":" port))))
+    (when-let [{:keys [port]} (get-in app [:modules :nrepl])]
+      (println (str "nREPL listening on 127.0.0.1:" port)))
     @(promise)))
