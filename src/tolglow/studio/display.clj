@@ -365,6 +365,39 @@
              (:failed? @receipt) (assoc @receipt :status :failed)
              :else (assoc @receipt :status :ready))))))
 
+(def ^:private browser-candidates
+  "Chromium-family browsers tried, in order, when no executable is configured."
+  ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+   "/Applications/Chromium.app/Contents/MacOS/Chromium"
+   "/usr/bin/chromium" "/usr/bin/chromium-browser" "/usr/bin/google-chrome"])
+
+(def ^:private node-candidates ["/opt/homebrew/bin/node" "/usr/local/bin/node" "/usr/bin/node"])
+
+(defn- first-file [paths]
+  (first (filter #(.canExecute (java.io.File. ^String %)) paths)))
+
+(defn default-browser-executable
+  "TOLGLOW_BROWSER, else the first installed Chromium-family browser, else nil."
+  []
+  (or (not-empty (System/getenv "TOLGLOW_BROWSER")) (first-file browser-candidates)))
+
+(defn default-node-executable
+  "TOLGLOW_NODE, else an installed node (a GUI- or lein-started JVM may lack
+  Homebrew on PATH), else \"node\" from PATH."
+  []
+  (or (not-empty (System/getenv "TOLGLOW_NODE")) (first-file node-candidates) "node"))
+
+(defn push-3-location
+  "{:bus :address} of the one tethered Push 3, read from libusb without
+  claiming anything. Throws when there is none or more than one."
+  ([] (push-3-location {}))
+  ([{:keys [library]}]
+   (let [found (push-3-usb/locations (cond-> {} library (assoc :library library)))]
+     (when-not (= 1 (count found))
+       (throw (ex-info (if (empty? found) "No tethered Push 3 found on USB" "More than one Push 3 on USB: pass :usb")
+                       {:code :push-3-display-location :found (mapv #(select-keys % [:bus :address]) found)})))
+     (select-keys (first found) [:bus :address]))))
+
 (defn browser-display
   "Create an offscreen re-frame display for a tethered Push. Push 2 uses Wayang.
   For Push 3, pass :device :push-3 and :usb {:bus b :address a} from enumeration.

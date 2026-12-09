@@ -1181,7 +1181,7 @@
                                                                (:parameter-frames options))))
       :connections owned :midi-provider midi-provider :devices (atom {}) :device-reconnects (atom {}) :controller-learn (atom {}) :studio-link (atom {}) :push-save (atom nil)
       ;; Studio reconnect of MIDI controller sessions (#928).
-      :device-recipes (atom {}) :device-reconnect-state (atom {:connecting #{}})
+      :device-recipes (atom {}) :device-reconnect-state (atom {:connecting #{}}) :push-3-display-defaults (atom nil)
       ;; Session IDs whose ports are opening, outside the device monitor (#1318).
       :device-opening (atom {}) :surface-refusals (atom {}) :development development
       ;; Sessions a restore or epoch change retires close on one serial lane
@@ -7420,6 +7420,47 @@
                      (let [snapshot @(:state runtime)]
                        (project-parameters snapshot (push-knobs/project-display (:model snapshot) view) nil)))}))))
 
+(defn set-push-3-display-defaults!
+  "Make every later Push 3 connection on this host open its tethered screen
+  through push-browser-display, unless it passes :display or :browser-display
+  false. defaults is nil (off) or a map of push-3-auto-display settings
+  (:browser-executable, :node-executable, :playwright-module, :url, :usb,
+  :library). The :push-3-display startup module sets it (#1447)."
+  [runtime defaults]
+  (some-> (:push-3-display-defaults runtime) (reset! (when defaults (dissoc defaults :enabled)))))
+
+(def ^:private auto-display-keys
+  [:browser-executable :node-executable :playwright-module :url :usb :library :no-sandbox? :presentation-receipts?])
+
+(defn- push-3-auto-display
+  "The tethered Push 3 screen for a connection that asked for it with
+  :browser-display (true or a settings map) or inherits the host default.
+  Missing settings are found on this machine: the single Push 3 on USB, an
+  installed Chromium-family browser and node. Returns nil, with a warning,
+  when the screen can't be opened, so the controls still connect."
+  [runtime options]
+  (let [requested (:browser-display options)
+        settings (merge @(:push-3-display-defaults runtime)
+                        (when (map? requested) (select-keys requested auto-display-keys)))]
+    (try
+      (let [browser (or (:browser-executable settings) (display/default-browser-executable)
+                        (throw (ex-info "No Chromium-family browser found: set :browser-executable or TOLGLOW_BROWSER"
+                                        {:code :push-3-display-browser})))
+            usb (or (:usb settings) (display/push-3-location (select-keys settings [:library])))]
+        (push-browser-display runtime
+                              (cond-> (assoc (select-keys settings auto-display-keys)
+                                             :device :push-3 :usb usb :browser-executable browser
+                                             :node-executable (or (:node-executable settings) (display/default-node-executable)))
+                                (true? (:cue-variation-pads? options)) (assoc :presentation-receipts? true))))
+      (catch Exception error
+        (timbre/warn "Push 3 screen not opened:" (.getMessage error) (ex-data error))
+        nil))))
+
+(defn- push-3-auto-display? [runtime options]
+  (and (not (contains? options :display))
+       (not (false? (:browser-display options)))
+       (or (some? (:browser-display options)) (some? (some-> (:push-3-display-defaults runtime) deref)))))
+
 (def ^:private device-command-wait-ms 5000)
 
 (defn- external-transport-fn
@@ -8126,6 +8167,11 @@
                       (assoc :pad-overlay push-variations/pad-overlay)
                       (and (= kind :push-2) (:native-display? options) (not (:display options)))
                       (assoc :display (push-native-display runtime))
+                      ;; Open the tethered Push 3 screen without a hand-built display (#1447).
+                      (and (= kind :push-3) (push-3-auto-display? runtime options))
+                      (as-> opts (let [d (push-3-auto-display runtime opts)]
+                                   (cond-> (dissoc opts :browser-display) d (assoc :display d))))
+                      (= kind :push-3) (dissoc :browser-display)
                       (and (= kind :push-2) (not (contains? options :feedback-source)))
                       (assoc :feedback-source (cue-pads/push-feedback (:cue-pad-previews runtime) #(deref (:state runtime)))))
             device (open! (merge (midi-device-options runtime kind options) {:model! #(let [{:keys [model parameter-samples]} @(:state runtime)]

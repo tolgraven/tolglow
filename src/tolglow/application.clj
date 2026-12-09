@@ -166,10 +166,15 @@
 
 (defn- warm-push-3-display
   "Start the tethered Push 3 display's libusb scan in the background, so it
-  overlaps the rest of startup. The value is the promise of its receipt."
+  overlaps the rest of startup, and make later Push 3 connections open that
+  screen by themselves (show/set-push-3-display-defaults!, #1447). The value
+  is the promise of the scan's receipt."
   [context options]
-  (some-> (get-in context [:modules :show]) (show/require-devices! :push-3-display))
-  {:value (display/warm-push-3-usb! (select-keys options [:library]))})
+  (let [runtime (get-in context [:modules :show])]
+    (some-> runtime (show/require-devices! :push-3-display))
+    (some-> runtime (show/set-push-3-display-defaults! (if (seq options) options {})))
+    {:value (display/warm-push-3-usb! (select-keys options [:library]))
+     :stop! #(some-> runtime (show/set-push-3-display-defaults! nil))}))
 
 (defn- start-warm-up
   "Warm the JIT on throwaway runtimes in the background (`tolglow.warmup`), so
