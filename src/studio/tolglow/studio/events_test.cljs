@@ -1041,9 +1041,9 @@
     (is (str/includes? (get-in publication [:studio/http :body :source]) "\n :version 2\n"))
     (is (= (:outputs typed) (:outputs (reader/read-string (get-in publication [:studio/http :body :source])))))
     (is (= 3 (get-in (transition (:db republish) (:dispatch republish)) [:studio/http :body :expected-version])))
-    (is (= [:studio/editor-error "The show changed. Reload the definition from the registry."]
+    (is (= [:studio/editor-error "The show changed. Choose the definition in the list to load it again."]
            (:dispatch (transition replaced [:studio/definition-publish]))))
-    (is (= [:studio/editor-error "The definition changed. Reload it from the registry."]
+    (is (= [:studio/editor-error "The definition changed. Choose it in the list to load it again."]
            (:dispatch (transition stale-form [:studio/definition-publish]))
            (:dispatch (transition stale-form [:studio/builder-generate]))))
     (is (nil? (get-in (:db (transition edited [:studio/definition-new])) [:ui :builder :reactive])))))
@@ -2950,3 +2950,90 @@
     (is (nil? (get-in fresh [:ui :definition :baseline])))
     (is (= "{:id" (get-in publish [:studio/http :body :source])))
     (is (nil? (get-in publish [:studio/http :body :expected-version])))))
+
+(deftest a-definition-is-a-cue-when-its-text-names-an-effect
+  (testing "the kind is read from the text"
+    (is (= "cues" (events/definition-kind "{:id :warm :effect-id :ember :params {}}" "effects")))
+    (is (= "effects" (events/definition-kind "{:id :ember :outputs {:dimmer {:op :const :value 1}}}" "cues")))
+    (is (= "effects" (events/definition-kind events/initial-source "cues")))
+    (is (= "cues" (events/definition-kind (events/initial-cue-source {:id :ember :swatch "#f45232"}) "effects"))))
+  (testing "text that is not a map yet keeps what the editor was opened for"
+    (is (= "cues" (events/definition-kind "{:id :warm" "cues")))
+    (is (= "effects" (events/definition-kind "" "effects")))
+    (is (= "cues" (events/definition-kind "[:effect-id]" "cues"))))
+  (testing "New on the Cues group starts a cue for the show's first effect, as source"
+    (let [db (-> base
+                 (assoc-in [:show :effects] [{:id "ember" :name "Ember" :swatch "#f45232"}])
+                 (assoc-in [:ui :definition :mode] :form)
+                 (assoc-in [:ui :definition :pane] :material))
+          made (transition db [:studio/definition-new "cues"])
+          definition (get-in made [:db :ui :definition])]
+      (is (= "cues" (:kind definition)))
+      (is (= "New cue" (:status definition)))
+      (is (= :source (:mode definition)) "the visual builder makes effects")
+      (is (= :definition (:pane definition)) "the editor takes the material designer's place")
+      (is (= :ember (:effect-id (reader/read-string (:source definition)))))
+      (is (= events/definition-detail (:row/reveal-detail made)))))
+  (testing "New on the Effects group keeps the editing mode"
+    (let [made (transition (assoc-in base [:ui :definition :mode] :form) [:studio/definition-new "effects"])]
+      (is (= "effects" (get-in made [:db :ui :definition :kind])))
+      (is (= "New effect" (get-in made [:db :ui :definition :status])))
+      (is (= :form (get-in made [:db :ui :definition :mode])))
+      (is (= "effects" (get-in (transition base [:studio/definition-new]) [:db :ui :definition :kind])))))
+  (let [token (assoc (select-keys (:show base) [:epoch :runtime-id]) :id "t")
+        editor (fn [state] (update-in base [:ui :definition] merge {:publication token :publishing? true} state))
+        publish (fn [state source] (transition (editor state) [:studio/publish-source token false nil source]))]
+    (testing "a new definition publishes as the kind its text has, whatever the editor was opened for"
+      (let [sent (publish {:kind "effects"} "{:id :warm :version 1 :effect-id :ember}")]
+        (is (= "cues" (get-in sent [:studio/http :body :kind])))
+        (is (not (contains? (get-in sent [:studio/http :body]) :expected-version)))
+        (is (= "effects" (get-in sent [:db :ui :definition :kind])) "the editor's kind waits for the show's answer")
+        (let [done (transition (:db sent) (conj (get-in sent [:studio/http :on-success]) {:id "warm" :version 1}))]
+          (is (= "cues" (get-in done [:db :ui :definition :kind])))
+          (is (= "warm" (get-in done [:db :ui :definition :loaded-id]))))))
+    (testing "a loaded effect that gains :effect-id is still that effect"
+      (let [sent (publish {:kind "effects" :loaded-id "ember" :version 3} "{:id :ember :version 3 :effect-id :ember :outputs {}}")]
+        (is (= "effects" (get-in sent [:studio/http :body :kind])) "never written over the cue of the same name")
+        (is (= 3 (get-in sent [:studio/http :body :expected-version])))))
+    (testing "a loaded cue with its :effect-id misspelled is refused as a cue"
+      (let [sent (publish {:kind "cues" :loaded-id "ember" :version 2} "{:id :ember :version 2 :efect-id :ember}")]
+        (is (= "cues" (get-in sent [:studio/http :body :kind])))
+        (is (= 2 (get-in sent [:studio/http :body :expected-version])))))
+    (testing "a cue pasted over a loaded effect is a new cue: it replaces no version"
+      (let [sent (publish {:kind "effects" :loaded-id "ember" :version 3} "{:id :warm :version 1 :effect-id :ember}")]
+        (is (= "cues" (get-in sent [:studio/http :body :kind])))
+        (is (not (contains? (get-in sent [:studio/http :body]) :expected-version)))))
+    (testing "the loaded effect under a new identifier is a new effect: the loaded version is not sent"
+      (let [sent (publish {:kind "effects" :loaded-id "ember" :version 3} "{:id :ember-two :version 1 :outputs {}}")]
+        (is (= "effects" (get-in sent [:studio/http :body :kind])))
+        (is (not (contains? (get-in sent [:studio/http :body]) :expected-version)))))
+    (testing "text that does not read yet goes out as the loaded kind, for the show to refuse"
+      (is (= "cues" (get-in (publish {:kind "cues" :loaded-id "warm" :version 1} "{:id :warm") [:studio/http :body :kind])))))
+  (testing "unsaved is text that is neither published nor the untouched start"
+    (is (not (events/definition-unsaved? (get-in base [:ui :definition]))))
+    (is (events/definition-unsaved? (assoc (get-in base [:ui :definition]) :source "{:id :mine}")))
+    (let [fresh (get-in (transition base [:studio/definition-new "cues"]) [:db :ui :definition])]
+      (is (not (events/definition-unsaved? fresh)))
+      (is (events/definition-unsaved? (update fresh :source str " ")))
+      (is (not (events/definition-unsaved? (assoc fresh :source "x" :baseline {:source "x"}))))))
+  (testing "Publish valid edits waits while the visual builder is the editor"
+    (let [edited (update-in base [:ui :definition] merge {:auto? true :edit-revision 4 :source "{:id :mine}"})]
+      (is (= [:studio/definition-publish true] (:dispatch (transition edited [:studio/auto-publish 4]))))
+      (is (nil? (:dispatch (transition (assoc-in edited [:ui :definition :mode] :form) [:studio/auto-publish 4]))))))
+  (testing "a definition loaded from a show that was replaced publishes as new when this show lacks it"
+    (let [loaded (fn [id] (update-in base [:ui :definition] merge
+                                     {:kind "effects" :loaded-id id :version 2 :loaded-owner {:epoch 1 :runtime-id "gone"}
+                                      :baseline {:source "x"} :source "{:id :elsewhere :version 1 :outputs {}}"}))
+          fresh (transition (loaded "elsewhere") [:studio/definition-publish false])
+          clash (transition (loaded "ember") [:studio/definition-publish false])]
+      (is (nil? (get-in fresh [:db :ui :definition :loaded-id])))
+      (is (get-in fresh [:db :ui :definition :publishing?]))
+      (is (= :studio/publish-source (first (:dispatch fresh))))
+      (is (= :studio/editor-error (first (:dispatch clash))) "this show has one of that name: load it again")))
+  (testing "showing the material designer withdraws a definition on its way"
+    (let [loading (assoc-in base [:ui :definition :load-token] {:id "t"})
+          shown (transition loading [:studio/definition-pane :material])]
+      (is (= :material (get-in shown [:db :ui :definition :pane])))
+      (is (nil? (get-in shown [:db :ui :definition :load-token])))
+      (is (= events/definition-detail (:row/reveal-detail shown)))
+      (is (= {:id "t"} (get-in (transition loading [:studio/definition-pane :definition]) [:db :ui :definition :load-token]))))))

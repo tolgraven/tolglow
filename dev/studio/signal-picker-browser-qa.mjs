@@ -87,7 +87,8 @@ try {
   assert.ok(edn.includes("[:audio :features :low-rms]") && edn.includes(":amount"));
   await publish("Validate & publish","/api/definition");
   await picture(source);
-  await page.getByRole("button",{name:/Material library/}).tap();
+  // Materials are a group of the Definitions list; New puts one in the designer.
+  await page.getByRole("button",{name:"New material",exact:true}).tap();
   const designer=page.locator(".material-designer");
   await designer.getByLabel("Start from a template").selectOption("optics/through-water");
   await designer.getByLabel("Material name").fill("Bass water");

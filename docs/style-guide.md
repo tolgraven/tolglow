@@ -205,6 +205,7 @@ desktop-only density).
 | `--control-h` | `2.75rem` | default buttons, inputs, selects |
 | `--control-h` under `(any-pointer: coarse)` | `3.15rem` | 44px, the touch minimum (3.125rem is 43.75px at the 14px root) |
 | `--control-h-dense` | `1.8rem` | dev surfaces (REPL, workspace, debug) under `(pointer: fine) and (not (any-pointer: coarse))` only |
+| `--topbar-h` | `4rem` | the shell's top bar above 37.5rem; where something sticky starts below it (a phone's bar wraps, so nothing sticks under it there) |
 
 - On coarse pointers every interactive element has at least a `--control-h`
   hit area, even when it draws smaller: pad it, or extend it with a `::before`
@@ -595,6 +596,25 @@ variant to the primitive.
   - A row id built from data spells that part with `row/id-part`
     (`compose/composition/<id-part>`), so identifiers that differ only in
     punctuation stay different elements.
+  - When the detail needs more room than a row body (a code editor), the
+    list is rows that select: `:on-select` makes a click or tap load the
+    item into a detail pane instead of pinning, `:current? true` marks the
+    row whose detail is showing (accent on its leading edge,
+    `aria-current`), and the body is a read-only peek that lets the
+    pointer through to the rows it covers. Such rows are `:lazy?` (the
+    peek is built on hover, from data the show does not fully validate,
+    so build it defensively) and give the filter their words with
+    `:keywords`; the last rows of a list that ends the page take
+    `:peek-up?` (`row/peek-up?`). What the detail holds without being an
+    item yet (a new definition) is a row of its own, so there is always a
+    current row and a way back to unsaved work. Definitions is
+    built this way: `.definitions` puts the pane beside the list from
+    45rem, sticky under the top bar (`--topbar-h`), and below the list on
+    a phone, where the list scrolls inside a few rows' height (so the
+    detail starts on the first screen) and the event that loads an
+    item ends with `:row/reveal-detail [detail-id list-id]` so the pane
+    comes into view.
+    One detail pane, one current row.
   - A peek stays flat (no height) until its delay has run. An unseen peek
     under the page's last row otherwise makes the page longer, and
     scrolling into that stretch moves the row from under the pointer.

@@ -170,7 +170,7 @@ try {
   const studioStart = await show(studioId);
   assert.deepEqual(studioStart, {version: 1, instances: [[studioInstance, 1]], color: [0, 1, 0]});
   await page.reload({waitUntil: 'domcontentloaded'});
-  await page.locator('.definition-item').filter({hasText: studioName}).filter({hasText: 'Effect · v1'}).click();
+  await page.locator('[data-row-group="library/effects"] .row').filter({hasText: studioName}).locator('.row__head').click();
   const loadedStatus = `${studioId} · v1`;
   await page.locator('#definition-status').filter({hasText: loadedStatus}).waitFor();
   // Record what the Definitions editor's Neovim delivers through onChange, and keep the

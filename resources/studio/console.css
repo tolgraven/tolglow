@@ -5,7 +5,7 @@
   .sidebar .brand { margin-bottom:1.7143rem; }
   .sidebar nav { gap:.1429rem; }
   .nav-item { min-height:3.1429rem; padding:.5715rem .7143rem; }
-  .workspace .topbar { min-height:4rem; height:4rem; padding:0 1.4286rem; gap:1.2858rem; }
+  .workspace .topbar { min-height:var(--topbar-h); height:var(--topbar-h); padding:0 1.4286rem; gap:1.2858rem; }
   .workspace main { padding:1.1429rem 1.4286rem 0; }
   .workspace .view-heading { margin-bottom:.8572rem; min-height:3rem; }
 }

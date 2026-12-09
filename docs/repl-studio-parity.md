@@ -285,7 +285,7 @@ From the REPL, read what Studio published and the colours it renders:
 (update-vals (get-in (show/snapshot runtime) [:output :values]) :emitted-color)
 ```
 
-A REPL publication of the same definition shows in Studio's registry list.
+A REPL publication of the same definition shows in Studio's Definitions list.
 Loading it into the EDN editor and opening **Assign blocks** shows the sample
 for editing. After `npm run studio:build`,
 `CHROMIUM_PATH=… lein with-profile +dev run -m tolglow.qa.block-builder-gradient target/block-builder-gradient-qa`

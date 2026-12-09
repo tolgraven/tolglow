@@ -63,62 +63,21 @@
 }
 
 /* Definition registry, source and builder share one editing toolbar. */
-#view-library .material-designer { margin-block-end: .7143rem; }
-#view-library .material-heading { min-height: 3.4286rem; padding: .4286rem .8572rem; }
-#view-library .material-heading > span:first-child {
-  display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 .7143rem; min-width: 0;
-}
-#view-library .material-heading small { margin: 0; }
-#view-library .definition-layout { gap: .7143rem; grid-template-columns: minmax(12.1429rem, 20%) minmax(0, 1fr); }
-#view-library .registry-toolbar {
-  display: flex; gap: .2858rem; align-items: center; padding: .4286rem;
-  border-bottom: var(--line-width-hair) solid var(--line);
-}
-#view-library .registry-toolbar .search-label { flex: 1; min-width: 0; padding: 0; }
-#view-library .registry-toolbar input { min-height: 3.1429rem; }
-#view-library .registry-toolbar button { min-width: 3.1429rem; min-height: 3.1429rem; }
-#view-library .definition-list { padding: .2143rem .3572rem; }
-#view-library .definition-item { min-height: 3.2858rem; padding: .2858rem .5715rem; }
-#view-library .definition-item strong { font-size: .9286rem; }
-#view-library .definition-item small { font-size: var(--font-xxs); }
-#view-library .registry-empty { margin: .5715rem; font-size: .9286rem; color: var(--muted); }
 #view-library .definition-toolbar {
-  display: flex; flex-wrap: wrap; gap: .2858rem .7143rem; align-items: center; justify-content: space-between;
-  padding: .4286rem .7143rem; border-bottom: var(--line-width-hair) solid var(--line);
+  display: flex; flex-wrap: wrap; gap: .2858rem .7143rem; align-items: center;
+  padding-block: .4286rem; border-bottom: var(--line-width-hair) solid var(--line);
 }
 #view-library .definition-toolbar .segmented { margin: 0; padding: .0715rem; }
 #view-library .definition-toolbar button { min-height: 3.1429rem; padding-inline: .7143rem; font-size: var(--font-s); }
-#view-library .definition-settings {
-  display: grid; grid-template-columns: minmax(5rem,.7fr) minmax(7.1429rem,1fr) auto; gap: .5715rem;
-  align-items: end; padding: .5715rem .8572rem 0;
-}
-#view-library .definition-settings label { display: grid; min-width: 0; color: var(--muted); font-size: var(--font-s); gap: .2143rem; }
-#view-library .definition-settings select { width: 100%; min-height: 3.1429rem; font-size: .9286rem; }
-#view-library .definition-settings .auto-publish {
-  display: flex; align-items: center; min-height: 3.1429rem; gap: .4286rem; color: var(--text);
-}
 #view-library .auto-publish input { width: 1.2143rem; height: 1.2143rem; flex-shrink: 0; margin: 0; }
-#view-library .definition-feedback { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 .8572rem; padding: .2858rem .8572rem; }
+#view-library .definition-feedback { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 .8572rem; padding-block: .2858rem; }
 #view-library .definition-feedback .validation-result { margin: 0; padding: .2143rem .3572rem; }
 #view-library .definition-feedback .validation-result:empty { display: none; }
-#view-library .definition-editor > .form-body { padding: 0 .8572rem .7143rem; }
+#view-library .definition-editor > .form-body { padding: 0 0 .7143rem; }
 #view-library #definition-source { min-height: clamp(20.7143rem, 54dvh, 44.2858rem); }
 @media (max-width: 45rem) {
-  #view-library .definition-layout { grid-template-columns: minmax(0, 1fr); gap: var(--space-xs); }
-  #view-library .definition-library { max-height: none; }
-  #view-library .definition-list {
-    display: flex; overflow-x: auto; max-height: none; gap: .2143rem;
-    scroll-snap-type: x proximity;
-  }
-  #view-library .definition-item { min-width: 7.4286rem; scroll-snap-align: start; }
-  #view-library .registry-toolbar { padding: .2858rem .4286rem; }
-  #view-library .definition-toolbar { padding: .2858rem .4286rem; gap: .2143rem; }
+  #view-library .definition-toolbar { gap: .2143rem; }
   #view-library .definition-toolbar button { padding-inline: var(--space-xs); }
-  #view-library .definition-settings { grid-template-columns: minmax(4.7143rem,.7fr) minmax(6.5715rem,1fr) minmax(5.3572rem,.7fr); padding-inline: .5715rem; gap: .4286rem; }
-  #view-library .definition-editor > .form-body { padding-inline: .5715rem; }
-  #view-library .definition-feedback { padding-inline: .5715rem; }
-  #view-library .registry-toolbar input,#view-library .definition-settings select { font-size: var(--font-l); }
-  #view-library .material-heading small { display: none; }
 }
 .reactive-effect-editor {
   border: var(--line-width-hair) solid var(--line);

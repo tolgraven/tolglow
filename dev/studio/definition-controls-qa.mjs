@@ -35,7 +35,7 @@ try {
   const page = await browser.newPage({viewport: {width: 1440, height: 900}});
   page.on('pageerror', error => errors.push(error.message));
   await page.goto(origin + '/library');
-  await page.locator('.definition-item').first().waitFor();
+  await page.locator('#definition-list .row[data-row^="library/effect/"]').first().waitFor();
 
   // check() clicks, then requires the new state; a controlled box that shows
   // its old state for a frame makes it throw "did not change its state".
@@ -50,7 +50,7 @@ try {
   };
 
   await page.locator('#new-definition').click();
-  await page.locator('#definition-status').filter({hasText: /^New definition$/}).waitFor();
+  await page.locator('#definition-status').filter({hasText: /^New effect$/}).waitFor();
   await toggle('#auto-publish', page.locator('#auto-publish'));
   await page.locator('#auto-publish').uncheck();
 
@@ -73,7 +73,7 @@ try {
 
   // A refused publication with a newer edit typed meanwhile.
   await page.locator('#new-definition').click();
-  await page.locator('#definition-status').filter({hasText: /^New definition$/}).waitFor();
+  await page.locator('#definition-status').filter({hasText: /^New effect$/}).waitFor();
   const valid = (await page.locator('#definition-source').inputValue()).replace(':after-hours', ':failure-path-check');
   const posts = [];
   let release;
@@ -112,7 +112,7 @@ try {
   // Two taps on one Remove inside one task remove one stage.
   const id = 'stage-id-check-' + Date.now();
   await page.locator('#new-definition').click();
-  await page.locator('#definition-status').filter({hasText: /^New definition$/}).waitFor();
+  await page.locator('#definition-status').filter({hasText: /^New effect$/}).waitFor();
   await page.getByLabel('Declarative EDN definition').fill(`{:id :${id} :version 1 :params {}\n :outputs {:color [0.8 0.7 0.4] :dimmer 0.65}}\n`);
   const panel = page.locator('.block-editor:visible');
   await panel.getByRole('button', {name: 'Assign blocks'}).click();

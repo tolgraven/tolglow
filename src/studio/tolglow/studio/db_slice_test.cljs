@@ -61,7 +61,7 @@
    :window-tiers {:room :full} :room-window {:phase :docked} :fullscreen-preview-controls? true
    :preview-controls? true :fog 0.4 :page-id "main" :edit? false :full-grid? true :launch-grid "bar"
    :definition {:mode :form :kind "effects" :source "{:id :x}" :status "Ready" :engine :textarea :auto? true}
-   :definition-search "em" :builder {:id "built" :name "Built" :level 0.6 :keyframes []}
+   :builder {:id "built" :name "Built" :level 0.6 :keyframes []}
    :composition {:mode "macro" :slots [{:cue-id "ember" :params {:level 0.3}}]} :slot-cue "ember"
    :fixture-library {:open? false} :performance {:expanded {}}
    :knobs {:drafts {} :forms {} :new-name "New"} :auto-form {:interval-value 4 :count 2 :target-activity? true}

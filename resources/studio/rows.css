@@ -144,6 +144,44 @@
   rotate: 90deg;
 }
 
+/* A row that selects (one item of a list whose detail shows elsewhere) has
+   nothing to open, so no chevron. The current one, whose detail is showing,
+   carries the accent on its leading edge. */
+.row--selects .row__head {
+  cursor: pointer;
+}
+
+.row--selects .row__head::before {
+  content: none;
+}
+
+.row--selects:not(.row--has-body) .row__head {
+  padding-inline-start: 0;
+}
+
+/* Its peek only tells, so the pointer goes through it: moving down the
+   list reaches the next row, and that row's peek takes over. */
+.row--selects > .row__body {
+  pointer-events: none;
+}
+
+/* One of a list's last rows, at the page's end: the peek opens over the
+   rows above, where one below would hang off the window. */
+.row--peek-up > .row__body {
+  inset-block: auto 100%;
+}
+
+/* Not while the view is filtered: the rows that are left may have nothing
+   above them to open over. */
+[data-filtering] .row--peek-up > .row__body {
+  inset-block: 100% auto;
+}
+
+.row[data-current] {
+  background-color: var(--bg-3);
+  box-shadow: inset var(--line-width-lg) 0 0 var(--accent);
+}
+
 /* Filled square = live status; hollow square = the item's own colour. */
 .row__square {
   block-size: .6rem;
